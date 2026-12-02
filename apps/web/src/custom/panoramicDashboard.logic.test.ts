@@ -246,7 +246,7 @@ describe("panoramicDashboard.logic", () => {
       nowMs,
     });
     expect(byProject.totalAvailableSessions).toBe(2);
-    expect(byProject.kpi).toEqual({ total: 1, needsYou: 0, running: 1, done: 0 });
+    expect(byProject.kpi).toEqual({ total: 1, needsYou: 0, error: 0, running: 1, done: 0 });
     expect(byProject.totalSubagents).toBe(1);
     expect(byProject.runningSubagents).toBe(1);
     expect(byProject.groups[0]?.title).toBe("微光主仓");
@@ -316,7 +316,7 @@ describe("panoramicDashboard.logic", () => {
     });
     expect(withIdle.totalAssistantCount).toBe(2);
     expect(withIdle.activeAssistantCount).toBe(1);
-    expect(withIdle.kpi).toEqual({ total: 2, needsYou: 0, running: 1, done: 1 });
+    expect(withIdle.kpi).toEqual({ total: 2, needsYou: 0, error: 0, running: 1, done: 1 });
     expect(withIdle.assistants.map((row) => row.assistant.id)).toEqual([
       butler.id,
       devAssistant.id,
@@ -588,5 +588,52 @@ describe("panoramicDashboard.logic", () => {
       column: "done",
       labelKey: "Phase KILLED",
     });
+  });
+
+  it("separates error sessions into their own KPI count and bucket filter distinct from needs_you", () => {
+    const nowMs = Date.parse("2026-11-28T12:00:00.000Z");
+    const waitingSession = makeThread({
+      id: ThreadId.make("s-waiting"),
+      title: "待审批任务",
+      hasPendingApprovals: true,
+      updatedAt: "2026-11-28T11:50:00.000Z",
+    });
+    const failedSession = makeThread({
+      id: ThreadId.make("s-failed"),
+      title: "构建异常会话",
+      latestRun: makeLatestRun("failed"),
+      updatedAt: "2026-11-28T11:55:00.000Z",
+    });
+
+    const allData = buildSessionsPanoramicData({
+      threads: [waitingSession, failedSession],
+      projects: PROJECTS,
+      groupBy: "project",
+      timeRange: "all",
+      nowMs,
+    });
+    expect(allData.kpi).toEqual({ total: 2, needsYou: 1, error: 1, running: 0, done: 0 });
+
+    const errorOnly = buildSessionsPanoramicData({
+      threads: [waitingSession, failedSession],
+      projects: PROJECTS,
+      groupBy: "project",
+      timeRange: "all",
+      statusFilter: "error",
+      nowMs,
+    });
+    expect(errorOnly.totalSessions).toBe(1);
+    expect(errorOnly.groups[0]?.sessions.map((s) => s.thread.id)).toEqual([failedSession.id]);
+
+    const needsYouOnly = buildSessionsPanoramicData({
+      threads: [waitingSession, failedSession],
+      projects: PROJECTS,
+      groupBy: "project",
+      timeRange: "all",
+      statusFilter: "needs_you",
+      nowMs,
+    });
+    expect(needsYouOnly.totalSessions).toBe(1);
+    expect(needsYouOnly.groups[0]?.sessions.map((s) => s.thread.id)).toEqual([waitingSession.id]);
   });
 });

@@ -24,33 +24,51 @@ export interface BuildProgressJob {
   readonly estimatedRemainingMs: number | null;
   readonly pid?: number;
   readonly error?: string;
+  readonly sourceThreadId?: string;
+  readonly artifactPath?: string;
+  readonly tailError?: string;
 }
 
-interface BuildProgressSnapshot {
+export interface BuildProgressSnapshot {
   readonly jobs: readonly BuildProgressJob[];
+  readonly history: readonly BuildProgressJob[];
   readonly historyAvgDurationMs: Readonly<Record<string, number>>;
   readonly serverNowMs: number;
   readonly updatedAt: string;
 }
 
+const MAX_BUILD_HISTORY_ITEMS = 20;
+
 function parseSnapshot(value: unknown): BuildProgressSnapshot | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const rawJobs = Array.isArray(record.jobs)
+    ? (record.jobs as readonly BuildProgressJob[])
+    : Array.isArray(record.builds)
+      ? (record.builds as readonly BuildProgressJob[])
+      : null;
   if (
-    typeof value === "object" &&
-    value !== null &&
-    "jobs" in value &&
-    Array.isArray(value.jobs) &&
-    "historyAvgDurationMs" in value &&
-    typeof value.historyAvgDurationMs === "object" &&
-    value.historyAvgDurationMs !== null &&
-    "serverNowMs" in value &&
-    typeof value.serverNowMs === "number" &&
-    Number.isFinite(value.serverNowMs) &&
-    "updatedAt" in value &&
-    typeof value.updatedAt === "string"
+    !rawJobs ||
+    typeof record.serverNowMs !== "number" ||
+    !Number.isFinite(record.serverNowMs) ||
+    typeof record.updatedAt !== "string"
   ) {
-    return value as BuildProgressSnapshot;
+    return null;
   }
-  return null;
+  const historyAvgDurationMs =
+    typeof record.historyAvgDurationMs === "object" && record.historyAvgDurationMs !== null
+      ? (record.historyAvgDurationMs as Readonly<Record<string, number>>)
+      : {};
+  const history = Array.isArray(record.history)
+    ? (record.history as readonly BuildProgressJob[]).slice(0, MAX_BUILD_HISTORY_ITEMS)
+    : [];
+  return {
+    jobs: rawJobs,
+    history,
+    historyAvgDurationMs,
+    serverNowMs: record.serverNowMs,
+    updatedAt: record.updatedAt,
+  };
 }
 
 type SnapshotListener = (snapshot: BuildProgressSnapshot, receivedAtMs: number) => void;
@@ -192,9 +210,82 @@ export async function dismissBuildProgressJob(
   }
 }
 
+export interface PushBuildArtifactResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
+export async function pushBuildArtifactToTransfer(
+  jobId: string,
+  environmentId: EnvironmentId,
+): Promise<PushBuildArtifactResult> {
+  try {
+    const response = await fetchWebCustomApi(
+      `${API_BASE}/${encodeURIComponent(jobId)}/push-transfer`,
+      {
+        method: "POST",
+        environmentId,
+        headers: { Accept: "application/json" },
+      },
+    );
+    const payload = (await response.json().catch(() => null)) as {
+      readonly ok?: boolean;
+      readonly error?: string;
+    } | null;
+    if (!response.ok || payload?.ok === false) {
+      return {
+        ok: false,
+        error:
+          typeof payload?.error === "string" && payload.error.trim().length > 0
+            ? payload.error.trim()
+            : `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export function computeAggregateBuildTaskbarProgress(jobs: readonly BuildProgressJob[]): {
+  readonly progress: number | null;
+  readonly runningCount: number;
+} {
+  let totalPercent = 0;
+  let runningCount = 0;
+  for (const job of jobs) {
+    if (job.status !== "running") continue;
+    runningCount += 1;
+    const clamped = Number.isFinite(job.percent) ? Math.min(100, Math.max(0, job.percent)) : 0;
+    totalPercent += clamped;
+  }
+  if (runningCount === 0) {
+    return { progress: null, runningCount: 0 };
+  }
+  const averageFraction = Math.round((totalPercent / (runningCount * 100)) * 1_000) / 1_000;
+  return { progress: averageFraction, runningCount };
+}
+
+export const PREPARING_STAGE_STALE_MS = 60_000;
+
 export function computeLiveRemainingMs(job: BuildProgressJob, elapsedSinceSnapshotMs: number) {
   if (job.status !== "running" || job.estimatedRemainingMs === null) return null;
   return Math.max(0, job.estimatedRemainingMs - Math.max(0, elapsedSinceSnapshotMs));
+}
+
+export function computeLiveElapsedMs(
+  job: BuildProgressJob,
+  serverNowMs: number,
+  elapsedSinceSnapshotMs: number,
+): number {
+  const endAtMs =
+    job.status === "running"
+      ? Math.max(serverNowMs, job.updatedAtMs) + Math.max(0, elapsedSinceSnapshotMs)
+      : (job.finishedAtMs ?? job.updatedAtMs);
+  return Math.max(0, endAtMs - job.startedAtMs);
 }
 
 function formatDuration(seconds: number, text: typeof uiText): string {
@@ -209,6 +300,10 @@ function formatDuration(seconds: number, text: typeof uiText): string {
   });
 }
 
+export function formatBuildDurationMs(durationMs: number, text: typeof uiText): string {
+  return formatDuration(Math.max(0, Math.floor(durationMs / 1_000)), text);
+}
+
 export function formatBuildEta(remainingMs: number, text: typeof uiText): string {
   return formatDuration(Math.ceil(remainingMs / 1_000), text);
 }
@@ -218,5 +313,5 @@ export function formatBuildElapsed(
   endAtMs: number,
   text: typeof uiText,
 ): string {
-  return formatDuration(Math.max(0, Math.floor((endAtMs - startedAtMs) / 1_000)), text);
+  return formatBuildDurationMs(endAtMs - startedAtMs, text);
 }

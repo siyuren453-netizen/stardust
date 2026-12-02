@@ -143,10 +143,15 @@ self.addEventListener("push", (event) => {
     }
   }
 
+  const isChineseNavigator =
+    typeof self.navigator?.language === "string" &&
+    self.navigator.language.toLowerCase().startsWith("zh");
   const title =
     typeof payload.title === "string" && payload.title.trim().length > 0
       ? payload.title.trim()
-      : "微光";
+      : isChineseNavigator
+        ? "微光"
+        : "Glimmer";
   const body = typeof payload.body === "string" ? payload.body : "";
   const url = sanitizeNotificationUrl(payload.url);
   const tag =

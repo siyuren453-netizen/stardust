@@ -45,18 +45,26 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`web-v2-item-support:${key}`));
 });
 
-export function useV2ItemSupport(input: {
-  readonly environmentId: EnvironmentId;
-  readonly sourceThreadId: ThreadId;
-  readonly sourceItemId: TurnItemId;
-}): V2ItemSupport {
+const EMPTY_V2_ITEM_SUPPORT_ATOM = Atom.make<V2ItemSupport>(EMPTY_V2_ITEM_SUPPORT).pipe(
+  Atom.withLabel("web-v2-item-support:empty"),
+);
+
+export function useV2ItemSupport(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly sourceThreadId: ThreadId;
+    readonly sourceItemId: TurnItemId;
+  } | null,
+): V2ItemSupport {
   return useAtomValue(
-    itemSupportAtomFamily(
-      supportKey({
-        environmentId: input.environmentId,
-        threadId: input.sourceThreadId,
-        itemId: input.sourceItemId,
-      }),
-    ),
+    input === null
+      ? EMPTY_V2_ITEM_SUPPORT_ATOM
+      : itemSupportAtomFamily(
+          supportKey({
+            environmentId: input.environmentId,
+            threadId: input.sourceThreadId,
+            itemId: input.sourceItemId,
+          }),
+        ),
   );
 }

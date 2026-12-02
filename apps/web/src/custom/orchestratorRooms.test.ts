@@ -32,7 +32,6 @@ import {
   resolveMentionedParticipants,
   setActiveGroupRoom,
   setPinnedOrchestratorThread,
-  setShowOrchestratorInSidebar,
   subscribeGroupRooms,
   subscribeMasterOrchestrator,
   updateGroupRoom,
@@ -76,20 +75,13 @@ describe("orchestratorRooms", () => {
   });
 
   describe("master orchestrator state & persistence", () => {
-    it("defaults to sidebar visible, unbound thread, and built-in templates", () => {
+    it("defaults to unbound thread and built-in templates", () => {
       const state = getMasterOrchestratorSnapshot();
-      expect(state.showInSidebar).toBe(true);
       expect(state.pinnedThreadRef).toBeNull();
       expect(state.templates.length).toBeGreaterThanOrEqual(3);
     });
 
-    it("supports toggling sidebar visibility and binding/unbinding master thread", () => {
-      setShowOrchestratorInSidebar(false);
-      expect(getMasterOrchestratorSnapshot().showInSidebar).toBe(false);
-
-      setShowOrchestratorInSidebar(true);
-      expect(getMasterOrchestratorSnapshot().showInSidebar).toBe(true);
-
+    it("supports binding and unbinding master thread", () => {
       setPinnedOrchestratorThread({
         environmentId: "env-local",
         threadId: "thread-master-1",
@@ -139,7 +131,6 @@ describe("orchestratorRooms", () => {
       localStorage.setItem(
         MASTER_ORCHESTRATOR_STORAGE_KEY,
         JSON.stringify({
-          showInSidebar: false,
           pinnedThreadRef: {
             environmentId: "env-remote",
             threadId: "thread-99",
@@ -188,7 +179,6 @@ describe("orchestratorRooms", () => {
       const reloaded = reloadOrchestratorRoomsFromStorage();
       expect(orchestratorListener).toHaveBeenCalledTimes(1);
       expect(roomsListener).toHaveBeenCalledTimes(1);
-      expect(reloaded.orchestrator.showInSidebar).toBe(false);
       expect(reloaded.orchestrator.pinnedThreadRef?.threadId).toBe("thread-99");
       expect(reloaded.orchestrator.templates).toHaveLength(1);
       expect(reloaded.rooms.activeRoomId).toBe("room-restored");

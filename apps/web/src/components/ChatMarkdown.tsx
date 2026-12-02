@@ -521,10 +521,37 @@ function blockFileLinkSources(
   return { hrefs, spans };
 }
 
+const EMPTY_FILE_LINK_SOURCES_KEY = "[[],[]]";
+const EMPTY_RESOLVED_FILE_LINK_SOURCES = {
+  markdownFileLinkMetaByHref: new Map<string, MarkdownFileLinkMeta>(),
+  inlineCodeFileLinkMetaByText: new Map<string, MarkdownFileLinkMeta>(),
+  fileLinkParentSuffixByPath: new Map<string, string>(),
+};
+
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 500_000;
 const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
 let cachedBlockChars = 0;
+
+function readOrComputeCachedBlockFileLinkSources(
+  key: string,
+  block: string,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+): BlockFileLinkSources {
+  const cached = finishedBlockFileLinkSources.get(key);
+  if (cached) return cached;
+  const sources = blockFileLinkSources(block, cwd, imageBaseDir);
+  if (key.length <= MAX_CACHED_BLOCK_CHARS / 4) {
+    if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
+      finishedBlockFileLinkSources.clear();
+      cachedBlockChars = 0;
+    }
+    finishedBlockFileLinkSources.set(key, sources);
+    cachedBlockChars += key.length;
+  }
+  return sources;
+}
 
 function fileLinkSourcesKey(
   text: string,
@@ -532,32 +559,33 @@ function fileLinkSourcesKey(
   imageBaseDir: string | undefined,
   streamingBlocks: ReadonlyArray<string> | null,
 ): string {
-  if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
+  if (!text.includes("](") && !text.includes("`") && !text.includes(":codex-")) {
+    return EMPTY_FILE_LINK_SOURCES_KEY;
   }
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
+  if (!streamingBlocks) {
+    const { hrefs, spans } = readOrComputeCachedBlockFileLinkSources(
+      config + text,
+      text,
+      cwd,
+      imageBaseDir,
+    );
+    if (hrefs.length === 0 && spans.length === 0) return EMPTY_FILE_LINK_SOURCES_KEY;
+    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
+  }
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
   for (const [index, block] of streamingBlocks.entries()) {
     // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
-    }
+    const sources =
+      index === last
+        ? blockFileLinkSources(block, cwd, imageBaseDir)
+        : readOrComputeCachedBlockFileLinkSources(config + block, block, cwd, imageBaseDir);
     for (const href of sources.hrefs) hrefs.add(href);
     for (const span of sources.spans) spans.add(span);
   }
+  if (hrefs.size === 0 && spans.size === 0) return EMPTY_FILE_LINK_SOURCES_KEY;
   return JSON.stringify([[...hrefs], [...spans]]);
 }
 
@@ -566,6 +594,9 @@ function resolveFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
 ) {
+  if (key === EMPTY_FILE_LINK_SOURCES_KEY) {
+    return EMPTY_RESOLVED_FILE_LINK_SOURCES;
+  }
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {

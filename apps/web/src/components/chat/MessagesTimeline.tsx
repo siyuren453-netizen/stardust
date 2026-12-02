@@ -167,6 +167,7 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
+import { KeepAliveHiddenContext } from "./backgroundThread";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -470,6 +471,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const gt = useGT();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const canvas = useChatCanvas();
   const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
@@ -943,7 +945,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
-  const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
+  const selectedRowIds = useSelectedTimelineRowIds(
+    keepAliveHidden ? null : timelineViewportElement,
+  );
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
     ...timelineRowSpanIndices(rows, selectedRowIds),
@@ -1000,6 +1004,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const refreshMinimap = useStableCallback(() => {
+    if (keepAliveHidden) return;
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     if (!state || minimapItems.length === 0) {
@@ -1066,10 +1071,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and refreshes once a parked keep-alive slot becomes visible again
   useLayoutEffect(() => {
-    if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+    if (!restoringThreadPosition && !keepAliveHidden) scheduleMinimapRefresh();
+  }, [keepAliveHidden, restoringThreadPosition, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1115,7 +1120,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    if (keepAliveHidden || restoringThreadPosition || listRef.current?.getState?.().data !== rows) {
+      return;
+    }
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
@@ -1143,6 +1150,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
   const handleContentSizeChanged = useStableCallback((laidOutData: unknown) => {
+    if (keepAliveHidden) return;
     // The first laid-out content of a newly shown thread ends its settling; a
     // frame the previous thread scheduled laid out the previous thread's rows.
     if (laidOutData === rows) {
@@ -1158,7 +1166,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const frame = lane?.parentElement;
     if (!lane || !frame) return;
     return observeResize([frame, lane], () => {
-      const widths = `${frame.clientWidth}:${lane.clientWidth}`;
+      const widths = `${frame.clientWidth}:${lane.clientWidth}:${lane.offsetLeft}`;
       if (widths === measuredLaneWidthRef.current) return;
       measuredLaneWidthRef.current = widths;
       const viewportElement = lane.closest<HTMLElement>("[data-assistant-citation-viewport]");
@@ -1283,7 +1291,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // starts from a baseline instead of a fresh, silent region.
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
-      threadKey={announceTurnStatus ? listIdentityKey : null}
+      threadKey={announceTurnStatus && !keepAliveHidden ? listIdentityKey : null}
       status={awaitingUser ?? (isWorking ? "working" : "idle")}
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
@@ -1336,6 +1344,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   const listHeader = (
     <>
+      {/* Single invisible lane probe inside the scroll container observes canvas inset and lane shifts without per-row ResizeObservers. */}
+      <div
+        aria-hidden
+        className="messages-timeline-row-frame pointer-events-none h-0 overflow-hidden"
+      >
+        <div ref={observeLaneWidth} className="chat-content-lane h-0" />
+      </div>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
@@ -1474,7 +1489,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
       >
         <div
-          ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
           data-timeline-root="true"

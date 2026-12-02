@@ -91,6 +91,20 @@ const ERGONOMICS_ZH_CN = {
   "Wallpaper blur": "背景模糊度",
   "Wallpaper scrim": "主题压暗遮罩",
   "Reset wallpaper tuning": "恢复默认壁纸参数",
+
+  // Build progress card extensions
+  "Build artifact pushed to transfer": "产物已推送到中转箱",
+  "Build artifact push failed": "推送中转箱失败",
+  "Hide error tail": "收起尾部报错",
+  "Show error tail": "查看尾部报错",
+  "Source thread": "来源会话",
+  "Pushing to transfer": "推送中…",
+  "Pushed to transfer": "已推中转箱",
+  "Push to transfer": "推到中转箱",
+  "History ({count})": "历史 ({count})",
+  "Recent completed builds ({count})": "最近已完成构建（{count}）",
+  "Building in progress": "构建中",
+  "Elapsed {duration}": "已耗时 {duration}",
 } as const satisfies Record<string, string>;
 
 export type ErgonomicsCopyKey = keyof typeof ERGONOMICS_ZH_CN;
@@ -143,6 +157,11 @@ const ERGONOMICS_EN_OVERRIDES: Partial<Record<ErgonomicsCopyKey, string>> = {
   "Wallpaper too large": "Image exceeds the 3 MB limit. Please choose a smaller file.",
   "Wallpaper read failed": "Could not read the selected image file.",
   "Wallpaper storage full": "Browser local storage is full. Try a smaller image.",
+  "Build artifact pushed to transfer": "Build artifact pushed to transfer box",
+  "Build artifact push failed": "Failed to push artifact to transfer box",
+  "Pushing to transfer": "Pushing…",
+  "Pushed to transfer": "Pushed",
+  "Building in progress": "Building",
 };
 
 function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {

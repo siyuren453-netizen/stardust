@@ -347,10 +347,10 @@ describe("V9 compact context ring capsule", () => {
   });
 
   it.each([
-    ["light", 27, "rgb(78, 85, 98)", "rgba(15, 23, 36, 0.043)", "rgb(0, 113, 227)"],
-    ["light", 85, "rgb(217, 119, 6)", "rgba(217, 119, 6, 0.1)", "rgb(217, 119, 6)"],
-    ["dark", 27, "rgb(160, 167, 180)", "rgba(255, 255, 255, 0.05)", "rgb(59, 158, 255)"],
-    ["dark", 85, "rgb(251, 191, 36)", "rgba(251, 191, 36, 0.13)", "rgb(251, 191, 36)"],
+    ["light", 27, "rgb(78, 85, 98)", "rgba(15, 23, 36, 0.055)", "rgb(0, 113, 227)"],
+    ["light", 85, "rgb(154, 67, 6)", "rgba(154, 67, 6, 0.1)", "rgb(154, 67, 6)"],
+    ["dark", 27, "rgb(160, 167, 180)", "rgba(255, 255, 255, 0.06)", "rgb(59, 158, 255)"],
+    ["dark", 85, "rgb(251, 191, 36)", "rgba(251, 191, 36, 0.14)", "rgb(251, 191, 36)"],
   ] as const)(
     "keeps one Cobalt B context ring in Stardust %s at %i%%",
     async (mode, usage, text, background, ringColor) => {

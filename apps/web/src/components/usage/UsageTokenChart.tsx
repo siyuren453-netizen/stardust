@@ -68,7 +68,7 @@ export function UsageTokenChart({
         <div
           className="usage-token-columns"
           role="group"
-          aria-label={hourly ? copy("Hourly tokens") : copy("Daily tokens.")}
+          aria-label={hourly ? copy("Hourly tokens") : copy("Daily tokens")}
         >
           {periods.map((period, index) => {
             const row = totals[index];

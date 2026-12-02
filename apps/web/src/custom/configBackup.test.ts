@@ -96,7 +96,6 @@ describe("configBackup recursive sanitization", () => {
         showCrossModelFooter: true,
       }),
       [MASTER_ORCHESTRATOR_STORAGE_KEY]: JSON.stringify({
-        showInSidebar: true,
         pinnedThreadRef: null,
         templates: [],
       }),

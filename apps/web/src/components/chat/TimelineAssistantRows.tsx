@@ -21,6 +21,7 @@ import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
+import { KeepAliveHiddenContext } from "./backgroundThread";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -28,10 +29,11 @@ import { CrossModelTurnFooter } from "../../custom/CrossModelTurnFooter";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
-    row.message.streaming ? ctx.threadRef : null,
+    !keepAliveHidden && row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
@@ -135,13 +137,18 @@ function AssistantForkButton({
   readonly projectedItem: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const gt = useGT();
   const [busy, setBusy] = useState(false);
-  const support = useV2ItemSupport({
-    environmentId: ctx.activeThreadEnvironmentId,
-    sourceThreadId: projectedItem.sourceThreadId,
-    sourceItemId: projectedItem.sourceItemId,
-  });
+  const support = useV2ItemSupport(
+    keepAliveHidden
+      ? null
+      : {
+          environmentId: ctx.activeThreadEnvironmentId,
+          sourceThreadId: projectedItem.sourceThreadId,
+          sourceItemId: projectedItem.sourceItemId,
+        },
+  );
   const canFork = canForkProjectedAssistantItem({
     projectedItem,
     capabilities: support.providerSession?.capabilities,

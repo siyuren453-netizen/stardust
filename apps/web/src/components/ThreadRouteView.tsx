@@ -9,7 +9,11 @@ import { T } from "gt-react";
 import { useEffect, useState, type ComponentProps } from "react";
 
 import ChatView from "./ChatView";
-import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import {
+  BackgroundThreadContext,
+  HiddenThreadContext,
+  KeepAliveHiddenContext,
+} from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -58,10 +62,12 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 export function ThreadRouteView({
   target,
   background = false,
+  keepAliveHidden = false,
   assistantConversation,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  keepAliveHidden?: boolean;
   assistantConversation?: ComponentProps<typeof ChatView>["assistantConversation"];
 }) {
   const navigate = useNavigate();
@@ -158,11 +164,19 @@ export function ThreadRouteView({
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      if (environmentHasAnyThreads && !background) {
+      if (environmentHasAnyThreads && !background && !keepAliveHidden) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    environmentHasAnyThreads,
+    keepAliveHidden,
+    navigate,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -240,15 +254,19 @@ export function ThreadRouteView({
 
   if (assistantConversation !== undefined) return view;
 
+  const effectiveBackground = background || keepAliveHidden;
+
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      inert={effectiveBackground}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
-      {background ? null : redirect}
+      <KeepAliveHiddenContext value={keepAliveHidden}>
+        <BackgroundThreadContext value={effectiveBackground}>
+          <HiddenThreadContext value={effectiveBackground}>{view}</HiddenThreadContext>
+        </BackgroundThreadContext>
+      </KeepAliveHiddenContext>
+      {effectiveBackground ? null : redirect}
     </SidebarInset>
   );
 }

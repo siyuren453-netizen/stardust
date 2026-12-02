@@ -15,9 +15,9 @@ import { overviewText, type OverviewCopyKey } from "./i18n/overviewText";
 
 export type PanoramicColumnId = "running" | "needs_you" | "done" | "error";
 
-export type PanoramicBucketFilter = "all" | "needs_you" | "running" | "done";
+export type PanoramicBucketFilter = "all" | "needs_you" | "running" | "error" | "done";
 
-export type PanoramicBucket = "needs_you" | "running" | "done";
+export type PanoramicBucket = "needs_you" | "running" | "error" | "done";
 
 export type PanoramicTab = "sessions" | "assistants" | "swarm";
 
@@ -222,6 +222,7 @@ export interface PanoramicBucketCounts {
   readonly total: number;
   readonly needsYou: number;
   readonly running: number;
+  readonly error: number;
   readonly done: number;
 }
 
@@ -530,7 +531,8 @@ export function classifyPanoramicThreadStatus(
 
 function columnToBucket(column: PanoramicColumnId): PanoramicBucket {
   if (column === "running") return "running";
-  if (column === "needs_you" || column === "error") return "needs_you";
+  if (column === "needs_you") return "needs_you";
+  if (column === "error") return "error";
   return "done";
 }
 
@@ -1010,10 +1012,12 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
 
   let needsYouCount = 0;
   let runningCount = 0;
+  let errorCount = 0;
   let doneCount = 0;
   for (const session of candidateSessions) {
     if (session.effectiveBucket === "needs_you") needsYouCount += 1;
     else if (session.effectiveBucket === "running") runningCount += 1;
+    else if (session.effectiveBucket === "error") errorCount += 1;
     else doneCount += 1;
   }
 
@@ -1166,6 +1170,7 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
       total: candidateSessions.length,
       needsYou: needsYouCount,
       running: runningCount,
+      error: errorCount,
       done: doneCount,
     },
     totalGroups: groups.length,
@@ -1383,10 +1388,12 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
 
   let needsYouCount = 0;
   let runningCount = 0;
+  let errorCount = 0;
   let doneCount = 0;
   for (const session of allCandidates) {
     if (session.bucket === "needs_you") needsYouCount += 1;
     else if (session.bucket === "running") runningCount += 1;
+    else if (session.bucket === "error") errorCount += 1;
     else doneCount += 1;
   }
 
@@ -1541,6 +1548,7 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
       total: allCandidates.length,
       needsYou: needsYouCount,
       running: runningCount,
+      error: errorCount,
       done: doneCount,
     },
     visibleSessionCount,

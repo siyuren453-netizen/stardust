@@ -2,7 +2,25 @@ import * as DateTime from "effect/DateTime";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildProjectActionItems } from "./CommandPalette.logic";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
+import { useAssistantText } from "../custom/i18n/assistantText";
+import { useFileTransferText } from "../custom/i18n/fileTransferText";
+import { useOrchestratorRoomsText } from "../custom/i18n/orchestratorRoomsText";
 import { useOverviewText } from "../custom/i18n/overviewText";
+import { useSplitWorkbenchText } from "../custom/i18n/splitWorkbenchText";
+import { useSystemMetricsText } from "../custom/i18n/systemMetricsText";
+import { PRIMARY_PANE_ID } from "../custom/splitTree";
+import {
+  closeAnyPane,
+  closePaneTab,
+  closeSplitWorkbench,
+  focusAdjacentSplitPane,
+  getPaneTabGroup,
+  getSplitWorkbenchSnapshot,
+  isSplitWorkbenchChromeVisible,
+  reopenSplitWorkbench,
+  splitPane,
+  toggleMaximizePane,
+} from "../custom/splitWorkbench";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -81,30 +99,39 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  ActivityIcon,
   ArrowLeftIcon,
+  ArrowUpDownIcon,
+  BotMessageSquareIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  Columns2Icon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  Maximize2Icon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  Rows2Icon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  RadioIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  UsersIcon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -460,7 +487,12 @@ function OpenCommandPaletteDialog(props: {
   readonly initialContext: CommandPaletteReturnContext | undefined;
 }) {
   const gt = useGT();
+  const assistantText = useAssistantText();
+  const { t: fileTransferText } = useFileTransferText();
+  const { t: systemMetricsText } = useSystemMetricsText();
+  const { t: orchestratorRoomsText } = useOrchestratorRoomsText();
   const { t: overviewText } = useOverviewText();
+  const { t: splitWorkbenchText } = useSplitWorkbenchText();
   const messages = useMessages();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -1931,7 +1963,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:panoramic-board",
-    searchTerms: ["panoramic", "board", "overview", overviewText("Panoramic board")],
+    searchTerms: ["panoramic", "board", "overview", "/overview", overviewText("Panoramic board")],
     title: overviewText("Panoramic board"),
     icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "panoramicBoard.open",
@@ -1939,6 +1971,226 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/overview" });
     },
   });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:assistant-hub",
+    searchTerms: [
+      "bots",
+      "/bots",
+      "assistant",
+      "assistants",
+      "butler",
+      assistantText("Assistant"),
+      assistantText("Assistant messages"),
+    ],
+    title: assistantText("Assistant messages"),
+    icon: <BotMessageSquareIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/bots",
+        search: { host: primaryEnvironmentId ?? undefined },
+      });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:file-transfer",
+    searchTerms: [
+      "transfer",
+      "/transfer",
+      "file transfer",
+      "dropbox",
+      "host files",
+      fileTransferText("File transfer"),
+      fileTransferText("Tab host files"),
+      fileTransferText("Tab dropbox"),
+    ],
+    title: fileTransferText("File transfer"),
+    icon: <ArrowUpDownIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/transfer" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:system-metrics",
+    searchTerms: [
+      "metrics",
+      "/metrics",
+      "performance",
+      "cpu",
+      "gpu",
+      "memory",
+      "system",
+      systemMetricsText("System metrics"),
+    ],
+    title: systemMetricsText("System metrics"),
+    icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/metrics" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:master-orchestrator",
+    searchTerms: [
+      "orchestrator",
+      "/orchestrator",
+      "master",
+      "dispatch",
+      orchestratorRoomsText("Master orchestrator"),
+    ],
+    title: orchestratorRoomsText("Master orchestrator"),
+    icon: <RadioIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/orchestrator" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:group-chat-rooms",
+    searchTerms: [
+      "rooms",
+      "/rooms",
+      "group",
+      "group chat",
+      "multi-model",
+      orchestratorRoomsText("Group chat rooms"),
+    ],
+    title: orchestratorRoomsText("Group chat rooms"),
+    icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/rooms" });
+    },
+  });
+
+  const splitModPrefix = isMacPlatform(platformProfile.platform) ? "⌥⇧" : "Alt+Shift+";
+  const splitState = getSplitWorkbenchSnapshot();
+  const splitChromeVisible = isSplitWorkbenchChromeVisible(splitState);
+  const activeSplitPaneId = splitState.activePaneId ?? PRIMARY_PANE_ID;
+
+  actionItems.push({
+    kind: "action",
+    value: "action:split-right",
+    searchTerms: [
+      "split",
+      "split right",
+      "horizontal",
+      "pane",
+      splitWorkbenchText("Split workbench"),
+      splitWorkbenchText("Split right"),
+    ],
+    title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Split right")}`,
+    icon: <Columns2Icon className={ITEM_ICON_CLASS} />,
+    shortcutLabel: `${splitModPrefix}\\`,
+    run: async () => {
+      splitPane(activeSplitPaneId, "horizontal");
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:split-down",
+    searchTerms: [
+      "split",
+      "split down",
+      "vertical",
+      "pane",
+      splitWorkbenchText("Split workbench"),
+      splitWorkbenchText("Split down"),
+    ],
+    title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Split down")}`,
+    icon: <Rows2Icon className={ITEM_ICON_CLASS} />,
+    shortcutLabel: `${splitModPrefix}-`,
+    run: async () => {
+      splitPane(activeSplitPaneId, "vertical");
+    },
+  });
+
+  if (splitChromeVisible) {
+    actionItems.push({
+      kind: "action",
+      value: "action:split-maximize",
+      searchTerms: [
+        "split",
+        "maximize",
+        "restore",
+        "pane",
+        splitWorkbenchText("Shortcut maximize pane"),
+      ],
+      title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Shortcut maximize pane")}`,
+      icon: <Maximize2Icon className={ITEM_ICON_CLASS} />,
+      shortcutLabel: `${splitModPrefix}M`,
+      run: async () => {
+        toggleMaximizePane(activeSplitPaneId);
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:split-close-pane",
+      searchTerms: ["split", "close", "pane", "tab", splitWorkbenchText("Shortcut close pane")],
+      title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Shortcut close pane")}`,
+      icon: <XIcon className={ITEM_ICON_CLASS} />,
+      shortcutLabel: `${splitModPrefix}W`,
+      run: async () => {
+        const latest = getSplitWorkbenchSnapshot();
+        const paneId = latest.activePaneId ?? PRIMARY_PANE_ID;
+        const group = getPaneTabGroup(latest, paneId);
+        if (group.tabs.length > 0) {
+          closePaneTab(paneId, group.activeTabIndex);
+        } else {
+          closeAnyPane(paneId);
+        }
+      },
+    });
+
+    for (const [dir, arrow] of [
+      ["left", "←"],
+      ["right", "→"],
+      ["up", "↑"],
+      ["down", "↓"],
+    ] as const) {
+      actionItems.push({
+        kind: "action",
+        value: `action:split-focus-${dir}`,
+        searchTerms: ["split", "focus", dir, "pane", splitWorkbenchText("Shortcut focus pane")],
+        title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Shortcut focus pane")} (${arrow})`,
+        icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+        shortcutLabel: `${splitModPrefix}${arrow}`,
+        run: async () => {
+          focusAdjacentSplitPane(dir);
+        },
+      });
+    }
+
+    actionItems.push({
+      kind: "action",
+      value: "action:split-close-all",
+      searchTerms: ["split", "single", "exit split", splitWorkbenchText("Close split view")],
+      title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Close split view")}`,
+      icon: <XIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        closeSplitWorkbench();
+      },
+    });
+  } else if (splitState.lastSplitTree !== null || splitState.lastSplitLayout !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:split-reopen",
+      searchTerms: ["split", "reopen", "restore", splitWorkbenchText("Reopen split view")],
+      title: `${splitWorkbenchText("Split workbench")}: ${splitWorkbenchText("Reopen split view")}`,
+      icon: <Columns2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        reopenSplitWorkbench();
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

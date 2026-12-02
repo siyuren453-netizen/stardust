@@ -12,6 +12,7 @@ import {
   LayersIcon,
   RefreshCwIcon,
   SearchIcon,
+  ServerIcon,
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { getTriggerDisplayModelName } from "../components/chat/providerIconUtils";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
@@ -43,7 +45,7 @@ import {
   type ProviderInstanceEntry,
 } from "../providerInstances";
 import { useProjects, useServerConfigs, useThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentProviders } from "../state/environments";
+import { useEnvironmentProviders } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { PanoramicFlowCanvas, type PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
 import {
@@ -54,6 +56,7 @@ import {
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
 import { useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 import {
   buildAssistantsPanoramicData,
@@ -69,6 +72,7 @@ import {
 } from "./panoramicDashboard.logic";
 
 const ALL_AGENTS_VALUE = "__all__";
+const ALL_HOSTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
 const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = Object.freeze([]);
 
@@ -136,7 +140,13 @@ function resolveThreadProviderInfo(
   };
 }
 
+interface PanoramicHostTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
 function requestSwarmBoards(input: {
+  readonly hosts: readonly PanoramicHostTarget[];
   readonly abortRef: { current: AbortController | null };
   readonly inFlightRef: { current: boolean };
   readonly lastFetchedAtRef: { current: number | null };
@@ -153,21 +163,86 @@ function requestSwarmBoards(input: {
   if (input.showLoading) {
     input.onLoadingChange(true);
   }
-  return fetchSwarmBoards({
-    limit: 20,
-    boardTail: 60,
-    signal: controller.signal,
-  })
-    .then((result) => {
+  const hostTargets = input.hosts;
+  const fetchPromise =
+    hostTargets.length <= 1
+      ? fetchSwarmBoards({
+          environmentId: hostTargets[0]?.environmentId,
+          limit: 20,
+          boardTail: 60,
+          signal: controller.signal,
+        }).then((result) => ({
+          ok: result.ok,
+          data: result.ok ? result.data : null,
+          error: result.ok ? null : result.error,
+        }))
+      : Promise.all(
+          hostTargets.map(async (host) => ({
+            host,
+            result: await fetchSwarmBoards({
+              environmentId: host.environmentId,
+              limit: 20,
+              boardTail: 60,
+              signal: controller.signal,
+            }),
+          })),
+        ).then((entries) => {
+          const boards: SwarmBoardsPayload["boards"][number][] = [];
+          const seenIds = new Set<string>();
+          let latestScannedAt = "";
+          let anyOk = false;
+          let firstError: string | null = null;
+          for (const { host, result } of entries) {
+            if (!result.ok) {
+              if (firstError === null && result.error !== "aborted") {
+                firstError = result.error;
+              }
+              continue;
+            }
+            anyOk = true;
+            if (result.data.scannedAt > latestScannedAt) {
+              latestScannedAt = result.data.scannedAt;
+            }
+            for (const board of result.data.boards) {
+              const uniqueId = seenIds.has(board.swarmId)
+                ? `${host.environmentId}:${board.swarmId}`
+                : board.swarmId;
+              seenIds.add(uniqueId);
+              const taggedTitle =
+                board.title.includes(`[${host.label}]`) || !host.label
+                  ? board.title
+                  : `[${host.label}] ${board.title}`;
+              boards.push({
+                ...board,
+                swarmId: uniqueId,
+                title: taggedTitle,
+              });
+            }
+          }
+          boards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+          return {
+            ok: anyOk,
+            data: anyOk
+              ? {
+                  scannedAt: latestScannedAt || new Date().toISOString(),
+                  boards,
+                }
+              : null,
+            error: anyOk ? null : (firstError ?? "aborted"),
+          };
+        });
+
+  return fetchPromise
+    .then((outcome) => {
       if (controller.signal.aborted) return;
       const completedAt = Date.now();
       input.lastFetchedAtRef.current = completedAt;
       input.onNowMs(completedAt);
-      if (result.ok) {
-        input.onPayload(result.data);
+      if (outcome.ok && outcome.data) {
+        input.onPayload(outcome.data);
         input.onError(null);
-      } else if (result.error !== "aborted") {
-        input.onError(result.error);
+      } else if (outcome.error && outcome.error !== "aborted") {
+        input.onError(outcome.error);
       }
     })
     .finally(() => {
@@ -181,6 +256,7 @@ function requestSwarmBoards(input: {
 }
 
 function requestSubagentStatuses(input: {
+  readonly hosts: readonly PanoramicHostTarget[];
   readonly abortRef: { current: AbortController | null };
   readonly inFlightRef: { current: boolean };
   readonly onSubagents: (subagents: readonly SubagentStatusEntryData[]) => void;
@@ -189,11 +265,43 @@ function requestSubagentStatuses(input: {
   const controller = new AbortController();
   input.abortRef.current = controller;
   input.inFlightRef.current = true;
-  return fetchSubagentStatuses({ limit: 200, signal: controller.signal })
-    .then((result) => {
+  const hostTargets = input.hosts;
+  const fetchPromise =
+    hostTargets.length <= 1
+      ? fetchSubagentStatuses({
+          environmentId: hostTargets[0]?.environmentId,
+          limit: 200,
+          signal: controller.signal,
+        }).then((result) => (result.ok ? result.data.subagents : null))
+      : Promise.all(
+          hostTargets.map((host) =>
+            fetchSubagentStatuses({
+              environmentId: host.environmentId,
+              limit: 200,
+              signal: controller.signal,
+            }),
+          ),
+        ).then((results) => {
+          const merged: SubagentStatusEntryData[] = [];
+          const seen = new Set<string>();
+          let anyOk = false;
+          for (const result of results) {
+            if (!result.ok) continue;
+            anyOk = true;
+            for (const entry of result.data.subagents) {
+              if (seen.has(entry.childThreadId)) continue;
+              seen.add(entry.childThreadId);
+              merged.push(entry);
+            }
+          }
+          return anyOk ? merged : null;
+        });
+
+  return fetchPromise
+    .then((subagents) => {
       if (controller.signal.aborted) return;
-      if (result.ok) {
-        input.onSubagents(result.data.subagents);
+      if (subagents !== null) {
+        input.onSubagents(subagents);
       }
     })
     .finally(() => {
@@ -209,30 +317,48 @@ function TallyFilterButton({
   tone = "default",
   selected,
   onClick,
+  filterKey,
 }: {
   readonly count: number;
   readonly label: string;
-  readonly tone?: "default" | "running" | "needs_you" | undefined;
+  readonly tone?: "default" | "running" | "needs_you" | "error" | undefined;
   readonly selected: boolean;
   readonly onClick: () => void;
+  readonly filterKey?: PanoramicBucketFilter;
 }) {
   const isZero = count === 0;
   return (
     <button
       type="button"
       aria-pressed={selected}
+      data-kpi-filter={filterKey}
+      data-kpi-tone={tone}
       onClick={onClick}
       className={cn(
         "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs leading-none font-medium whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground shadow-xs"
+          ? tone === "needs_you"
+            ? "border-warning/55 bg-warning/12 text-warning-foreground shadow-xs"
+            : tone === "error"
+              ? "border-destructive/55 bg-destructive/12 text-destructive shadow-xs"
+              : "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground shadow-xs"
           : "border-(--glimmer-line) bg-(--glimmer-desk)/70 text-muted-foreground hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-hover) hover:text-foreground",
       )}
     >
       {tone === "running" && !isZero ? <span aria-hidden className="glimmer-lamp-sm" /> : null}
+      {tone === "needs_you" && !isZero ? (
+        <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-warning" />
+      ) : null}
+      {tone === "error" && !isZero ? (
+        <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-destructive" />
+      ) : null}
       <span>{label}</span>
       {tone === "needs_you" && !isZero ? (
-        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-(--glimmer-inv) px-1.5 text-2xs leading-none font-semibold text-(--glimmer-inv-ink)">
+        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-warning/35 bg-warning/18 px-1.5 text-2xs leading-none font-semibold text-warning-foreground">
+          {count}
+        </span>
+      ) : tone === "error" && !isZero ? (
+        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-destructive/35 bg-destructive/15 px-1.5 text-2xs leading-none font-semibold text-destructive">
           {count}
         </span>
       ) : (
@@ -284,13 +410,15 @@ export function PanoramicOverviewPage() {
   const navigateToMainApp = useNavigateToMainApp();
   const liveThreads = useThreadShells();
   const projects = useProjects();
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const { targets: multiHostTargets, isMultiHost, labelById } = useMultiHostEnvironments();
+  const connectedEnvironmentIds = multiHostTargets.map((target) => target.environmentId);
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
   const groupRoomsState = useGroupChatRoomsState();
   const { archiveThread, unarchiveThread } = useThreadActions();
 
   const [activeTab, setActiveTab] = useState<PanoramicTab>("sessions");
+  const [selectedHostId, setSelectedHostId] = useState<string>(ALL_HOSTS_VALUE);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [sessionGroupBy, setSessionGroupBy] = useState<PanoramicSessionGroupBy>("project");
@@ -318,6 +446,29 @@ export function PanoramicOverviewPage() {
   const subagentAbortRef = useRef<AbortController | null>(null);
   const subagentInFlightRef = useRef(false);
 
+  const effectiveSelectedHostId =
+    selectedHostId !== ALL_HOSTS_VALUE &&
+    multiHostTargets.some((target) => target.environmentId === selectedHostId)
+      ? selectedHostId
+      : ALL_HOSTS_VALUE;
+
+  const activeHostTargets: readonly PanoramicHostTarget[] =
+    effectiveSelectedHostId === ALL_HOSTS_VALUE
+      ? multiHostTargets.map((target) => ({
+          environmentId: target.environmentId,
+          label: target.label,
+        }))
+      : multiHostTargets
+          .filter((target) => target.environmentId === effectiveSelectedHostId)
+          .map((target) => ({
+            environmentId: target.environmentId,
+            label: target.label,
+          }));
+  const activeHostTargetsKey = activeHostTargets
+    .map((target) => `${target.environmentId}\t${target.label}`)
+    .join("\n");
+  const lastHostTargetsKeyRef = useRef(activeHostTargetsKey);
+
   const shouldLoadArchived =
     (activeTab === "sessions" && sessionIncludeArchived) ||
     (activeTab === "assistants" && assistantIncludeArchived);
@@ -329,6 +480,7 @@ export function PanoramicOverviewPage() {
     setNowMs(Date.now());
     await Promise.all([
       requestSwarmBoards({
+        hosts: activeHostTargets,
         abortRef: swarmAbortRef,
         inFlightRef: swarmInFlightRef,
         lastFetchedAtRef: swarmLastFetchedAtRef,
@@ -339,6 +491,7 @@ export function PanoramicOverviewPage() {
         onLoadingChange: setSwarmLoading,
       }),
       requestSubagentStatuses({
+        hosts: activeHostTargets,
         abortRef: subagentAbortRef,
         inFlightRef: subagentInFlightRef,
         onSubagents: setSubagentStatuses,
@@ -358,9 +511,24 @@ export function PanoramicOverviewPage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch Swarm/subagent snapshots once for initial overview enrichment and only poll every 8s while the Swarm tab is active.
   useEffect(() => {
+    const parsedHosts: PanoramicHostTarget[] = activeHostTargetsKey
+      ? activeHostTargetsKey.split("\n").map((line) => {
+          const tabIdx = line.indexOf("\t");
+          const envId = (tabIdx >= 0 ? line.slice(0, tabIdx) : line) as EnvironmentId;
+          const label = tabIdx >= 0 ? line.slice(tabIdx + 1) : envId;
+          return { environmentId: envId, label };
+        })
+      : [];
+
+    if (lastHostTargetsKeyRef.current !== activeHostTargetsKey) {
+      lastHostTargetsKeyRef.current = activeHostTargetsKey;
+      swarmLastFetchedAtRef.current = null;
+    }
+
     const triggerFetch = () => {
       if (!swarmInFlightRef.current) {
         void requestSwarmBoards({
+          hosts: parsedHosts,
           abortRef: swarmAbortRef,
           inFlightRef: swarmInFlightRef,
           lastFetchedAtRef: swarmLastFetchedAtRef,
@@ -373,6 +541,7 @@ export function PanoramicOverviewPage() {
       }
       if (!subagentInFlightRef.current) {
         void requestSubagentStatuses({
+          hosts: parsedHosts,
           abortRef: subagentAbortRef,
           inFlightRef: subagentInFlightRef,
           onSubagents: setSubagentStatuses,
@@ -434,7 +603,7 @@ export function PanoramicOverviewPage() {
       stopTimer();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [activeTab, swarmAutoRefresh]);
+  }, [activeTab, swarmAutoRefresh, activeHostTargetsKey]);
 
   const providerEntriesByEnv = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
@@ -446,10 +615,26 @@ export function PanoramicOverviewPage() {
   );
 
   const noProjectTitle = t("No project");
+  const decorateMultiHostProjectTitle = (
+    environmentId: EnvironmentId,
+    rawTitle: string,
+  ): string => {
+    if (!isMultiHost || effectiveSelectedHostId !== ALL_HOSTS_VALUE) return rawTitle;
+    const hostLabel = labelById.get(environmentId);
+    if (!hostLabel || rawTitle.includes(`[${hostLabel}]`)) return rawTitle;
+    return `${rawTitle} · ${hostLabel}`;
+  };
   const projectsByKey = new Map<string, EnvironmentProject>();
   const normalizedProjects: EnvironmentProject[] = [];
   for (const project of projects) {
-    const title = getProjectDisplayTitle(project, noProjectTitle);
+    if (
+      effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+      project.environmentId !== effectiveSelectedHostId
+    ) {
+      continue;
+    }
+    const baseTitle = getProjectDisplayTitle(project, noProjectTitle);
+    const title = decorateMultiHostProjectTitle(project.environmentId, baseTitle);
     const normalized = title === project.title ? project : { ...project, title };
     const key = `${normalized.environmentId}:${normalized.id}`;
     projectsByKey.set(key, normalized);
@@ -457,11 +642,18 @@ export function PanoramicOverviewPage() {
   }
   if (shouldLoadArchived) {
     for (const entry of archivedSnapshots) {
+      if (
+        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+        entry.environmentId !== effectiveSelectedHostId
+      ) {
+        continue;
+      }
       for (const project of entry.snapshot.projects) {
         const key = `${entry.environmentId}:${project.id}`;
         if (projectsByKey.has(key)) continue;
         const scoped: EnvironmentProject = { ...project, environmentId: entry.environmentId };
-        const title = getProjectDisplayTitle(scoped, noProjectTitle);
+        const baseTitle = getProjectDisplayTitle(scoped, noProjectTitle);
+        const title = decorateMultiHostProjectTitle(entry.environmentId, baseTitle);
         const normalized = title === scoped.title ? scoped : { ...scoped, title };
         projectsByKey.set(key, normalized);
         normalizedProjects.push(normalized);
@@ -469,12 +661,24 @@ export function PanoramicOverviewPage() {
     }
   }
 
-  const mergedThreads: EnvironmentThreadShell[] = [...liveThreads];
+  const mergedThreads: EnvironmentThreadShell[] = liveThreads.filter(
+    (thread) =>
+      effectiveSelectedHostId === ALL_HOSTS_VALUE ||
+      thread.environmentId === effectiveSelectedHostId,
+  );
   if (shouldLoadArchived && archivedSnapshots.length > 0) {
     const seenThreadKeys = new Set(
-      liveThreads.map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+      mergedThreads.map((thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      ),
     );
     for (const entry of archivedSnapshots) {
+      if (
+        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+        entry.environmentId !== effectiveSelectedHostId
+      ) {
+        continue;
+      }
       for (const rawThread of entry.snapshot.threads) {
         const key = scopedThreadKey(scopeThreadRef(entry.environmentId, rawThread.id));
         if (seenThreadKeys.has(key)) continue;
@@ -719,7 +923,33 @@ export function PanoramicOverviewPage() {
             </div>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1.5">
+            {isMultiHost ? (
+              <Select
+                value={effectiveSelectedHostId}
+                onValueChange={(value) => {
+                  setSelectedHostId(value ?? ALL_HOSTS_VALUE);
+                }}
+              >
+                <SelectTrigger size="compact" variant="ghost" aria-label={t("Filter by host")}>
+                  <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                  <SelectValue>
+                    {effectiveSelectedHostId === ALL_HOSTS_VALUE
+                      ? t("All hosts")
+                      : (labelById.get(effectiveSelectedHostId as EnvironmentId) ??
+                        effectiveSelectedHostId)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={ALL_HOSTS_VALUE}>{t("All hosts")}</SelectItem>
+                  {multiHostTargets.map((target) => (
+                    <SelectItem key={target.environmentId} value={target.environmentId}>
+                      {target.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : null}
             <Button
               size="icon-sm"
               variant="ghost-muted"
@@ -743,12 +973,14 @@ export function PanoramicOverviewPage() {
                   className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
+                    filterKey="all"
                     count={sessionsData.kpi.total}
                     label={t("All")}
                     selected={sessionStatusFilter === "all"}
                     onClick={() => handleSessionStatusClick("all")}
                   />
                   <TallyFilterButton
+                    filterKey="running"
                     count={sessionsData.kpi.running}
                     label={t("KPI in progress")}
                     tone="running"
@@ -756,6 +988,7 @@ export function PanoramicOverviewPage() {
                     onClick={() => handleSessionStatusClick("running")}
                   />
                   <TallyFilterButton
+                    filterKey="needs_you"
                     count={sessionsData.kpi.needsYou}
                     label={t("KPI needs you")}
                     tone="needs_you"
@@ -763,6 +996,15 @@ export function PanoramicOverviewPage() {
                     onClick={() => handleSessionStatusClick("needs_you")}
                   />
                   <TallyFilterButton
+                    filterKey="error"
+                    count={sessionsData.kpi.error}
+                    label={t("KPI error")}
+                    tone="error"
+                    selected={sessionStatusFilter === "error"}
+                    onClick={() => handleSessionStatusClick("error")}
+                  />
+                  <TallyFilterButton
+                    filterKey="done"
                     count={sessionsData.kpi.done}
                     label={t("KPI completed")}
                     selected={sessionStatusFilter === "done"}
@@ -939,6 +1181,24 @@ export function PanoramicOverviewPage() {
                     </span>
                   </>
                 ) : null}
+                {isMultiHost ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="inline-flex flex-wrap items-center gap-1">
+                      <span>{t("{count} hosts", { count: activeHostTargets.length })}</span>
+                      {activeHostTargets.map((host) => (
+                        <Badge
+                          key={host.environmentId}
+                          size="sm"
+                          variant="outline"
+                          data-host-badge={host.environmentId}
+                        >
+                          {host.label}
+                        </Badge>
+                      ))}
+                    </span>
+                  </>
+                ) : null}
               </div>
             </div>
 
@@ -983,12 +1243,14 @@ export function PanoramicOverviewPage() {
                   className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
+                    filterKey="all"
                     count={assistantsData.kpi.total}
                     label={t("All")}
                     selected={assistantStatusFilter === "all"}
                     onClick={() => handleAssistantStatusClick("all")}
                   />
                   <TallyFilterButton
+                    filterKey="running"
                     count={assistantsData.kpi.running}
                     label={t("KPI running short")}
                     tone="running"
@@ -996,6 +1258,7 @@ export function PanoramicOverviewPage() {
                     onClick={() => handleAssistantStatusClick("running")}
                   />
                   <TallyFilterButton
+                    filterKey="needs_you"
                     count={assistantsData.kpi.needsYou}
                     label={t("KPI waiting short")}
                     tone="needs_you"
@@ -1003,6 +1266,15 @@ export function PanoramicOverviewPage() {
                     onClick={() => handleAssistantStatusClick("needs_you")}
                   />
                   <TallyFilterButton
+                    filterKey="error"
+                    count={assistantsData.kpi.error}
+                    label={t("KPI error")}
+                    tone="error"
+                    selected={assistantStatusFilter === "error"}
+                    onClick={() => handleAssistantStatusClick("error")}
+                  />
+                  <TallyFilterButton
+                    filterKey="done"
                     count={assistantsData.kpi.done}
                     label={t("KPI has result")}
                     selected={assistantStatusFilter === "done"}

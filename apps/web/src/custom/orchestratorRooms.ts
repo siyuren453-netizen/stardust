@@ -31,7 +31,6 @@ export interface ScopedThreadBinding {
 }
 
 export interface MasterOrchestratorState {
-  readonly showInSidebar: boolean;
   readonly pinnedThreadRef: ScopedThreadBinding | null;
   readonly templates: readonly OrchestratorQuickTemplate[];
 }
@@ -123,11 +122,22 @@ export interface OrchestratorSituationSummary {
   readonly items: readonly OrchestratorSituationItem[];
 }
 
-const DEFAULT_MASTER_ORCHESTRATOR_STATE: MasterOrchestratorState = Object.freeze({
-  showInSidebar: true,
-  pinnedThreadRef: null,
-  templates: getDefaultOrchestratorTemplates("zh-CN"),
-});
+const DEFAULT_MASTER_ORCHESTRATOR_BY_LOCALE: Record<UiLocale, MasterOrchestratorState> = {
+  "zh-CN": Object.freeze({
+    pinnedThreadRef: null,
+    templates: getDefaultOrchestratorTemplates("zh-CN"),
+  }),
+  en: Object.freeze({
+    pinnedThreadRef: null,
+    templates: getDefaultOrchestratorTemplates("en"),
+  }),
+};
+
+function getDefaultMasterOrchestratorState(
+  locale: UiLocale = readUiLocale(),
+): MasterOrchestratorState {
+  return DEFAULT_MASTER_ORCHESTRATOR_BY_LOCALE[locale];
+}
 
 const DEFAULT_GROUP_ROOMS_STATE: GroupRoomsState = Object.freeze({
   rooms: Object.freeze([]),
@@ -315,25 +325,20 @@ function normalizeTemplates(raw: unknown): readonly OrchestratorQuickTemplate[] 
 
 function parseMasterOrchestratorState(raw: string | null): MasterOrchestratorState {
   if (raw === null || raw.trim().length === 0) {
-    return Object.freeze({
-      showInSidebar: true,
-      pinnedThreadRef: null,
-      templates: getDefaultOrchestratorTemplates(readUiLocale()),
-    });
+    return getDefaultMasterOrchestratorState(readUiLocale());
   }
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return DEFAULT_MASTER_ORCHESTRATOR_STATE;
+      return getDefaultMasterOrchestratorState(readUiLocale());
     }
     const record = parsed as Record<string, unknown>;
     return Object.freeze({
-      showInSidebar: typeof record.showInSidebar === "boolean" ? record.showInSidebar : true,
       pinnedThreadRef: sanitizeThreadBinding(record.pinnedThreadRef),
       templates: normalizeTemplates(record.templates),
     });
   } catch {
-    return DEFAULT_MASTER_ORCHESTRATOR_STATE;
+    return getDefaultMasterOrchestratorState(readUiLocale());
   }
 }
 
@@ -638,10 +643,8 @@ export function subscribeGroupRooms(listener: () => void): () => void {
 }
 
 export function useMasterOrchestratorState(): MasterOrchestratorState {
-  return useSyncExternalStore(
-    subscribeMasterOrchestrator,
-    getMasterOrchestratorSnapshot,
-    () => DEFAULT_MASTER_ORCHESTRATOR_STATE,
+  return useSyncExternalStore(subscribeMasterOrchestrator, getMasterOrchestratorSnapshot, () =>
+    getDefaultMasterOrchestratorState(readUiLocale()),
   );
 }
 
@@ -685,15 +688,6 @@ function commitRoomsState(next: GroupRoomsState): GroupRoomsState {
   }
   emitRoomsChange();
   return cachedRooms;
-}
-
-export function setShowOrchestratorInSidebar(showInSidebar: boolean): MasterOrchestratorState {
-  const current = getMasterOrchestratorSnapshot();
-  if (current.showInSidebar === showInSidebar) return current;
-  return commitOrchestratorState({
-    ...current,
-    showInSidebar,
-  });
 }
 
 export function setPinnedOrchestratorThread(

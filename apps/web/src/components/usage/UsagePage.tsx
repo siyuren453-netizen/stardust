@@ -500,7 +500,7 @@ export function UsagePage() {
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
         {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
-        {showingLimits ? null : (
+        {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
               aria-label={uiText("Usage period")}

@@ -5,127 +5,98 @@
  * (shadcn/no-arbitrary-values) never force approximate token substitutions.
  */
 
+/* Theme-adaptive V9 defaults; Glimmer B-Cobalt surfaces & accent live strictly under [data-theme-id="stardust"]. */
 :root {
   --v9-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
   --v9-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
-  --v9-ac: #0071e3;
-  --v9-ac-fg: #ffffff;
-  --v9-ac-soft: rgba(0, 113, 227, 0.09);
-  --v9-ac-ring: rgba(0, 113, 227, 0.22);
-  --v9-ac-glow: rgba(0, 113, 227, 0.22);
-  --v9-surface: #ffffff;
-  --v9-surface-2: #f9fafb;
-  --v9-logo-bg: #f1f3f6;
-  --v9-glass-strong: rgba(255, 255, 255, 0.96);
-  --v9-fg: #111317;
-  --v9-fg-2: #4e5562;
-  --v9-fg-3: #838b99;
-  --v9-line: rgba(15, 23, 36, 0.075);
-  --v9-line-strong: rgba(15, 23, 36, 0.13);
-  --v9-hair: rgba(15, 23, 36, 0.052);
-  --v9-fill: rgba(15, 23, 36, 0.045);
-  --v9-fill-hover: rgba(15, 23, 36, 0.085);
-  --v9-track: rgba(15, 23, 36, 0.1);
-  --v9-sel-surface: rgba(15, 23, 36, 0.05);
-  --v9-ok: #12945b;
-  --v9-ok-bg: rgba(18, 148, 91, 0.085);
-  --v9-warn: #d97706;
-  --v9-warn-bg: rgba(217, 119, 6, 0.1);
-  --v9-bad: #d9383a;
-  --v9-bad-bg: rgba(217, 56, 58, 0.08);
-  --v9-blue: #0071e3;
-  --v9-blue-bg: rgba(0, 113, 227, 0.09);
-  --v9-comp-shadow: 0 2px 6px -2px rgba(15, 23, 36, 0.06), 0 12px 30px -12px rgba(15, 23, 36, 0.12);
+  --v9-ac: var(--primary);
+  --v9-ac-text: var(--primary);
+  --v9-ac-fg: var(--primary-foreground);
+  --v9-ac-soft: color-mix(in srgb, var(--primary) 12%, transparent);
+  --v9-ac-ring: color-mix(in srgb, var(--primary) 26%, transparent);
+  --v9-ac-glow: color-mix(in srgb, var(--primary) 22%, transparent);
+  --v9-surface: var(--card);
+  --v9-surface-2: var(--muted);
+  --v9-logo-bg: var(--muted);
+  --v9-glass-strong: color-mix(in srgb, var(--popover, var(--card)) 96%, transparent);
+  --v9-fg: var(--contrast-foreground, var(--foreground));
+  --v9-fg-2: var(--contrast-muted-foreground, var(--muted-foreground));
+  --v9-fg-3: var(--contrast-secondary-label, var(--muted-foreground));
+  --v9-line: var(--border);
+  --v9-line-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --v9-hair: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --v9-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --v9-fill-hover: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --v9-track: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --v9-sel-surface: var(--accent);
+  --v9-ok: var(--success-foreground, var(--success));
+  --v9-ok-bg: color-mix(in srgb, var(--success) 12%, transparent);
+  --v9-warn: var(--warning-foreground, #9a4306);
+  --v9-warn-bg: color-mix(in srgb, var(--warning, #9a4306) 13%, transparent);
+  --v9-bad: var(--destructive);
+  --v9-bad-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --v9-blue: var(--info-foreground, var(--primary));
+  --v9-blue-bg: color-mix(in srgb, var(--info, var(--primary)) 12%, transparent);
+  --v9-comp-shadow: var(--shadow-composer);
   --v9-shadow-float:
-    0 0 0 0.5px rgba(15, 23, 36, 0.1), 0 18px 40px -10px rgba(15, 23, 36, 0.2),
-    0 4px 12px rgba(15, 23, 36, 0.06);
+    0 0 0 0.5px var(--border), 0 18px 40px -10px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.06);
 }
 
 html.dark,
 .dark {
-  --v9-ac: #3b9eff;
-  --v9-ac-fg: #08111f;
-  --v9-ac-soft: rgba(59, 158, 255, 0.14);
-  --v9-ac-ring: rgba(59, 158, 255, 0.28);
-  --v9-ac-glow: rgba(59, 158, 255, 0.28);
-  --v9-surface: #191c22;
-  --v9-surface-2: #15171d;
-  --v9-logo-bg: #1e222a;
-  --v9-glass-strong: rgba(25, 28, 34, 0.96);
-  --v9-fg: #f3f5f8;
-  --v9-fg-2: #a0a7b4;
-  --v9-fg-3: #6e7685;
-  --v9-line: rgba(255, 255, 255, 0.075);
-  --v9-line-strong: rgba(255, 255, 255, 0.13);
-  --v9-hair: rgba(255, 255, 255, 0.052);
-  --v9-fill: rgba(255, 255, 255, 0.052);
-  --v9-fill-hover: rgba(255, 255, 255, 0.1);
-  --v9-track: rgba(255, 255, 255, 0.12);
-  --v9-sel-surface: rgba(255, 255, 255, 0.07);
-  --v9-ok: #32d583;
-  --v9-ok-bg: rgba(50, 213, 131, 0.12);
-  --v9-warn: #fbbf24;
-  --v9-warn-bg: rgba(251, 191, 36, 0.13);
-  --v9-bad: #f97066;
-  --v9-bad-bg: rgba(249, 112, 102, 0.12);
-  --v9-blue: #3b9eff;
-  --v9-blue-bg: rgba(59, 158, 255, 0.14);
-  --v9-comp-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --v9-ac-soft: color-mix(in srgb, var(--primary) 16%, transparent);
+  --v9-ac-ring: color-mix(in srgb, var(--primary) 30%, transparent);
+  --v9-ac-glow: color-mix(in srgb, var(--primary) 28%, transparent);
+  --v9-line-strong: color-mix(in srgb, var(--foreground) 18%, transparent);
+  --v9-hair: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --v9-fill: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --v9-fill-hover: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --v9-track: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --v9-warn: var(--warning-foreground, #fbbf24);
+  --v9-warn-bg: color-mix(in srgb, var(--warning, #fbbf24) 15%, transparent);
+  --v9-comp-shadow: var(--shadow-composer-dark);
   --v9-shadow-float:
-    0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 20px 44px -10px rgba(0, 0, 0, 0.78);
+    0 0 0 0.5px var(--border), inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 44px -10px rgba(0, 0, 0, 0.72);
 }
 
-html:root[data-theme-id="stardust"]
-  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
-  --v9-ac: #0071e3;
-  --v9-ac-fg: #ffffff;
-  --v9-ac-soft: rgba(0, 113, 227, 0.09);
-  --v9-ac-ring: rgba(0, 113, 227, 0.22);
-  --v9-ac-glow: rgba(0, 113, 227, 0.22);
-  --v9-surface: #ffffff;
-  --v9-surface-2: #f9fafb;
-  --v9-fg: #111317;
-  --v9-fg-2: #4e5562;
-  --v9-fg-3: #838b99;
-  --v9-line: rgba(15, 23, 36, 0.075);
-  --v9-line-strong: rgba(15, 23, 36, 0.13);
-  --v9-hair: rgba(15, 23, 36, 0.052);
-  --v9-fill: rgba(15, 23, 36, 0.045);
-  --v9-fill-hover: rgba(15, 23, 36, 0.085);
-  --v9-track: rgba(15, 23, 36, 0.1);
-  --v9-warn: #d97706;
-  --v9-warn-bg: rgba(217, 119, 6, 0.1);
-  --v9-bad: #d9383a;
-  --v9-bad-bg: rgba(217, 56, 58, 0.08);
-  --v9-blue: #0071e3;
-  --v9-blue-bg: rgba(0, 113, 227, 0.09);
+html:root[data-theme-id="stardust"] {
+  --v9-ac: var(--glimmer-accent);
+  --v9-ac-text: var(--glimmer-lamp-text);
+  --v9-ac-fg: var(--glimmer-accent-fg);
+  --v9-ac-soft: var(--glimmer-accent-soft);
+  --v9-ac-ring: var(--glimmer-accent-ring);
+  --v9-ac-glow: var(--glimmer-accent-ring);
+  --v9-surface: var(--glimmer-elev);
+  --v9-surface-2: var(--glimmer-sub);
+  --v9-logo-bg: var(--glimmer-raise);
+  --v9-glass-strong: rgba(255, 255, 255, 0.96);
+  --v9-fg: var(--glimmer-t1);
+  --v9-fg-2: var(--glimmer-t2);
+  --v9-fg-3: var(--glimmer-t3);
+  --v9-line: var(--glimmer-line);
+  --v9-line-strong: var(--glimmer-line-strong);
+  --v9-hair: var(--glimmer-hair);
+  --v9-fill: var(--glimmer-hover);
+  --v9-fill-hover: var(--glimmer-seg-on);
+  --v9-track: var(--glimmer-track);
+  --v9-sel-surface: var(--glimmer-seg);
+  --v9-ok: var(--glimmer-ok);
+  --v9-ok-bg: var(--glimmer-ok-soft);
+  --v9-warn: var(--glimmer-warn);
+  --v9-warn-bg: var(--glimmer-warn-soft);
+  --v9-bad: var(--glimmer-bad);
+  --v9-bad-bg: var(--glimmer-del-soft);
+  --v9-blue: var(--glimmer-lamp-text);
+  --v9-blue-bg: var(--glimmer-accent-soft);
+  --v9-comp-shadow: 0 2px 6px -2px rgba(15, 23, 36, 0.06), 0 12px 30px -12px rgba(15, 23, 36, 0.12);
+  --v9-shadow-float: var(--apple-float-shadow);
 }
 
-html:root[data-theme-id="stardust"].dark
-  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
-  --v9-ac: #3b9eff;
-  --v9-ac-fg: #08111f;
-  --v9-ac-soft: rgba(59, 158, 255, 0.14);
-  --v9-ac-ring: rgba(59, 158, 255, 0.28);
-  --v9-ac-glow: rgba(59, 158, 255, 0.28);
-  --v9-surface: #191c22;
+html:root[data-theme-id="stardust"].dark {
   --v9-surface-2: #15171d;
-  --v9-fg: #f3f5f8;
-  --v9-fg-2: #a0a7b4;
-  --v9-fg-3: #6e7685;
-  --v9-line: rgba(255, 255, 255, 0.075);
-  --v9-line-strong: rgba(255, 255, 255, 0.13);
-  --v9-hair: rgba(255, 255, 255, 0.052);
-  --v9-fill: rgba(255, 255, 255, 0.052);
-  --v9-fill-hover: rgba(255, 255, 255, 0.1);
-  --v9-track: rgba(255, 255, 255, 0.12);
-  --v9-warn: #fbbf24;
-  --v9-warn-bg: rgba(251, 191, 36, 0.13);
-  --v9-bad: #f97066;
-  --v9-bad-bg: rgba(249, 112, 102, 0.12);
-  --v9-blue: #3b9eff;
-  --v9-blue-bg: rgba(59, 158, 255, 0.14);
+  --v9-glass-strong: rgba(25, 28, 34, 0.96);
+  --v9-comp-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
 }
 
 /* ==================== 1. Model Picker Popover (V9 .model-picker-pop) ==================== */
@@ -136,7 +107,7 @@ html:root [data-slot="popover-popup"][data-v9-model-picker-popup] {
   background: var(--v9-glass-strong);
   backdrop-filter: blur(12px) saturate(1.4);
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
-  border-radius: 20px;
+  border-radius: 16px;
   box-shadow: var(--v9-shadow-float);
   border: 0.5px solid var(--v9-line);
   padding: 12px;
@@ -188,7 +159,7 @@ html:root [data-slot="popover-popup"][data-v9-model-picker-popup] > [data-slot="
   gap: 7px;
   height: 34px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v9-fill);
   border: 1px solid transparent;
   margin-bottom: 8px;
@@ -221,12 +192,14 @@ html:root [data-slot="popover-popup"][data-v9-model-picker-popup] > [data-slot="
 }
 
 [data-v9-mp-search]:focus-within [data-v9-mp-search-icon] {
-  color: var(--v9-ac);
+  color: var(--v9-ac-text, var(--v9-ac));
 }
 
 html:root [data-v9-mp-search] input,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-v9-mp-search] input,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-v9-mp-search] input {
+html:root[data-theme-id="apple"] [data-v9-mp-search] input,
+html:root[data-theme-id="stardust"] [data-v9-mp-search] input,
+html:root[data-theme-id="apple"].dark [data-v9-mp-search] input,
+html:root[data-theme-id="stardust"].dark [data-v9-mp-search] input {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -243,16 +216,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-v9-
 
 html:root [data-v9-mp-search] input:focus,
 html:root [data-v9-mp-search] input:focus-visible,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-v9-mp-search] input:focus,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-v9-mp-search]
-  input:focus-visible,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-v9-mp-search]
-  input:focus,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-v9-mp-search]
-  input:focus-visible {
+html:root[data-theme-id="apple"] [data-v9-mp-search] input:focus,
+html:root[data-theme-id="apple"] [data-v9-mp-search] input:focus-visible,
+html:root[data-theme-id="stardust"] [data-v9-mp-search] input:focus,
+html:root[data-theme-id="stardust"] [data-v9-mp-search] input:focus-visible,
+html:root[data-theme-id="apple"].dark [data-v9-mp-search] input:focus,
+html:root[data-theme-id="apple"].dark [data-v9-mp-search] input:focus-visible,
+html:root[data-theme-id="stardust"].dark [data-v9-mp-search] input:focus,
+html:root[data-theme-id="stardust"].dark [data-v9-mp-search] input:focus-visible {
   outline: none;
   border: 0;
   background: transparent;
@@ -359,7 +330,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   gap: 8px;
   min-height: 33px;
   padding: 6.5px 9px;
-  border-radius: 10px;
+  border-radius: 8px;
   font-size: 12.2px;
   line-height: 1.35;
   text-align: left;
@@ -436,7 +407,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
 }
 
 [data-v9-mp-check] {
-  color: var(--v9-ac);
+  color: var(--v9-ac-text, var(--v9-ac));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -471,7 +442,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
 
 [data-cosmic-effort-slider] {
   padding: 10px 11px 9px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--v9-surface-2);
   border: 0.5px solid var(--v9-hair);
 }
@@ -629,7 +600,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   display: inline-flex;
   align-items: center;
   background: var(--v9-fill);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 2px;
   isolation: isolate;
   flex-shrink: 0;
@@ -640,7 +611,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   top: 2px;
   bottom: 2px;
   left: 0;
-  border-radius: 7.5px;
+  border-radius: 8px;
   background: var(--v9-surface);
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.08),
@@ -659,7 +630,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   line-height: 1.35;
   font-weight: 500;
   color: var(--v9-fg-2);
-  border-radius: 7.5px;
+  border-radius: 8px;
   white-space: nowrap;
   background: transparent;
   border: 0;
@@ -683,16 +654,8 @@ html:root [data-slot="composer-host"] {
   container-name: composer-card;
 }
 
-html:root[data-theme-id="apple"] [data-slot="composer-host"] {
-  border-radius: 15px;
-  background: var(--v9-surface);
-  background-clip: padding-box;
-  box-shadow: var(--v9-comp-shadow);
-  border: 1px solid var(--v9-line-strong);
-}
-
 html:root[data-theme-id="stardust"] [data-slot="composer-host"] {
-  border-radius: 15px;
+  border-radius: 16px;
   border: 1px solid var(--v9-line-strong);
   background: var(--v9-surface);
   background-clip: padding-box;
@@ -708,7 +671,7 @@ html:root[data-theme-id="stardust"] [data-slot="composer-host"]:focus-within {
 html:root[data-theme-id="stardust"]
   [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
   [data-chat-composer-main-surface] {
-  border-radius: 15px;
+  border-radius: 16px;
   border: 1px solid var(--v9-line-strong);
   background: var(--v9-surface);
   background-clip: padding-box;
@@ -783,9 +746,8 @@ html:root [data-chat-provider-model-picker="true"][data-v9-unified-model-btn="tr
   display: inline-block;
 }
 
-/* Thin-Line Permission Footer Pill (Cobalt B tint) */
-html:root [data-composer-perm-mode],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] {
+/* Thin-Line Permission Footer Pill */
+html:root [data-composer-perm-mode] {
   display: inline-flex;
   align-items: center;
   gap: 4.5px;
@@ -803,64 +765,39 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer
     box-shadow 160ms ease;
 }
 
-html:root [data-composer-perm-mode]:active,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode]:active {
+html:root [data-composer-perm-mode]:active {
   transform: scale(0.95);
 }
 
-html:root [data-composer-perm-mode] svg,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] svg {
+html:root [data-composer-perm-mode] svg {
   width: 13px;
   height: 13px;
   color: currentColor;
 }
 
 html:root [data-composer-perm-mode="auto"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="auto"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto"],
-html:root [data-composer-perm-mode="auto-accept-edits"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto-accept-edits"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto-accept-edits"] {
+html:root [data-composer-perm-mode="auto-accept-edits"] {
   border-radius: 999px;
   background: var(--v9-ac-soft);
-  color: var(--v9-ac);
+  color: var(--v9-ac-text, var(--v9-ac));
   box-shadow: none;
 }
 
 html:root [data-composer-perm-mode="auto"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto"]:hover,
-html:root [data-composer-perm-mode="auto-accept-edits"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto-accept-edits"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto-accept-edits"]:hover {
+html:root [data-composer-perm-mode="auto-accept-edits"]:hover {
   background: color-mix(in srgb, var(--v9-ac) 16%, transparent);
-  color: var(--v9-ac);
+  color: var(--v9-ac-text, var(--v9-ac));
   box-shadow: inset 0 0 0 0.5px var(--v9-ac-ring);
 }
 
-html:root [data-composer-perm-mode="approval-required"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="approval-required"] {
+html:root [data-composer-perm-mode="approval-required"] {
   border-radius: 999px;
   background: var(--v9-warn-bg);
   color: var(--v9-warn);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-warn) 28%, transparent);
 }
 
-html:root [data-composer-perm-mode="approval-required"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="approval-required"]:hover {
+html:root [data-composer-perm-mode="approval-required"]:hover {
   background: color-mix(in srgb, var(--v9-warn) 18%, transparent);
   color: var(--v9-warn);
 }
@@ -918,7 +855,7 @@ html:root [data-slot="voice-input-pill"]:has([data-v9-voice-recording-pill]) {
   border-radius: 999px;
   background: var(--v9-bad-bg);
   color: var(--v9-bad);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 59, 48, 0.28);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-bad) 28%, transparent);
 }
 
 html:root [data-slot="voice-input-pill"]:has([data-v9-voice-recording-pill]) button {
@@ -944,7 +881,7 @@ html:root [data-v9-voice-recording-pill] {
   align-items: center;
   background: var(--v9-bad-bg);
   color: var(--v9-bad);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 59, 48, 0.28);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-bad) 28%, transparent);
 }
 
 html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
@@ -984,13 +921,9 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
   height: 11px;
 }
 
-/* Solid Apple Cobalt circular send button (light #0071E3 / #FFFFFF, dark #3B9EFF / #08111F). */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-chat-composer-form]
-  button[type="submit"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-chat-composer-form]
-  button[type="submit"] {
+/* Solid Cobalt circular send button (stardust theme only; apple owns its submit styling in apple.css). */
+html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"],
+html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"] {
   width: 30px;
   height: 30px;
   min-width: 30px;
@@ -1005,37 +938,32 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
     opacity 120ms ease;
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
   button[type="submit"]:hover:not(:disabled),
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+html:root[data-theme-id="stardust"].dark
   [data-chat-composer-form]
   button[type="submit"]:hover:not(:disabled) {
   filter: brightness(1.06);
   opacity: 1;
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-chat-composer-form]
-  button[type="submit"]:disabled,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-chat-composer-form]
-  button[type="submit"]:disabled {
+html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"]:disabled,
+html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"]:disabled {
   background: var(--v9-fill);
   color: var(--v9-fg-3);
   opacity: 0.7;
   box-shadow: none;
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
   button[type="submit"]:active:not(:disabled) {
   transform: scale(0.93);
 }
 
 /* V9 Context Ring Capsule (.ctx-pill / .ctx-ring / .ctx-pill.compact-ring) */
-html:root [data-context-handoff],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff] {
+html:root [data-context-handoff] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1056,41 +984,32 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-
   transition: all 280ms var(--v9-spring);
 }
 
-html:root [data-context-handoff]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff]:hover {
+html:root [data-context-handoff]:hover {
   background: var(--v9-fill-hover);
   color: var(--v9-fg);
 }
 
-html:root [data-context-handoff]:active,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff]:active {
+html:root [data-context-handoff]:active {
   transform: scale(0.96);
 }
 
-html:root [data-context-handoff]:focus-visible,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff]:focus-visible {
+html:root [data-context-handoff]:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--v9-fg) 22%, transparent);
 }
 
-/* Suppress legacy apple.css ::before pseudo-ring so only the explicit [data-v9-ctx-ring] renders */
-html:root [data-context-handoff]::before,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff]::before {
+/* Suppress legacy ::before pseudo-ring whenever the explicit [data-v9-ctx-ring] renders */
+html:root [data-context-handoff]:has([data-v9-ctx-ring])::before {
   content: none;
   display: none;
 }
 
 /* Prevent index.css @media (max-width: 767px) from stretching spans inside the compact capsule */
-html:root [data-context-handoff] > span,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff] > span {
+html:root [data-context-handoff] > span {
   flex-basis: auto;
 }
 
-html:root [data-context-handoff] [data-v9-ctx-ring],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff]
-  [data-v9-ctx-ring] {
+html:root [data-context-handoff] [data-v9-ctx-ring] {
   display: block;
   width: 14px;
   height: 14px;
@@ -1115,81 +1034,57 @@ html:root [data-context-handoff] [data-v9-ctx-alert-icon] {
   flex-shrink: 0;
 }
 
-html:root [data-context-handoff][data-v9-ctx-tone="warn"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff][data-v9-ctx-tone="warn"] {
+html:root [data-context-handoff][data-v9-ctx-tone="warn"] {
   --v9-ctx-ring-color: var(--v9-warn);
   background: var(--v9-warn-bg);
   color: var(--v9-warn);
 }
 
-html:root [data-context-handoff][data-v9-ctx-tone="warn"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff][data-v9-ctx-tone="warn"]:hover {
+html:root [data-context-handoff][data-v9-ctx-tone="warn"]:hover {
   background: color-mix(in srgb, var(--v9-warn) 22%, transparent);
 }
 
-html:root [data-context-handoff][data-v9-ctx-tone="bad"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff][data-v9-ctx-tone="bad"] {
+html:root [data-context-handoff][data-v9-ctx-tone="bad"] {
   --v9-ctx-ring-color: var(--v9-bad);
   background: var(--v9-bad-bg);
   color: var(--v9-bad);
 }
 
-html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
+html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
   background: color-mix(in srgb, var(--v9-bad) 20%, transparent);
 }
 
 /* Narrow (<=460px) Composer Compact Mode (V9 narrow layout) */
 @container composer-card (max-width: 460px) {
-  html:root [data-context-handoff],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-context-handoff] {
+  html:root [data-context-handoff] {
     width: 30px;
     padding: 0;
     gap: 0;
     justify-content: center;
   }
 
-  /* Keep the ring visible even when apple.css hides leading spans without svg */
+  /* Keep the ring visible even when a theme hides leading spans without svg */
   html:root [data-composer-leading] [data-context-handoff] [data-v9-ctx-ring],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-composer-leading]
-    [data-context-handoff]
-    [data-v9-ctx-ring],
   html:root [data-context-handoff] [data-v9-ctx-ring] {
     display: block;
   }
 
-  html:root [data-context-handoff] [data-v9-ctx-pct],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-context-handoff]
-    [data-v9-ctx-pct] {
+  html:root [data-context-handoff] [data-v9-ctx-pct] {
     display: none;
   }
 
-  html:root [data-context-handoff] [data-v9-ctx-alert-icon],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-context-handoff]
-    [data-v9-ctx-alert-icon] {
+  html:root [data-context-handoff] [data-v9-ctx-alert-icon] {
     display: block;
   }
 
-  html:root [data-composer-perm-mode],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-composer-perm-mode] {
+  html:root [data-composer-perm-mode] {
     width: 30px;
     height: 30px;
     padding: 0;
     justify-content: center;
   }
 
-  html:root [data-composer-perm-mode] [data-composer-control-label],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-composer-perm-mode]
-    [data-composer-control-label] {
+  html:root [data-composer-perm-mode] [data-composer-control-label] {
     display: none;
   }
 
@@ -1359,9 +1254,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 
 /* Stats Glass Popover (V9 .stats-popover) */
-html:root [data-slot="popover-popup"][data-session-stats-popup],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-slot="popover-popup"][data-session-stats-popup] {
+html:root [data-slot="popover-popup"][data-session-stats-popup] {
   width: 306px;
   max-width: calc(100vw - 44px);
   background: var(--v9-glass-strong);
@@ -1380,16 +1273,12 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     opacity 160ms ease;
 }
 
-html:root [data-slot="popover-popup"][data-session-stats-popup][data-starting-style],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-slot="popover-popup"][data-session-stats-popup][data-starting-style] {
+html:root [data-slot="popover-popup"][data-session-stats-popup][data-starting-style] {
   opacity: 0;
   transform: scale(0.94) translateY(6px);
 }
 
-html:root [data-slot="popover-popup"][data-session-stats-popup][data-ending-style],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-slot="popover-popup"][data-session-stats-popup][data-ending-style] {
+html:root [data-slot="popover-popup"][data-session-stats-popup][data-ending-style] {
   opacity: 0;
   transform: scale(0.94) translateY(6px);
   transition:
@@ -1438,7 +1327,7 @@ html:root [data-slot="popover-popup"][data-session-stats-popup] > [data-slot="po
 
 [data-v9-badge="ac"] {
   background: var(--v9-ac-soft);
-  color: var(--v9-ac);
+  color: var(--v9-ac-text, var(--v9-ac));
 }
 
 [data-v9-badge="muted"] {
@@ -1500,6 +1389,15 @@ html:root [data-slot="popover-popup"][data-session-stats-popup] > [data-slot="po
   }
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  html:root [data-slot="popover-popup"][data-v9-model-picker-popup],
+  html:root [data-slot="popover-popup"][data-session-stats-popup] {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--v9-surface);
+  }
+}
+
 /* ---- V10 方案 A · 首页：项目与运行位置在输入框下方做成轻胶囊 ---- */
 [data-v10-home-chips] {
   display: flex;
@@ -1517,16 +1415,16 @@ html:root [data-slot="popover-popup"][data-session-stats-popup] > [data-slot="po
   gap: 6px;
   border-radius: 999px;
   font-size: 12px;
-  color: var(--v9-fg-2, #6e6e73);
-  background: var(--v9-surface, #fff);
-  box-shadow: 0 0 0 0.5px var(--v9-line, rgba(0, 0, 0, 0.085));
+  color: var(--v9-fg-2);
+  background: var(--v9-surface);
+  box-shadow: 0 0 0 0.5px var(--v9-line);
   transition:
     background 160ms ease,
     transform 180ms var(--v9-spring, cubic-bezier(0.3, 0.7, 0.2, 1));
 }
 [data-v10-home-chips] [data-draft-workspace-notice] button:hover,
 [data-v10-home-chips] [data-draft-workspace-notice] button[data-popup-open] {
-  background: var(--v9-fill, rgba(118, 118, 128, 0.095));
+  background: var(--v9-fill);
 }
 [data-v10-home-chips]:has(button[data-popup-open]) [data-draft-worktree-hint] {
   visibility: hidden;
@@ -1536,13 +1434,13 @@ html:root [data-slot="popover-popup"][data-session-stats-popup] > [data-slot="po
 }
 html.dark [data-v10-home-chips] [data-draft-workspace-notice] button,
 .dark [data-v10-home-chips] [data-draft-workspace-notice] button {
-  background: var(--v9-surface, #191c22);
-  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+  background: var(--v9-surface);
+  box-shadow: 0 0 0 0.5px var(--v9-line);
 }
 
-/* Cobalt B asymmetric user message bubble corner (14px 14px 4px 14px). */
+/* Cobalt B asymmetric user message bubble corner (16px 16px 4px 16px). */
 html:root[data-theme-id="stardust"]
   [data-message-role="user"]
   [data-user-message-bubble].bg-message {
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 16px 16px 4px 16px;
 }

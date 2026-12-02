@@ -263,4 +263,47 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
       }),
     ).toEqual({ kind: "unread", count: 5 });
   });
+
+  it("aggregates assistant statuses across multiple connected hosts via environmentIds", () => {
+    const hostA = EnvironmentId.make("env-host-a");
+    const hostB = EnvironmentId.make("env-host-b");
+    const botA = makeThread({
+      environmentId: hostA,
+      id: ThreadId.make("bot-a"),
+      title: "Host A Butler",
+      assistantProfile: { kind: "butler", preset: "butler", role: "Butler" },
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-a"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Claude",
+        lastError: null,
+        updatedAt: "2026-11-30T02:00:00.000Z",
+      },
+    });
+    const botB = makeThread({
+      environmentId: hostB,
+      id: ThreadId.make("bot-b"),
+      title: "Host B Dev",
+      assistantProfile: { kind: "assistant", preset: "development", role: "Dev" },
+      hasPendingApprovals: true,
+    });
+    const ignoredHostC = makeThread({
+      environmentId: EnvironmentId.make("env-host-c"),
+      id: ThreadId.make("bot-c"),
+      title: "Host C Bot",
+      assistantProfile: { kind: "assistant", preset: "research", role: "Research" },
+      hasPendingApprovals: true,
+    });
+
+    const summary = summarizeAssistantHubStatus({
+      threads: [botA, botB, ignoredHostC],
+      environmentId: null,
+      environmentIds: [hostA, hostB],
+    });
+    expect(summary.groups).toHaveLength(2);
+    expect(summary.runningCount).toBe(1);
+    expect(summary.waitingCount).toBe(1);
+    expect(summary.badgeKind).toBe("waiting");
+  });
 });

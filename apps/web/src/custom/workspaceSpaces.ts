@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-import { ergonomicsText } from "./i18n/ergonomicsText";
+import { readUiLocale, type UiLocale } from "~/i18n";
+
+import { ergonomicsText, type ErgonomicsCopyKey } from "./i18n/ergonomicsText";
 
 export const WORKSPACE_SPACES_STORAGE_KEY = "stardust.custom.workspaceSpaces.v1";
 
@@ -21,30 +23,76 @@ interface WorkspaceSpacesState {
 
 const MAX_FOLDER_NAME_LENGTH = 40;
 
-export const DEFAULT_CHAT_SPACE_FOLDERS: readonly ChatSpaceFolder[] = Object.freeze([
-  Object.freeze({
-    id: "writing-papers",
-    name: ergonomicsText("Default folder writing", undefined, "zh-CN"),
-    collapsed: false,
-  }),
-  Object.freeze({
-    id: "study-research",
-    name: ergonomicsText("Default folder study", undefined, "zh-CN"),
-    collapsed: false,
-  }),
-  Object.freeze({
-    id: "daily-qa",
-    name: ergonomicsText("Default folder daily", undefined, "zh-CN"),
-    collapsed: false,
-  }),
+const DEFAULT_CHAT_SPACE_FOLDER_SPECS: ReadonlyArray<{
+  readonly id: string;
+  readonly key: ErgonomicsCopyKey;
+}> = Object.freeze([
+  Object.freeze({ id: "writing-papers", key: "Default folder writing" }),
+  Object.freeze({ id: "study-research", key: "Default folder study" }),
+  Object.freeze({ id: "daily-qa", key: "Default folder daily" }),
 ]);
 
-export const DEFAULT_WORKSPACE_SPACES_STATE: WorkspaceSpacesState = Object.freeze({
-  enabled: false,
-  activeSpace: "code",
-  folders: DEFAULT_CHAT_SPACE_FOLDERS,
-  threadFolderByKey: Object.freeze({}),
-});
+const DEFAULT_CHAT_SPACE_FOLDERS_BY_LOCALE: Record<UiLocale, readonly ChatSpaceFolder[]> = {
+  "zh-CN": Object.freeze(
+    DEFAULT_CHAT_SPACE_FOLDER_SPECS.map((spec) =>
+      Object.freeze({
+        id: spec.id,
+        name: ergonomicsText(spec.key, undefined, "zh-CN"),
+        collapsed: false,
+      }),
+    ),
+  ),
+  en: Object.freeze(
+    DEFAULT_CHAT_SPACE_FOLDER_SPECS.map((spec) =>
+      Object.freeze({
+        id: spec.id,
+        name: ergonomicsText(spec.key, undefined, "en"),
+        collapsed: false,
+      }),
+    ),
+  ),
+};
+
+const DEFAULT_WORKSPACE_SPACES_STATE_BY_LOCALE: Record<UiLocale, WorkspaceSpacesState> = {
+  "zh-CN": Object.freeze({
+    enabled: false,
+    activeSpace: "code",
+    folders: DEFAULT_CHAT_SPACE_FOLDERS_BY_LOCALE["zh-CN"],
+    threadFolderByKey: Object.freeze({}),
+  }),
+  en: Object.freeze({
+    enabled: false,
+    activeSpace: "code",
+    folders: DEFAULT_CHAT_SPACE_FOLDERS_BY_LOCALE.en,
+    threadFolderByKey: Object.freeze({}),
+  }),
+};
+
+export function getDefaultChatSpaceFolders(
+  locale: UiLocale = readUiLocale(),
+): readonly ChatSpaceFolder[] {
+  return DEFAULT_CHAT_SPACE_FOLDERS_BY_LOCALE[locale];
+}
+
+export function resolveChatSpaceFolderDisplayName(
+  folder: Pick<ChatSpaceFolder, "id" | "name">,
+  locale: UiLocale = readUiLocale(),
+): string {
+  const spec = DEFAULT_CHAT_SPACE_FOLDER_SPECS.find((item) => item.id === folder.id);
+  if (!spec) return folder.name;
+  const zhDefault = ergonomicsText(spec.key, undefined, "zh-CN");
+  const enDefault = ergonomicsText(spec.key, undefined, "en");
+  if (folder.name === zhDefault || folder.name === enDefault) {
+    return ergonomicsText(spec.key, undefined, locale);
+  }
+  return folder.name;
+}
+
+export const DEFAULT_CHAT_SPACE_FOLDERS: readonly ChatSpaceFolder[] =
+  DEFAULT_CHAT_SPACE_FOLDERS_BY_LOCALE[readUiLocale()];
+
+export const DEFAULT_WORKSPACE_SPACES_STATE: WorkspaceSpacesState =
+  DEFAULT_WORKSPACE_SPACES_STATE_BY_LOCALE[readUiLocale()];
 
 const listeners = new Set<() => void>();
 let cachedState: WorkspaceSpacesState | null = null;
@@ -82,7 +130,7 @@ function sanitizeFolderName(raw: unknown): string {
 
 function sanitizeFolders(raw: unknown): readonly ChatSpaceFolder[] {
   if (!Array.isArray(raw)) {
-    return DEFAULT_CHAT_SPACE_FOLDERS;
+    return getDefaultChatSpaceFolders(readUiLocale());
   }
   const seenIds = new Set<string>();
   const folders: ChatSpaceFolder[] = [];
@@ -125,17 +173,17 @@ function sanitizeThreadFolderMap(
 }
 
 function parseWorkspaceSpacesState(raw: string | null): WorkspaceSpacesState {
+  const defaultState = DEFAULT_WORKSPACE_SPACES_STATE_BY_LOCALE[readUiLocale()];
   if (raw === null || raw.trim().length === 0) {
-    return DEFAULT_WORKSPACE_SPACES_STATE;
+    return defaultState;
   }
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return DEFAULT_WORKSPACE_SPACES_STATE;
+      return defaultState;
     }
     const record = parsed as Record<string, unknown>;
-    const enabled =
-      typeof record.enabled === "boolean" ? record.enabled : DEFAULT_WORKSPACE_SPACES_STATE.enabled;
+    const enabled = typeof record.enabled === "boolean" ? record.enabled : defaultState.enabled;
     const activeSpace: WorkspaceSpaceMode =
       record.activeSpace === "chat" || record.activeSpace === "code" ? record.activeSpace : "code";
     const folders = sanitizeFolders(record.folders);
@@ -148,7 +196,7 @@ function parseWorkspaceSpacesState(raw: string | null): WorkspaceSpacesState {
       threadFolderByKey,
     });
   } catch {
-    return DEFAULT_WORKSPACE_SPACES_STATE;
+    return defaultState;
   }
 }
 

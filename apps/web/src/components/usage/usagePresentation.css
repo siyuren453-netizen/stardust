@@ -1274,16 +1274,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   }
 }
 
-/* C77 — usage dashboard back to the approved 方案 A mock: orange accent ramp on greys,
-   section headings outside cards, equal-height rows, dot heatmap and 6-row breakdown. */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-usage-page] {
-  --primary: #ff5a1f;
-  --primary-foreground: #fff;
-
-  @variant dark {
-    --primary: #ff6a33;
-  }
-}
+/* Usage dashboard layout: inherit active theme --primary instead of overriding with legacy orange. */
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-usage-overview][data-apple-dashboard] {
     display: flex;
@@ -2020,21 +2011,20 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-variant-numeric: tabular-nums;
 }
 
-/* Usage analysis A: Apple/Stardust orange accent ramp also applies to portals outside the route modal. */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
+/* Usage analysis accent ramp derived from active theme --primary (no hardcoded legacy orange). */
+html:root {
   [data-usage-page],
   [data-usage-sheet],
   [data-usage-dialog],
   [data-usage-portal] {
-    --primary: #ff5a1f;
-    --primary-foreground: #fff;
-    --ring: #ff5a1f;
     --usage-codex: var(--primary);
     --usage-claude: color-mix(in srgb, var(--primary) 72%, var(--card));
     --usage-grok: color-mix(in srgb, var(--primary) 46%, var(--card));
     --usage-antigravity: color-mix(in srgb, var(--primary) 24%, var(--card));
     --usage-other: var(--muted-foreground);
   }
+}
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-usage-sheet] [data-slot="sheet-title"] {
     font-size: 19px;
     font-weight: 700;
@@ -3185,7 +3175,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-app-modal]:has([data-usage-page]) {
-    --primary: #ff5a1f;
     --ring: color-mix(in srgb, var(--foreground) 22%, transparent);
   }
   [data-usage-sheet][data-panel-width="720"] .usage-readout {
@@ -3483,11 +3472,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   width: 400px;
   max-width: calc(100vw - 32px);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-reset-dialog {
-  --primary: #ff5a1f;
-  --primary-foreground: #fff;
-  --ring: #ff5a1f;
-}
 .usage-reset-dialog .usage-reset-primary {
   background: var(--primary);
   color: var(--primary-foreground);
@@ -3572,15 +3556,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-reset-d
   .usage-limit-flip[data-open] .usage-slot-back {
     visibility: hidden;
   }
-}
-
-/* Match the visible background composer's action to the usage portal while it is open. */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]):has(
-    [data-usage-page],
-    [data-usage-portal]
-  ) {
-  --message-action: #ff5a1f;
-  --message-action-hover: #e84d14;
 }
 
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
@@ -3985,65 +3960,27 @@ button.usage-card-pool-item:hover {
   flex-direction: column;
   justify-content: space-between;
   padding: 15px 16px;
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 .usage-holo-front {
-  background:
-    radial-gradient(
-      220px 180px at var(--mx, 25%) var(--my, 20%),
-      rgb(255 255 255 / 85%),
-      transparent 62%
-    ),
-    radial-gradient(
-      240px 200px at 88% 85%,
-      color-mix(in srgb, var(--primary) 16%, transparent),
-      transparent 65%
-    ),
-    radial-gradient(200px 180px at 15% 85%, rgb(0 122 255 / 12%), transparent 65%), var(--card);
+  background: var(--card);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 90%),
-    inset 0 0 0 1px color-mix(in srgb, var(--primary) 18%, var(--border)),
-    0 12px 32px -10px rgb(0 0 0 / 10%);
+    inset 0 0 0 0.5px color-mix(in srgb, var(--primary) 18%, var(--border)),
+    0 8px 24px -10px rgb(0 0 0 / 8%);
 
   @variant dark {
-    background:
-      radial-gradient(
-        220px 180px at var(--mx, 25%) var(--my, 20%),
-        rgb(255 255 255 / 14%),
-        transparent 60%
-      ),
-      radial-gradient(
-        240px 200px at 88% 85%,
-        color-mix(in srgb, var(--primary) 22%, transparent),
-        transparent 65%
-      ),
-      radial-gradient(200px 180px at 15% 85%, rgb(10 132 255 / 18%), transparent 65%), var(--card);
+    background: var(--card);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 16%),
-      inset 0 0 0 1px rgb(255 255 255 / 12%),
-      0 16px 38px rgb(0 0 0 / 50%);
+      inset 0 0 0 0.5px color-mix(in srgb, var(--primary) 22%, var(--border)),
+      0 10px 28px rgb(0 0 0 / 38%);
   }
 }
+/* Suppress diagonal 3D specular light-bar to match Glimmer's quiet matte cards. */
 .usage-holo-specular {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    120deg,
-    transparent 26%,
-    rgb(255 255 255 / 55%) 48%,
-    rgb(255 255 255 / 8%) 56%,
-    transparent 72%
-  );
-  transform: translateX(calc((var(--px, 0) * 55%) - 12%));
-  opacity: 0.7;
-
-  @variant dark {
-    opacity: 0.24;
-  }
+  display: none;
 }
 .usage-holo-back {
   transform: rotateY(180deg);

@@ -9,8 +9,11 @@ import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSid
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
+import { KeepAliveHiddenContext } from "./backgroundThread";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
@@ -73,6 +76,10 @@ import { T3Wordmark } from "../T3Wordmark";
 import { useChatHintText } from "../../custom/i18n/chatHintText";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+
+const EMPTY_SUBAGENT_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
+  Atom.withLabel("web-subagent-thread:empty"),
+);
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
@@ -390,11 +397,14 @@ export function SubagentNotificationLink(props: {
   ) => void;
   readonly fallback: ReactNode;
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const gt = useGT();
   const m = useMessages();
   // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    keepAliveHidden
+      ? EMPTY_SUBAGENT_THREAD_ATOM
+      : environmentThreadDetails.threadAtom(props.parentRef),
     (thread) =>
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
@@ -460,8 +470,11 @@ function SubagentTimelineLink(props: {
     readonly timestamp: string;
   };
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    keepAliveHidden
+      ? EMPTY_SUBAGENT_THREAD_ATOM
+      : environmentThreadDetails.threadAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const remote = props.remote ?? agent?.remoteChild;

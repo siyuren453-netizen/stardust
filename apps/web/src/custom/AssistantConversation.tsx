@@ -36,34 +36,8 @@ import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { useAssistantText } from "./i18n/assistantText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
-const GROK_BOT_STAGE_CLASS = cn(
-  "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
-  "[--chat-content-max-width:44rem]",
-  "[&_[data-message-role=assistant]>div]:max-w-[88%]",
-  "[&_[data-message-role=assistant]>div]:rounded-3xl",
-  "[&_[data-message-role=assistant]>div]:border",
-  "[&_[data-message-role=assistant]>div]:border-border/55",
-  "[&_[data-message-role=assistant]>div]:bg-muted/70",
-  "[&_[data-message-role=assistant]>div]:px-4",
-  "[&_[data-message-role=assistant]>div]:py-3",
-  "dark:[&_[data-message-role=assistant]>div]:border-border/45",
-  "dark:[&_[data-message-role=assistant]>div]:bg-card/90",
-  "[&_[data-timeline-row-kind=sent-message]>div]:max-w-[88%]",
-  "[&_[data-timeline-row-kind=sent-message]>div]:rounded-3xl",
-  "[&_[data-timeline-row-kind=sent-message]>div]:border",
-  "[&_[data-timeline-row-kind=sent-message]>div]:border-border/55",
-  "[&_[data-timeline-row-kind=sent-message]>div]:bg-muted/70",
-  "[&_[data-timeline-row-kind=sent-message]>div]:px-4",
-  "[&_[data-timeline-row-kind=sent-message]>div]:py-3",
-  "dark:[&_[data-timeline-row-kind=sent-message]>div]:border-border/45",
-  "dark:[&_[data-timeline-row-kind=sent-message]>div]:bg-card/90",
-  "[&_[data-user-message-bubble]]:rounded-3xl",
-  "[&_[data-slot=composer-host]]:rounded-3xl",
-  "[&_[data-chat-composer-main-surface=true]]:rounded-3xl",
-  "[&_[data-chat-composer-surface=true]]:rounded-3xl",
-  "[&_[data-slot=composer-shell]]:before:rounded-3xl",
-  "[&_[data-slot=composer-host]]:before:rounded-3xl",
-);
+const GROK_BOT_STAGE_CLASS =
+  "flex min-h-0 min-w-0 flex-1 flex-col bg-background [--chat-content-max-width:44rem]";
 
 export function AssistantConversation({
   assistant,
@@ -174,7 +148,7 @@ export function AssistantConversation({
           </div>
         ) : null}
 
-        <div className="inline-flex max-w-[min(22rem,calc(100%-5.5rem))] items-center gap-1 rounded-full border border-border/55 bg-card/95 py-1 ps-1.5 pe-1.5 shadow-2xs [-webkit-app-region:no-drag] dark:border-border/50 dark:bg-card/90">
+        <div className="inline-flex max-w-[min(22rem,calc(100%-5.5rem))] items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) py-1 ps-1.5 pe-1.5 shadow-2xs [-webkit-app-region:no-drag]">
           <AssistantAvatar
             preset={preset}
             seed={assistant.id}
@@ -189,12 +163,12 @@ export function AssistantConversation({
                 <button
                   type="button"
                   aria-label={t("Assistant options")}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-sm font-medium tracking-tight text-foreground outline-none transition-colors hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-sm font-medium tracking-tight text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
             >
               <span className="truncate">{assistant.title}</span>
-              <EllipsisIcon className="size-3.5 shrink-0 text-muted-foreground/75" aria-hidden />
+              <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
             </PopoverTrigger>
             <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
               <div className="space-y-2">
@@ -208,31 +182,31 @@ export function AssistantConversation({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground">
+                      <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
                         {assistant.title}
                       </span>
                       {isDefault ? (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-3xs font-medium leading-none text-muted-foreground">
+                        <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
                           {t("Primary")}
                         </span>
                       ) : null}
                     </div>
-                    <p className="truncate text-2xs text-muted-foreground">
+                    <p className="truncate text-2xs text-(--glimmer-t3)">
                       {formatModelSlugName(active.modelSelection.model)}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-0.5 border-t border-border/50 pt-1.5">
+                <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
                       setDialog("materials");
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-foreground outline-none transition-colors hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                     <span>{t("Materials and rules")}</span>
                   </button>
                   <button
@@ -242,28 +216,28 @@ export function AssistantConversation({
                       setMenuOpen(false);
                       setDialog("settings");
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-foreground outline-none transition-colors hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   >
-                    <PencilIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                     <span>{t("Edit settings")}</span>
                   </button>
                   <button
                     type="button"
                     disabled={creating || !canOperate || !supported}
                     onClick={() => void openNew()}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-foreground outline-none transition-colors hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   >
-                    <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                     <span>{t("New conversation")}</span>
                   </button>
                   <Link
                     to="/$environmentId/$threadId"
                     params={buildThreadRouteParams(threadRef)}
                     onClick={() => setMenuOpen(false)}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-foreground outline-none transition-colors hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <ExternalLinkIcon
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-3.5 shrink-0 text-(--glimmer-t3)"
                       aria-hidden
                     />
                     <span>{t("Open full thread view")}</span>
@@ -271,8 +245,8 @@ export function AssistantConversation({
                 </div>
 
                 {historyItems.length > 1 ? (
-                  <div className="space-y-1 border-t border-border/50 pt-1.5">
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+                  <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
+                    <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
                       <HistoryIcon className="size-3 shrink-0" aria-hidden />
                       <span>{t("Conversation history")}</span>
                     </div>
@@ -285,7 +259,9 @@ export function AssistantConversation({
                             key={item.id}
                             className={cn(
                               "flex w-full items-center gap-1 rounded-lg transition-colors",
-                              isCurrent ? "bg-accent/80 text-foreground" : "hover:bg-accent/55",
+                              isCurrent
+                                ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                : "hover:bg-(--glimmer-hover)",
                             )}
                           >
                             <button
@@ -296,19 +272,22 @@ export function AssistantConversation({
                               }}
                               className={cn(
                                 "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                isCurrent ? "text-foreground" : "text-foreground/85",
+                                isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
                               )}
                             >
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-xs font-medium leading-tight">
                                   {item.title}
                                 </span>
-                                <span className="block truncate text-3xs tabular-nums text-muted-foreground/75">
+                                <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
                                   {item.time}
                                 </span>
                               </span>
                               {isCurrent ? (
-                                <CheckIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                                <CheckIcon
+                                  className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
+                                  aria-hidden
+                                />
                               ) : null}
                             </button>
                             <Link
@@ -317,7 +296,7 @@ export function AssistantConversation({
                               onClick={() => setMenuOpen(false)}
                               title={t("Open full thread view")}
                               aria-label={`${t("Open full thread view")} · ${item.title}`}
-                              className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
                               <ExternalLinkIcon className="size-3" aria-hidden />
                             </Link>
@@ -338,9 +317,9 @@ export function AssistantConversation({
             params={buildThreadRouteParams(threadRef)}
             data-assistant-open-full-thread=""
             title={t("Open full thread view")}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/55 bg-card/95 px-2.5 text-xs font-medium text-foreground/85 shadow-2xs outline-none transition-colors hover:bg-accent/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:border-border/50 dark:bg-card/90"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) px-2.5 text-xs font-medium text-(--glimmer-t2) shadow-2xs outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <ExternalLinkIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
             <span className="hidden sm:inline">{t("Open full thread")}</span>
           </Link>
           <ThreadSwarmBoardDrawer

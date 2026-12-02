@@ -1,8 +1,16 @@
-import { PauseIcon, PlayIcon, RefreshCwIcon } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { PauseIcon, PlayIcon, RefreshCwIcon, ServerIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { Button } from "../components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { isElectron } from "../env";
@@ -10,6 +18,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
 import { HeavyLoadQueueMetricsCard } from "./HeavyLoadQueueSettingsCard";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import {
   buildSparklinePaths,
   fetchSystemMetrics,
@@ -43,6 +52,21 @@ function formatTemperatureDetailCopy(locale: "zh-CN" | "en", temp: string): stri
   return locale === "zh-CN" ? `温度 ${temp}` : `Temp ${temp}`;
 }
 /* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
+
+function ChartEndpointSvgDot({ x, y }: { readonly x: number; readonly y: number }) {
+  const cx = `${(x / CHART_WIDTH) * 100}%`;
+  const cy = `${(y / CHART_HEIGHT) * 100}%`;
+  return (
+    <svg
+      aria-hidden="true"
+      data-slot="chart-endpoint-dot"
+      className="pointer-events-none absolute inset-0 size-full overflow-visible"
+    >
+      <circle cx={cx} cy={cy} r={6} className="fill-(--glimmer-lamp)/22" />
+      <circle cx={cx} cy={cy} r={3.25} className="fill-(--glimmer-lamp)" />
+    </svg>
+  );
+}
 
 function splitNumberAndUnit(formatted: string): {
   readonly value: string;
@@ -211,89 +235,86 @@ function ComputeHistoryChart({
         </div>
       ) : (
         <div className="relative mt-2 pr-22">
-          <svg
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-            className="block h-[124px] w-full overflow-visible"
-            role="img"
-            aria-label={title}
-          >
-            <line
-              x1={0}
-              y1={CHART_HEIGHT - 0.5}
-              x2={CHART_WIDTH}
-              y2={CHART_HEIGHT - 0.5}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={0}
-              y1={midY}
-              x2={CHART_WIDTH}
-              y2={midY}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              strokeDasharray="2 5"
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={0}
-              y1={0.5}
-              x2={CHART_WIDTH}
-              y2={0.5}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              strokeDasharray="2 5"
-              vectorEffect="non-scaling-stroke"
-            />
+          <div className="relative">
+            <svg
+              viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+              preserveAspectRatio="none"
+              className="block h-[124px] w-full overflow-visible"
+              role="img"
+              aria-label={title}
+            >
+              <line
+                x1={0}
+                y1={CHART_HEIGHT - 0.5}
+                x2={CHART_WIDTH}
+                y2={CHART_HEIGHT - 0.5}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+              <line
+                x1={0}
+                y1={midY}
+                x2={CHART_WIDTH}
+                y2={midY}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                strokeDasharray="2 5"
+                vectorEffect="non-scaling-stroke"
+              />
+              <line
+                x1={0}
+                y1={0.5}
+                x2={CHART_WIDTH}
+                y2={0.5}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                strokeDasharray="2 5"
+                vectorEffect="non-scaling-stroke"
+              />
 
-            {memSeries.linePath ? (
-              <path
-                d={memSeries.linePath}
-                fill="none"
-                className="stroke-foreground/45"
-                strokeWidth={1.3}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
+              {memSeries.linePath ? (
+                <path
+                  d={memSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/45"
+                  strokeWidth={1.3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {gpuSeries?.linePath ? (
+                <path
+                  d={gpuSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/65"
+                  strokeWidth={1.3}
+                  strokeDasharray="2 4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {cpuSeries.areaPath ? (
+                <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
+              ) : null}
+              {cpuSeries.linePath ? (
+                <path
+                  d={cpuSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/85"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </svg>
+            {cpuSeries.lastPoint ? (
+              <ChartEndpointSvgDot x={cpuSeries.lastPoint.x} y={cpuSeries.lastPoint.y} />
             ) : null}
-            {gpuSeries?.linePath ? (
-              <path
-                d={gpuSeries.linePath}
-                fill="none"
-                className="stroke-foreground/65"
-                strokeWidth={1.3}
-                strokeDasharray="2 4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-            {cpuSeries.areaPath ? (
-              <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
-            ) : null}
-            {cpuSeries.linePath ? (
-              <path
-                d={cpuSeries.linePath}
-                fill="none"
-                className="stroke-foreground/85"
-                strokeWidth={1.6}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-          </svg>
-
-          {cpuSeries.lastPoint ? (
-            <span
-              aria-hidden
-              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
-              style={{ top: `${cpuSeries.lastPoint.y}px` }}
-            />
-          ) : null}
+          </div>
 
           {tags.map((tag) => (
             <span
@@ -388,78 +409,75 @@ function NetworkHistoryChart({
         </div>
       ) : (
         <div className="relative mt-2 pr-22">
-          <svg
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-            className="block h-[124px] w-full overflow-visible"
-            role="img"
-            aria-label={title}
-          >
-            <line
-              x1={0}
-              y1={CHART_HEIGHT - 0.5}
-              x2={CHART_WIDTH}
-              y2={CHART_HEIGHT - 0.5}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={0}
-              y1={midY}
-              x2={CHART_WIDTH}
-              y2={midY}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              strokeDasharray="2 5"
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={0}
-              y1={0.5}
-              x2={CHART_WIDTH}
-              y2={0.5}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              strokeDasharray="2 5"
-              vectorEffect="non-scaling-stroke"
-            />
-
-            {txSeries.linePath ? (
-              <path
-                d={txSeries.linePath}
-                fill="none"
-                className="stroke-foreground/55"
-                strokeWidth={1.3}
-                strokeDasharray="2 4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+          <div className="relative">
+            <svg
+              viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+              preserveAspectRatio="none"
+              className="block h-[124px] w-full overflow-visible"
+              role="img"
+              aria-label={title}
+            >
+              <line
+                x1={0}
+                y1={CHART_HEIGHT - 0.5}
+                x2={CHART_WIDTH}
+                y2={CHART_HEIGHT - 0.5}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
-            ) : null}
-            {rxSeries.areaPath ? (
-              <path d={rxSeries.areaPath} className="fill-foreground/[0.05]" />
-            ) : null}
-            {rxSeries.linePath ? (
-              <path
-                d={rxSeries.linePath}
-                fill="none"
-                className="stroke-foreground/85"
-                strokeWidth={1.6}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              <line
+                x1={0}
+                y1={midY}
+                x2={CHART_WIDTH}
+                y2={midY}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                strokeDasharray="2 5"
                 vectorEffect="non-scaling-stroke"
               />
-            ) : null}
-          </svg>
+              <line
+                x1={0}
+                y1={0.5}
+                x2={CHART_WIDTH}
+                y2={0.5}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                strokeDasharray="2 5"
+                vectorEffect="non-scaling-stroke"
+              />
 
-          {rxSeries.lastPoint ? (
-            <span
-              aria-hidden
-              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
-              style={{ top: `${rxSeries.lastPoint.y}px` }}
-            />
-          ) : null}
+              {txSeries.linePath ? (
+                <path
+                  d={txSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/55"
+                  strokeWidth={1.3}
+                  strokeDasharray="2 4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {rxSeries.areaPath ? (
+                <path d={rxSeries.areaPath} className="fill-foreground/[0.05]" />
+              ) : null}
+              {rxSeries.linePath ? (
+                <path
+                  d={rxSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/85"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </svg>
+            {rxSeries.lastPoint ? (
+              <ChartEndpointSvgDot x={rxSeries.lastPoint.x} y={rxSeries.lastPoint.y} />
+            ) : null}
+          </div>
 
           {tags.map((tag) => (
             <span
@@ -559,67 +577,62 @@ function TemperatureHistoryChart({
         </div>
       ) : (
         <div className="relative mt-2 pr-22">
-          <svg
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-            className="block h-[112px] w-full overflow-visible"
-            role="img"
-            aria-label={title}
-          >
-            <line
-              x1={0}
-              y1={CHART_HEIGHT - 0.5}
-              x2={CHART_WIDTH}
-              y2={CHART_HEIGHT - 0.5}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={0}
-              y1={midY}
-              x2={CHART_WIDTH}
-              y2={midY}
-              className="stroke-(--glimmer-line)"
-              strokeWidth={1}
-              strokeDasharray="2 5"
-              vectorEffect="non-scaling-stroke"
-            />
-            {gpuSeries?.linePath ? (
-              <path
-                d={gpuSeries.linePath}
-                fill="none"
-                className="stroke-foreground/55"
-                strokeWidth={1.3}
-                strokeDasharray="2 4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+          <div className="relative">
+            <svg
+              viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+              preserveAspectRatio="none"
+              className="block h-[112px] w-full overflow-visible"
+              role="img"
+              aria-label={title}
+            >
+              <line
+                x1={0}
+                y1={CHART_HEIGHT - 0.5}
+                x2={CHART_WIDTH}
+                y2={CHART_HEIGHT - 0.5}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
-            ) : null}
-            {cpuSeries?.areaPath ? (
-              <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
-            ) : null}
-            {cpuSeries?.linePath ? (
-              <path
-                d={cpuSeries.linePath}
-                fill="none"
-                className="stroke-foreground/85"
-                strokeWidth={1.6}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              <line
+                x1={0}
+                y1={midY}
+                x2={CHART_WIDTH}
+                y2={midY}
+                className="stroke-(--glimmer-line)"
+                strokeWidth={1}
+                strokeDasharray="2 5"
                 vectorEffect="non-scaling-stroke"
               />
-            ) : null}
-          </svg>
-
-          {leadLastPoint ? (
-            <span
-              aria-hidden
-              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
-              style={{ top: `${(leadLastPoint.y / CHART_HEIGHT) * 112}px` }}
-            />
-          ) : null}
+              {gpuSeries?.linePath ? (
+                <path
+                  d={gpuSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/55"
+                  strokeWidth={1.3}
+                  strokeDasharray="2 4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {cpuSeries?.areaPath ? (
+                <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
+              ) : null}
+              {cpuSeries?.linePath ? (
+                <path
+                  d={cpuSeries.linePath}
+                  fill="none"
+                  className="stroke-foreground/85"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </svg>
+            {leadLastPoint ? <ChartEndpointSvgDot x={leadLastPoint.x} y={leadLastPoint.y} /> : null}
+          </div>
 
           {tags.map((tag) => (
             <span
@@ -706,6 +719,14 @@ function ProcessRow({
 
 export function SystemMetricsPage() {
   const { locale, t } = useSystemMetricsText();
+  const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
+
+  const effectiveEnvironmentId: EnvironmentId | null =
+    selectedEnvironmentId &&
+    allTargets.some((target) => target.environmentId === selectedEnvironmentId)
+      ? selectedEnvironmentId
+      : (primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null);
 
   const [payload, setPayload] = useState<SystemMetricsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -717,6 +738,16 @@ export function SystemMetricsPage() {
 
   const manualAbortRef = useRef<AbortController | null>(null);
 
+  const handleSelectHost = (nextId: EnvironmentId) => {
+    if (nextId === effectiveEnvironmentId) return;
+    manualAbortRef.current?.abort();
+    setSelectedEnvironmentId(nextId);
+    setPayload(null);
+    setErrorMessage(null);
+    setLoading(true);
+    setConnectionState("connecting");
+  };
+
   const handleManualRefresh = useStableCallback(async () => {
     manualAbortRef.current?.abort();
     const controller = new AbortController();
@@ -724,6 +755,7 @@ export function SystemMetricsPage() {
     setRefreshing(true);
 
     const result = await fetchSystemMetrics({
+      environmentId: effectiveEnvironmentId,
       forceRefresh: true,
       signal: controller.signal,
     });
@@ -749,6 +781,7 @@ export function SystemMetricsPage() {
     }
 
     const unsubscribe = subscribeSystemMetrics({
+      environmentId: effectiveEnvironmentId,
       onSnapshot: (next) => {
         setPayload(next);
         setErrorMessage(null);
@@ -764,7 +797,7 @@ export function SystemMetricsPage() {
     return () => {
       unsubscribe();
     };
-  }, [paused]);
+  }, [paused, effectiveEnvironmentId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts any pending manual refresh request when leaving the page.
   useEffect(() => {
@@ -844,6 +877,28 @@ export function SystemMetricsPage() {
           </div>
 
           <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
+            {allTargets.length > 1 && effectiveEnvironmentId ? (
+              <Select
+                value={effectiveEnvironmentId}
+                onValueChange={(value) => {
+                  if (value) handleSelectHost(value as EnvironmentId);
+                }}
+              >
+                <SelectTrigger size="compact" variant="ghost" aria-label={t("Select host")}>
+                  <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                  <SelectValue>
+                    {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {allTargets.map((target) => (
+                    <SelectItem key={target.environmentId} value={target.environmentId}>
+                      {target.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : null}
             <Button
               size="xs"
               variant={paused ? "secondary" : "ghost-muted"}
@@ -1193,7 +1248,7 @@ export function SystemMetricsPage() {
 
                 {/* Heavy-load concurrency guard entry preserved */}
                 <div className="border-t border-(--glimmer-line) pt-4 pb-2">
-                  <HeavyLoadQueueMetricsCard />
+                  <HeavyLoadQueueMetricsCard environmentId={effectiveEnvironmentId} />
                 </div>
               </>
             ) : null}

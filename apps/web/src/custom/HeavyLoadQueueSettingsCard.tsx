@@ -2,26 +2,33 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useLocale } from "gt-react";
-import { ShieldCheckIcon } from "lucide-react";
+import { ArrowUpRightIcon, PlayIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
+import { toastManager } from "../components/ui/toast";
 import { isChineseLocale } from "../i18n/customLocale";
 import { cn } from "../lib/utils";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
+import { buildThreadRouteParams } from "../threadRoutes";
 import {
   DEFAULT_HEAVY_LOAD_MAX_CONCURRENT,
   EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT,
   HEAVY_LOAD_MAX_CONCURRENT_OPTIONS,
+  cancelHeavyLoadQueueEntry,
   fetchHeavyLoadQueueStatus,
+  prioritizeHeavyLoadQueueEntry,
   subscribeSharedHeavyLoadQueue,
   updateHeavyLoadQueueConfig,
   type HeavyLoadQueueSnapshot,
@@ -44,6 +51,18 @@ const COPY_ZH = {
   loading: "读取中…",
   noPermission: "当前会话缺少修改并发保护配置的权限。",
   disconnected: "未连接到可用环境。",
+  activeSectionHeading: "正在占用并发槽 ({count})",
+  queuedSectionHeading: "排队等待中 ({count})",
+  untitledThread: "未命名会话",
+  bypassedTag: "优先直通",
+  openThread: "打开会话",
+  runNow: "立即执行",
+  cancelQueue: "取消排队",
+  cancelling: "取消中…",
+  prioritizing: "提权中…",
+  cancelSucceeded: "已取消该任务的排队",
+  prioritizeSucceeded: "已优先放行该排队任务",
+  actionFailed: "队列操作失败",
 } as const;
 
 const COPY_EN = {
@@ -63,6 +82,18 @@ const COPY_EN = {
   loading: "Loading…",
   noPermission: "This session lacks permission to change heavy-load guard settings.",
   disconnected: "No connected environment available.",
+  activeSectionHeading: "Active slots ({count})",
+  queuedSectionHeading: "Queued tasks ({count})",
+  untitledThread: "Untitled thread",
+  bypassedTag: "Prioritized",
+  openThread: "Open thread",
+  runNow: "Run now",
+  cancelQueue: "Cancel",
+  cancelling: "Cancelling…",
+  prioritizing: "Starting…",
+  cancelSucceeded: "Cancelled queued task",
+  prioritizeSucceeded: "Prioritized queued task",
+  actionFailed: "Queue action failed",
 } as const;
 
 function interpolate(template: string, values: Readonly<Record<string, string | number>>): string {
@@ -189,6 +220,12 @@ function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null)
     setErrorState({ key: envKey, message: result.error });
   };
 
+  const applySnapshot = (nextSnapshot: HeavyLoadQueueSnapshot) => {
+    if (envKey === null) return;
+    setState({ key: envKey, loaded: true, snapshot: nextSnapshot });
+    setErrorState({ key: envKey, message: null });
+  };
+
   return {
     environmentId,
     canOperate,
@@ -198,7 +235,196 @@ function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null)
     errorMessage,
     controlsDisabled,
     updateConfig,
+    applySnapshot,
   };
+}
+
+function HeavyLoadQueueDetailsList({
+  environmentId,
+  snapshot,
+  canOperate,
+  copy,
+  onSnapshotChange,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly snapshot: HeavyLoadQueueSnapshot;
+  readonly canOperate: boolean;
+  readonly copy: typeof COPY_ZH | typeof COPY_EN;
+  readonly onSnapshotChange: (snapshot: HeavyLoadQueueSnapshot) => void;
+}) {
+  const navigate = useNavigate();
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  if (snapshot.active.length === 0 && snapshot.queued.length === 0) {
+    return null;
+  }
+
+  const openThread = (rawThreadId: string) => {
+    if (!environmentId || !rawThreadId.trim()) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({
+        environmentId,
+        threadId: ThreadId.make(rawThreadId.trim()),
+      }),
+    });
+  };
+
+  const handlePrioritize = async (queueId: string, threadId: string) => {
+    if (!environmentId || !canOperate || busyKey !== null) return;
+    setBusyKey(`prioritize:${queueId}`);
+    const result = await prioritizeHeavyLoadQueueEntry({
+      environmentId,
+      queueId,
+      threadId,
+    });
+    setBusyKey(null);
+    if (result.ok) {
+      onSnapshotChange(result.snapshot);
+      toastManager.add({ type: "success", title: copy.prioritizeSucceeded });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: copy.actionFailed,
+        description: result.error,
+      });
+    }
+  };
+
+  const handleCancel = async (queueId: string, threadId: string) => {
+    if (!environmentId || !canOperate || busyKey !== null) return;
+    setBusyKey(`cancel:${queueId}`);
+    const result = await cancelHeavyLoadQueueEntry({
+      environmentId,
+      queueId,
+      threadId,
+    });
+    setBusyKey(null);
+    if (result.ok) {
+      onSnapshotChange(result.snapshot);
+      toastManager.add({ type: "success", title: copy.cancelSucceeded });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: copy.actionFailed,
+        description: result.error,
+      });
+    }
+  };
+
+  return (
+    <div
+      data-slot="heavy-load-queue-details"
+      className="space-y-2.5 border-t border-border/60 pt-2.5 text-xs"
+    >
+      {snapshot.active.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="text-2xs font-medium text-muted-foreground">
+            {interpolate(copy.activeSectionHeading, { count: snapshot.active.length })}
+          </div>
+          <ul className="space-y-1">
+            {snapshot.active.map((item) => {
+              const title = item.title.trim() || copy.untitledThread;
+              const modelSummary = [item.model, item.effort].filter(Boolean).join(" · ");
+              return (
+                <li
+                  key={item.queueId}
+                  data-heavy-load-active-item={item.queueId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span aria-hidden="true" className="glimmer-lamp-sm shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => openThread(item.threadId)}
+                      className="inline-flex min-w-0 cursor-pointer items-center gap-1 truncate text-left font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                    >
+                      <span className="truncate">{title}</span>
+                      <ArrowUpRightIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                    </button>
+                    {item.bypassed ? (
+                      <Badge size="sm" variant="info">
+                        {copy.bypassedTag}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {modelSummary ? (
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                      {modelSummary}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+
+      {snapshot.queued.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="text-2xs font-medium text-muted-foreground">
+            {interpolate(copy.queuedSectionHeading, { count: snapshot.queued.length })}
+          </div>
+          <ul className="space-y-1">
+            {snapshot.queued.map((item) => {
+              const title = item.title.trim() || copy.untitledThread;
+              const modelSummary = [item.model, item.effort].filter(Boolean).join(" · ");
+              const cancelling = busyKey === `cancel:${item.queueId}`;
+              const prioritizing = busyKey === `prioritize:${item.queueId}`;
+              return (
+                <li
+                  key={item.queueId}
+                  data-heavy-load-queued-item={item.queueId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/8 px-2.5 py-1.5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Badge size="sm" variant="warning">
+                      <span className="font-mono tabular-nums">{`#${item.position}`}</span>
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => openThread(item.threadId)}
+                      className="inline-flex min-w-0 cursor-pointer items-center gap-1 truncate text-left font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                    >
+                      <span className="truncate">{title}</span>
+                      <ArrowUpRightIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                    </button>
+                    {modelSummary ? (
+                      <span className="hidden shrink-0 font-mono text-2xs text-muted-foreground sm:inline">
+                        {modelSummary}
+                      </span>
+                    ) : null}
+                  </div>
+                  {canOperate ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        size="micro"
+                        variant="outline"
+                        disabled={busyKey !== null}
+                        onClick={() => void handlePrioritize(item.queueId, item.threadId)}
+                      >
+                        <PlayIcon aria-hidden="true" />
+                        <span>{prioritizing ? copy.prioritizing : copy.runNow}</span>
+                      </Button>
+                      <Button
+                        size="micro"
+                        variant="destructive-outline"
+                        disabled={busyKey !== null}
+                        onClick={() => void handleCancel(item.queueId, item.threadId)}
+                      >
+                        <XIcon aria-hidden="true" />
+                        <span>{cancelling ? copy.cancelling : copy.cancelQueue}</span>
+                      </Button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function MaxConcurrentPicker({
@@ -369,6 +595,14 @@ export function HeavyLoadQueueSettingsSection({
           />
         }
       />
+
+      <HeavyLoadQueueDetailsList
+        environmentId={controller.environmentId}
+        snapshot={controller.snapshot}
+        canOperate={controller.canOperate}
+        copy={copy}
+        onSnapshotChange={controller.applySnapshot}
+      />
     </SettingsSection>
   );
 }
@@ -431,6 +665,14 @@ export function HeavyLoadQueueMetricsCard({
       {controller.errorMessage ? (
         <p className="text-xs text-destructive-foreground">{controller.errorMessage}</p>
       ) : null}
+
+      <HeavyLoadQueueDetailsList
+        environmentId={controller.environmentId}
+        snapshot={controller.snapshot}
+        canOperate={controller.canOperate}
+        copy={copy}
+        onSnapshotChange={controller.applySnapshot}
+      />
     </section>
   );
 }

@@ -441,7 +441,11 @@ import {
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
-import { HiddenThreadContext, SplitChatPaneContext } from "./chat/backgroundThread";
+import {
+  HiddenThreadContext,
+  KeepAliveHiddenContext,
+  SplitChatPaneContext,
+} from "./chat/backgroundThread";
 import {
   insertTextIntoDraftTarget,
   markActiveComposerTarget,
@@ -632,6 +636,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const composerDraftTarget = queuedRunEdit.draftTarget;
   const isHiddenThread = use(HiddenThreadContext);
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const splitPaneId = use(SplitChatPaneContext);
   const activeComposerId = splitPaneId
     ? `split:${splitPaneId}`
@@ -711,11 +716,16 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
+  // Select only when a citation fragment is present so normal route switches never re-render ChatView.
+  const citationHref = useLocation({
+    select: (location) =>
+      assistantCitationFromLocation(location.href) !== null ? location.href : "",
+  });
   const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
+    select: (location) =>
+      assistantCitationFromLocation(location.href) !== null
+        ? (location.state.assistantCitationActivation ?? location.state.__TSR_key)
+        : undefined,
   });
   const citationLocation = { href: citationHref, key: citationKey };
   const locationCitation = assistantCitationFromLocation(citationLocation.href);
@@ -863,13 +873,15 @@ export default function ChatView(props: ChatViewProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pane container width so inline right panels do not crush narrow split panes
   useLayoutEffect(() => {
     if (!workspaceLayoutElement || paneToolbarTarget === null) return;
-    const update = () => {
-      const width = workspaceLayoutElement.clientWidth;
-      const narrow = width > 0 && width < NARROW_PANE_RIGHT_PANEL_MIN_WIDTH;
+    const applyWidth = (width: number) => {
+      if (width <= 0) return;
+      const narrow = width < NARROW_PANE_RIGHT_PANEL_MIN_WIDTH;
       setIsNarrowPaneForRightPanel((current) => (current === narrow ? current : narrow));
     };
-    update();
-    return observeResize(workspaceLayoutElement, update);
+    applyWidth(workspaceLayoutElement.clientWidth);
+    return observeResize(workspaceLayoutElement, (entries) => {
+      applyWidth(entries.at(-1)?.contentRect.width ?? workspaceLayoutElement.clientWidth);
+    });
   }, [paneToolbarTarget, workspaceLayoutElement]);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
@@ -1803,9 +1815,11 @@ export default function ChatView(props: ChatViewProps) {
   // The structure has no assistant or reasoning text, so those rows stay out of
   // ChatView's own entries (anchoring, rewind, prompt history); ThreadTimeline
   // renders every row from the live turn items.
-  const serverTimelineRows = serverVisibleTurnItems.filter(isCompleteTurnItemRow);
-  const hasStreamedTimelineRows =
-    isServerThread && serverTimelineRows.length !== serverVisibleTurnItems.length;
+  const allServerTurnItemsComplete = serverVisibleTurnItems.every(isCompleteTurnItemRow);
+  const serverTimelineRows = allServerTurnItemsComplete
+    ? serverVisibleTurnItems
+    : serverVisibleTurnItems.filter(isCompleteTurnItemRow);
+  const hasStreamedTimelineRows = isServerThread && !allServerTurnItemsComplete;
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...timelineEntriesInput,
     visibleTurnItems: serverTimelineRows,
@@ -2138,8 +2152,11 @@ export default function ChatView(props: ChatViewProps) {
   const onInterruptStable = useStableCallback(onInterrupt);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
-    () => (embedded ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
-    [embedded, focusComposerStable],
+    () =>
+      embedded || backgroundThread
+        ? undefined
+        : subscribeSnapShotComposerFocus(focusComposerStable),
+    [backgroundThread, embedded, focusComposerStable],
   );
   const insertArtifactTemplate = (template: CodexArtifactTemplate) => {
     const composer = composerRef.current;
@@ -2433,7 +2450,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded,
+    !embedded && !backgroundThread,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
@@ -2442,6 +2459,7 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (
       embedded ||
+      backgroundThread ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
       isMobileViewport ||
@@ -2473,6 +2491,7 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [
     activeThread?.id,
+    backgroundThread,
     embedded,
     focusComposerStable,
     isCoarsePointer,
@@ -3076,7 +3095,8 @@ export default function ChatView(props: ChatViewProps) {
     editableFocus: isEditableFocused(eventTarget),
     modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
     composerFocus:
-      document.activeElement?.getAttribute("data-testid") === "composer-editor" &&
+      (document.activeElement?.getAttribute("data-composer-editor") === "true" ||
+        document.activeElement?.getAttribute("data-testid") === "composer-editor") &&
       isInSideChatPane(document.activeElement) === embedded,
     draftThreadRoute: routeKind === "draft",
     turnRunning: phase === "running" || phase === "connecting",
@@ -3179,7 +3199,7 @@ export default function ChatView(props: ChatViewProps) {
     closeActiveRightPanelSurfaceStable,
   ]);
 
-  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(embedded || backgroundThread ? null : activeThreadId, composerRef);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
@@ -4195,7 +4215,7 @@ export default function ChatView(props: ChatViewProps) {
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {paneToolbarControls}
-      {parentPanel !== undefined ? null : (
+      {parentPanel !== undefined || keepAliveHidden ? null : (
         <DeviceSetupDialogHost
           threadKey={activeThreadKey}
           threadRef={activeThreadRef}
@@ -4204,6 +4224,7 @@ export default function ChatView(props: ChatViewProps) {
       )}
       {paneToolbarTarget === null &&
       !embedded &&
+      !keepAliveHidden &&
       (rightPanelControlsAtRoot || (splitManagedHeader && !rightPanelControlsInPanel))
         ? panelLayoutControls
         : null}
@@ -4312,7 +4333,7 @@ export default function ChatView(props: ChatViewProps) {
               skills: timelineSkills,
               progressive: serverConfig?.threadFindProgressive === true,
               thread: activeThreadRef,
-              enabled: threadFindEnabled,
+              enabled: threadFindEnabled && !keepAliveHidden,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -4379,10 +4400,13 @@ export default function ChatView(props: ChatViewProps) {
               data-chat-conversation-area="true"
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
-              {embedded || assistantConversation ? null : <StardustParticles busy={isWorking} />}
+              {embedded || assistantConversation ? null : (
+                <StardustParticles busy={isWorking || isHiddenThread} />
+              )}
               {timelineEmpty && !threadDetailLoading ? assistantConversation?.greeting : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  keepAlivePoolEnabled={!embedded && assistantConversation === undefined}
                   approvalsInTaskTrail={taskTrail !== null}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
@@ -5118,7 +5142,7 @@ export default function ChatView(props: ChatViewProps) {
         {!embedded ? (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
-            activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
+            activeTerminalOpen={!keepAliveHidden && Boolean(terminalUiState.terminalOpen)}
             composerHeight={composerReservedHeight}
             launchContext={activeTerminalLaunchContext ?? null}
             splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
@@ -5212,17 +5236,19 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
-      <RevertConfirmHost
-        threadKey={routeThreadKey}
-        environmentId={environmentId}
-        taskFolderPath={activeThreadWorktreePath}
-        projection={serverProjection}
-        worktreePath={activeThread?.worktreePath ?? null}
-        onConfirm={onConfirmRevertStable}
-      />
-      {embedded ? null : <LinkPullRequestDialogHost />}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
-      <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      {keepAliveHidden ? null : (
+        <RevertConfirmHost
+          threadKey={routeThreadKey}
+          environmentId={environmentId}
+          taskFolderPath={activeThreadWorktreePath}
+          projection={serverProjection}
+          worktreePath={activeThread?.worktreePath ?? null}
+          onConfirm={onConfirmRevertStable}
+        />
+      )}
+      {embedded || keepAliveHidden ? null : <LinkPullRequestDialogHost />}
+      {isHiddenThread ? null : <ThreadVisitWatermark threadRef={routeThreadRef} />}
+      {keepAliveHidden ? null : <ExpandedImageDialogHost threadKey={routeThreadKey} />}
     </div>
   );
   return (

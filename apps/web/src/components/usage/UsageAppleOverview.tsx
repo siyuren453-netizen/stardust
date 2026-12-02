@@ -15,7 +15,16 @@ import {
   isModelCostUnknown,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -32,6 +41,28 @@ import { UsageSegments as ToggleGroup } from "./UsageSegments";
 import "./costTokensV9.css";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+
+function useResponsiveChartWidth(
+  containerRef: RefObject<HTMLElement | null>,
+  fallback = 960,
+): number {
+  const [width, setWidth] = useState(fallback);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks chart container inline width via ResizeObserver so SVG viewBox stays 1:1 with CSS pixels in narrow modals
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const sync = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) {
+        const clamped = Math.max(420, Math.min(1040, next));
+        setWidth((prev) => (Math.abs(prev - clamped) >= 4 ? clamped : prev));
+      }
+    };
+    sync();
+    return observeResize(el, sync);
+  }, [containerRef]);
+  return width;
+}
 
 const ACCENT_TIERS = [100, 72, 46, 24] as const;
 const accentTier = (index: number) =>
@@ -289,21 +320,31 @@ export function UsageActivityHeatmap({
   const heatGrid = (
     <div
       className="usage-heat-grid"
-      role="img"
+      role="group"
       aria-label={copy("Hourly usage over the last 7 days")}
     >
-      {grid.map((cells, row) => (
-        <div className="usage-heat-row" key={days[row]}>
-          <span>{copy(WEEKDAYS[weekdayOf[row] ?? 0] ?? "")}</span>
-          {HOURS.map((hour) => (
-            <i
-              key={hour}
-              data-level={level(cells[hour] ?? 0)}
-              style={{ animationDelay: `${(row * 24 + hour) * 7}ms` }}
-            />
-          ))}
-        </div>
-      ))}
+      {grid.map((cells, row) => {
+        const dayName = copy(WEEKDAYS[weekdayOf[row] ?? 0] ?? "");
+        return (
+          <div className="usage-heat-row" key={days[row]}>
+            <span>{dayName}</span>
+            {HOURS.map((hour) => {
+              const value = cells[hour] ?? 0;
+              const label = `${dayName} ${String(hour).padStart(2, "0")}:00 · ${format(value)}`;
+              return (
+                <i
+                  key={hour}
+                  tabIndex={0}
+                  role="img"
+                  aria-label={label}
+                  data-level={level(value)}
+                  style={{ animationDelay: `${(row * 24 + hour) * 7}ms` }}
+                />
+              );
+            })}
+          </div>
+        );
+      })}
     </div>
   );
   return (
@@ -320,13 +361,13 @@ export function UsageActivityHeatmap({
         </div>
         {heatGrid}
         <div className="usage-heat-foot">
-          <span>{pending ? copy("Loading….") : heatSummary(grid, weekdayOf)}</span>
+          <span>{pending ? copy("Loading…") : heatSummary(grid, weekdayOf)}</span>
           <span className="usage-heat-legend" aria-hidden>
             {copy("Less")}
             {[0, 1, 2, 3, 4, 5].map((value) => (
               <i key={value} data-level={value} />
             ))}
-            {copy("More.")}
+            {copy("More")}
           </span>
         </div>
       </section>
@@ -1145,9 +1186,14 @@ function V9ActivityHeatmapCard({
           </div>
           <div
             data-ctv9="hm-grid"
-            role="img"
+            role="group"
             aria-label={copy("Hourly usage over the last 7 days")}
             onMouseLeave={() => setDotReadout(null)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setDotReadout(null);
+              }
+            }}
           >
             <div />
             {HOURS.map((hour) => (
@@ -1157,6 +1203,27 @@ function V9ActivityHeatmapCard({
             ))}
             {days.map((day, row) => {
               const dLabel = weekdayLabel(row);
+              const handleDotKeyDown = (
+                event: KeyboardEvent<HTMLButtonElement>,
+                rowIndex: number,
+                hourIndex: number,
+              ) => {
+                let nextRow = rowIndex;
+                let nextHour = hourIndex;
+                if (event.key === "ArrowRight") nextHour = Math.min(23, hourIndex + 1);
+                else if (event.key === "ArrowLeft") nextHour = Math.max(0, hourIndex - 1);
+                else if (event.key === "ArrowDown")
+                  nextRow = Math.min(days.length - 1, rowIndex + 1);
+                else if (event.key === "ArrowUp") nextRow = Math.max(0, rowIndex - 1);
+                else return;
+                event.preventDefault();
+                const gridEl = event.currentTarget.parentElement;
+                gridEl
+                  ?.querySelector<HTMLButtonElement>(
+                    `[data-ctv9="hm-dot"][data-hm-row="${nextRow}"][data-hm-hour="${nextHour}"]`,
+                  )
+                  ?.focus();
+              };
               return (
                 <Fragment key={day}>
                   <div data-ctv9="hm-lbl">{dLabel}</div>
@@ -1170,11 +1237,18 @@ function V9ActivityHeatmapCard({
                         hour: hrText,
                       });
                       return (
-                        <div
+                        <button
                           key={hour}
+                          type="button"
                           data-ctv9="hm-dot"
                           data-hm-state="missing"
+                          data-hm-row={row}
+                          data-hm-hour={hour}
+                          aria-label={info}
                           onMouseEnter={() => setDotReadout(info)}
+                          onFocus={() => setDotReadout(info)}
+                          onClick={() => setDotReadout(info)}
+                          onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                         />
                       );
                     }
@@ -1184,11 +1258,18 @@ function V9ActivityHeatmapCard({
                         hour: hrText,
                       });
                       return (
-                        <div
+                        <button
                           key={hour}
+                          type="button"
                           data-ctv9="hm-dot"
                           data-hm-state="zero"
+                          data-hm-row={row}
+                          data-hm-hour={hour}
+                          aria-label={info}
                           onMouseEnter={() => setDotReadout(info)}
+                          onFocus={() => setDotReadout(info)}
+                          onClick={() => setDotReadout(info)}
+                          onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                         />
                       );
                     }
@@ -1218,12 +1299,19 @@ function V9ActivityHeatmapCard({
                               value: formatTokens(val),
                             });
                     return (
-                      <div
+                      <button
                         key={hour}
+                        type="button"
                         data-ctv9="hm-dot"
                         data-lv={lv}
                         data-hm-state="active"
+                        data-hm-row={row}
+                        data-hm-hour={hour}
+                        aria-label={info}
                         onMouseEnter={() => setDotReadout(info)}
+                        onFocus={() => setDotReadout(info)}
+                        onClick={() => setDotReadout(info)}
+                        onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                       />
                     );
                   })}
@@ -1474,6 +1562,8 @@ export function V9CostDashboard({
 }: V9CostDashboardProps) {
   const text = useUiText();
   const areaGradId = useId();
+  const chartBoxRef = useRef<HTMLDivElement>(null);
+  const chartW = useResponsiveChartWidth(chartBoxRef, 960);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [insightOpen, setInsightOpen] = useState(true);
   const [rankTab, setRankTab] = useState<"model" | "project" | "hour">("model");
@@ -1520,21 +1610,22 @@ export function V9CostDashboard({
     totalTokens: byPeriod.get(period)?.totalTokens ?? 0,
   }));
 
-  const L = 42;
-  const R = 1024;
+  const L = 46;
+  const R = chartW - 14;
   const T = 12;
   const B = 158;
-  const CW = R - L;
+  const CW = Math.max(120, R - L);
   const CH = B - T;
   const maxRaw = Math.max(...chartRows.map((row) => row.costUsd), 0);
   const maxV = (maxRaw > 0 ? maxRaw : 1) * 1.12;
   const slotW = CW / Math.max(1, chartRows.length);
   const bw = Math.min(26, slotW * 0.62);
+  const maxTicks = Math.max(4, Math.floor(CW / 64));
   const labelEvery = hourly
-    ? 3
-    : chartRows.length <= 10
+    ? Math.max(3, Math.ceil(chartRows.length / maxTicks))
+    : chartRows.length <= maxTicks
       ? 1
-      : Math.max(1, Math.ceil(chartRows.length / 8));
+      : Math.max(1, Math.ceil(chartRows.length / maxTicks));
 
   const areaPoints = chartRows.map(
     (row, i) => [L + (i + 0.5) * slotW, B - (row.costUsd / maxV) * CH] as const,
@@ -1726,141 +1817,167 @@ export function V9CostDashboard({
           </div>
         </div>
 
-        <svg
-          data-ctv9="hero-chart-svg"
-          viewBox="0 0 1040 184"
-          role="img"
-          aria-label={copy("Cost trend. Hover for period details.")}
-          onMouseLeave={() => setHoveredIndex(null)}
-        >
-          {[0, 1, 2, 3].map((i) => {
-            const y = B - (i / 3) * CH;
-            const v = (i / 3) * maxV;
-            return (
-              <g key={i}>
-                <line x1={L} y1={y} x2={R} y2={y} stroke="var(--hair)" />
-                <text
-                  x={L - 8}
-                  y={y + 3.5}
-                  textAnchor="end"
-                  fontSize="10.5"
-                  fill="var(--fg-3)"
-                  data-ctv9-num
-                >
-                  {formatAxisUsd(v, maxV)}
-                </text>
-              </g>
-            );
-          })}
+        <div ref={chartBoxRef}>
+          <svg
+            data-ctv9="hero-chart-svg"
+            viewBox={`0 0 ${chartW} 184`}
+            role="img"
+            aria-label={copy("Cost trend. Hover for period details.")}
+            onMouseLeave={() => setHoveredIndex(null)}
+          >
+            {[0, 1, 2, 3].map((i) => {
+              const y = B - (i / 3) * CH;
+              const v = (i / 3) * maxV;
+              return (
+                <g key={i}>
+                  <line x1={L} y1={y} x2={R} y2={y} stroke="var(--hair)" />
+                  <text
+                    x={L - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize="11"
+                    fill="var(--fg-3)"
+                    data-ctv9-num
+                  >
+                    {formatAxisUsd(v, maxV)}
+                  </text>
+                </g>
+              );
+            })}
 
-          {chartStyle === "bar" ? (
-            <g data-v9-cost-bars>
-              {chartRows.map((row, i) => {
-                const cx = L + (i + 0.5) * slotW;
-                const bh = row.costUsd > 0 ? Math.max(3, (row.costUsd / maxV) * CH) : 0;
-                const sel = selectedPeriod === row.period;
-                const op = selectedPeriod !== null && !sel ? 0.32 : 1;
-                const showTick = i % labelEvery === 0 || sel;
-                return (
-                  <g
-                    key={row.period}
-                    data-ctv9="chart-col-g"
-                    data-period={row.period}
-                    opacity={op}
-                    onMouseEnter={() => setHoveredIndex(i)}
-                    onClick={() => onSelectPeriod(sel ? null : row.period)}
-                  >
-                    <rect x={L + i * slotW} y={T} width={slotW} height={CH} fill="transparent" />
-                    {bh > 0 ? (
-                      <rect
-                        x={cx - bw / 2}
-                        y={B - bh}
-                        width={bw}
-                        height={bh}
-                        rx={5}
-                        fill="var(--ac)"
-                      />
-                    ) : null}
-                    {showTick ? (
-                      <text
-                        x={cx}
-                        y={B + 18}
-                        textAnchor="middle"
-                        fontSize="10.5"
-                        fill={sel ? "var(--fg)" : "var(--fg-3)"}
-                        fontWeight={sel ? 700 : 400}
-                        data-ctv9-num
-                      >
-                        {row.label}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </g>
-          ) : (
-            <g data-v9-cost-area>
-              <defs>
-                <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--ac)" stopOpacity={0.26} />
-                  <stop offset="100%" stopColor="var(--ac)" stopOpacity={0.01} />
-                </linearGradient>
-              </defs>
-              {areaPoints.length >= 2 ? (
-                <>
-                  <path
-                    d={`${areaLineD} L ${areaPoints.at(-1)![0].toFixed(2)} ${B} L ${areaPoints[0]![0].toFixed(2)} ${B} Z`}
-                    fill={`url(#${areaGradId})`}
-                  />
-                  <path
-                    d={areaLineD}
-                    fill="none"
-                    stroke="var(--ac)"
-                    strokeWidth={2.2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </>
-              ) : null}
-              {areaPoints.map((pt, i) => {
-                const row = chartRows[i]!;
-                const sel = selectedPeriod === row.period;
-                const showTick = i % labelEvery === 0 || sel;
-                return (
-                  <g
-                    key={row.period}
-                    data-ctv9="chart-col-g"
-                    data-period={row.period}
-                    onMouseEnter={() => setHoveredIndex(i)}
-                    onClick={() => onSelectPeriod(sel ? null : row.period)}
-                  >
-                    <circle cx={pt[0]} cy={pt[1]} r={sel ? 5 : 2.8} fill="var(--ac)" />
-                    <rect
-                      x={pt[0] - slotW / 2}
-                      y={T}
-                      width={slotW}
-                      height={CH}
-                      fill="transparent"
+            {chartStyle === "bar" ? (
+              <g data-v9-cost-bars>
+                {chartRows.map((row, i) => {
+                  const cx = L + (i + 0.5) * slotW;
+                  const bh = row.costUsd > 0 ? Math.max(3, (row.costUsd / maxV) * CH) : 0;
+                  const sel = selectedPeriod === row.period;
+                  const op = selectedPeriod !== null && !sel ? 0.32 : 1;
+                  const showTick = i % labelEvery === 0 || sel;
+                  return (
+                    <g
+                      key={row.period}
+                      data-ctv9="chart-col-g"
+                      data-period={row.period}
+                      tabIndex={0}
+                      role="button"
+                      aria-pressed={sel}
+                      aria-label={`${row.label} · ${formatUsd(row.costUsd)}`}
+                      opacity={op}
+                      onMouseEnter={() => setHoveredIndex(i)}
+                      onFocus={() => setHoveredIndex(i)}
+                      onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                      onClick={() => onSelectPeriod(sel ? null : row.period)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onSelectPeriod(sel ? null : row.period);
+                        }
+                      }}
+                    >
+                      <rect x={L + i * slotW} y={T} width={slotW} height={CH} fill="transparent" />
+                      {bh > 0 ? (
+                        <rect
+                          x={cx - bw / 2}
+                          y={B - bh}
+                          width={bw}
+                          height={bh}
+                          rx={5}
+                          fill="var(--ac)"
+                        />
+                      ) : null}
+                      {showTick ? (
+                        <text
+                          x={cx}
+                          y={B + 18}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fill={sel ? "var(--fg)" : "var(--fg-3)"}
+                          fontWeight={sel ? 700 : 400}
+                          data-ctv9-num
+                        >
+                          {row.label}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+            ) : (
+              <g data-v9-cost-area>
+                <defs>
+                  <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--ac)" stopOpacity={0.26} />
+                    <stop offset="100%" stopColor="var(--ac)" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                {areaPoints.length >= 2 ? (
+                  <>
+                    <path
+                      d={`${areaLineD} L ${areaPoints.at(-1)![0].toFixed(2)} ${B} L ${areaPoints[0]![0].toFixed(2)} ${B} Z`}
+                      fill={`url(#${areaGradId})`}
                     />
-                    {showTick ? (
-                      <text
-                        x={pt[0]}
-                        y={B + 18}
-                        textAnchor="middle"
-                        fontSize="10.5"
-                        fill={sel ? "var(--fg)" : "var(--fg-3)"}
-                        fontWeight={sel ? 700 : 400}
-                        data-ctv9-num
-                      >
-                        {row.label}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </g>
-          )}
-        </svg>
+                    <path
+                      d={areaLineD}
+                      fill="none"
+                      stroke="var(--ac)"
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                ) : null}
+                {areaPoints.map((pt, i) => {
+                  const row = chartRows[i]!;
+                  const sel = selectedPeriod === row.period;
+                  const showTick = i % labelEvery === 0 || sel;
+                  return (
+                    <g
+                      key={row.period}
+                      data-ctv9="chart-col-g"
+                      data-period={row.period}
+                      tabIndex={0}
+                      role="button"
+                      aria-pressed={sel}
+                      aria-label={`${row.label} · ${formatUsd(row.costUsd)}`}
+                      onMouseEnter={() => setHoveredIndex(i)}
+                      onFocus={() => setHoveredIndex(i)}
+                      onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                      onClick={() => onSelectPeriod(sel ? null : row.period)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onSelectPeriod(sel ? null : row.period);
+                        }
+                      }}
+                    >
+                      <circle cx={pt[0]} cy={pt[1]} r={sel ? 5 : 2.8} fill="var(--ac)" />
+                      <rect
+                        x={pt[0] - slotW / 2}
+                        y={T}
+                        width={slotW}
+                        height={CH}
+                        fill="transparent"
+                      />
+                      {showTick ? (
+                        <text
+                          x={pt[0]}
+                          y={B + 18}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fill={sel ? "var(--fg)" : "var(--fg-3)"}
+                          fontWeight={sel ? 700 : 400}
+                          data-ctv9-num
+                        >
+                          {row.label}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+          </svg>
+        </div>
       </section>
 
       <div data-ctv9="two-col-eq">
@@ -2213,6 +2330,8 @@ export function V9TokensDashboard({
   heatmapReferenceTime,
 }: V9TokensDashboardProps) {
   const text = useUiText();
+  const chartBoxRef = useRef<HTMLDivElement>(null);
+  const chartW = useResponsiveChartWidth(chartBoxRef, 960);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [rankExpanded, setRankExpanded] = useState(false);
 
@@ -2232,11 +2351,11 @@ export function V9TokensDashboard({
   const hitRate = cacheTok + freshTok > 0 ? cacheTok / (cacheTok + freshTok) : 0;
   const hitDashOffset = (207.3 * (1 - hitRate)).toFixed(1);
 
-  const L = 44;
-  const R = 1024;
+  const L = 46;
+  const R = chartW - 14;
   const T = 12;
   const B = 158;
-  const CW = R - L;
+  const CW = Math.max(120, R - L);
   const CH = B - T;
   const chartRows = periods.map((period, idx) => {
     const row = periodTotals[idx];
@@ -2258,11 +2377,12 @@ export function V9TokensDashboard({
   const maxV = (maxRaw > 0 ? maxRaw : 1) * 1.12;
   const slotW = CW / Math.max(1, chartRows.length);
   const bw = Math.min(26, slotW * 0.62);
+  const maxTicks = Math.max(4, Math.floor(CW / 64));
   const labelEvery = hourly
-    ? 3
-    : chartRows.length <= 10
+    ? Math.max(3, Math.ceil(chartRows.length / maxTicks))
+    : chartRows.length <= maxTicks
       ? 1
-      : Math.max(1, Math.ceil(chartRows.length / 8));
+      : Math.max(1, Math.ceil(chartRows.length / maxTicks));
 
   const hoveredRow = hoveredIndex === null ? undefined : chartRows[hoveredIndex];
   const readoutText = hoveredRow
@@ -2376,85 +2496,99 @@ export function V9TokensDashboard({
           </div>
         </div>
 
-        <svg
-          data-ctv9="hero-chart-svg"
-          viewBox="0 0 1040 184"
-          role="img"
-          aria-label={hourly ? copy("Hourly tokens") : copy("Daily tokens.")}
-          onMouseLeave={() => setHoveredIndex(null)}
-        >
-          {[0, 1, 2, 3].map((i) => {
-            const y = B - (i / 3) * CH;
-            const v = (i / 3) * maxV;
-            return (
-              <g key={i}>
-                <line x1={L} y1={y} x2={R} y2={y} stroke="var(--hair)" />
-                <text
-                  x={L - 8}
-                  y={y + 3.5}
-                  textAnchor="end"
-                  fontSize="10.5"
-                  fill="var(--fg-3)"
-                  data-ctv9-num
-                >
-                  {v <= 0 ? "0" : formatTokens(v)}
-                </text>
-              </g>
-            );
-          })}
-
-          <g data-v9-token-bars>
-            {chartRows.map((row, i) => {
-              const cx = L + (i + 0.5) * slotW;
-              const x = cx - bw / 2;
-              const sel = selectedPeriod === row.period;
-              const op = selectedPeriod !== null && !sel ? 0.32 : 1;
-              const showTick = i % labelEvery === 0 || sel;
-              const hC = row.cache > 0 ? Math.max(2, (row.cache / maxV) * CH) : 0;
-              const hI = row.fresh > 0 ? Math.max(1.5, (row.fresh / maxV) * CH) : 0;
-              const hO = row.out > 0 ? Math.max(1.5, (row.out / maxV) * CH) : 0;
-              const gap1 = hC > 0 && hI > 0 ? 1.5 : 0;
-              const gap2 = (hC > 0 || hI > 0) && hO > 0 ? 1.5 : 0;
-              const yC = B - hC;
-              const yI = yC - gap1 - hI;
-              const yO = yI - gap2 - hO;
+        <div ref={chartBoxRef}>
+          <svg
+            data-ctv9="hero-chart-svg"
+            viewBox={`0 0 ${chartW} 184`}
+            role="img"
+            aria-label={hourly ? copy("Hourly tokens") : copy("Daily tokens")}
+            onMouseLeave={() => setHoveredIndex(null)}
+          >
+            {[0, 1, 2, 3].map((i) => {
+              const y = B - (i / 3) * CH;
+              const v = (i / 3) * maxV;
               return (
-                <g
-                  key={row.period}
-                  data-ctv9="chart-col-g"
-                  data-period={row.period}
-                  opacity={op}
-                  onMouseEnter={() => setHoveredIndex(i)}
-                  onClick={() => onSelectPeriod(sel ? null : row.period)}
-                >
-                  <rect x={L + i * slotW} y={T} width={slotW} height={CH} fill="transparent" />
-                  {hC > 0 ? (
-                    <rect x={x} y={yC} width={bw} height={hC} rx={4} fill="var(--ac)" />
-                  ) : null}
-                  {hI > 0 ? (
-                    <rect x={x} y={yI} width={bw} height={hI} rx={3} fill="var(--ac-2)" />
-                  ) : null}
-                  {hO > 0 ? (
-                    <rect x={x} y={yO} width={bw} height={hO} rx={3} fill="var(--ac-3)" />
-                  ) : null}
-                  {showTick ? (
-                    <text
-                      x={cx}
-                      y={B + 18}
-                      textAnchor="middle"
-                      fontSize="10.5"
-                      fill={sel ? "var(--fg)" : "var(--fg-3)"}
-                      fontWeight={sel ? 700 : 400}
-                      data-ctv9-num
-                    >
-                      {row.label}
-                    </text>
-                  ) : null}
+                <g key={i}>
+                  <line x1={L} y1={y} x2={R} y2={y} stroke="var(--hair)" />
+                  <text
+                    x={L - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize="11"
+                    fill="var(--fg-3)"
+                    data-ctv9-num
+                  >
+                    {v <= 0 ? "0" : formatTokens(v)}
+                  </text>
                 </g>
               );
             })}
-          </g>
-        </svg>
+
+            <g data-v9-token-bars>
+              {chartRows.map((row, i) => {
+                const cx = L + (i + 0.5) * slotW;
+                const x = cx - bw / 2;
+                const sel = selectedPeriod === row.period;
+                const op = selectedPeriod !== null && !sel ? 0.32 : 1;
+                const showTick = i % labelEvery === 0 || sel;
+                const hC = row.cache > 0 ? Math.max(2, (row.cache / maxV) * CH) : 0;
+                const hI = row.fresh > 0 ? Math.max(1.5, (row.fresh / maxV) * CH) : 0;
+                const hO = row.out > 0 ? Math.max(1.5, (row.out / maxV) * CH) : 0;
+                const gap1 = hC > 0 && hI > 0 ? 1.5 : 0;
+                const gap2 = (hC > 0 || hI > 0) && hO > 0 ? 1.5 : 0;
+                const yC = B - hC;
+                const yI = yC - gap1 - hI;
+                const yO = yI - gap2 - hO;
+                return (
+                  <g
+                    key={row.period}
+                    data-ctv9="chart-col-g"
+                    data-period={row.period}
+                    tabIndex={0}
+                    role="button"
+                    aria-pressed={sel}
+                    aria-label={`${row.label} · ${formatTokens(row.total)}`}
+                    opacity={op}
+                    onMouseEnter={() => setHoveredIndex(i)}
+                    onFocus={() => setHoveredIndex(i)}
+                    onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                    onClick={() => onSelectPeriod(sel ? null : row.period)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onSelectPeriod(sel ? null : row.period);
+                      }
+                    }}
+                  >
+                    <rect x={L + i * slotW} y={T} width={slotW} height={CH} fill="transparent" />
+                    {hC > 0 ? (
+                      <rect x={x} y={yC} width={bw} height={hC} rx={4} fill="var(--ac)" />
+                    ) : null}
+                    {hI > 0 ? (
+                      <rect x={x} y={yI} width={bw} height={hI} rx={3} fill="var(--ac-2)" />
+                    ) : null}
+                    {hO > 0 ? (
+                      <rect x={x} y={yO} width={bw} height={hO} rx={3} fill="var(--ac-3)" />
+                    ) : null}
+                    {showTick ? (
+                      <text
+                        x={cx}
+                        y={B + 18}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fill={sel ? "var(--fg)" : "var(--fg-3)"}
+                        fontWeight={sel ? 700 : 400}
+                        data-ctv9-num
+                      >
+                        {row.label}
+                      </text>
+                    ) : null}
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+        </div>
 
         <div data-ctv9="tok-legend">
           <span data-ctv9="tok-legend-item">

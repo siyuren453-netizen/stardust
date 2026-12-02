@@ -396,7 +396,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-hover: var(--sidebar-row-hover);
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
-  --color-sidebar-running-dot: light-dark(#0071e3, #3b9eff);
+  --color-sidebar-running-dot: var(--glimmer-lamp, var(--primary));
   --color-sidebar-border: var(--contrast-sidebar-border);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -3106,27 +3106,6 @@ html:not([data-theme-id])
   [data-liquid-workspace-header] {
     border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   }
-  html:root:not(.wco):is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-panel-layout-controls] {
-    height: 30px;
-    min-height: 30px;
-    max-height: 30px;
-    padding: 2px;
-    gap: 2px;
-    border: 0.5px solid var(--apple-line, var(--border));
-    box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
-  }
-  html:root:not(.wco):is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-panel-layout-controls]
-    [data-slot="toggle"] {
-    height: 26px;
-    width: 26px;
-    min-width: 26px;
-  }
-  html:root:not(.wco):is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-layout-thumb] {
-    top: 2px;
-    height: 26px;
-  }
   [data-project-breadcrumb-trigger] {
     min-height: 32px;
     min-width: 24px;
@@ -3148,10 +3127,8 @@ html:not([data-theme-id])
     max-width: 145px;
     padding-inline: 7px;
   }
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-slot="sheet-popup"][data-sidebar="sidebar"],
   html[data-interface-style="macos"] [data-slot="sheet-popup"][data-sidebar="sidebar"] {
-    border-radius: 0 18px 18px 0;
+    border-radius: 0 16px 16px 0;
   }
   html,
   body {
@@ -3452,96 +3429,70 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   }
 }
 
-/* Glimmer B-Cobalt semantic tokens: spotless gallery light and matte obsidian dark. */
+/* Theme-adaptive defaults for Glimmer semantic tokens; Glimmer B-Cobalt values live strictly under [data-theme-id="stardust"]. */
 :root {
-  --glimmer-bg: #f6f7f9;
-  --glimmer-desk: #ffffff;
-  --glimmer-sub: #f9fafb;
-  --glimmer-elev: #ffffff;
-  --glimmer-raise: #f1f3f6;
-  --glimmer-raise-strong: #ffffff;
-  --glimmer-line: rgba(15, 23, 36, 0.075);
-  --glimmer-line-strong: rgba(15, 23, 36, 0.13);
-  --glimmer-hair: rgba(15, 23, 36, 0.052);
-  --glimmer-t1: #111317;
-  --glimmer-t2: #4e5562;
-  --glimmer-t3: #838b99;
-  --glimmer-t4: #aeb5c0;
-  --glimmer-pick: #ffffff;
-  --glimmer-pick-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.07), 0 1px 2px rgba(15, 23, 36, 0.045);
-  --glimmer-pick-desk: rgba(15, 23, 36, 0.055);
-  --glimmer-hover: rgba(15, 23, 36, 0.045);
-  --glimmer-seg: rgba(15, 23, 36, 0.055);
-  --glimmer-seg-on: rgba(15, 23, 36, 0.095);
-  --glimmer-sheet-shadow: 0 0 0 1px rgba(15, 23, 36, 0.06), 0 1px 2px rgba(15, 23, 36, 0.025);
-  --glimmer-accent: #0071e3;
-  --glimmer-accent-fg: #ffffff;
-  --glimmer-accent-soft: rgba(0, 113, 227, 0.09);
-  --glimmer-accent-ring: rgba(0, 113, 227, 0.22);
-  --glimmer-ok: #12945b;
-  --glimmer-ok-soft: rgba(18, 148, 91, 0.085);
-  --glimmer-warn: #d97706;
-  --glimmer-warn-soft: rgba(217, 119, 6, 0.1);
-  --glimmer-del: #d9383a;
-  --glimmer-del-soft: rgba(217, 56, 58, 0.08);
-  --glimmer-track: rgba(15, 23, 36, 0.1);
-  --glimmer-lamp: #0071e3;
-  --glimmer-lamp-ring: rgba(0, 113, 227, 0.22);
-  --glimmer-lamp-glow: rgba(0, 113, 227, 0.22);
-  --glimmer-lamp-text: #0071e3;
-  --glimmer-inv: #111317;
-  --glimmer-inv-ink: #ffffff;
-  --glimmer-inv-ink2: rgba(255, 255, 255, 0.72);
-  --glimmer-inv-tint: rgba(255, 255, 255, 0.12);
-  --glimmer-bad: #d9383a;
+  --glimmer-bg: var(--background);
+  --glimmer-desk: var(--background);
+  --glimmer-sub: var(--muted);
+  --glimmer-elev: var(--popover, var(--card));
+  --glimmer-raise: var(--card);
+  --glimmer-raise-strong: var(--card);
+  --glimmer-line: var(--border);
+  --glimmer-line-strong: color-mix(in srgb, var(--foreground) 18%, transparent);
+  --glimmer-hair: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --glimmer-t1: var(--contrast-foreground, var(--foreground));
+  --glimmer-t2: var(--contrast-muted-foreground, var(--muted-foreground));
+  --glimmer-t3: var(--contrast-secondary-label, var(--muted-foreground));
+  --glimmer-t4: color-mix(in srgb, var(--foreground) 32%, var(--background));
+  --glimmer-pick: var(--sidebar-row-active, var(--accent));
+  --glimmer-pick-shadow: 0 0 0 0.5px var(--border);
+  --glimmer-pick-desk: var(--accent);
+  --glimmer-hover: var(--sidebar-row-hover, color-mix(in srgb, var(--foreground) 5%, transparent));
+  --glimmer-seg: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --glimmer-seg-on: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --glimmer-sheet-shadow: 0 0 0 1px var(--border);
+  --glimmer-accent: var(--primary);
+  --glimmer-accent-fg: var(--primary-foreground);
+  --glimmer-accent-soft: color-mix(in srgb, var(--primary) 12%, transparent);
+  --glimmer-accent-ring: color-mix(in srgb, var(--primary) 26%, transparent);
+  --glimmer-ok: var(--success-foreground, var(--success));
+  --glimmer-ok-soft: color-mix(in srgb, var(--success) 12%, transparent);
+  --glimmer-warn: var(--warning-foreground, #9a4306);
+  --glimmer-warn-soft: color-mix(in srgb, var(--warning, #9a4306) 13%, transparent);
+  --glimmer-del: var(--destructive);
+  --glimmer-del-soft: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --glimmer-track: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --glimmer-lamp: var(--primary);
+  --glimmer-lamp-ring: color-mix(in srgb, var(--primary) 26%, transparent);
+  --glimmer-lamp-glow: color-mix(in srgb, var(--primary) 22%, transparent);
+  --glimmer-lamp-text: var(--primary);
+  --glimmer-inv: var(--foreground);
+  --glimmer-inv-ink: var(--background);
+  --glimmer-inv-ink2: color-mix(in srgb, var(--background) 74%, transparent);
+  --glimmer-inv-tint: color-mix(in srgb, var(--background) 14%, transparent);
+  --glimmer-bad: var(--destructive);
   --glimmer-font-num:
     "SF Pro Rounded", ui-rounded, "SF Pro Text", -apple-system, BlinkMacSystemFont,
     "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "MiSans", "Microsoft YaHei UI",
     system-ui, sans-serif;
 
   @variant dark {
-    --glimmer-bg: #0c0d10;
-    --glimmer-desk: #13151a;
-    --glimmer-sub: #101216;
-    --glimmer-elev: #191c22;
-    --glimmer-raise: #1e222a;
-    --glimmer-raise-strong: #191c22;
-    --glimmer-line: rgba(255, 255, 255, 0.075);
-    --glimmer-line-strong: rgba(255, 255, 255, 0.13);
-    --glimmer-hair: rgba(255, 255, 255, 0.052);
-    --glimmer-t1: #f3f5f8;
-    --glimmer-t2: #a0a7b4;
-    --glimmer-t3: #6e7685;
-    --glimmer-t4: #4a515e;
-    --glimmer-pick: #1d2028;
-    --glimmer-pick-shadow:
-      0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-    --glimmer-pick-desk: #1d2028;
-    --glimmer-hover: rgba(255, 255, 255, 0.052);
-    --glimmer-seg: rgba(255, 255, 255, 0.06);
-    --glimmer-seg-on: rgba(255, 255, 255, 0.1);
-    --glimmer-sheet-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-    --glimmer-accent: #3b9eff;
-    --glimmer-accent-fg: #08111f;
-    --glimmer-accent-soft: rgba(59, 158, 255, 0.14);
-    --glimmer-accent-ring: rgba(59, 158, 255, 0.28);
-    --glimmer-ok: #32d583;
-    --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
-    --glimmer-warn: #fbbf24;
-    --glimmer-warn-soft: rgba(251, 191, 36, 0.13);
-    --glimmer-del: #f97066;
-    --glimmer-del-soft: rgba(249, 112, 102, 0.12);
-    --glimmer-track: rgba(255, 255, 255, 0.12);
-    --glimmer-lamp: #3b9eff;
-    --glimmer-lamp-ring: rgba(59, 158, 255, 0.28);
-    --glimmer-lamp-glow: rgba(59, 158, 255, 0.28);
-    --glimmer-lamp-text: #3b9eff;
-    --glimmer-inv: #f3f5f8;
-    --glimmer-inv-ink: #0c0d10;
-    --glimmer-inv-ink2: rgba(12, 13, 16, 0.68);
-    --glimmer-inv-tint: rgba(12, 13, 16, 0.08);
-    --glimmer-bad: #f97066;
+    --glimmer-line-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
+    --glimmer-hair: color-mix(in srgb, var(--foreground) 9%, transparent);
+    --glimmer-t4: color-mix(in srgb, var(--foreground) 28%, var(--background));
+    --glimmer-hover: var(
+      --sidebar-row-hover,
+      color-mix(in srgb, var(--foreground) 7%, transparent)
+    );
+    --glimmer-seg: color-mix(in srgb, var(--foreground) 7%, transparent);
+    --glimmer-seg-on: color-mix(in srgb, var(--foreground) 13%, transparent);
+    --glimmer-accent-soft: color-mix(in srgb, var(--primary) 16%, transparent);
+    --glimmer-accent-ring: color-mix(in srgb, var(--primary) 30%, transparent);
+    --glimmer-warn: var(--warning-foreground, #fbbf24);
+    --glimmer-warn-soft: color-mix(in srgb, var(--warning, #fbbf24) 15%, transparent);
+    --glimmer-track: color-mix(in srgb, var(--foreground) 14%, transparent);
+    --glimmer-lamp-ring: color-mix(in srgb, var(--primary) 30%, transparent);
+    --glimmer-lamp-glow: color-mix(in srgb, var(--primary) 28%, transparent);
   }
 }
 
@@ -3624,7 +3575,7 @@ html:root[data-theme-id="stardust"] [data-utility-quick-nav] {
     width: auto;
     height: calc(100% - 12px);
     min-height: 0;
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     background-color: var(--glimmer-desk);
     box-shadow: var(--glimmer-sheet-shadow);
@@ -3670,7 +3621,7 @@ html:root[data-theme-id="stardust"] [data-utility-quick-nav] {
     [data-slot="sidebar-inset"] {
     position: relative;
     z-index: 1;
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     background-color: var(--glimmer-desk);
     box-shadow: var(--glimmer-sheet-shadow);

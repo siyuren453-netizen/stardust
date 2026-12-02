@@ -104,9 +104,17 @@ export function assistantThreadKey(thread: Pick<HubThread, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
-export function isAvailableAssistant(thread: HubThread, environmentId: EnvironmentId | null) {
+type EnvironmentScope = EnvironmentId | ReadonlySet<EnvironmentId> | null;
+
+function matchesEnvironmentScope(environmentId: EnvironmentId, scope: EnvironmentScope): boolean {
+  if (scope === null) return false;
+  if (typeof scope === "string") return environmentId === scope;
+  return scope.has(environmentId);
+}
+
+export function isAvailableAssistant(thread: HubThread, environmentScope: EnvironmentScope) {
   return (
-    thread.environmentId === environmentId &&
+    matchesEnvironmentScope(thread.environmentId, environmentScope) &&
     thread.assistantProfile !== undefined &&
     thread.lineage?.relationshipToParent !== "subagent" &&
     thread.delegatedFrom == null &&
@@ -213,12 +221,12 @@ export function matchesAssistant(thread: HubThread, query: string) {
 
 export function buildAssistantGroups<T extends HubThread>(
   threads: ReadonlyArray<T>,
-  environmentId: EnvironmentId | null,
+  environmentScope: EnvironmentScope,
 ) {
   const conversations = new Map<string, T[]>();
   for (const thread of threads) {
     if (
-      thread.environmentId !== environmentId ||
+      !matchesEnvironmentScope(thread.environmentId, environmentScope) ||
       thread.assistantConversationOf === undefined ||
       thread.deletedAt != null ||
       thread.archivedAt != null
@@ -233,7 +241,7 @@ export function buildAssistantGroups<T extends HubThread>(
     else conversations.set(key, [thread]);
   }
   return threads
-    .filter((thread) => isAvailableAssistant(thread, environmentId))
+    .filter((thread) => isAvailableAssistant(thread, environmentScope))
     .map((assistant) => {
       const history = [assistant, ...(conversations.get(assistantThreadKey(assistant)) ?? [])];
       history.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
@@ -367,9 +375,16 @@ function summarizeAssistantGroupStatus<T extends HubThread>(input: {
 export function summarizeAssistantHubStatus<T extends HubThread>(input: {
   readonly threads: ReadonlyArray<T>;
   readonly environmentId: EnvironmentId | null;
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | ReadonlySet<EnvironmentId> | undefined;
   readonly localVisitsByKey?: Readonly<Record<string, string>> | undefined;
 }): AssistantHubStatusSummary<T> {
-  const groups = buildAssistantGroups(input.threads, input.environmentId);
+  const environmentScope: EnvironmentScope =
+    input.environmentIds !== undefined
+      ? input.environmentIds instanceof Set
+        ? input.environmentIds
+        : new Set(input.environmentIds)
+      : input.environmentId;
+  const groups = buildAssistantGroups(input.threads, environmentScope);
   const tasks = listDelegatedTasks(input.threads, groups);
   const tasksByAssistantKey = new Map<string, T[]>();
   for (const item of tasks) {

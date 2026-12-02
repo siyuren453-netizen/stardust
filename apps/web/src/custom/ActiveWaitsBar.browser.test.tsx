@@ -7,11 +7,38 @@ import { ActiveWaitsBar } from "./ActiveWaitsBar";
 import { fetchWebCustomApi } from "./customHttpClient";
 import type { ActivePeerWait } from "./peerDispatchClient";
 
-vi.mock("./customHttpClient", () => ({ fetchWebCustomApi: vi.fn() }));
-vi.mock("../state/environments", () => ({
-  usePrimaryEnvironmentId: () => "wait-host" as EnvironmentId,
+const mockHostState = vi.hoisted(() => ({
+  hosts: [
+    {
+      environmentId: "wait-host" as EnvironmentId,
+      label: "Wait Host",
+    },
+  ] as ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
 }));
-vi.mock("../state/session", () => ({ useEnvironmentScope: () => true }));
+
+vi.mock("./customHttpClient", () => ({ fetchWebCustomApi: vi.fn() }));
+vi.mock("./multiHostEnvironments", () => ({
+  useMultiHostEnvironments: () => {
+    const targets = mockHostState.hosts.map((host, index) => ({
+      environmentId: host.environmentId,
+      label: host.label,
+      isPrimary: index === 0,
+      connected: true,
+      presentation: null,
+    }));
+    return {
+      targets,
+      allTargets: targets,
+      primaryEnvironmentId: targets[0]?.environmentId ?? null,
+      isMultiHost: targets.length > 1,
+      labelById: new Map(targets.map((target) => [target.environmentId, target.label])),
+    };
+  },
+  useScopedMultiHostTargets: (targets: readonly { readonly environmentId: EnvironmentId }[]) => ({
+    allowedTargets: targets,
+    allowedIds: new Set(targets.map((target) => target.environmentId)),
+  }),
+}));
 
 const API_BASE = "/api/custom/peer-dispatch";
 const SERVER_NOW_MS = 400_000;
@@ -206,5 +233,54 @@ describe("ActiveWaitsBar", () => {
     await vi.waitFor(() =>
       expect(router.state.location.pathname).toBe("/wait-host/thread-backend"),
     );
+  });
+
+  it("aggregates active waits across multiple hosts with host badges", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const previousHosts = mockHostState.hosts;
+    mockHostState.hosts = [
+      { environmentId: "wait-a" as EnvironmentId, label: "主机一" },
+      { environmentId: "wait-b" as EnvironmentId, label: "主机二" },
+    ];
+    try {
+      const fetchApi = vi.mocked(fetchWebCustomApi);
+      fetchApi.mockReset();
+      fetchApi.mockImplementation(async (path, options) => {
+        const envId = options?.environmentId;
+        const item =
+          envId === "wait-a"
+            ? waitItem({ taskId: "task-a", summary: "主机一等待任务" })
+            : waitItem({ taskId: "task-b", summary: "主机二等待任务" });
+        if (path === `${API_BASE}/waits`) {
+          return Response.json({
+            ok: true,
+            waits: [item],
+            serverNowMs: SERVER_NOW_MS,
+            updatedAt: new Date(SERVER_NOW_MS).toISOString(),
+          });
+        }
+        if (path === `${API_BASE}/events`) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                options?.signal?.addEventListener("abort", () => controller.close(), {
+                  once: true,
+                });
+              },
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      await using screen = await render(<ActiveWaitsBar />);
+      await expect.element(screen.getByText("主机一等待任务")).toBeVisible();
+      await expect.element(screen.getByText("主机二等待任务")).toBeVisible();
+      await expect.element(screen.getByText("主机一")).toBeVisible();
+      await expect.element(screen.getByText("主机二")).toBeVisible();
+    } finally {
+      mockHostState.hosts = previousHosts;
+    }
   });
 });

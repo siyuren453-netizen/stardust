@@ -1,5 +1,5 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { useUiText } from "~/i18n/useUiText";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -65,7 +65,6 @@ export function StardustOrbitMeter({
 }) {
   const text = useUiText();
   const [flipped, setFlipped] = useState(false);
-  const cardRef = useRef<HTMLDivElement>(null);
   const read = pools.filter((pool) => pool.lowest !== null);
   const pooled = pooledRemaining(read);
   if (pooled === null) return null;
@@ -75,41 +74,13 @@ export function StardustOrbitMeter({
   const circumference = 2 * Math.PI * 39;
   // Place highest-remaining node at 12 o'clock and lowest last so warning rings sit cleanly on the lower arc.
   const nodes = ranked.slice(0, 6);
-  const tilt = (event: React.PointerEvent<HTMLDivElement>) => {
-    const card = cardRef.current;
-    if (!card || flipped || event.pointerType !== "mouse") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const rect = card.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const px = (event.clientX - rect.left) / rect.width;
-    const py = (event.clientY - rect.top) / rect.height;
-    card.dataset.tilting = "";
-    card.style.transform = `rotateX(${((0.5 - py) * 14).toFixed(1)}deg) rotateY(${((px - 0.5) * 16).toFixed(1)}deg) scale(1.018)`;
-    card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
-    card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
-    card.style.setProperty("--px", (px - 0.5).toFixed(2));
-  };
-  const untilt = () => {
-    const card = cardRef.current;
-    if (!card) return;
-    delete card.dataset.tilting;
-    card.style.transform = "";
-  };
   const toggleFlip = () => {
-    untilt();
     setFlipped((value) => !value);
   };
   return (
     <section data-usage-orbit-meter data-lv9="v4-orbit-compare-box">
       <div data-lv9="holo-scene">
-        <div
-          ref={cardRef}
-          data-lv9="holo-card"
-          data-flipped={flipped || undefined}
-          onPointerMove={tilt}
-          onPointerLeave={untilt}
-          onClick={toggleFlip}
-        >
+        <div data-lv9="holo-card" data-flipped={flipped || undefined} onClick={toggleFlip}>
           <div data-lv9="holo-face liquid-front" aria-hidden={flipped || undefined}>
             <div data-lv9="liquid-specular" aria-hidden="true" />
             <div data-lv9="holo-row">

@@ -6,8 +6,11 @@ import { createContext } from "react";
  */
 export const BackgroundThreadContext = createContext(false);
 
-/** True only for a thread kept mounted out of sight under Settings or Usage. */
+/** True only for a thread kept mounted out of sight under Settings or Usage, or in a hidden keep-alive slot. */
 export const HiddenThreadContext = createContext(false);
+
+/** True only for a thread parked in an off-screen keep-alive layer (utility page or inactive LRU timeline). */
+export const KeepAliveHiddenContext = createContext(false);
 
 export const SplitChatPaneContext = createContext<string | null>(null);
 

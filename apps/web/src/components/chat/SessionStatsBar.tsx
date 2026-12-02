@@ -50,6 +50,7 @@ function positionStatsDockPill(pill: HTMLElement | null, btn: HTMLElement | null
 export const SessionStatsBar = memo(function SessionStatsBar({
   projection,
   environmentId,
+  threadId,
   disconnected,
   hasComposerContextRing = false,
 }: {
@@ -255,6 +256,8 @@ export const SessionStatsBar = memo(function SessionStatsBar({
             <ContextLiquidCapsule
               projection={projection}
               environmentId={environmentId}
+              threadId={threadId}
+              disconnected={disconnected}
               stats={stats}
               open={open === "liquid"}
               onOpenChange={(next) => setOpen(next ? "liquid" : null)}

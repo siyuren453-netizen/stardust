@@ -606,4 +606,40 @@ describe("FailureDiagnosticCard helpers", () => {
     });
     expect(fallbackOnlyPayload.interactionMode).toBe("default");
   });
+
+  it("renders guided /compact and re-auth recovery buttons for context_overflow and auth_expired in zh and en", () => {
+    const overflowZh = renderToStaticMarkup(
+      createElement(FailureDiagnosticCard, {
+        errorMessage: "maximum context length exceeded (210000 > 200000 tokens)",
+        locale: "zh-CN",
+        onCompactContext: vi.fn(),
+        onRetry: vi.fn(),
+      }),
+    );
+    expect(overflowZh).toContain('data-category="context_overflow"');
+    expect(overflowZh).toContain("一键 /compact 压缩");
+
+    const overflowEn = renderToStaticMarkup(
+      createElement(FailureDiagnosticCard, {
+        errorMessage: "maximum context length exceeded (210000 > 200000 tokens)",
+        locale: "en",
+        onCompactContext: vi.fn(),
+        onRetry: vi.fn(),
+      }),
+    );
+    expect(overflowEn).toContain('data-category="context_overflow"');
+    expect(overflowEn).toContain("Compact now (/compact)");
+    expect(overflowEn).toContain("Show raw error");
+
+    const authEn = renderToStaticMarkup(
+      createElement(FailureDiagnosticCard, {
+        errorMessage: "HTTP 401 Unauthorized: invalid_api_key",
+        locale: "en",
+        onReauthenticate: vi.fn(),
+        onRetry: vi.fn(),
+      }),
+    );
+    expect(authEn).toContain('data-category="auth_expired"');
+    expect(authEn).toContain("Sign in / Update credentials");
+  });
 });

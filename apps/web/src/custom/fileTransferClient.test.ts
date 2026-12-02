@@ -43,6 +43,10 @@ import {
   buildFileTransferUrl,
   buildHostFsDownloadUrl,
   buildHostFsListUrl,
+  createHostFsFolder,
+  previewHostFsText,
+  renameHostFsEntry,
+  searchHostFs,
   buildHostFsRootsUrl,
   buildHostFsUploadUrl,
   detectFileTransferSourceClient,
@@ -998,6 +1002,148 @@ describe("fileTransferClient pure logic", () => {
       expect(states.at(-1)).toBe("connected");
       expect(events).toHaveLength(1);
       expect(events[0]?.version).toBe(11);
+    });
+  });
+
+  describe("host-fs preview, recursive search, mkdir, and rename", () => {
+    afterEach(() => {
+      customApiHarness.overrides = null;
+      customApiHarness.calls.length = 0;
+      vi.unstubAllGlobals();
+    });
+
+    it("calls preview, recursive search, mkdir, and rename endpoints with expected contracts", async () => {
+      const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+          "http://127.0.0.1:3773",
+        );
+        if (url.pathname === "/api/custom/file-transfer/host-fs/preview") {
+          expect(url.searchParams.get("path")).toBe("D:\\repo\\README.md");
+          expect(url.searchParams.get("mode")).toBe("text");
+          return Response.json({
+            ok: true,
+            kind: "text",
+            content: "# Glimmer",
+            truncated: false,
+            sizeBytes: 9,
+            mimeType: "text/markdown",
+          });
+        }
+        if (url.pathname === "/api/custom/file-transfer/host-fs/search") {
+          expect(url.searchParams.get("root")).toBe("D:\\repo");
+          expect(url.searchParams.get("q")).toBe("readme");
+          expect(url.searchParams.get("recursive")).toBe("1");
+          return Response.json({
+            ok: true,
+            root: "D:\\repo",
+            q: "readme",
+            recursive: true,
+            truncated: false,
+            entries: [
+              {
+                name: "README.md",
+                path: "D:\\repo\\docs\\README.md",
+                relativePath: "docs/README.md",
+                kind: "file",
+                size: 9,
+                modifiedAtMs: 1_700_000_000_000,
+                extension: ".md",
+                isImage: false,
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/custom/file-transfer/host-fs/mkdir") {
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toEqual({
+            parentPath: "D:\\repo",
+            name: "reports",
+          });
+          return Response.json(
+            {
+              ok: true,
+              entry: {
+                name: "reports",
+                path: "D:\\repo\\reports",
+                kind: "directory",
+                size: 0,
+                modifiedAtMs: 1_700_000_000_000,
+                extension: "",
+                isImage: false,
+              },
+            },
+            { status: 201 },
+          );
+        }
+        if (url.pathname === "/api/custom/file-transfer/host-fs/rename") {
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toEqual({
+            path: "D:\\repo\\README.md",
+            newName: "GUIDE.md",
+          });
+          return Response.json({
+            ok: true,
+            entry: {
+              name: "GUIDE.md",
+              path: "D:\\repo\\GUIDE.md",
+              kind: "file",
+              size: 9,
+              modifiedAtMs: 1_700_000_000_000,
+              extension: ".md",
+              isImage: false,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      customApiHarness.overrides = {
+        fetchImpl: fetchSpy,
+        readPrimaryEnvId: () => EnvironmentId.make("env-primary"),
+        readConnection: () => null,
+      };
+      vi.stubGlobal("window", {
+        location: { href: "http://127.0.0.1:3773/" },
+      });
+
+      const previewRes = await previewHostFsText({
+        path: "D:\\repo\\README.md",
+      });
+      expect(previewRes.ok).toBe(true);
+      if (previewRes.ok) {
+        expect(previewRes.data.content).toBe("# Glimmer");
+        expect(previewRes.data.truncated).toBe(false);
+      }
+
+      const searchRes = await searchHostFs({
+        root: "D:\\repo",
+        q: "readme",
+        recursive: true,
+      });
+      expect(searchRes.ok).toBe(true);
+      if (searchRes.ok) {
+        expect(searchRes.data.entries).toHaveLength(1);
+        expect(searchRes.data.entries[0]?.relativePath).toBe("docs/README.md");
+      }
+
+      const mkdirRes = await createHostFsFolder({
+        parentPath: "D:\\repo",
+        name: "reports",
+      });
+      expect(mkdirRes.ok).toBe(true);
+      if (mkdirRes.ok) {
+        expect(mkdirRes.entry.name).toBe("reports");
+      }
+
+      const renameRes = await renameHostFsEntry({
+        path: "D:\\repo\\README.md",
+        newName: "GUIDE.md",
+      });
+      expect(renameRes.ok).toBe(true);
+      if (renameRes.ok) {
+        expect(renameRes.entry.name).toBe("GUIDE.md");
+      }
     });
   });
 });

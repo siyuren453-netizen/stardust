@@ -74,10 +74,10 @@ const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
   edges: [],
 };
 
-const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
+const GLIMMER_WARN_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-warn)";
 
-const GLIMMER_INV_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2 text-2xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+const GLIMMER_WARN_PILL_CLASS =
+  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2 text-2xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
 
 function formatElapsedSeconds(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -245,7 +245,7 @@ function PanoramicStatusMark({
         data-status-dot="needs_you"
         className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
       >
-        <span className={GLIMMER_INV_DOT_CLASS} />
+        <span className={GLIMMER_WARN_DOT_CLASS} />
       </span>
     );
   }
@@ -667,7 +667,7 @@ function SessionFlowCard({
       );
     }
     if (status.column === "needs_you") {
-      return <span className={GLIMMER_INV_PILL_CLASS}>{statusLabel}</span>;
+      return <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>;
     }
     if (status.column === "error") {
       return (
@@ -769,7 +769,7 @@ function SessionFlowCard({
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-5.5 text-xs leading-4 text-muted-foreground">
-        <span className="inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
+        <span className="inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
             displayName={providerDisplay.displayName}
@@ -814,7 +814,7 @@ function SessionFlowCard({
             </span>
           ) : null}
           {subagentSummary.needsYou > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full bg-(--glimmer-inv) px-2 py-0.5 font-semibold text-(--glimmer-inv-ink)">
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2 py-0.5 font-semibold text-(--glimmer-warn)">
               {t("Subagent summary attention", { count: subagentSummary.needsYou })}
             </span>
           ) : null}
@@ -918,7 +918,7 @@ function SubagentCapsuleCard({
             className="text-2xs"
           />
         ) : child.status.column === "needs_you" ? (
-          <span className={GLIMMER_INV_PILL_CLASS}>{statusLabel}</span>
+          <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>
         ) : child.status.column === "error" ? (
           <span className="inline-flex rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 text-3xs leading-none font-medium text-(--glimmer-bad)">
             {statusLabel}

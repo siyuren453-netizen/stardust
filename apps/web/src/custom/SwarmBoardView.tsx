@@ -492,7 +492,7 @@ function SwarmNativeFrame({
 
   if (!src) {
     return (
-      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-(--glimmer-t3)">
         <Spinner size="sm" aria-hidden="true" />
         <span>{tn("Starting native board")}</span>
       </div>
@@ -531,10 +531,10 @@ function memberPhaseBadge(member: SwarmBoardMemberData): {
 }
 
 function memberPhaseDotClass(member: SwarmBoardMemberData): string {
-  if (member.killed || member.phase === "KILLED") return "bg-muted-foreground/45";
-  if (member.phase === "RUNNING") return "bg-success";
-  if (member.phase === "WAITING") return "bg-info";
-  return "bg-muted-foreground/70";
+  if (member.killed || member.phase === "KILLED") return "bg-(--glimmer-t4)";
+  if (member.phase === "RUNNING") return "bg-(--glimmer-ok)";
+  if (member.phase === "WAITING") return "bg-(--glimmer-lamp)";
+  return "bg-(--glimmer-t3)";
 }
 
 function shortModelLabel(model: string | null): string | null {
@@ -690,21 +690,21 @@ export function SwarmBoardView({
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--glimmer-desk)">
       {/* Control strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-3 py-2 sm:px-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) bg-(--glimmer-sub) px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-(--glimmer-t2) sm:gap-3">
           {showNative && !showBoardList && activeBoard ? (
-            <span className="truncate font-medium text-foreground">{activeBoard.title}</span>
+            <span className="truncate font-medium text-(--glimmer-t1)">{activeBoard.title}</span>
           ) : null}
           {payload?.scannedAt ? (
-            <span className="tabular-nums">
+            <span className="glimmer-num tabular-nums text-(--glimmer-t3)">
               {t("Last scanned {time}", {
                 time: formatCompactRelativeTime(payload.scannedAt, nowMs, locale),
               })}
             </span>
           ) : null}
-          <span className="hidden text-muted-foreground/80 sm:inline">
+          <span className="hidden text-(--glimmer-t3) sm:inline">
             {t("Auto refresh paused hint")}
           </span>
         </div>
@@ -712,7 +712,7 @@ export function SwarmBoardView({
           <div className="flex items-center gap-2">
             <label
               htmlFor={autoRefreshToggleId}
-              className="cursor-pointer select-none text-xs whitespace-nowrap text-foreground"
+              className="cursor-pointer select-none text-xs whitespace-nowrap text-(--glimmer-t1)"
             >
               {t("Auto refresh 8s")}
             </label>
@@ -749,7 +749,7 @@ export function SwarmBoardView({
       </div>
 
       {nativeFailed ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) bg-(--glimmer-seg) px-3 py-2 text-xs text-(--glimmer-t2) sm:px-4">
           <p className="min-w-0 flex-1 break-words">
             {tn("Native board failed")}
             {nativeFailure?.message ? ` (${nativeFailure.message})` : null}
@@ -761,7 +761,7 @@ export function SwarmBoardView({
       ) : null}
 
       {error ? (
-        <div className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-3 text-xs text-destructive sm:m-4 sm:px-4">
+        <div className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--glimmer-bad)/35 bg-(--glimmer-del-soft) px-3 py-3 text-xs text-(--glimmer-bad) sm:m-4 sm:px-4">
           <div className="min-w-0 flex-1">
             <p className="font-medium">{t("Swarm load failed")}</p>
             <p className="mt-0.5 break-words opacity-90">{error}</p>
@@ -775,11 +775,11 @@ export function SwarmBoardView({
       {boards.length === 0 ? (
         <div className="flex flex-1 flex-col pb-safe">
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-            <div className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-card/70 text-muted-foreground">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) text-(--glimmer-t3)">
               <UsersIcon className="size-5" />
             </div>
-            <p className="text-sm font-medium text-foreground">{t("No swarm boards found")}</p>
-            <p className="max-w-md text-xs text-muted-foreground">{t("No swarm boards hint")}</p>
+            <p className="text-sm font-medium text-(--glimmer-t1)">{t("No swarm boards found")}</p>
+            <p className="max-w-md text-xs text-(--glimmer-t3)">{t("No swarm boards hint")}</p>
           </div>
         </div>
       ) : activeBoard === null ? (
@@ -787,26 +787,26 @@ export function SwarmBoardView({
           <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 pb-safe">
             <div
               data-slot="swarm-no-active-empty"
-              className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/60 bg-card/40 px-6 py-10 text-center"
+              className="flex flex-col items-center justify-center gap-2 rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) px-6 py-10 text-center"
             >
-              <div className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-background/80 text-muted-foreground">
+              <div className="flex size-10 items-center justify-center rounded-xl border border-(--glimmer-line) bg-(--glimmer-seg) text-(--glimmer-t3)">
                 <UsersIcon className="size-5" />
               </div>
-              <p className="text-sm font-medium text-foreground">{copy.noActiveTitle}</p>
-              <p className="max-w-md text-xs text-muted-foreground">{copy.noActiveHint}</p>
+              <p className="text-sm font-medium text-(--glimmer-t1)">{copy.noActiveTitle}</p>
+              <p className="max-w-md text-xs text-(--glimmer-t3)">{copy.noActiveHint}</p>
             </div>
 
             {completedBoards.length > 0 ? (
               <section
                 data-slot="swarm-history-section"
-                className="overflow-hidden rounded-xl border border-border/60 bg-card/35"
+                className="overflow-hidden rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise)"
               >
                 <button
                   type="button"
                   data-slot="swarm-history-toggle"
                   aria-expanded={historyExpanded}
                   onClick={() => setHistoryExpanded((prev) => !prev)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/30 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-(--glimmer-t2) transition-colors outline-none hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="flex items-center gap-1.5">
                     {historyExpanded ? (
@@ -817,14 +817,14 @@ export function SwarmBoardView({
                     <span>{copy.historySection(completedBoards.length)}</span>
                   </span>
                   {completedBoards[0] ? (
-                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground/80">
+                    <span className="glimmer-num shrink-0 text-2xs tabular-nums text-(--glimmer-t3)">
                       {formatCompactRelativeTime(completedBoards[0].updatedAt, nowMs, locale)}
                     </span>
                   ) : null}
                 </button>
 
                 {historyExpanded ? (
-                  <div className="divide-y divide-border/50 border-t border-border/60">
+                  <div className="divide-y divide-(--glimmer-line) border-t border-(--glimmer-line)">
                     {completedBoards.map((board) => (
                       <button
                         key={board.swarmId}
@@ -835,23 +835,23 @@ export function SwarmBoardView({
                           setSelectedSwarmId(board.swarmId);
                           setMessageFilter("");
                         }}
-                        className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors outline-none hover:bg-accent/35 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors outline-none hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <span
                           aria-hidden
-                          className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                          className="size-1.5 shrink-0 rounded-full bg-(--glimmer-t4)"
                         />
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-(--glimmer-t1)">
                           {board.title}
                         </span>
-                        <span className="hidden shrink-0 text-2xs tabular-nums text-muted-foreground sm:inline">
+                        <span className="glimmer-num hidden shrink-0 text-2xs tabular-nums text-(--glimmer-t3) sm:inline">
                           {copy.membersCount(board.counts.totalMembers)} ·{" "}
                           {t("{count} messages", { count: board.counts.messageCount })}
                         </span>
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                        <span className="glimmer-num shrink-0 text-2xs tabular-nums text-(--glimmer-t3)">
                           {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
                         </span>
-                        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+                        <ChevronRightIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" />
                       </button>
                     ))}
                   </div>
@@ -866,11 +866,11 @@ export function SwarmBoardView({
           {showBoardList ? (
             <aside
               className={cn(
-                "flex min-w-0 shrink-0 flex-col border-b border-border/60 bg-card/30 lg:border-r lg:border-b-0",
+                "flex min-w-0 shrink-0 flex-col border-b border-(--glimmer-line) bg-(--glimmer-sub) lg:border-r lg:border-b-0",
                 showNative ? "lg:w-56" : "lg:w-64",
               )}
             >
-              <div className="flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground">
+              <div className="flex items-center justify-between px-3 py-2 text-xs font-medium text-(--glimmer-t2)">
                 <span>{copy.activeSection}</span>
                 <Badge size="sm" variant={activeBoards.length > 0 ? "success" : "secondary"}>
                   {activeBoards.length}
@@ -894,25 +894,27 @@ export function SwarmBoardView({
                           className={cn(
                             "flex min-w-44 max-w-64 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0 lg:max-w-none",
                             selected
-                              ? "border-border bg-accent/65 text-foreground"
-                              : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
+                              ? "border-(--glimmer-line-strong) bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                              : "border-transparent bg-(--glimmer-raise)/60 text-(--glimmer-t2) hover:border-(--glimmer-line) hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1)",
                           )}
                         >
                           <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                            <span className="truncate text-xs font-medium text-foreground">
+                            <span className="truncate text-xs font-medium text-(--glimmer-t1)">
                               {board.title}
                             </span>
-                            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                            <span className="glimmer-num shrink-0 text-2xs tabular-nums text-(--glimmer-t3)">
                               {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-2xs tabular-nums text-muted-foreground">
+                          <div className="glimmer-num flex items-center gap-2 text-2xs tabular-nums text-(--glimmer-t3)">
                             <span className="inline-flex items-center gap-1">
                               <span
                                 aria-hidden
                                 className={cn(
                                   "size-1.5 rounded-full",
-                                  board.counts.runningMembers > 0 ? "bg-success" : "bg-info",
+                                  board.counts.runningMembers > 0
+                                    ? "bg-(--glimmer-ok)"
+                                    : "bg-(--glimmer-lamp)",
                                 )}
                               />
                               {t("{count} active", { count: board.counts.activeMembers })}
@@ -927,7 +929,7 @@ export function SwarmBoardView({
                     })}
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/60 bg-background/40 px-2.5 py-2 text-2xs text-muted-foreground">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-(--glimmer-line) bg-(--glimmer-raise)/50 px-2.5 py-2 text-2xs text-(--glimmer-t3)">
                     <span>{copy.noActiveCompact}</span>
                     {selectedSwarmId !== null ? (
                       <button
@@ -936,7 +938,7 @@ export function SwarmBoardView({
                           setSelectedSwarmId(null);
                           setMessageFilter("");
                         }}
-                        className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
+                        className="shrink-0 cursor-pointer font-medium text-(--glimmer-lamp-text) hover:underline"
                       >
                         {copy.backToLive}
                       </button>
@@ -947,14 +949,14 @@ export function SwarmBoardView({
                 {completedBoards.length > 0 ? (
                   <div
                     data-slot="swarm-history-section"
-                    className="flex flex-col border-t border-border/50 pt-2"
+                    className="flex flex-col border-t border-(--glimmer-line) pt-2"
                   >
                     <button
                       type="button"
                       data-slot="swarm-history-toggle"
                       aria-expanded={historyExpanded}
                       onClick={() => setHistoryExpanded((prev) => !prev)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/30 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left text-xs font-medium text-(--glimmer-t2) transition-colors outline-none hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="flex items-center gap-1">
                         {historyExpanded ? (
@@ -981,20 +983,20 @@ export function SwarmBoardView({
                                 setMessageFilter("");
                               }}
                               className={cn(
-                                "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                                 selected
-                                  ? "border-border bg-accent/65 text-foreground"
-                                  : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
+                                  ? "border-(--glimmer-line-strong) bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                  : "border-transparent text-(--glimmer-t2) hover:border-(--glimmer-line) hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1)",
                               )}
                             >
                               <span
                                 aria-hidden
-                                className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                                className="size-1.5 shrink-0 rounded-full bg-(--glimmer-t4)"
                               />
-                              <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                              <span className="min-w-0 flex-1 truncate text-xs text-(--glimmer-t1)">
                                 {board.title}
                               </span>
-                              <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                              <span className="glimmer-num shrink-0 text-2xs tabular-nums text-(--glimmer-t3)">
                                 {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
                               </span>
                             </button>
@@ -1012,7 +1014,7 @@ export function SwarmBoardView({
             {activeBoardStatus === "completed" && activeBoards.length === 0 ? (
               <div
                 data-slot="swarm-history-detail-banner"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground sm:px-4"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) bg-(--glimmer-seg) px-3 py-1.5 text-xs text-(--glimmer-t2) sm:px-4"
               >
                 <div className="flex items-center gap-2">
                   <Badge size="sm" variant="outline">
@@ -1050,23 +1052,23 @@ export function SwarmBoardView({
               <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both p-3 sm:p-4">
                 <div className="mx-auto flex max-w-6xl flex-col gap-4 pb-safe">
                   {/* Goal Banner */}
-                  <section className="rounded-xl border border-border/70 bg-card/65 p-3 sm:p-4">
+                  <section className="rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) p-3 sm:p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <TargetIcon className="size-4 shrink-0 text-primary" />
-                          <span className="text-xs font-medium text-muted-foreground">
+                          <TargetIcon className="size-4 shrink-0 text-(--glimmer-lamp-text)" />
+                          <span className="text-xs font-medium text-(--glimmer-t3)">
                             {t("Goal banner")}
                           </span>
                           <Badge size="sm" variant="outline">
                             {activeBoard.backend}
                           </Badge>
                         </div>
-                        <h2 className="mt-1 break-words text-base font-semibold text-foreground">
+                        <h2 className="mt-1 break-words text-base font-semibold text-(--glimmer-t1)">
                           {activeBoard.goal?.title || activeBoard.title}
                         </h2>
                         {activeBoard.goal?.line ? (
-                          <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
+                          <p className="mt-1 break-words text-xs leading-relaxed text-(--glimmer-t2)">
                             {activeBoard.goal.line}
                           </p>
                         ) : null}
@@ -1104,7 +1106,7 @@ export function SwarmBoardView({
                   {/* Task groups */}
                   {activeBoard.threads.length > 0 || ungroupedTasks.length > 0 ? (
                     <section className="flex flex-col gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-(--glimmer-t3)">
                         <LayersIcon className="size-3.5" />
                         <span>{t("Task groups")}</span>
                       </div>
@@ -1112,34 +1114,32 @@ export function SwarmBoardView({
                         {activeBoard.threads.map((group) => (
                           <div
                             key={group.id}
-                            className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3"
+                            className="flex min-w-0 flex-col gap-2 rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) p-3"
                           >
                             <div>
-                              <h3 className="break-words text-xs font-semibold text-foreground">
+                              <h3 className="break-words text-xs font-semibold text-(--glimmer-t1)">
                                 {group.title}
                               </h3>
                               {group.goal ? (
-                                <p className="mt-0.5 break-words text-2xs leading-relaxed text-muted-foreground">
+                                <p className="mt-0.5 break-words text-2xs leading-relaxed text-(--glimmer-t2)">
                                   {group.goal}
                                 </p>
                               ) : null}
                             </div>
                             {group.tasks.length > 0 ? (
-                              <ul className="flex flex-col gap-1 border-t border-border/50 pt-2">
+                              <ul className="flex flex-col gap-1 border-t border-(--glimmer-line) pt-2">
                                 {group.tasks.map((taskId) => {
                                   const description = taskDescById.get(taskId);
                                   return (
                                     <li
                                       key={taskId}
-                                      className="break-words text-2xs leading-snug text-foreground"
+                                      className="break-words text-2xs leading-snug text-(--glimmer-t1)"
                                     >
-                                      <span className="font-mono font-medium text-primary">
+                                      <span className="font-mono font-medium text-(--glimmer-lamp-text)">
                                         {taskId}
                                       </span>
                                       {description ? (
-                                        <span className="text-muted-foreground">
-                                          : {description}
-                                        </span>
+                                        <span className="text-(--glimmer-t2)">: {description}</span>
                                       ) : null}
                                     </li>
                                   );
@@ -1150,21 +1150,21 @@ export function SwarmBoardView({
                         ))}
 
                         {ungroupedTasks.length > 0 ? (
-                          <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3">
-                            <h3 className="text-xs font-semibold text-foreground">
+                          <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) p-3">
+                            <h3 className="text-xs font-semibold text-(--glimmer-t1)">
                               {t("Ungrouped tasks")}
                             </h3>
                             <ul className="flex flex-col gap-1">
                               {ungroupedTasks.map((task) => (
                                 <li
                                   key={task.id}
-                                  className="break-words text-2xs leading-snug text-foreground"
+                                  className="break-words text-2xs leading-snug text-(--glimmer-t1)"
                                 >
-                                  <span className="font-mono font-medium text-primary">
+                                  <span className="font-mono font-medium text-(--glimmer-lamp-text)">
                                     {task.id}
                                   </span>
                                   {task.description ? (
-                                    <span className="text-muted-foreground">
+                                    <span className="text-(--glimmer-t2)">
                                       : {task.description}
                                     </span>
                                   ) : null}
@@ -1180,7 +1180,7 @@ export function SwarmBoardView({
                   {/* Member status wall */}
                   <section className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-(--glimmer-t3)">
                         <UsersIcon className="size-3.5" />
                         <span>{t("Members wall")}</span>
                         <Badge size="sm" variant="secondary">
@@ -1210,7 +1210,7 @@ export function SwarmBoardView({
                           <div
                             key={member.name}
                             className={cn(
-                              "flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-card/60 px-3 py-2.5",
+                              "flex min-w-0 flex-col gap-1.5 rounded-lg border border-(--glimmer-line) bg-(--glimmer-raise) px-3 py-2.5",
                               member.killed && "opacity-70",
                             )}
                           >
@@ -1223,7 +1223,7 @@ export function SwarmBoardView({
                                     memberPhaseDotClass(member),
                                   )}
                                 />
-                                <span className="truncate font-mono text-xs font-medium text-foreground">
+                                <span className="truncate font-mono text-xs font-medium text-(--glimmer-t1)">
                                   {member.name}
                                 </span>
                               </span>
@@ -1231,7 +1231,7 @@ export function SwarmBoardView({
                                 {t(phaseBadge.labelKey)}
                               </Badge>
                             </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-1.5 text-2xs text-(--glimmer-t3)">
                               <Badge size="sm" variant="secondary">
                                 {member.role === "coordinator"
                                   ? t("Role coordinator")
@@ -1240,7 +1240,7 @@ export function SwarmBoardView({
                               {modelLabel ? (
                                 <span className="truncate font-mono">{modelLabel}</span>
                               ) : null}
-                              <span className="ms-auto shrink-0 tabular-nums">
+                              <span className="glimmer-num ms-auto shrink-0 tabular-nums">
                                 {t("Last read #{seq}", { seq: member.lastReadSeq })}
                               </span>
                             </div>
@@ -1255,14 +1255,14 @@ export function SwarmBoardView({
                   {/* Live message stream */}
                   <section className="flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-(--glimmer-t3)">
                         <MessageSquareTextIcon className="size-3.5" />
                         <span>{t("Live message stream")}</span>
                         <Badge size="sm" variant="secondary">
                           {orderedMessages.length}
                         </Badge>
                         {activeBoard.truncatedBoard ? (
-                          <span className="text-2xs text-muted-foreground/80">
+                          <span className="text-2xs text-(--glimmer-t3)">
                             {t("Board truncated hint", { count: activeBoard.messages.length })}
                           </span>
                         ) : null}
@@ -1288,7 +1288,7 @@ export function SwarmBoardView({
                     </div>
 
                     {orderedMessages.length === 0 ? (
-                      <div className="rounded-xl border border-border/60 bg-card/40 px-4 py-8 text-center text-xs text-muted-foreground">
+                      <div className="rounded-xl border border-(--glimmer-line) bg-(--glimmer-raise) px-4 py-8 text-center text-xs text-(--glimmer-t3)">
                         {t("No messages yet")}
                       </div>
                     ) : (
@@ -1304,10 +1304,10 @@ export function SwarmBoardView({
                           return (
                             <li
                               key={messageKey}
-                              className="min-w-0 rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
+                              className="min-w-0 rounded-lg border border-(--glimmer-line) bg-(--glimmer-raise) px-3 py-2.5"
                             >
                               <div className="flex flex-wrap items-center gap-1.5 text-2xs">
-                                <span className="font-mono font-semibold text-muted-foreground tabular-nums">
+                                <span className="glimmer-num font-mono font-semibold text-(--glimmer-t3) tabular-nums">
                                   #{message.seq}
                                 </span>
                                 <Badge
@@ -1322,19 +1322,19 @@ export function SwarmBoardView({
                                   </Badge>
                                 ) : null}
                                 {message.time ? (
-                                  <span className="ms-auto tabular-nums text-muted-foreground">
+                                  <span className="glimmer-num ms-auto tabular-nums text-(--glimmer-t3)">
                                     {message.time}
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
+                              <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-(--glimmer-t1)">
                                 {displayText}
                               </p>
                               {isLong ? (
                                 <button
                                   type="button"
                                   onClick={() => toggleMessageExpanded(messageKey)}
-                                  className="mt-1 inline-flex min-h-0 min-w-0 cursor-pointer items-center gap-0.5 py-1 text-2xs font-medium text-primary hover:underline"
+                                  className="mt-1 inline-flex min-h-0 min-w-0 cursor-pointer items-center gap-0.5 py-1 text-2xs font-medium text-(--glimmer-lamp-text) hover:underline"
                                 >
                                   {expanded ? (
                                     <>

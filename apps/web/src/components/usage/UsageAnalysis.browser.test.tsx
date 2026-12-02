@@ -138,9 +138,14 @@ it("keeps long values in separate columns inside a 560 px sheet and inherits ora
     }
     await expect.element(page.getByRole("button", { name: "调整价格…" })).toBeVisible();
     expect(sheet.querySelectorAll(".usage-model-stats dt")[0]?.textContent).toBe("令牌");
-    for (const appearance of ["light", "dark"] as const) {
-      applyThemePalette("apple", appearance);
-      expect(getComputedStyle(sheet).getPropertyValue("--primary").trim()).toBe("#ff5a1f");
+    for (const themeId of ["apple", "stardust"] as const) {
+      for (const appearance of ["light", "dark"] as const) {
+        applyThemePalette(themeId, appearance);
+        const sheetPrimary = getComputedStyle(sheet).getPropertyValue("--primary").trim();
+        const rootPrimary = getComputedStyle(root).getPropertyValue("--primary").trim();
+        expect(sheetPrimary).toBe(rootPrimary);
+        expect(sheetPrimary.toLowerCase()).not.toBe("#ff5a1f");
+      }
     }
     expect(screen.container).toBeDefined();
   } finally {
@@ -444,7 +449,18 @@ it("renders V9 tokens page with 3-layer stacked bars, half-ring gauge, 7x24 dot 
     expect(screen.container.querySelectorAll('[data-ctv9="io-ratio-bar"]')).toHaveLength(2);
     expect(screen.container.querySelector('[data-hm-state="missing"]')).not.toBeNull();
     expect(screen.container.querySelector('[data-hm-state="zero"]')).not.toBeNull();
-    expect(screen.container.querySelector('[data-hm-state="active"]')).not.toBeNull();
+    const activeDot = screen.container.querySelector<HTMLButtonElement>('[data-hm-state="active"]');
+    expect(activeDot).not.toBeNull();
+    expect(activeDot?.tagName).toBe("BUTTON");
+    expect(activeDot?.getAttribute("aria-label")).toBeTruthy();
+    activeDot?.focus();
+    const row = activeDot?.dataset.hmRow;
+    const hour = Number(activeDot?.dataset.hmHour ?? "0");
+    if (hour < 23) {
+      await userEvent.keyboard("{ArrowRight}");
+      expect((document.activeElement as HTMLElement | null)?.dataset.hmRow).toBe(row);
+      expect((document.activeElement as HTMLElement | null)?.dataset.hmHour).toBe(String(hour + 1));
+    }
 
     const firstModelRow = screen.container.querySelector<HTMLTableRowElement>(
       '[data-ctv9="rank-table"] tbody tr',

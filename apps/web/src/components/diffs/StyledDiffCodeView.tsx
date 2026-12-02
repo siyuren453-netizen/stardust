@@ -25,11 +25,13 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 :host {
   --diffs-font-size: 12px;
   --diffs-line-height: 20px;
-  --diffs-bg-search-match-override: light-dark(#ff963288, #ff963266);
-  --diffs-bg-search-match-current-override: color-mix(
-    in lab,
-    var(--diffs-modified-base) 45%,
-    transparent
+  --diffs-bg-search-match-override: var(
+    --app-theme-search-match-background,
+    light-dark(rgba(217, 152, 68, 0.34), rgba(251, 191, 36, 0.28))
+  );
+  --diffs-bg-search-match-current-override: var(
+    --app-theme-search-match-active-background,
+    color-mix(in lab, var(--diffs-modified-base) 45%, transparent)
   );
   --diffs-fg-search-match-override: currentColor;
 }
@@ -102,7 +104,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
   top: 0;
   z-index: 4;
   background-color: var(--code-background) !important;
-  border-top: 1px solid light-dark(rgba(14, 26, 32, 0.08), rgba(255, 255, 255, 0.075)) !important;
+  border-top: 1px solid var(--glimmer-line, color-mix(in srgb, var(--code-foreground) 10%, transparent)) !important;
   border-bottom-color: transparent !important;
   align-items: center !important;
   font-family: var(--font-mono) !important;
@@ -118,10 +120,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 }
 
 [data-diffs-header]:hover {
-  background-color: light-dark(
-    color-mix(in srgb, #0e1a20 4.5%, var(--code-background)),
-    color-mix(in srgb, #ffffff 4.5%, var(--code-background))
-  ) !important;
+  background-color: color-mix(in srgb, var(--code-foreground) 4.5%, var(--code-background)) !important;
   box-shadow: none !important;
 }
 
@@ -136,14 +135,14 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 }
 
 :is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
-  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
+  color: color-mix(in srgb, var(--code-foreground) 68%, var(--code-background)) !important;
   font-family: var(--font-sans) !important;
   font-size: 12px !important;
   text-decoration: none !important;
 }
 
 :is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-expand-button] {
-  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
+  color: color-mix(in srgb, var(--code-foreground) 68%, var(--code-background)) !important;
 }
 
 :is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index]

@@ -10,6 +10,7 @@
 [data-ctv9-root] {
   --font: var(
     --font-sans,
+    "Inter Variable",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Display",
@@ -24,19 +25,20 @@
   --spring-flip: cubic-bezier(0.22, 1.08, 0.36, 1);
   --ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
 
-  --ac: #ff5a1f;
-  --ac-2: #ff8a5b;
-  --ac-3: #ffb293;
-  --ac-4: #ffd6c6;
-  --ac-soft: rgba(255, 90, 31, 0.1);
-  --ac-glow: rgba(255, 90, 31, 0.24);
+  --ac: var(--primary);
+  --ac-text: var(--glimmer-lamp-text, var(--primary));
+  --ac-2: color-mix(in srgb, var(--ac) 74%, var(--surface));
+  --ac-3: color-mix(in srgb, var(--ac) 48%, var(--surface));
+  --ac-4: color-mix(in srgb, var(--ac) 24%, var(--surface));
+  --ac-soft: color-mix(in srgb, var(--ac) 11%, transparent);
+  --ac-glow: color-mix(in srgb, var(--ac) 24%, transparent);
 
-  --ctv9-prov-codex: #ff5a1f;
-  --ctv9-prov-claude: #d97757;
-  --ctv9-prov-antigravity: #4285f4;
-  --ctv9-prov-grok: #8e8e93;
-  --ctv9-prov-other: #7c5ce6;
-  --ctv9-claude-logo: #d97757;
+  --ctv9-prov-codex: var(--ac);
+  --ctv9-prov-claude: #c25e3e;
+  --ctv9-prov-antigravity: #0066cc;
+  --ctv9-prov-grok: #5e6674;
+  --ctv9-prov-other: #6d4cd4;
+  --ctv9-claude-logo: #c25e3e;
   --ctv9-gem-0: #4285f4;
   --ctv9-gem-1: #9b72cb;
   --ctv9-gem-2: #d96570;
@@ -47,7 +49,7 @@
   --logo-bg: color-mix(in srgb, var(--muted, #f2f2f5) 85%, var(--card, #ffffff));
   --fg: var(--foreground, #1d1d1f);
   --fg-2: var(--muted-foreground, #6e6e73);
-  --fg-3: color-mix(in srgb, var(--muted-foreground, #9a9aa1) 78%, var(--card, #ffffff));
+  --fg-3: var(--glimmer-t3, var(--muted-foreground, #5e6674));
   --line: color-mix(in srgb, var(--foreground, #000000) 9%, transparent);
   --hair: color-mix(in srgb, var(--foreground, #000000) 6%, transparent);
   --fill: color-mix(in srgb, var(--foreground, #000000) 7%, transparent);
@@ -55,16 +57,16 @@
   --sel-surface: color-mix(in srgb, var(--foreground, #000000) 5%, transparent);
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
-  --ok: #1d8a3f;
-  --ok-bg: rgba(52, 199, 89, 0.13);
-  --warn: #c25400;
-  --warn-bg: rgba(255, 149, 0, 0.14);
-  --bad: #d70015;
-  --bad-bg: rgba(255, 59, 48, 0.12);
-  --blue: #007aff;
-  --blue-bg: rgba(0, 122, 255, 0.12);
-  --violet: #7c5ce6;
-  --violet-bg: rgba(124, 92, 230, 0.12);
+  --ok: var(--glimmer-ok, #15803d);
+  --ok-bg: rgba(21, 128, 61, 0.13);
+  --warn: var(--glimmer-warn, #9a4306);
+  --warn-bg: rgba(154, 67, 6, 0.13);
+  --bad: var(--glimmer-bad, #b91c1c);
+  --bad-bg: rgba(185, 28, 28, 0.12);
+  --blue: var(--glimmer-lamp-text, #0066cc);
+  --blue-bg: color-mix(in srgb, var(--blue) 12%, transparent);
+  --violet: #6d4cd4;
+  --violet-bg: rgba(109, 76, 212, 0.12);
 
   --shadow-card:
     0 0 0 0.5px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(0, 0, 0, 0.035);
@@ -73,6 +75,8 @@
   color: var(--fg);
   font-size: 13px;
   line-height: 1.5;
+  container-type: inline-size;
+  container-name: ctv9;
   -webkit-font-smoothing: antialiased;
   animation: ctv9PanelFade calc(280ms * var(--motion-scale)) var(--spring);
 
@@ -83,7 +87,7 @@
     --logo-bg: color-mix(in srgb, var(--muted, #2c2c30) 80%, var(--card, #18181b));
     --fg: var(--foreground, #f5f5f7);
     --fg-2: var(--muted-foreground, #a1a1a6);
-    --fg-3: color-mix(in srgb, var(--muted-foreground, #76767d) 78%, var(--card, #18181b));
+    --fg-3: var(--glimmer-t3, var(--muted-foreground, #858e9e));
     --line: color-mix(in srgb, var(--foreground, #ffffff) 11%, transparent);
     --hair: color-mix(in srgb, var(--foreground, #ffffff) 7%, transparent);
     --fill: color-mix(in srgb, var(--foreground, #ffffff) 8.5%, transparent);
@@ -91,19 +95,48 @@
     --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #18181b));
 
-    --ok: #30d158;
-    --ok-bg: rgba(48, 209, 88, 0.16);
-    --warn: #ff9f0a;
-    --warn-bg: rgba(255, 159, 10, 0.18);
-    --bad: #ff453a;
-    --bad-bg: rgba(255, 69, 58, 0.16);
-    --blue: #0a84ff;
-    --blue-bg: rgba(10, 132, 255, 0.18);
+    --ctv9-prov-claude: #e28769;
+    --ctv9-prov-antigravity: #3b9eff;
+    --ctv9-prov-grok: #858e9e;
+    --ctv9-prov-other: #a78bfa;
+
+    --ok: var(--glimmer-ok, #34d399);
+    --ok-bg: rgba(52, 211, 153, 0.16);
+    --warn: var(--glimmer-warn, #fbbf24);
+    --warn-bg: rgba(251, 191, 36, 0.18);
+    --bad: var(--glimmer-bad, #f97066);
+    --bad-bg: rgba(249, 112, 102, 0.16);
+    --blue: var(--glimmer-lamp-text, #3b9eff);
+    --blue-bg: color-mix(in srgb, var(--blue) 18%, transparent);
     --violet: #a78bfa;
     --violet-bg: rgba(167, 139, 250, 0.16);
 
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
   }
+}
+
+html:root[data-theme-id="stardust"] [data-ctv9-root] {
+  --ac: #0071e3;
+  --ac-text: #0066cc;
+  --ac-soft: rgba(0, 113, 227, 0.11);
+  --ac-glow: rgba(0, 113, 227, 0.24);
+  --fg-3: #5e6674;
+  --ok: #15803d;
+  --warn: #9a4306;
+  --bad: #b91c1c;
+  --blue: #0066cc;
+}
+
+html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
+  --ac: #3b9eff;
+  --ac-text: #3b9eff;
+  --ac-soft: rgba(59, 158, 255, 0.16);
+  --ac-glow: rgba(59, 158, 255, 0.28);
+  --fg-3: #858e9e;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f97066;
+  --blue: #3b9eff;
 }
 
 @keyframes ctv9PanelFade {
@@ -144,7 +177,7 @@
   font-family: var(--mono);
   font-size: 0.92em;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--fill);
 }
 
@@ -172,7 +205,7 @@
   display: inline-flex;
   align-items: center;
   background: var(--fill);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 2.5px;
   isolation: isolate;
   max-width: 100%;
@@ -188,7 +221,7 @@
   top: 2.5px;
   bottom: 2.5px;
   left: 0;
-  border-radius: 7.5px;
+  border-radius: 8px;
   background: var(--surface);
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.08),
@@ -206,7 +239,7 @@
   font-size: 11.5px;
   font-weight: 500;
   color: var(--fg-2);
-  border-radius: 7.5px;
+  border-radius: 8px;
   white-space: nowrap;
   transition: color calc(180ms * var(--motion-scale));
   display: inline-flex;
@@ -249,7 +282,7 @@
 [data-ctv9-root] [data-ctv9="card"][data-usage-card] {
   background: var(--surface);
   border: 0;
-  border-radius: 18px;
+  border-radius: 16px;
   box-shadow: var(--shadow-card);
   padding: 18px 20px;
 }
@@ -309,7 +342,7 @@
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="ac"] {
   background: var(--ac-soft);
-  color: var(--ac);
+  color: var(--ac-text, var(--ac));
 }
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="muted"] {
@@ -320,7 +353,7 @@
 [data-ctv9-root] [data-ctv9="logo-slot"] {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: 8px;
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
@@ -339,7 +372,7 @@
 [data-ctv9-root] [data-ctv9="hero-chart-card"][data-usage-card] {
   background: var(--surface);
   border: 0;
-  border-radius: 20px;
+  border-radius: 16px;
   box-shadow: var(--shadow-card);
   padding: 20px 22px 16px;
   margin-bottom: 14px;
@@ -393,7 +426,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 11px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface-2);
   border: 0.5px solid var(--hair);
   font-size: 11.8px;
@@ -408,14 +441,21 @@
 
 [data-ctv9-root] [data-ctv9="chart-col-g"] {
   cursor: pointer;
+  outline: none;
 }
 
 [data-ctv9-root] [data-ctv9="chart-col-g"] rect {
   transition: opacity 160ms;
 }
 
-[data-ctv9-root] [data-ctv9="chart-col-g"]:hover rect {
+[data-ctv9-root] [data-ctv9="chart-col-g"]:hover rect,
+[data-ctv9-root] [data-ctv9="chart-col-g"]:focus-visible rect {
   opacity: 0.84;
+}
+
+[data-ctv9-root] [data-ctv9="chart-col-g"]:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
 }
 
 [data-ctv9-root] [data-ctv9="tok-legend"] {
@@ -463,9 +503,31 @@
   margin-bottom: 0;
 }
 
-@media (max-width: 860px) {
+@container ctv9 (max-width: 860px) {
   [data-ctv9-root] [data-ctv9="two-col-eq"] {
     grid-template-columns: 1fr;
+  }
+}
+
+@container ctv9 (max-width: 580px) {
+  [data-ctv9-root] [data-ctv9="hero-chart-card"],
+  [data-ctv9-root] [data-ctv9="hero-chart-card"][data-usage-card],
+  [data-ctv9-root] [data-ctv9="card"],
+  [data-ctv9-root] [data-ctv9="card"][data-usage-card] {
+    padding: 14px 16px;
+  }
+
+  [data-ctv9-root] [data-ctv9="hero-big-num"] {
+    font-size: 34px;
+  }
+
+  [data-ctv9-root] [data-ctv9="cost-savings-grid"] {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  [data-ctv9-root] [data-ctv9="cost-split-list"] {
+    width: 100%;
   }
 }
 
@@ -551,7 +613,7 @@
 
 [data-ctv9-root] [data-ctv9="prov-bar-bg"] {
   height: 4px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--r0);
   margin-top: 5px;
   overflow: hidden;
@@ -559,7 +621,7 @@
 
 [data-ctv9-root] [data-ctv9="prov-bar-fill"] {
   height: 100%;
-  border-radius: 99px;
+  border-radius: 999px;
   transition: width calc(360ms * var(--motion-scale)) var(--spring);
 }
 
@@ -584,7 +646,7 @@
 }
 
 [data-ctv9-root] [data-ctv9="prov-io-label"] {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--fg-3);
   margin-bottom: 3px;
   white-space: nowrap;
@@ -594,7 +656,7 @@
   display: flex;
   height: 6px;
   width: 76px;
-  border-radius: 99px;
+  border-radius: 999px;
   overflow: hidden;
   gap: 1px;
   background: var(--r0);
@@ -649,7 +711,7 @@
 
 [data-ctv9-root] [data-ctv9="beui-insight"] {
   margin-top: 12px;
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--surface-2);
   border: 0.5px solid var(--hair);
   overflow: hidden;
@@ -750,31 +812,40 @@
 }
 
 [data-ctv9-root] [data-ctv9="hm-axis-lbl"] {
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--fg-3);
   text-align: center;
 }
 
 [data-ctv9-root] [data-ctv9="hm-lbl"] {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--fg-3);
   text-align: right;
   padding-right: 4px;
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"] {
+  display: block;
   width: 100%;
   aspect-ratio: 1;
   max-width: 13px;
   margin: 0 auto;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   transition: transform calc(180ms * var(--motion-scale)) var(--spring);
   cursor: pointer;
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"]:hover {
+[data-ctv9-root] [data-ctv9="hm-dot"]:hover,
+[data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible {
   transform: scale(1.45);
   z-index: 3;
+}
+
+[data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ac);
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"][data-hm-state="missing"] {
@@ -821,7 +892,7 @@
   font-size: 11px;
   color: var(--fg-2);
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: 8px;
   transition:
     background 150ms,
     color 150ms;

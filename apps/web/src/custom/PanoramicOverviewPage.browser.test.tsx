@@ -31,11 +31,27 @@ vi.mock("../state/entities", () => ({
   useServerConfigs: () => new Map(),
 }));
 
-vi.mock("../state/environments", () => ({
-  useConnectedEnvironmentIds: () => [EnvironmentId.make("env-local")],
-  useEnvironmentProviders: () => new Map(),
-  readPrimaryEnvironmentId: () => EnvironmentId.make("env-local"),
-}));
+vi.mock("../state/environments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../state/environments")>();
+  const localEnv = {
+    environmentId: EnvironmentId.make("env-local"),
+    connectionState: "connected",
+    label: "Local",
+    serverConfig: null,
+    entry: { target: { label: "Local" } },
+  };
+  return {
+    ...actual,
+    useConnectedEnvironmentIds: () => [EnvironmentId.make("env-local")],
+    usePrimaryEnvironmentId: () => EnvironmentId.make("env-local"),
+    useEnvironments: () => ({
+      environments: [localEnv],
+      presentationById: new Map([[localEnv.environmentId, localEnv]]),
+    }),
+    useEnvironmentProviders: () => new Map(),
+    readPrimaryEnvironmentId: () => EnvironmentId.make("env-local"),
+  };
+});
 
 vi.mock("../lib/archivedThreadsState", () => ({
   useArchivedThreadSnapshots: () => ({

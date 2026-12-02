@@ -215,7 +215,7 @@ const GLIMMER_ATTENTION_DOT_CLASS =
   "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn)";
 
 const GLIMMER_ATTENTION_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-inv-ink)";
+  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-warn)";
 
 const GLIMMER_ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
@@ -623,7 +623,7 @@ function SidebarRowQuickActions(props: {
             data-sidebar-quick-action="open"
             onClick={props.onOpen}
             onDoubleClick={(event) => event.stopPropagation()}
-            className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-inv-ink) outline-none transition-opacity duration-(--motion-hover) hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-warn) outline-none transition-opacity duration-(--motion-hover) hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {text("Handle")}
           </button>
@@ -1715,7 +1715,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       {translateUi(topStatus.label)}
                     </span>
                   ) : (
-                    <span className="glimmer-num text-xs text-(--glimmer-t4) tabular-nums">
+                    <span className="glimmer-num text-xs text-(--glimmer-t3) tabular-nums">
                       <RelativeTimeLabel
                         timestamp={
                           variantAction === "unsettle"
@@ -1848,7 +1848,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     isWokeStatus
                       ? "pointer-events-auto"
                       : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                    "glimmer-num flex items-center self-center justify-self-end tabular-nums text-(--glimmer-t4)",
+                    "glimmer-num flex items-center self-center justify-self-end tabular-nums text-(--glimmer-t3)",
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
@@ -2205,7 +2205,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="glimmer-num min-w-8 shrink-0 text-right text-xs text-(--glimmer-t4) tabular-nums">
+            <span className="glimmer-num min-w-8 shrink-0 text-right text-xs text-(--glimmer-t3) tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

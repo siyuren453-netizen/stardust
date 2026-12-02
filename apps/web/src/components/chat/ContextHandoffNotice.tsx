@@ -633,7 +633,7 @@ export function ContextHandoffNotice({
               {!budgetBlocked && !pending && !ready && !missing && onCompact ? (
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant={ratio !== null && ratio >= 0.8 ? "default" : "outline"}
                   disabled={busy || disabled || compactDisabled || compacting}
                   onClick={onCompact}
                 >

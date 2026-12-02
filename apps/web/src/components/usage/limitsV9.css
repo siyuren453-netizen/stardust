@@ -10,9 +10,10 @@
   --spring: cubic-bezier(0.3, 0.7, 0.2, 1);
   --spring-flip: cubic-bezier(0.22, 1.08, 0.36, 1);
 
-  --ac: #ff5a1f;
-  --ac-soft: rgba(255, 90, 31, 0.1);
-  --ac-glow: rgba(255, 90, 31, 0.24);
+  --ac: var(--primary);
+  --ac-text: var(--glimmer-lamp-text, var(--primary));
+  --ac-soft: color-mix(in srgb, var(--ac) 11%, transparent);
+  --ac-glow: color-mix(in srgb, var(--ac) 24%, transparent);
 
   --surface: var(--card, #ffffff);
   --surface-2: color-mix(in srgb, var(--muted, #f5f5f8) 88%, var(--card, #ffffff));
@@ -20,7 +21,7 @@
   --glass-strong: color-mix(in srgb, var(--popover, var(--card, #ffffff)) 96%, transparent);
   --fg: var(--foreground, #1d1d1f);
   --fg-2: var(--muted-foreground, #6e6e73);
-  --fg-3: color-mix(in srgb, var(--muted-foreground, #9a9aa1) 78%, var(--card, #ffffff));
+  --fg-3: var(--glimmer-t3, var(--muted-foreground, #5e6674));
   --line: color-mix(in srgb, var(--foreground, #000000) 9%, transparent);
   --hair: color-mix(in srgb, var(--foreground, #000000) 6%, transparent);
   --fill: color-mix(in srgb, var(--foreground, #000000) 7%, transparent);
@@ -28,20 +29,20 @@
   --sel-surface: color-mix(in srgb, var(--foreground, #000000) 5%, transparent);
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
-  --ok: #1d8a3f;
-  --ok-bg: rgba(52, 199, 89, 0.13);
-  --warn: #c25400;
-  --warn-bg: rgba(255, 149, 0, 0.14);
-  --bad: #d70015;
-  --bad-bg: rgba(255, 59, 48, 0.12);
-  --blue: #007aff;
-  --violet: #7c5ce6;
-  --violet-bg: rgba(124, 92, 230, 0.12);
-  --v9-red: #ff3b30;
-  --v9-green: #34c759;
-  --v9-blue: #4285f4;
-  --v9-amber: #ff9500;
-  --v9-on-ac: #ffffff;
+  --ok: var(--glimmer-ok, #15803d);
+  --ok-bg: rgba(21, 128, 61, 0.13);
+  --warn: var(--glimmer-warn, #9a4306);
+  --warn-bg: rgba(154, 67, 6, 0.13);
+  --bad: var(--glimmer-bad, #b91c1c);
+  --bad-bg: rgba(185, 28, 28, 0.12);
+  --blue: var(--glimmer-lamp-text, #0066cc);
+  --violet: #6d4cd4;
+  --violet-bg: rgba(109, 76, 212, 0.12);
+  --v9-red: #b91c1c;
+  --v9-green: #15803d;
+  --v9-blue: #0066cc;
+  --v9-amber: #9a4306;
+  --v9-on-ac: var(--primary-foreground, #ffffff);
 
   --shadow-card:
     0 0 0 0.5px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(0, 0, 0, 0.035);
@@ -61,26 +62,56 @@
     --logo-bg: color-mix(in srgb, var(--muted, #2c2c30) 80%, var(--card, #1c1c1e));
     --glass-strong: color-mix(in srgb, var(--popover, var(--card, #1e1e22)) 96%, transparent);
     --fg-2: var(--muted-foreground, #a1a1a6);
-    --fg-3: color-mix(in srgb, var(--muted-foreground, #76767d) 78%, var(--card, #1c1c1e));
+    --fg-3: var(--glimmer-t3, var(--muted-foreground, #858e9e));
     --line: color-mix(in srgb, var(--foreground, #ffffff) 11%, transparent);
     --hair: color-mix(in srgb, var(--foreground, #ffffff) 7%, transparent);
     --fill: color-mix(in srgb, var(--foreground, #ffffff) 8.5%, transparent);
     --fill-hover: color-mix(in srgb, var(--foreground, #ffffff) 14.5%, transparent);
     --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #1c1c1e));
-    --ok: #30d158;
-    --ok-bg: rgba(48, 209, 88, 0.16);
-    --warn: #ff9f0a;
-    --warn-bg: rgba(255, 159, 10, 0.18);
-    --bad: #ff453a;
-    --bad-bg: rgba(255, 69, 58, 0.16);
-    --blue: #0a84ff;
+    --ok: var(--glimmer-ok, #34d399);
+    --ok-bg: rgba(52, 211, 153, 0.16);
+    --warn: var(--glimmer-warn, #fbbf24);
+    --warn-bg: rgba(251, 191, 36, 0.18);
+    --bad: var(--glimmer-bad, #f97066);
+    --bad-bg: rgba(249, 112, 102, 0.16);
+    --blue: var(--glimmer-lamp-text, #3b9eff);
     --violet: #a78bfa;
     --violet-bg: rgba(167, 139, 250, 0.16);
+    --v9-red: #f97066;
+    --v9-green: #34d399;
+    --v9-blue: #3b9eff;
+    --v9-amber: #fbbf24;
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
     --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.65);
     --shadow-elevated: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 14px 36px rgba(0, 0, 0, 0.55);
   }
+}
+
+html:root[data-theme-id="stardust"] [data-lv9-root] {
+  --ac: #0071e3;
+  --ac-text: #0066cc;
+  --ac-soft: rgba(0, 113, 227, 0.11);
+  --ac-glow: rgba(0, 113, 227, 0.24);
+  --v9-on-ac: #ffffff;
+  --fg-3: #5e6674;
+  --ok: #15803d;
+  --warn: #9a4306;
+  --bad: #b91c1c;
+  --blue: #0066cc;
+}
+
+html:root[data-theme-id="stardust"].dark [data-lv9-root] {
+  --ac: #3b9eff;
+  --ac-text: #3b9eff;
+  --ac-soft: rgba(59, 158, 255, 0.16);
+  --ac-glow: rgba(59, 158, 255, 0.28);
+  --v9-on-ac: #08111f;
+  --fg-3: #858e9e;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f97066;
+  --blue: #3b9eff;
 }
 
 /* V9 base resets, zero specificity so they never beat a rule below. */
@@ -321,9 +352,7 @@
 
 /* ---------- 4-card grid ---------- */
 [data-lv9-root] [data-lv9~="limit-4grid"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root]
-  [data-lv9~="limit-4grid"][data-usage-limit-grid] {
+html:root[data-theme-id] [data-lv9-root] [data-lv9~="limit-4grid"][data-usage-limit-grid] {
   display: grid;
   /* V13: four compact cards a row, stepping down to 3 / 2 / 1 as the page narrows. */
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -332,47 +361,38 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 @container (width < 1000px) {
   [data-lv9-root] [data-lv9~="limit-4grid"],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-lv9-root]
-    [data-lv9~="limit-4grid"][data-usage-limit-grid] {
+  html:root[data-theme-id] [data-lv9-root] [data-lv9~="limit-4grid"][data-usage-limit-grid] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @container (width < 760px) {
   [data-lv9-root] [data-lv9~="limit-4grid"],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-lv9-root]
-    [data-lv9~="limit-4grid"][data-usage-limit-grid] {
+  html:root[data-theme-id] [data-lv9-root] [data-lv9~="limit-4grid"][data-usage-limit-grid] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @container (width < 480px) {
   [data-lv9-root] [data-lv9~="limit-4grid"],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-lv9-root]
-    [data-lv9~="limit-4grid"][data-usage-limit-grid] {
+  html:root[data-theme-id] [data-lv9-root] [data-lv9~="limit-4grid"][data-usage-limit-grid] {
     grid-template-columns: 1fr;
   }
 }
 /* Override legacy 388px card chrome when UsageLimitRings renders a V9 vessel. */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  .usage-limit-ring-card:has([data-lv9~="vessel-outer"]),
+html:root[data-theme-id] .usage-limit-ring-card:has([data-lv9~="vessel-outer"]),
 [data-lv9-root] .usage-limit-ring-card {
   display: block;
   height: var(--lv9-card-h, 224px);
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 20px;
+  border-radius: 16px;
   background: transparent;
   box-shadow: none;
   overflow: visible;
   transform: none;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  .usage-limit-ring-card:has([data-lv9~="vessel-outer"]):hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  .usage-limit-ring-card:has([data-lv9~="vessel-outer"])[data-highlighted],
+html:root[data-theme-id] .usage-limit-ring-card:has([data-lv9~="vessel-outer"]):hover,
+html:root[data-theme-id] .usage-limit-ring-card:has([data-lv9~="vessel-outer"])[data-highlighted],
 [data-lv9-root] .usage-limit-ring-card:hover,
 [data-lv9-root] .usage-limit-ring-card[data-highlighted] {
   box-shadow: none;
@@ -380,9 +400,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 /* Reset legacy UsageLimitRings sub-region rules inside a V9 vessel so V9 metrics win cleanly. */
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-header,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-limit-header {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-header {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -392,9 +410,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   flex-shrink: 0;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-rings {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings {
   position: relative;
   width: 44px;
   height: 44px;
@@ -406,20 +422,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   background: transparent;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings svg,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-rings
-  svg {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings svg {
   position: absolute;
   inset: 0;
   width: 44px;
   height: 44px;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings > span,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-rings
-  > span {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings > span {
   position: relative;
   inset: auto;
   display: inline-flex;
@@ -434,9 +444,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   line-height: 1;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-windows,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-limit-windows {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-windows {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -447,7 +455,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   border-top: 0;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-windows [data-limit-countdown],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-windows
   [data-limit-countdown] {
@@ -458,9 +466,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   padding: 0;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-limit-action-slot {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -475,23 +481,17 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   flex-shrink: 0;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot > div,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-limit-action-slot
-  > div {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot > div {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
 }
 [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot svg,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-lv9-root][data-lv9~="vessel-outer"]
-  .usage-limit-action-slot
-  svg {
+html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-limit-action-slot svg {
   display: block;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="flip-icon-btn"] {
@@ -507,14 +507,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   color: var(--fg-2);
   margin-left: 0;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="flip-icon-btn"]:hover {
   background: var(--fill-hover);
   color: var(--fg);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="rc-pill"] {
@@ -530,13 +530,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   color: var(--fg);
   margin-left: 0;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="rc-pill"]:hover {
   background: var(--fill-hover);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="rc-pill"][data-lv9~="recommend"] {
@@ -544,7 +544,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   color: var(--warn);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--warn) 30%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="rc-pill"][data-lv9~="open"] {
@@ -558,7 +558,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 [data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-back,
 [data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-front {
-  border-radius: 20px;
+  border-radius: 16px;
 }
 [data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-back {
   padding: 16px 18px;
@@ -591,7 +591,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   position: relative;
   width: 100%;
   height: 100%;
-  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transition: transform 220ms ease-out;
   transform-style: preserve-3d;
 }
@@ -612,12 +611,12 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-lv9~="vessel-outer"][data-flash]
   [data-lv9~="vessel-face"]:not([data-lv9~="back"]) {
   box-shadow: var(--shadow-elevated);
-  transform: translateY(-3px);
+  transform: translateY(-2px);
 }
 [data-lv9-root] [data-lv9~="vessel-face"] {
   position: absolute;
   inset: 0;
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 17px 18px;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
@@ -639,37 +638,15 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 [data-lv9-root] [data-lv9~="vessel-face"][data-lv9~="back"][data-lv9~="compass-glass"] {
   background: linear-gradient(
     140deg,
-    color-mix(in srgb, var(--surface) 78%, transparent),
-    color-mix(in srgb, var(--surface-2) 66%, transparent)
+    color-mix(in srgb, var(--surface) 84%, transparent),
+    color-mix(in srgb, var(--surface-2) 76%, transparent)
   );
-  backdrop-filter: blur(16px) saturate(1.6);
-  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
 }
+/* Suppress glossy cursor sheen to keep Glimmer's quiet matte card aesthetic. */
 [data-lv9-root] [data-lv9~="vessel-sheen"] {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  border-radius: 20px;
-  background: radial-gradient(
-    320px circle at var(--mx, 50%) var(--my, 15%),
-    rgba(255, 255, 255, 0.45),
-    transparent 62%
-  );
-  opacity: 0;
-  transition: opacity 220ms ease;
-
-  @variant dark {
-    background: radial-gradient(
-      320px circle at var(--mx, 50%) var(--my, 15%),
-      rgba(255, 255, 255, 0.11),
-      transparent 62%
-    );
-  }
-}
-[data-lv9-root][data-lv9~="vessel-outer"]:hover [data-lv9~="vessel-sheen"],
-[data-lv9-root] [data-lv9~="vessel-outer"]:hover [data-lv9~="vessel-sheen"] {
-  opacity: 1;
+  display: none;
 }
 [data-lv9-root] [data-lv9~="vessel-content"] {
   position: relative;
@@ -683,7 +660,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   position: absolute;
   inset: 0;
   z-index: 3;
-  border-radius: 20px;
+  border-radius: 16px;
   cursor: default;
 }
 [data-lv9-root] [data-lv9~="vessel-content"] button:not([data-lv9~="vessel-trigger"]),
@@ -821,7 +798,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 [data-lv9-root] [data-lv9~="optical-cell"][data-lv9~="lit"] {
   background: var(--cell-col);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--cell-col) 35%, transparent);
 }
 [data-lv9-root] [data-lv9~="optical-cell"][data-lv9~="preview-lit"] {
   background: transparent;
@@ -1034,9 +1010,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 [data-lv9-root] [data-lv9~="rc-tray"] {
   background: var(--glass-strong);
-  backdrop-filter: blur(26px) saturate(1.75);
-  -webkit-backdrop-filter: blur(26px) saturate(1.75);
-  border-radius: 20px;
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border-radius: 16px;
   border: 0.5px solid var(--line);
   box-shadow: var(--shadow-float);
   padding: 16px 18px;
@@ -1405,62 +1381,22 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   flex-direction: column;
 }
 [data-lv9-root] [data-lv9~="liquid-front"] {
-  background:
-    radial-gradient(
-      220px 180px at var(--mx, 25%) var(--my, 20%),
-      rgba(255, 255, 255, 0.85),
-      transparent 62%
-    ),
-    radial-gradient(
-      240px 200px at 88% 85%,
-      color-mix(in srgb, var(--ac) 16%, transparent),
-      transparent 65%
-    ),
-    radial-gradient(200px 180px at 15% 85%, rgba(0, 122, 255, 0.12), transparent 65%),
-    var(--surface);
+  background: var(--surface);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 1px color-mix(in srgb, var(--ac) 18%, var(--line)),
-    0 12px 32px -10px rgba(0, 0, 0, 0.1);
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ac) 18%, var(--line)),
+    var(--shadow-card);
   justify-content: space-between;
 
   @variant dark {
-    background:
-      radial-gradient(
-        220px 180px at var(--mx, 25%) var(--my, 20%),
-        rgba(255, 255, 255, 0.14),
-        transparent 60%
-      ),
-      radial-gradient(
-        240px 200px at 88% 85%,
-        color-mix(in srgb, var(--ac) 22%, transparent),
-        transparent 65%
-      ),
-      radial-gradient(200px 180px at 15% 85%, rgba(10, 132, 255, 0.18), transparent 65%),
-      var(--surface);
+    background: var(--surface);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.16),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-      0 16px 38px rgba(0, 0, 0, 0.5);
+      inset 0 0 0 0.5px color-mix(in srgb, var(--ac) 22%, var(--line)),
+      var(--shadow-card);
   }
 }
+/* Suppress diagonal 3D specular light-bar to match Glimmer's quiet matte cards. */
 [data-lv9-root] [data-lv9~="liquid-specular"] {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    120deg,
-    transparent 26%,
-    rgba(255, 255, 255, 0.55) 48%,
-    rgba(255, 255, 255, 0.08) 56%,
-    transparent 72%
-  );
-  transform: translateX(calc((var(--px, 0) * 55%) - 12%));
-  opacity: 0.7;
-
-  @variant dark {
-    opacity: 0.24;
-  }
+  display: none;
 }
 [data-lv9-root] [data-lv9~="liquid-back"] {
   transform: rotateY(180deg);
@@ -1750,7 +1686,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     transition: none;
   }
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id]
   [data-lv9-root][data-lv9~="vessel-outer"]
   .usage-limit-action-slot
   button[data-lv9~="flip-icon-btn"][data-lv9~="icon-only"] {
@@ -1838,5 +1774,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-lv9-root] [data-limit-sortable],
   [data-lv9-root] [data-limit-sortable] [data-lv9~="vessel-tilt"] {
     transition: none !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-lv9-root] [data-lv9~="vessel-face"][data-lv9~="compass-glass"],
+  [data-lv9-root] [data-lv9~="vessel-face"][data-lv9~="back"][data-lv9~="compass-glass"],
+  [data-lv9-root] [data-lv9~="rc-tray"] {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--surface);
   }
 }

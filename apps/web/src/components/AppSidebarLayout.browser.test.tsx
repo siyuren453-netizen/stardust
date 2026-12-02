@@ -321,7 +321,7 @@ describe("unified single sidebar layout", () => {
     const main = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("10px");
+    expect(getComputedStyle(main).borderRadius).toBe("12px");
 
     // Enter /bots: children must NOT unmount/remount, stardust sheet stays rounded, and header drops drag-region.
     await act(async () => {
@@ -330,7 +330,7 @@ describe("unified single sidebar layout", () => {
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("10px");
+    expect(getComputedStyle(main).borderRadius).toBe("12px");
 
     const pageHeader = screen.getByTestId("utility-header").element();
     expect(pageHeader.getAttribute("data-utility-page-header")).toBe("true");
@@ -366,6 +366,6 @@ describe("unified single sidebar layout", () => {
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("10px");
+    expect(getComputedStyle(main).borderRadius).toBe("12px");
   });
 });

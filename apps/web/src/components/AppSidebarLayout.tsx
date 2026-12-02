@@ -18,7 +18,7 @@ import {
 import { useLocation, useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
-import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -322,6 +322,19 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerMenuAction("open-settings", () => {
       if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
         void router.navigate({ to: "/settings" });
+    }),
+    registerMenuAction("open-assistant", () => {
+      if (router.state.location.pathname !== "/bots") {
+        void router.navigate({ to: "/bots" });
+      }
+    }),
+    registerMenuAction("open-file-transfer", () => {
+      if (router.state.location.pathname !== "/transfer") {
+        void router.navigate({ to: "/transfer" });
+      }
+    }),
+    registerMenuAction("new-thread", () => {
+      openCommandPalette({ open: "new-thread-in" });
     }),
   ];
   return () => {

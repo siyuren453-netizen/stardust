@@ -1,30 +1,44 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  ServerProviderUsageWindow,
-  UsageLimitSourceSnapshots,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ServerProviderUsageWindow,
+  type ThreadId,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { ArrowRightCircleIcon, Minimize2Icon } from "lucide-react";
 import { useState } from "react";
 
+import { buildHandoffInstruction, expectedHandoffPath } from "../components/chat/contextHandoff";
 import {
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "../components/chat/ThreadDetailsUsage.logic";
-import {
-  formatTokenCount,
-  type SessionStats,
-} from "../components/chat/sessionStats";
+import { formatTokenCount, type SessionStats } from "../components/chat/sessionStats";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { toastManager } from "../components/ui/toast";
 import { formatContextWindowTokens } from "../lib/contextWindow";
-import { cn } from "../lib/utils";
-import { useServerConfigs } from "../state/entities";
+import { cn, newMessageId } from "../lib/utils";
+import {
+  useProjects,
+  useQuietThreadShell,
+  useServerConfigs,
+  useThreadHandoffSummary,
+} from "../state/entities";
 import { useEnvironmentProviders } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
+import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
 import {
   computeContextLiquidState,
   formatCompactEta,
@@ -253,9 +267,185 @@ function ContextLiquidQuotaSection({
   );
 }
 
+function ContextLiquidActionsSection({
+  environmentId,
+  threadId,
+  level,
+  disconnected,
+  onCompleted,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly level: ContextLiquidLevel;
+  readonly disconnected: boolean;
+  readonly onCompleted: () => void;
+}) {
+  const { t } = useVialTranslateText();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const thread = useQuietThreadShell(scopeThreadRef(environmentId, threadId));
+  const projects = useProjects();
+  const { pendingSubtasks } = useThreadHandoffSummary(scopeThreadRef(environmentId, threadId));
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [busyAction, setBusyAction] = useState<"compact" | "handoff" | null>(null);
+
+  if (!canOperate) return null;
+
+  const isAlert = level === "warning" || level === "danger";
+  const project = thread
+    ? projects.find(
+        (candidate) =>
+          candidate.environmentId === environmentId && candidate.id === thread.projectId,
+      )
+    : undefined;
+  const cwd = thread?.worktreePath ?? project?.workspaceRoot ?? "";
+
+  const handleCompact = async () => {
+    if (busyAction !== null || disconnected) return;
+    if (!thread) {
+      const inserted = insertTextIntoActiveComposer("/compact", {
+        allowRememberedFallback: true,
+      });
+      if (inserted.inserted) {
+        onCompleted();
+      }
+      return;
+    }
+    setBusyAction("compact");
+    const result = await startTurn({
+      environmentId,
+      input: {
+        threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: "/compact",
+          attachments: [],
+        },
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        dispatchMode: "queue",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    setBusyAction(null);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: t("Compact failed"),
+        description: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: t("Compact dispatched") });
+    onCompleted();
+  };
+
+  const handleHandoff = async () => {
+    if (busyAction !== null || disconnected || !thread) return;
+    setBusyAction("handoff");
+    const messageId = newMessageId();
+    const expectedPath = cwd ? expectedHandoffPath(cwd, threadId) : null;
+    const promptText =
+      expectedPath !== null
+        ? buildHandoffInstruction(expectedPath, pendingSubtasks)
+        : t("Fallback handoff prompt");
+
+    const result = await startTurn({
+      environmentId,
+      input: {
+        threadId,
+        message: {
+          messageId,
+          role: "user",
+          text: promptText,
+          attachments: [],
+        },
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        dispatchMode: "queue",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    setBusyAction(null);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: t("Handoff failed"),
+        description: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (expectedPath !== null) {
+      try {
+        localStorage.setItem(
+          `t3-context-handoff:${environmentId}:${threadId}`,
+          JSON.stringify({ requestMessageId: messageId, expectedPath }),
+        );
+      } catch {
+        // Storage may be unavailable in restricted contexts.
+      }
+    }
+    toastManager.add({ type: "success", title: t("Handoff dispatched") });
+    onCompleted();
+  };
+
+  return (
+    <div
+      data-slot="context-liquid-actions"
+      className={cn(
+        "space-y-2 rounded-lg border p-2.5",
+        level === "danger"
+          ? "border-destructive/40 bg-destructive/8"
+          : level === "warning"
+            ? "border-warning/40 bg-warning/10"
+            : "border-border/60 bg-muted/25",
+      )}
+    >
+      <div className="space-y-0.5">
+        <div className="text-2xs font-medium text-foreground">{t("Context actions")}</div>
+        {isAlert ? (
+          <p className="text-3xs leading-snug text-muted-foreground">{t("Context high hint")}</p>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="xs"
+          variant={isAlert ? "default" : "outline"}
+          disabled={disconnected || busyAction !== null}
+          data-context-action="compact"
+          onClick={() => void handleCompact()}
+        >
+          <Minimize2Icon aria-hidden="true" />
+          <span>{busyAction === "compact" ? t("Compacting...") : t("Compact now (/compact)")}</span>
+        </Button>
+        {thread ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={disconnected || busyAction !== null}
+            data-context-action="handoff"
+            onClick={() => void handleHandoff()}
+          >
+            <ArrowRightCircleIcon aria-hidden="true" />
+            <span>
+              {busyAction === "handoff" ? t("Handoff sending...") : t("Summarize & handoff")}
+            </span>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function ContextLiquidCapsule({
   projection,
   environmentId,
+  threadId,
+  disconnected = false,
   stats,
   open,
   onOpenChange,
@@ -264,6 +454,8 @@ export function ContextLiquidCapsule({
 }: {
   readonly projection: ThreadStructure;
   readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
+  readonly disconnected?: boolean | undefined;
   readonly stats: SessionStats;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -272,6 +464,7 @@ export function ContextLiquidCapsule({
 }) {
   const { t } = useVialTranslateText();
   const hintText = useChatHintText();
+  const effectiveThreadId = threadId ?? projection.thread?.id;
   const contextWindow = deriveProjectionContextWindow(projection);
   const liquid = computeContextLiquidState({
     contextWindow,
@@ -421,7 +614,9 @@ export function ContextLiquidCapsule({
                     <span>{hintText("Session total tokens")}</span>
                     <span className="tabular-nums text-foreground">
                       {totalSessionTokens}
-                      {cachedReadText !== null ? ` · ${hintText("Cache read")} ${cachedReadText}` : ""}
+                      {cachedReadText !== null
+                        ? ` · ${hintText("Cache read")} ${cachedReadText}`
+                        : ""}
                     </span>
                   </div>
                 ) : null}
@@ -434,6 +629,16 @@ export function ContextLiquidCapsule({
                 ) : null}
               </div>
             </div>
+
+            {effectiveThreadId && (liquid.level === "warning" || liquid.level === "danger") ? (
+              <ContextLiquidActionsSection
+                environmentId={environmentId}
+                threadId={effectiveThreadId}
+                level={liquid.level}
+                disconnected={disconnected}
+                onCompleted={() => onOpenChange(false)}
+              />
+            ) : null}
 
             {liquid.slices.length > 0 ? (
               <div className="space-y-1.5">
@@ -477,6 +682,16 @@ export function ContextLiquidCapsule({
             ) : null}
 
             <ContextLiquidQuotaSection projection={projection} environmentId={environmentId} />
+
+            {effectiveThreadId && liquid.level === "normal" ? (
+              <ContextLiquidActionsSection
+                environmentId={environmentId}
+                threadId={effectiveThreadId}
+                level={liquid.level}
+                disconnected={disconnected}
+                onCompleted={() => onOpenChange(false)}
+              />
+            ) : null}
           </div>
         ) : null}
       </PopoverPopup>

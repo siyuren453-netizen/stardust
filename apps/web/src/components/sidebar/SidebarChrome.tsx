@@ -90,10 +90,6 @@ import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
 import { useOverviewText } from "../../custom/i18n/overviewText";
 import {
-  setShowOrchestratorInSidebar,
-  useMasterOrchestratorState,
-} from "../../custom/orchestratorRooms";
-import {
   setCompactSidebar,
   setShowSidebarQuickBar,
   usePersonalPreferences,
@@ -431,7 +427,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
-  const orchestratorState = useMasterOrchestratorState();
   const petPreferences = usePetPreferences();
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
@@ -532,13 +527,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleOverviewClick}
             />
           ) : null}
-          {!compactSidebar ? (
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt("Usage")}
-              onClick={handleUsageClick}
-            />
-          ) : null}
           {!compactSidebar ? archiveSlot : null}
         </>
       )}
@@ -581,30 +569,34 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               </>
             ) : null}
             <div className="mt-2 flex flex-col gap-0.5">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleOverviewClick();
-                }}
-              >
-                <LayoutGridIcon />
-                <span>{overviewT("Panoramic board")}</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleUsageClick();
-                }}
-              >
-                <ChartNoAxesColumnIcon />
-                <span>{gt("Usage")}</span>
-              </Button>
+              {compactSidebar ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      handleOverviewClick();
+                    }}
+                  >
+                    <LayoutGridIcon />
+                    <span>{overviewT("Panoramic board")}</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      handleUsageClick();
+                    }}
+                  >
+                    <ChartNoAxesColumnIcon />
+                    <span>{gt("Usage")}</span>
+                  </Button>
+                </>
+              ) : null}
               <Button
                 size="sm"
                 variant="ghost"
@@ -642,7 +634,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   {uiText("Recent and saved for later")}
                 </Button>
               ) : null}
-              {pullRequestsSupported ? (
+              {compactSidebar && pullRequestsSupported ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -656,7 +648,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   <span>{gt("Pull requests")}</span>
                 </Button>
               ) : null}
-              {issuesSupported ? (
+              {compactSidebar && issuesSupported ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -682,18 +674,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <ArchiveIcon />
                 <span>{customT("Archived threads")}</span>
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleSettingsClick();
-                }}
-              >
-                <SettingsIcon />
-                <span>{gt("Settings")}</span>
-              </Button>
+              {compactSidebar ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleSettingsClick();
+                  }}
+                >
+                  <SettingsIcon />
+                  <span>{gt("Settings")}</span>
+                </Button>
+              ) : null}
               <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
                 <span>{customT("History sync")}</span>
                 <HistorySyncButton />
@@ -730,20 +724,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   size="sm"
                   checked={showSidebarQuickBar}
                   onCheckedChange={setShowSidebarQuickBar}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="sidebar-orchestrator-pin-toggle"
-                  className="cursor-pointer select-none text-xs text-foreground"
-                >
-                  {orchT("Pin orchestrator in sidebar")}
-                </label>
-                <Switch
-                  id="sidebar-orchestrator-pin-toggle"
-                  size="sm"
-                  checked={orchestratorState.showInSidebar}
-                  onCheckedChange={setShowOrchestratorInSidebar}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">

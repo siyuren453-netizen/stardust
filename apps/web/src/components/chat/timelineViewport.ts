@@ -108,6 +108,7 @@ export function attachTimelineViewport(
       direction === null ||
       consumed ||
       !(event.target instanceof Node) ||
+      scrollNode.closest("[inert]") !== null ||
       (!scrollNode.contains(event.target) &&
         ((event.target !== document.body && event.target !== document.documentElement) ||
           isInSideChatPane(scrollNode))) ||

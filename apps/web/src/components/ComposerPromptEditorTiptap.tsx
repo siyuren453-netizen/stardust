@@ -68,6 +68,7 @@ import {
   pastedPathQueryLength,
 } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { KeepAliveHiddenContext } from "./chat/backgroundThread";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
 import {
@@ -1188,11 +1189,14 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+
   const editorAttributes = {
     class: cn(
       "composer-tiptap -m-1 block max-h-52 min-h-[calc(2lh+--spacing(2))] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none max-sm:max-h-36 max-sm:min-h-[calc(1lh+--spacing(2))]",
       className,
     ),
+    "data-composer-editor": "true",
     "data-testid": "composer-editor",
     "data-composer-rich-text": richText ? "true" : "false",
     role: "textbox",
@@ -1714,6 +1718,17 @@ function ComposerPromptEditorTiptapInner(
     editor.view.setProps({ attributes: editorAttributes });
   }, [editor, editorAttributes]);
 
+  // Toggle data-testid directly on the DOM node so parking avoids ProseMirror view.setProps reflows.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides data-testid on parked keep-alive composers without reconfiguring ProseMirror
+  useLayoutEffect(() => {
+    if (!editor?.isInitialized) return;
+    if (keepAliveHidden) {
+      editor.view.dom.removeAttribute("data-testid");
+    } else {
+      editor.view.dom.setAttribute("data-testid", "composer-editor");
+    }
+  }, [editor, keepAliveHidden]);
+
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
     if (!editor) return snapshot;
@@ -2074,7 +2089,7 @@ function ComposerPromptEditorTiptapInner(
                 }
                 if (event.key !== "PageUp" && event.key !== "PageDown") return;
                 const target = event.currentTarget.querySelector(
-                  '[data-testid="composer-editor"]',
+                  '[data-composer-editor="true"], [data-testid="composer-editor"]',
                 ) as HTMLElement | null;
                 if (!target) return;
                 const pageScrollKey = getTimelinePageScrollKey({

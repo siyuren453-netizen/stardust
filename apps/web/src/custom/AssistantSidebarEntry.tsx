@@ -26,8 +26,6 @@ import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
 import { threadFamilies } from "../state/threads";
 import { useUiStateStore } from "../uiStateStore";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
@@ -40,6 +38,7 @@ import { useAssistantText } from "./i18n/assistantText";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
+import { useMultiHostEnvironments, useScopedMultiHostTargets } from "./multiHostEnvironments";
 import { useWebFileTransferBadge } from "./webFileTransferManager";
 
 const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
@@ -229,28 +228,73 @@ export function createIncrementalThreadFamilyMounter(
   };
 }
 
-export function useAssistantSidebarEntryState(enabled: boolean) {
-  const primaryId = usePrimaryEnvironmentId();
-  const connected = useConnectedEnvironmentIds();
+export interface ActiveAssistantHostBadge {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly kind: ButlerSidebarIndicator["kind"];
+  readonly count: number;
+}
+
+function useAssistantSidebarEntryState(enabled: boolean) {
+  const { targets, primaryEnvironmentId, isMultiHost, labelById } = useMultiHostEnvironments();
   const host = useLocation({
     select: (location) => (location.pathname === "/bots" ? location.search.host : undefined),
   });
-  const environmentId =
-    typeof host === "string" ? EnvironmentId.make(host) : (primaryId ?? connected[0] ?? null);
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const explicitHostId =
+    typeof host === "string" && host.trim().length > 0 ? EnvironmentId.make(host) : null;
+  const environmentId = explicitHostId ?? primaryEnvironmentId ?? targets[0]?.environmentId ?? null;
+  const { allowedTargets: readableTargets, allowedIds: readableIds } = useScopedMultiHostTargets(
+    explicitHostId && !targets.some((target) => target.environmentId === explicitHostId)
+      ? [
+          ...targets,
+          {
+            environmentId: explicitHostId,
+            label: labelById.get(explicitHostId) ?? explicitHostId,
+            isPrimary: explicitHostId === primaryEnvironmentId,
+            connected: true,
+            presentation: null,
+          },
+        ]
+      : targets,
+    AuthOrchestrationReadScope,
+  );
+  const canReadAny = readableIds.size > 0;
   const threads = useThreadShells();
   const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hubStatus = summarizeAssistantHubStatus({
     threads,
-    environmentId: canRead ? environmentId : null,
+    environmentId: null,
+    environmentIds: canReadAny ? readableIds : [],
     localVisitsByKey,
   });
-  const activeFamilyRoots = enabled && canRead ? collectActiveAssistantFamilyRoots(hubStatus) : [];
+
+  const activeHostBadges: ActiveAssistantHostBadge[] = [];
+  if (isMultiHost && canReadAny) {
+    for (const target of readableTargets) {
+      const hostSummary = summarizeAssistantHubStatus({
+        threads,
+        environmentId: target.environmentId,
+        localVisitsByKey,
+      });
+      const hostIndicator = resolveButlerSidebarIndicator(hostSummary);
+      if (hostIndicator) {
+        activeHostBadges.push({
+          environmentId: target.environmentId,
+          label: target.label,
+          kind: hostIndicator.kind,
+          count: hostIndicator.count,
+        });
+      }
+    }
+  }
+
+  const activeFamilyRoots =
+    enabled && canReadAny ? collectActiveAssistantFamilyRoots(hubStatus) : [];
   const mounterRef = useRef<IncrementalThreadFamilyMounter | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- incrementally mounts only newly active assistant thread families and releases idle/removed ones without remounting unchanged families
   useEffect(() => {
-    if (!enabled || !canRead) {
+    if (!enabled || !canReadAny) {
       mounterRef.current?.dispose();
       return;
     }
@@ -258,7 +302,7 @@ export function useAssistantSidebarEntryState(enabled: boolean) {
       mounterRef.current = createIncrementalThreadFamilyMounter();
     }
     mounterRef.current.sync(activeFamilyRoots);
-  }, [activeFamilyRoots, canRead, enabled]);
+  }, [activeFamilyRoots, canReadAny, enabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases all incrementally mounted assistant thread families on unmount
   useEffect(() => {
@@ -271,6 +315,8 @@ export function useAssistantSidebarEntryState(enabled: boolean) {
   return {
     environmentId,
     hubStatus,
+    isMultiHost,
+    activeHostBadges,
   };
 }
 
@@ -284,7 +330,8 @@ export function AssistantSidebarEntry() {
   const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
   // Keep assistant family state live on both desktop and mobile now that the unified sidebar owns navigation.
-  const { environmentId, hubStatus } = useAssistantSidebarEntryState(true);
+  const { environmentId, hubStatus, isMultiHost, activeHostBadges } =
+    useAssistantSidebarEntryState(true);
   const transferBadge = useWebFileTransferBadge();
   const transferActiveCount = Math.max(0, Math.trunc(transferBadge.activeCount));
   const transferProgressPercent =
@@ -295,6 +342,7 @@ export function AssistantSidebarEntry() {
 
   const indicator = resolveButlerSidebarIndicator(hubStatus);
   const unreadLabel = hubStatus.unreadCount > 99 ? "99+" : String(hubStatus.unreadCount);
+  const primaryActiveHostId = activeHostBadges[0]?.environmentId ?? environmentId;
 
   const isBots = pathname === "/bots";
   const isTransfer = pathname === "/transfer";
@@ -317,8 +365,14 @@ export function AssistantSidebarEntry() {
           : indicator?.kind === "unread"
             ? t("{count} unread", { count: unreadLabel })
             : null;
+  const activeHostSummary =
+    isMultiHost && activeHostBadges.length > 0
+      ? activeHostBadges.map((item) => item.label).join(", ")
+      : null;
   const assistantTooltip = assistantStatusText
-    ? `${t("Assistant messages")} · ${assistantStatusText}`
+    ? activeHostSummary
+      ? `${t("Assistant messages")} · ${assistantStatusText} · ${activeHostSummary}`
+      : `${t("Assistant messages")} · ${assistantStatusText}`
     : t("Assistant messages");
   const assistantDotClass =
     indicator?.kind === "error"
@@ -391,7 +445,7 @@ export function AssistantSidebarEntry() {
           render={
             <Link
               to="/bots"
-              search={{ host: environmentId ?? undefined }}
+              search={{ host: (isBots ? environmentId : primaryActiveHostId) ?? undefined }}
               activeOptions={{ includeSearch: false }}
               aria-label={assistantTooltip}
               aria-current={isBots ? "page" : undefined}
@@ -490,6 +544,37 @@ export function AssistantSidebarEntry() {
           }
         />
       </nav>
+      {isMultiHost && activeHostBadges.length > 0 ? (
+        <div
+          data-slot="assistant-multihost-badges"
+          className="mt-1 flex flex-wrap items-center gap-1 px-0.5"
+        >
+          {activeHostBadges.map((badge) => {
+            const dotClass =
+              badge.kind === "error"
+                ? ERROR_DOT_CLASS
+                : badge.kind === "waiting"
+                  ? ATTENTION_DOT_CLASS
+                  : badge.kind === "working"
+                    ? LAMP_DOT_SM_CLASS
+                    : UNREAD_DOT_CLASS;
+            return (
+              <Link
+                key={badge.environmentId}
+                to="/bots"
+                search={{ host: badge.environmentId }}
+                onClick={closeSidebar}
+                data-host-badge={badge.environmentId}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-sidebar-border bg-sidebar-control-surface px-1.5 py-0.5 text-3xs leading-3 font-medium text-sidebar-foreground transition-colors hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-hover)"
+              >
+                <span aria-hidden="true" className={dotClass} />
+                <span className="truncate">{badge.label}</span>
+                <span className="glimmer-num text-sidebar-muted-foreground">{badge.count}</span>
+              </Link>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

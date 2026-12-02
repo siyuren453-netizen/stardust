@@ -1713,8 +1713,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     const composerForm = composerFormRef.current;
     if (!composerForm) return;
-    const measureCompactLayouts = () => {
-      const composerFormWidth = composerForm.clientWidth;
+    const applyCompactLayouts = (composerFormWidth: number) => {
+      if (composerFormWidth <= 0) return;
       const options = { hasWideActions: composerFooterHasWideActions };
       setIsComposerFooterCompact(shouldUseCompactComposerFooter(composerFormWidth));
       setIsComposerPrimaryActionsCompact(
@@ -1723,8 +1723,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     };
 
-    measureCompactLayouts();
-    return observeResize(composerForm, measureCompactLayouts);
+    applyCompactLayouts(composerForm.clientWidth);
+    return observeResize(composerForm, (entries) => {
+      const width = entries.at(-1)?.contentRect.width ?? composerForm.clientWidth;
+      applyCompactLayouts(width);
+    });
   }, [composerFooterHasWideActions]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads draft images as data URLs and persists them to the draft store, dropping stale results on cleanup
@@ -3806,7 +3809,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const activeElement = event.target;
         if (
           activeElement instanceof Element &&
-          activeElement.closest('[data-testid="composer-editor"]')
+          activeElement.closest('[data-composer-editor="true"], [data-testid="composer-editor"]')
         ) {
           onTypingGuardFocus();
         }
@@ -3825,7 +3828,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onBlurCapture={(event) => {
         if (
           event.target instanceof Element &&
-          event.target.closest('[data-testid="composer-editor"]')
+          event.target.closest('[data-composer-editor="true"], [data-testid="composer-editor"]')
         ) {
           onTypingGuardBlur();
         }

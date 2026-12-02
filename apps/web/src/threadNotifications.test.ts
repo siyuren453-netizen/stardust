@@ -102,3 +102,43 @@ describe("playNotificationSound", () => {
     expect(audio.started).toBe(1);
   });
 });
+
+describe("setBuildTaskbarProgress", () => {
+  it("reports build progress percentage to desktopBridge and clears when idle", async () => {
+    const notifications = await import("./threadNotifications");
+    const setNotificationBadge = vi.fn(async () => undefined);
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        setNotificationBadge,
+        getClientPlatform: () => "darwin",
+      },
+    });
+
+    notifications.setBuildTaskbarProgress(0.45, 2);
+    expect(setNotificationBadge).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        count: 0,
+        activeTasks: 2,
+        progress: 0.45,
+      }),
+    );
+
+    notifications.setNotificationBadge(3);
+    expect(setNotificationBadge).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        count: 3,
+        activeTasks: 2,
+        progress: 0.45,
+      }),
+    );
+
+    notifications.setBuildTaskbarProgress(null, 0);
+    expect(setNotificationBadge).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        count: 3,
+        activeTasks: 0,
+        progress: null,
+      }),
+    );
+  });
+});

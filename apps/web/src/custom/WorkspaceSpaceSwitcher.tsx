@@ -40,6 +40,7 @@ import {
   deleteChatSpaceFolder,
   groupThreadsForChatSpace,
   renameChatSpaceFolder,
+  resolveChatSpaceFolderDisplayName,
   setActiveWorkspaceSpace,
   toggleChatSpaceFolderCollapsed,
   useWorkspaceSpaces,
@@ -134,7 +135,7 @@ function ChatSpaceThreadRow({
   currentFolderId,
   onOpen,
 }: ChatSpaceThreadRowProps) {
-  const { t } = useErgonomicsText();
+  const { locale, t } = useErgonomicsText();
   const key = threadShellKey(thread);
   const title = thread.title.trim() || t("Untitled chat");
 
@@ -185,7 +186,9 @@ function ChatSpaceThreadRow({
             folders.map((folder) => (
               <MenuItem key={folder.id} onClick={() => assignThreadToChatFolder(key, folder.id)}>
                 <FolderIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {resolveChatSpaceFolderDisplayName(folder, locale)}
+                </span>
                 {currentFolderId === folder.id ? (
                   <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
                 ) : null}
@@ -216,7 +219,7 @@ export function WorkspaceChatSpaceView({
   activeThreadKey,
   onNewChat,
 }: WorkspaceChatSpaceViewProps) {
-  const { t } = useErgonomicsText();
+  const { locale, t } = useErgonomicsText();
   const spaces = useWorkspaceSpaces();
   const threads = useQuietThreadShells();
   const router = useRouter();
@@ -441,7 +444,9 @@ export function WorkspaceChatSpaceView({
                       aria-hidden="true"
                       className="size-3.5 shrink-0 text-sidebar-muted-foreground"
                     />
-                    <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {resolveChatSpaceFolderDisplayName(folder, locale)}
+                    </span>
                     <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
                       {folderThreads.length}
                     </span>
@@ -484,7 +489,9 @@ export function WorkspaceChatSpaceView({
                             onClick={() => {
                               setConfirmDeleteFolderId(null);
                               setRenamingFolderId(folder.id);
-                              setRenamingFolderName(folder.name);
+                              setRenamingFolderName(
+                                resolveChatSpaceFolderDisplayName(folder, locale),
+                              );
                             }}
                           />
                         }

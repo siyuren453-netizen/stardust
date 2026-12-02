@@ -43,7 +43,10 @@ let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 let lastBadgeCount = 0;
 let lastBadgeImage: string | null = null;
+let lastBuildProgress: number | null = null;
+let lastBuildRunningCount = 0;
 let lastReportedActiveTasks: number | null = null;
+let lastReportedProgress: number | null = null;
 let stopActiveTasksSubscription: (() => void) | undefined;
 
 function countActiveThreads(
@@ -64,28 +67,66 @@ function readActiveTaskCount(): number {
   }
 }
 
+function normalizeTaskbarProgress(progress: number | null): number | null {
+  if (progress === null || !Number.isFinite(progress)) return null;
+  return Math.min(1, Math.max(0, progress));
+}
+
+function pushDesktopBadgeSnapshot(options?: {
+  readonly activeThreadCount?: number;
+  readonly force?: boolean;
+}) {
+  const activeBridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
+  if (!activeBridge) return;
+  const threadTasks = options?.activeThreadCount ?? readActiveTaskCount();
+  const activeTasks = threadTasks + lastBuildRunningCount;
+  const progress = lastBuildProgress;
+  if (
+    !options?.force &&
+    activeTasks === lastReportedActiveTasks &&
+    progress === lastReportedProgress
+  ) {
+    return;
+  }
+  lastReportedActiveTasks = activeTasks;
+  lastReportedProgress = progress;
+  void activeBridge
+    .setNotificationBadge({
+      count: lastBadgeCount,
+      image: lastBadgeImage,
+      activeTasks,
+      progress,
+    })
+    .catch(() => undefined);
+}
+
 function ensureActiveTasksSubscription() {
   if (stopActiveTasksSubscription) return;
   try {
     stopActiveTasksSubscription = subscribeAtomChanges(
       environmentThreadShells.threadShellsAtom,
       (threads) => {
-        const activeBridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
-        if (!activeBridge) return;
-        const activeTasks = countActiveThreads(threads);
-        if (activeTasks === lastReportedActiveTasks) return;
-        lastReportedActiveTasks = activeTasks;
-        void activeBridge
-          .setNotificationBadge({
-            count: lastBadgeCount,
-            image: lastBadgeImage,
-            activeTasks,
-          })
-          .catch(() => undefined);
+        pushDesktopBadgeSnapshot({ activeThreadCount: countActiveThreads(threads) });
       },
     );
   } catch {
     // Registry may be unavailable in isolated unit tests.
+  }
+}
+
+export function setBuildTaskbarProgress(
+  progress: number | null,
+  runningBuildCount = progress === null ? 0 : 1,
+) {
+  const normalized = normalizeTaskbarProgress(progress);
+  lastBuildProgress = normalized;
+  lastBuildRunningCount =
+    normalized === null
+      ? 0
+      : Math.max(1, Math.floor(Number.isFinite(runningBuildCount) ? runningBuildCount : 1));
+  if (typeof window !== "undefined" && window.desktopBridge) {
+    ensureActiveTasksSubscription();
+    pushDesktopBadgeSnapshot();
   }
 }
 
@@ -132,9 +173,7 @@ export function setNotificationBadge(count: number) {
   lastBadgeImage = image;
   if (bridge) {
     ensureActiveTasksSubscription();
-    const activeTasks = readActiveTaskCount();
-    lastReportedActiveTasks = activeTasks;
-    void bridge.setNotificationBadge({ count, image, activeTasks }).catch(() => undefined);
+    pushDesktopBadgeSnapshot({ force: true });
   }
 }
 

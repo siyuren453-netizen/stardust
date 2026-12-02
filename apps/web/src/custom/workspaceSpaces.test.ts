@@ -8,11 +8,13 @@ import {
   assignThreadToChatFolder,
   createChatSpaceFolder,
   deleteChatSpaceFolder,
+  getDefaultChatSpaceFolders,
   getWorkspaceSpacesSnapshot,
   groupThreadsForChatSpace,
   isChatSpaceActive,
   reloadWorkspaceSpacesFromStorage,
   renameChatSpaceFolder,
+  resolveChatSpaceFolderDisplayName,
   setActiveWorkspaceSpace,
   setWorkspaceSpacesEnabled,
   toggleChatSpaceFolderCollapsed,
@@ -163,5 +165,21 @@ describe("workspaceSpaces", () => {
     expect(reloaded.activeSpace).toBe("chat");
     expect(reloaded.folders).toEqual([{ id: "notes", name: "阅读笔记", collapsed: true }]);
     expect(reloaded.threadFolderByKey).toEqual({ "local:t1": "notes" });
+  });
+
+  it("localizes built-in default folder names cleanly between English and Chinese without touching custom names", () => {
+    const enFolders = getDefaultChatSpaceFolders("en");
+    expect(enFolders.map((folder) => folder.name)).toEqual([
+      "Writing & Papers",
+      "Study & Research",
+      "Daily Q&A",
+    ]);
+
+    const zhDefaultSaved = { id: "writing-papers", name: "写作与论文" };
+    expect(resolveChatSpaceFolderDisplayName(zhDefaultSaved, "en")).toBe("Writing & Papers");
+    expect(resolveChatSpaceFolderDisplayName(zhDefaultSaved, "zh-CN")).toBe("写作与论文");
+
+    const customRenamed = { id: "writing-papers", name: "My Custom Folder" };
+    expect(resolveChatSpaceFolderDisplayName(customRenamed, "zh-CN")).toBe("My Custom Folder");
   });
 });

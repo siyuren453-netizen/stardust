@@ -19,6 +19,7 @@ const SYSTEM_METRICS_ZH_CN = {
   Retry: "重试",
 
   // Host ribbon
+  "Select host": "切换主机",
   "Host fallback": "本机",
   "Host uptime": "已运行 {uptime}",
   "Last updated": "更新于 {time}",
@@ -96,6 +97,7 @@ const SYSTEM_METRICS_EN_OVERRIDES: Partial<Record<SystemMetricsCopyKey, string>>
   "Status paused": "Paused",
   "Status hidden": "Paused in background",
   Refresh: "Refresh",
+  "Select host": "Switch host",
   "Host fallback": "Host",
   "Host uptime": "Up {uptime}",
   "Last updated": "Updated {time}",

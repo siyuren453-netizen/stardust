@@ -1,24 +1,44 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { PackageIcon, XIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  HistoryIcon,
+  PackageIcon,
+  SendIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { useUiText } from "../i18n/useUiText";
-import { usePrimaryEnvironmentId } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
+import { setBuildTaskbarProgress } from "../threadNotifications";
+import { buildThreadRouteParams } from "../threadRoutes";
 import {
+  PREPARING_STAGE_STALE_MS,
+  computeAggregateBuildTaskbarProgress,
+  computeLiveElapsedMs,
   computeLiveRemainingMs,
   dismissBuildProgressJob,
+  formatBuildDurationMs,
   formatBuildElapsed,
   formatBuildEta,
+  pushBuildArtifactToTransfer,
   subscribeSharedBuildProgress,
   type BuildProgressJob,
 } from "./buildProgressClient";
+import { useErgonomicsText } from "./i18n/ergonomicsText";
+import { useMultiHostEnvironments, useScopedMultiHostTargets } from "./multiHostEnvironments";
+
+const MAX_AGGREGATED_HISTORY = 20;
 
 const stageLabels = new Map([
   ["preparing", "Preparing build"],
@@ -38,26 +58,88 @@ const platformLabels = new Map([
   ["linux", "Linux"],
 ]);
 
+interface HostBuildSnapshot {
+  readonly jobs: readonly BuildProgressJob[];
+  readonly history: readonly BuildProgressJob[];
+  readonly serverNowMs: number;
+  readonly receivedAtMs: number;
+}
+
+interface AggregatedBuildEntry {
+  readonly job: BuildProgressJob;
+  readonly environmentId: EnvironmentId;
+  readonly hostLabel: string;
+  readonly serverNowMs: number;
+  readonly receivedAtMs: number;
+}
+
 function BuildProgressJobRow({
   job,
+  serverNowMs,
   elapsedSinceSnapshotMs,
   environmentId,
+  hostLabel,
+  showHostBadge,
   canDismiss,
+  canPushTransfer,
+  isHistoryRow = false,
 }: {
   readonly job: BuildProgressJob;
+  readonly serverNowMs: number;
   readonly elapsedSinceSnapshotMs: number;
   readonly environmentId: EnvironmentId;
+  readonly hostLabel: string;
+  readonly showHostBadge: boolean;
   readonly canDismiss: boolean;
+  readonly canPushTransfer: boolean;
+  readonly isHistoryRow?: boolean;
 }) {
   const text = useUiText();
+  const { t: ergonomics } = useErgonomicsText();
+  const navigate = useNavigate();
   const [dismissing, setDismissing] = useState(false);
+  const [tailExpanded, setTailExpanded] = useState(false);
+  const [pushing, setPushing] = useState(false);
+  const [pushed, setPushed] = useState(false);
+
   const platform = platformLabels.get(job.platform) ?? job.platform;
   const identity = `${job.project} · ${platform} · ${job.version}`;
   const percent = Math.min(100, Math.max(0, Math.round(job.percent)));
   const remainingMs = computeLiveRemainingMs(job, elapsedSinceSnapshotMs);
+  const liveElapsedMs = computeLiveElapsedMs(job, serverNowMs, elapsedSinceSnapshotMs);
   const stage = stageLabels.get(job.stage);
-  const stageText = stage ? text(stage) : job.stage;
+  const isStalePreparing =
+    job.status === "running" &&
+    job.stage === "preparing" &&
+    liveElapsedMs >= PREPARING_STAGE_STALE_MS;
+  const stageText = isStalePreparing
+    ? ergonomics("Building in progress")
+    : stage
+      ? text(stage)
+      : job.stage;
+  const runningTimeText =
+    remainingMs !== null && remainingMs > 0
+      ? text("About {duration} left", { duration: formatBuildEta(remainingMs, text) })
+      : remainingMs !== null || liveElapsedMs >= PREPARING_STAGE_STALE_MS
+        ? ergonomics("Elapsed {duration}", {
+            duration: formatBuildDurationMs(liveElapsedMs, text),
+          })
+        : text("Estimating build time");
   const closeLabel = text("Dismiss build record");
+  const sourceThreadId = job.sourceThreadId?.trim() ?? "";
+  const artifactPath = job.artifactPath?.trim() ?? "";
+  const tailError = job.tailError?.trim() ?? "";
+
+  const openSourceThread = () => {
+    if (!sourceThreadId) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({
+        environmentId,
+        threadId: ThreadId.make(sourceThreadId),
+      }),
+    });
+  };
 
   const dismiss = async () => {
     if (dismissing) return;
@@ -68,20 +150,47 @@ function BuildProgressJobRow({
     }
   };
 
+  const handlePushTransfer = async () => {
+    if (pushing || !artifactPath) return;
+    setPushing(true);
+    const result = await pushBuildArtifactToTransfer(job.jobId, environmentId);
+    setPushing(false);
+    if (result.ok) {
+      setPushed(true);
+      toastManager.add({
+        type: "success",
+        title: ergonomics("Build artifact pushed to transfer"),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: ergonomics("Build artifact push failed"),
+      description: result.error,
+    });
+  };
+
   return (
     <li className="min-w-0 space-y-1.5 border-sidebar-border border-t pt-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="wrap-anywhere font-medium text-sidebar-foreground">
-            {job.label || job.project}
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="wrap-anywhere font-medium text-sidebar-foreground">
+              {job.label || job.project}
+            </p>
+            {showHostBadge && hostLabel ? (
+              <Badge size="sm" variant="outline" data-host-badge={environmentId}>
+                {hostLabel}
+              </Badge>
+            ) : null}
+          </div>
           <p className="wrap-anywhere text-2xs text-sidebar-muted-foreground">
             {job.label ? identity : `${platform} · ${job.version}`}
           </p>
         </div>
         {job.status === "running" ? (
           <span className="shrink-0 font-mono tabular-nums text-info-foreground">{percent}%</span>
-        ) : canDismiss ? (
+        ) : !isHistoryRow && canDismiss ? (
           <Button
             aria-label={closeLabel}
             size="icon-xs"
@@ -93,6 +202,7 @@ function BuildProgressJobRow({
           </Button>
         ) : null}
       </div>
+
       {job.status === "running" ? (
         <>
           <div
@@ -107,11 +217,7 @@ function BuildProgressJobRow({
           </div>
           <div className="flex flex-wrap justify-between gap-x-2 text-2xs text-sidebar-muted-foreground">
             <span className="min-w-0 wrap-anywhere">{stageText}</span>
-            <span className="shrink-0 tabular-nums">
-              {remainingMs === null
-                ? text("Estimating build time")
-                : text("About {duration} left", { duration: formatBuildEta(remainingMs, text) })}
-            </span>
+            <span className="shrink-0 tabular-nums">{runningTimeText}</span>
           </div>
         </>
       ) : job.status === "succeeded" ? (
@@ -125,33 +231,164 @@ function BuildProgressJobRow({
           })}
         </p>
       ) : (
-        <p className="wrap-anywhere text-2xs text-destructive">
-          {job.error || text("Build failed")}
-        </p>
+        <div className="space-y-1">
+          <p className="wrap-anywhere text-2xs text-destructive">
+            {job.error || text("Build failed")}
+          </p>
+          {tailError ? (
+            <div className="space-y-1">
+              <button
+                type="button"
+                aria-expanded={tailExpanded}
+                onClick={() => setTailExpanded((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1 text-2xs text-destructive/90 underline-offset-2 hover:underline"
+              >
+                {tailExpanded ? (
+                  <ChevronDownIcon className="size-3" aria-hidden />
+                ) : (
+                  <ChevronRightIcon className="size-3" aria-hidden />
+                )}
+                <span>
+                  {tailExpanded ? ergonomics("Hide error tail") : ergonomics("Show error tail")}
+                </span>
+              </button>
+              {tailExpanded ? (
+                <pre
+                  data-slot="build-tail-error"
+                  className="max-h-36 overflow-auto rounded-md border border-destructive/20 bg-destructive/5 p-1.5 font-mono text-2xs whitespace-pre-wrap break-all text-destructive"
+                >
+                  {tailError}
+                </pre>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       )}
+
+      {sourceThreadId || (job.status === "succeeded" && artifactPath && canPushTransfer) ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {sourceThreadId ? (
+            <Button size="micro" variant="ghost-muted" onClick={openSourceThread}>
+              <ExternalLinkIcon aria-hidden />
+              <span>{ergonomics("Source thread")}</span>
+            </Button>
+          ) : null}
+          {job.status === "succeeded" && artifactPath && canPushTransfer ? (
+            <Button
+              size="micro"
+              variant="outline"
+              disabled={pushing}
+              onClick={() => void handlePushTransfer()}
+            >
+              <SendIcon aria-hidden />
+              <span>
+                {pushing
+                  ? ergonomics("Pushing to transfer")
+                  : pushed
+                    ? ergonomics("Pushed to transfer")
+                    : ergonomics("Push to transfer")}
+              </span>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }
 
-function BuildProgressForEnvironment({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function BuildProgressMultiHost({
+  readableTargets,
+  operableIds,
+  showHostBadge,
+}: {
+  readonly readableTargets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly operableIds: ReadonlySet<EnvironmentId>;
+  readonly showHostBadge: boolean;
+}) {
   const text = useUiText();
-  const canDismiss = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const [progress, setProgress] = useState<{
-    readonly jobs: readonly BuildProgressJob[];
-    readonly receivedAtMs: number;
-  } | null>(null);
+  const { t: ergonomics } = useErgonomicsText();
+  const [snapshotsByEnv, setSnapshotsByEnv] = useState<Readonly<Record<string, HostBuildSnapshot>>>(
+    {},
+  );
   const [nowMs, setNowMs] = useState(0);
-  const runningCount = progress?.jobs.filter((job) => job.status === "running").length ?? 0;
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const envIdsKey = readableTargets.map((target) => target.environmentId).join("\n");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to authenticated build snapshots across connected hosts
+  useEffect(() => {
+    const activeIds = envIdsKey ? (envIdsKey.split("\n") as EnvironmentId[]) : [];
+    const unsubscribes = activeIds.map((environmentId) =>
+      subscribeSharedBuildProgress(
+        environmentId,
+        ({ jobs, history, serverNowMs }, receivedAtMs) => {
+          setSnapshotsByEnv((prev) => ({
+            ...prev,
+            [environmentId]: { jobs, history, serverNowMs, receivedAtMs },
+          }));
+        },
+      ),
+    );
+    return () => {
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
+  }, [envIdsKey]);
+
+  const activeEntries: AggregatedBuildEntry[] = [];
+  const historyEntries: AggregatedBuildEntry[] = [];
+
+  for (const target of readableTargets) {
+    const snapshot = snapshotsByEnv[target.environmentId];
+    if (!snapshot) continue;
+    for (const job of snapshot.jobs) {
+      activeEntries.push({
+        job,
+        environmentId: target.environmentId,
+        hostLabel: target.label,
+        serverNowMs: snapshot.serverNowMs,
+        receivedAtMs: snapshot.receivedAtMs,
+      });
+    }
+    for (const job of snapshot.history) {
+      historyEntries.push({
+        job,
+        environmentId: target.environmentId,
+        hostLabel: target.label,
+        serverNowMs: snapshot.serverNowMs,
+        receivedAtMs: snapshot.receivedAtMs,
+      });
+    }
+  }
+
+  activeEntries.sort((a, b) => {
+    const aRunning = a.job.status === "running" ? 0 : 1;
+    const bRunning = b.job.status === "running" ? 0 : 1;
+    if (aRunning !== bRunning) return aRunning - bRunning;
+    if (aRunning === 0) return a.job.startedAtMs - b.job.startedAtMs;
+    return (b.job.finishedAtMs ?? b.job.updatedAtMs) - (a.job.finishedAtMs ?? a.job.updatedAtMs);
+  });
+
+  historyEntries.sort(
+    (a, b) => (b.job.finishedAtMs ?? b.job.updatedAtMs) - (a.job.finishedAtMs ?? a.job.updatedAtMs),
+  );
+  const recentHistory = historyEntries.slice(0, MAX_AGGREGATED_HISTORY);
+
+  const taskbarProgress = computeAggregateBuildTaskbarProgress(
+    activeEntries.map((entry) => entry.job),
+  );
+  const runningCount = taskbarProgress.runningCount;
   const hasRunningJobs = runningCount > 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to authenticated build snapshots
-  useEffect(
-    () =>
-      subscribeSharedBuildProgress(environmentId, ({ jobs }, receivedAtMs) => {
-        setProgress({ jobs, receivedAtMs });
-      }),
-    [environmentId],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs aggregate running build progress to the Electron native taskbar bridge
+  useEffect(() => {
+    setBuildTaskbarProgress(taskbarProgress.progress, taskbarProgress.runningCount);
+  }, [taskbarProgress.progress, taskbarProgress.runningCount]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets native taskbar build progress when the build progress card unmounts
+  useEffect(() => () => setBuildTaskbarProgress(null, 0), []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the local ETA only while visible
   useEffect(() => {
@@ -173,38 +410,104 @@ function BuildProgressForEnvironment({ environmentId }: { readonly environmentId
     };
   }, [hasRunningJobs]);
 
-  if (!progress?.jobs.length) return null;
+  if (activeEntries.length === 0 && recentHistory.length === 0) return null;
 
   return (
     <section
       aria-label={text("Build progress")}
       className="space-y-2 rounded-lg border border-sidebar-border bg-sidebar-control-surface p-2.5 text-xs"
     >
-      <h2 className="flex items-center gap-1.5 font-medium text-sidebar-foreground">
-        <PackageIcon className="size-3.5 shrink-0 text-info-foreground" aria-hidden />
-        {hasRunningJobs
-          ? text("Building · {count}", { count: runningCount })
-          : text("Build records")}
-      </h2>
-      <ul className="max-h-52 space-y-2 overflow-y-auto">
-        {progress.jobs.map((job) => (
-          <BuildProgressJobRow
-            key={job.jobId}
-            job={job}
-            environmentId={environmentId}
-            elapsedSinceSnapshotMs={nowMs - progress.receivedAtMs}
-            canDismiss={canDismiss}
-          />
-        ))}
-      </ul>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
+          <PackageIcon className="size-3.5 shrink-0 text-info-foreground" aria-hidden />
+          <span className="truncate">
+            {hasRunningJobs
+              ? text("Building · {count}", { count: runningCount })
+              : text("Build records")}
+          </span>
+        </h2>
+        {recentHistory.length > 0 ? (
+          <Button
+            size="micro"
+            variant="ghost-muted"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((prev) => !prev)}
+          >
+            <HistoryIcon aria-hidden />
+            <span>{ergonomics("History ({count})", { count: recentHistory.length })}</span>
+          </Button>
+        ) : null}
+      </div>
+
+      {activeEntries.length > 0 ? (
+        <ul className="max-h-52 space-y-2 overflow-y-auto">
+          {activeEntries.map((entry) => {
+            const canOperate = operableIds.has(entry.environmentId);
+            return (
+              <BuildProgressJobRow
+                key={`${entry.environmentId}:${entry.job.jobId}`}
+                job={entry.job}
+                serverNowMs={entry.serverNowMs}
+                environmentId={entry.environmentId}
+                hostLabel={entry.hostLabel}
+                showHostBadge={showHostBadge}
+                elapsedSinceSnapshotMs={nowMs - entry.receivedAtMs}
+                canDismiss={canOperate}
+                canPushTransfer={canOperate}
+              />
+            );
+          })}
+        </ul>
+      ) : null}
+
+      {historyOpen && recentHistory.length > 0 ? (
+        <div
+          data-slot="build-history-drawer"
+          className="space-y-1.5 border-sidebar-border border-t pt-2"
+        >
+          <p className="text-2xs font-medium text-sidebar-muted-foreground">
+            {ergonomics("Recent completed builds ({count})", { count: recentHistory.length })}
+          </p>
+          <ul className="max-h-56 space-y-2 overflow-y-auto">
+            {recentHistory.map((entry) => (
+              <BuildProgressJobRow
+                key={`history:${entry.environmentId}:${entry.job.jobId}:${entry.job.finishedAtMs ?? entry.job.updatedAtMs}`}
+                job={entry.job}
+                serverNowMs={entry.serverNowMs}
+                environmentId={entry.environmentId}
+                hostLabel={entry.hostLabel}
+                showHostBadge={showHostBadge}
+                elapsedSinceSnapshotMs={0}
+                canDismiss={false}
+                canPushTransfer={operableIds.has(entry.environmentId)}
+                isHistoryRow
+              />
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }
 
 export function BuildProgressCard() {
-  const environmentId = usePrimaryEnvironmentId();
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  return environmentId && canRead ? (
-    <BuildProgressForEnvironment key={environmentId} environmentId={environmentId} />
-  ) : null;
+  const { targets, isMultiHost } = useMultiHostEnvironments();
+  const { allowedTargets: readableTargets } = useScopedMultiHostTargets(
+    targets,
+    AuthOrchestrationReadScope,
+  );
+  const { allowedIds: operableIds } = useScopedMultiHostTargets(
+    readableTargets,
+    AuthOrchestrationOperateScope,
+  );
+
+  if (readableTargets.length === 0) return null;
+
+  return (
+    <BuildProgressMultiHost
+      readableTargets={readableTargets}
+      operableIds={operableIds}
+      showHostBadge={isMultiHost}
+    />
+  );
 }

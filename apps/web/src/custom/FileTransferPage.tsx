@@ -1,9 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CheckIcon,
   ChevronRightIcon,
+  ClipboardPasteIcon,
   CopyIcon,
   CornerLeftUpIcon,
   DownloadIcon,
+  EyeIcon,
   FileArchiveIcon,
   FileAudioIcon,
   FileCode2Icon,
@@ -13,12 +16,16 @@ import {
   FileVideoIcon,
   FolderIcon,
   FolderOpenIcon,
+  FolderPlusIcon,
+  FolderSearchIcon,
   HardDriveIcon,
   InboxIcon,
   PackageIcon,
+  PencilIcon,
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
+  ServerIcon,
   Trash2Icon,
   UploadIcon,
   XIcon,
@@ -52,7 +59,15 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { Textarea } from "../components/ui/textarea";
@@ -66,6 +81,7 @@ import {
   DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
   DEFAULT_MAX_FILE_BYTES,
   clearFileTransferItems,
+  createHostFsFolder,
   deleteFileTransferItem,
   downloadFileTransferItem,
   extractClipboardTransferPayload,
@@ -78,8 +94,11 @@ import {
   formatHostFsModifiedTime,
   listFileTransferItems,
   listHostFsDirectory,
+  previewHostFsText,
+  renameHostFsEntry,
   resolveFileTransferImageSrc,
   revealFileTransferItem,
+  searchHostFs,
   sendFileTransferText,
   subscribeFileTransferEvents,
   type FileTransferConnectionState,
@@ -88,9 +107,11 @@ import {
   type HostFsEntry,
   type HostFsRoot,
   type HostFsSort,
+  type HostFsTextPreviewPayload,
 } from "./fileTransferClient";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import {
   cancelOrDismissWebDropboxUpload,
   cancelOrDismissWebHostUpload,
@@ -281,10 +302,12 @@ function renderHostFsEntryIcon(entry: HostFsEntry) {
 
 function FileTransferImageThumb({
   item,
+  environmentId,
   ariaLabel,
   onPreview,
 }: {
   readonly item: FileTransferItem;
+  readonly environmentId: EnvironmentId | null;
   readonly ariaLabel: string;
   readonly onPreview: (item: FileTransferItem, src: string | null) => void;
 }) {
@@ -299,7 +322,10 @@ function FileTransferImageThumb({
     const controller = new AbortController();
     let revokeCurrent: (() => void) | null = null;
 
-    void resolveFileTransferImageSrc(item.id, { signal: controller.signal }).then((result) => {
+    void resolveFileTransferImageSrc(item.id, {
+      ...(environmentId ? { environmentId } : {}),
+      signal: controller.signal,
+    }).then((result) => {
       if (controller.signal.aborted) {
         if (result.ok) {
           result.revoke?.();
@@ -319,7 +345,7 @@ function FileTransferImageThumb({
       revokeCurrent?.();
       revokeCurrent = null;
     };
-  }, [item.id]);
+  }, [item.id, environmentId]);
 
   const currentSrc = thumbState.id === item.id ? thumbState.src : null;
   const failed = thumbState.id === item.id && thumbState.failed;
@@ -349,12 +375,14 @@ function FileTransferImageThumb({
 
 function FileTransferImagePreviewDialog({
   preview,
+  environmentId,
   onClose,
   onDownload,
   onReveal,
   downloading,
 }: {
   readonly preview: ImagePreviewState | null;
+  readonly environmentId: EnvironmentId | null;
   readonly onClose: () => void;
   readonly onDownload: (item: FileTransferItem) => void;
   readonly onReveal: (item: FileTransferItem) => void;
@@ -378,7 +406,10 @@ function FileTransferImagePreviewDialog({
     const controller = new AbortController();
     let revokeCurrent: (() => void) | null = null;
 
-    void resolveFileTransferImageSrc(itemId, { signal: controller.signal }).then((result) => {
+    void resolveFileTransferImageSrc(itemId, {
+      ...(environmentId ? { environmentId } : {}),
+      signal: controller.signal,
+    }).then((result) => {
       if (controller.signal.aborted) {
         if (result.ok) {
           result.revoke?.();
@@ -398,7 +429,7 @@ function FileTransferImagePreviewDialog({
       revokeCurrent?.();
       revokeCurrent = null;
     };
-  }, [itemId, initialSrc]);
+  }, [itemId, initialSrc, environmentId]);
 
   const activeItem = preview?.item ?? null;
   const displaySrc = initialSrc ?? (activeItem && loaded.id === activeItem.id ? loaded.src : null);
@@ -443,6 +474,146 @@ function FileTransferImagePreviewDialog({
             ) : null}
             <Button size="sm" disabled={downloading} onClick={() => onDownload(activeItem)}>
               {downloading ? <Spinner size="xs" /> : <DownloadIcon aria-hidden />}
+              <span>{t("Download")}</span>
+            </Button>
+          </DialogFooter>
+        ) : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function HostFsTextPreviewDialog({
+  entry,
+  environmentId,
+  onClose,
+  onSendToComposer,
+  onDownload,
+}: {
+  readonly entry: HostFsEntry | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly onClose: () => void;
+  readonly onSendToComposer: (target: HostFsEntry) => void;
+  readonly onDownload: (target: HostFsEntry) => void;
+}) {
+  const { t } = useFileTransferText();
+  const [state, setState] = useState<{
+    readonly path: string;
+    readonly data: HostFsTextPreviewPayload | null;
+    readonly error: string | null;
+  }>({ path: "", data: null, error: null });
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  const targetPath = entry?.path ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches bounded read-only text preview for the selected host file and aborts on close or file switch.
+  useEffect(() => {
+    if (!targetPath) return;
+    const controller = new AbortController();
+
+    void previewHostFsText({
+      path: targetPath,
+      ...(environmentId ? { environmentId } : {}),
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.ok) {
+        setState({ path: targetPath, data: result.data, error: null });
+      } else if (!result.aborted) {
+        setState({ path: targetPath, data: null, error: result.error });
+      }
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [targetPath, environmentId]);
+
+  const currentData = entry && state.path === entry.path ? state.data : null;
+  const currentError = entry && state.path === entry.path ? state.error : null;
+  const isLoading = Boolean(entry && state.path !== entry.path);
+  const copied = Boolean(entry && copiedPath === entry.path);
+
+  const handleCopyContent = async () => {
+    if (!currentData || !entry) return;
+    const ok = await writeTextToClipboard(currentData.content).catch(() => false);
+    if (!ok) {
+      toastManager.add({ type: "error", title: t("Copy failed") });
+      return;
+    }
+    const activePath = entry.path;
+    setCopiedPath(activePath);
+    window.setTimeout(() => {
+      setCopiedPath((prev) => (prev === activePath ? null : prev));
+    }, COPIED_BADGE_DURATION_MS);
+  };
+
+  return (
+    <Dialog
+      open={entry !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{entry?.name ?? ""}</DialogTitle>
+          {entry ? (
+            <DialogDescription>
+              <span className="block truncate font-mono text-xs">
+                {`${entry.path} · ${formatFileTransferBytes(currentData?.sizeBytes ?? entry.size)}${currentData?.mimeType ? ` · ${currentData.mimeType}` : ""}`}
+              </span>
+            </DialogDescription>
+          ) : null}
+        </DialogHeader>
+        <div className="space-y-2 px-6 pb-4">
+          {isLoading ? (
+            <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-muted-foreground">
+              <Spinner size="md" tone="muted" />
+              <p className="text-xs">{t("Preview loading")}</p>
+            </div>
+          ) : currentError ? (
+            <div className="flex min-h-40 items-center justify-center rounded-lg border border-(--glimmer-line) bg-muted/30 p-4 text-center text-xs text-(--glimmer-bad)">
+              {currentError}
+            </div>
+          ) : currentData ? (
+            <>
+              {currentData.truncated ? (
+                <div className="rounded-md border border-warning/35 bg-warning/10 px-3 py-1.5 text-xs text-warning-foreground">
+                  {t("Preview truncated notice", {
+                    size: formatFileTransferBytes(currentData.sizeBytes),
+                  })}
+                </div>
+              ) : null}
+              {currentData.content.length === 0 ? (
+                <div className="flex min-h-32 items-center justify-center rounded-lg border border-(--glimmer-line) bg-muted/30 p-4 text-xs text-muted-foreground">
+                  {t("Preview empty file")}
+                </div>
+              ) : (
+                <pre
+                  data-slot="host-fs-text-preview"
+                  className="max-h-[55vh] overflow-auto rounded-lg border border-(--glimmer-line) bg-muted/35 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground select-text"
+                >
+                  {currentData.content}
+                </pre>
+              )}
+            </>
+          ) : null}
+        </div>
+        {entry ? (
+          <DialogFooter>
+            {currentData ? (
+              <Button variant="outline" size="sm" onClick={() => void handleCopyContent()}>
+                {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                <span>{copied ? t("Copied") : t("Copy text")}</span>
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => onSendToComposer(entry)}>
+              <SendIcon aria-hidden />
+              <span>{t("Insert into composer")}</span>
+            </Button>
+            <Button size="sm" onClick={() => onDownload(entry)}>
+              <DownloadIcon aria-hidden />
               <span>{t("Download")}</span>
             </Button>
           </DialogFooter>
@@ -615,66 +786,148 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
   nowMs,
   locale,
   folderLabel,
+  previewLabel,
+  sendToChatLabel,
+  renameLabel,
   downloadLabel,
   isDownloading,
   onOpenDirectory,
+  onPreviewFile,
+  onSendToComposer,
+  onRenameEntry,
   onDownloadFile,
 }: {
   readonly entry: HostFsEntry;
   readonly nowMs: number;
   readonly locale: "zh-CN" | "en";
   readonly folderLabel: string;
+  readonly previewLabel: string;
+  readonly sendToChatLabel: string;
+  readonly renameLabel: string;
   readonly downloadLabel: string;
   readonly isDownloading: boolean;
   readonly onOpenDirectory: (nextPath: string) => void;
+  readonly onPreviewFile: (target: HostFsEntry) => void;
+  readonly onSendToComposer: (target: HostFsEntry) => void;
+  readonly onRenameEntry: (target: HostFsEntry) => void;
   readonly onDownloadFile: (target: HostFsEntry) => void;
 }) {
   const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, nowMs, locale);
+  const relativeHint =
+    entry.relativePath && entry.relativePath !== entry.name ? entry.relativePath : null;
+
   if (entry.kind === "directory") {
     return (
-      <button
-        type="button"
-        onClick={() => onOpenDirectory(entry.path)}
+      <div
         style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-        className="grid h-[34px] w-full cursor-pointer grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 outline-none hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="group grid min-h-[34px] w-full grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
       >
         {renderHostFsEntryIcon(entry)}
-        <span className="min-w-0 truncate font-medium">{entry.name}</span>
+        <button
+          type="button"
+          onClick={() => onOpenDirectory(entry.path)}
+          className="min-w-0 cursor-pointer truncate text-left font-medium outline-none focus-visible:underline"
+        >
+          <span>{entry.name}</span>
+          {relativeHint ? (
+            <span className="ml-1.5 text-2xs font-normal text-muted-foreground">
+              {relativeHint}
+            </span>
+          ) : null}
+        </button>
         <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
           {folderLabel}
         </span>
         <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
           {modifiedLabel}
         </span>
-        <span className="inline-grid size-7 place-items-center text-muted-foreground/60">
-          <ChevronRightIcon aria-hidden className="size-3.5" />
-        </span>
-      </button>
+        <div className="flex items-center justify-end gap-0.5">
+          <button
+            type="button"
+            aria-label={`${sendToChatLabel} ${entry.name}`}
+            onClick={() => onSendToComposer(entry)}
+            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+          >
+            <SendIcon aria-hidden className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={`${renameLabel} ${entry.name}`}
+            onClick={() => onRenameEntry(entry)}
+            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+          >
+            <PencilIcon aria-hidden className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={entry.name}
+            onClick={() => onOpenDirectory(entry.path)}
+            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground/60 hover:bg-(--glimmer-seg) hover:text-foreground"
+          >
+            <ChevronRightIcon aria-hidden className="size-3.5" />
+          </button>
+        </div>
+      </div>
     );
   }
 
   return (
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-      className="group grid h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
+      className="group grid min-h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
     >
       {renderHostFsEntryIcon(entry)}
-      <span className="min-w-0 truncate">{entry.name}</span>
+      <div className="min-w-0 truncate">
+        <span>{entry.name}</span>
+        {relativeHint ? (
+          <span className="ml-1.5 text-2xs text-muted-foreground">{relativeHint}</span>
+        ) : null}
+      </div>
       <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
         {formatFileTransferBytes(entry.size)}
       </span>
       <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
         {modifiedLabel}
       </span>
-      <button
-        type="button"
-        disabled={isDownloading}
-        aria-label={`${downloadLabel} ${entry.name}`}
-        onClick={() => onDownloadFile(entry)}
-        className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 group-hover:opacity-100"
-      >
-        {isDownloading ? <Spinner size="xs" /> : <DownloadIcon aria-hidden className="size-3.5" />}
-      </button>
+      <div className="flex items-center justify-end gap-0.5">
+        <button
+          type="button"
+          aria-label={`${previewLabel} ${entry.name}`}
+          onClick={() => onPreviewFile(entry)}
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+        >
+          <EyeIcon aria-hidden className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label={`${sendToChatLabel} ${entry.name}`}
+          onClick={() => onSendToComposer(entry)}
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+        >
+          <SendIcon aria-hidden className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label={`${renameLabel} ${entry.name}`}
+          onClick={() => onRenameEntry(entry)}
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+        >
+          <PencilIcon aria-hidden className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          disabled={isDownloading}
+          aria-label={`${downloadLabel} ${entry.name}`}
+          onClick={() => onDownloadFile(entry)}
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 group-hover:opacity-100"
+        >
+          {isDownloading ? (
+            <Spinner size="xs" />
+          ) : (
+            <DownloadIcon aria-hidden className="size-3.5" />
+          )}
+        </button>
+      </div>
     </div>
   );
 });
@@ -758,23 +1011,35 @@ function HostFsEntriesTable({
   nowMs,
   locale,
   folderLabel,
+  previewLabel,
+  sendToChatLabel,
+  renameLabel,
   downloadLabel,
   onOpenDirectory,
+  onPreviewFile,
+  onSendToComposer,
+  onRenameEntry,
   onDownloadFile,
 }: {
   readonly entries: readonly HostFsEntry[];
   readonly nowMs: number;
   readonly locale: "zh-CN" | "en";
   readonly folderLabel: string;
+  readonly previewLabel: string;
+  readonly sendToChatLabel: string;
+  readonly renameLabel: string;
   readonly downloadLabel: string;
   readonly onOpenDirectory: (nextPath: string) => void;
+  readonly onPreviewFile: (target: HostFsEntry) => void;
+  readonly onSendToComposer: (target: HostFsEntry) => void;
+  readonly onRenameEntry: (target: HostFsEntry) => void;
   readonly onDownloadFile: (target: HostFsEntry) => void;
 }) {
   const activeDownloadPath = useActiveHostDownloadPath();
   const cols = formatTableHeaders(locale);
   return (
     <div className="-mx-2">
-      <div className="grid h-7 grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
+      <div className="grid h-7 grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
         <span />
         <span>{cols.name}</span>
         <span className="text-right">{cols.size}</span>
@@ -789,9 +1054,15 @@ function HostFsEntriesTable({
             nowMs={nowMs}
             locale={locale}
             folderLabel={folderLabel}
+            previewLabel={previewLabel}
+            sendToChatLabel={sendToChatLabel}
+            renameLabel={renameLabel}
             downloadLabel={downloadLabel}
             isDownloading={entry.kind === "file" && activeDownloadPath === entry.path}
             onOpenDirectory={onOpenDirectory}
+            onPreviewFile={onPreviewFile}
+            onSendToComposer={onSendToComposer}
+            onRenameEntry={onRenameEntry}
             onDownloadFile={onDownloadFile}
           />
         ))}
@@ -802,6 +1073,14 @@ function HostFsEntriesTable({
 
 export function FileTransferPage() {
   const { locale, t } = useFileTransferText();
+  const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
+  const effectiveEnvironmentId: EnvironmentId | null =
+    selectedEnvironmentId &&
+    allTargets.some((target) => target.environmentId === selectedEnvironmentId)
+      ? selectedEnvironmentId
+      : (primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null);
+
   const fileInputId = useId();
   const hostUploadInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -827,6 +1106,7 @@ export function FileTransferPage() {
 
   const [textDraft, setTextDraft] = useState("");
   const [sendingText, setSendingText] = useState(false);
+  const [pastingClipboard, setPastingClipboard] = useState(false);
 
   const [draggingZone, setDraggingZone] = useState<DragZone>(null);
 
@@ -854,6 +1134,16 @@ export function FileTransferPage() {
   const [hostSort, setHostSort] = useState<HostFsSort>("mtime");
   const [hostSearchDraft, setHostSearchDraft] = useState("");
   const [hostSearchQuery, setHostSearchQuery] = useState("");
+  const [hostRecursiveSearch, setHostRecursiveSearch] = useState(false);
+  const [hostSearchTruncated, setHostSearchTruncated] = useState(false);
+  const [hostSearchScannedCount, setHostSearchScannedCount] = useState(0);
+  const [hostPreviewEntry, setHostPreviewEntry] = useState<HostFsEntry | null>(null);
+  const [mkdirDialogOpen, setMkdirDialogOpen] = useState(false);
+  const [mkdirNameDraft, setMkdirNameDraft] = useState("");
+  const [mkdirSubmitting, setMkdirSubmitting] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<HostFsEntry | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [hostRenderWindow, setHostRenderWindow] = useState<{
     readonly key: string;
     readonly count: number;
@@ -874,8 +1164,10 @@ export function FileTransferPage() {
   const hostPathRef = useRef("");
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostSearchQueryRef = useRef("");
+  const hostRecursiveSearchRef = useRef(false);
   const activeTabRef = useRef<ActiveTab>("host-fs");
   const isWideSplitRef = useRef(true);
+  const envOption = effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {};
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks workspace width via ResizeObserver to switch cleanly between side-by-side split (>= 900px) and narrow two-tab mode.
   useEffect(() => {
@@ -952,25 +1244,27 @@ export function FileTransferPage() {
       }
       const signal = textFetchAbortRef.current?.signal;
       setTextLoading(item.id, true);
-      const pending = fetchFileTransferItemText(item.id, { signal }).then((result) => {
-        textFetchInFlightRef.current.delete(item.id);
-        setTextLoading(item.id, false);
-        if (!result.ok) {
-          if (!result.aborted) {
-            toastManager.add({ type: "error", title: result.error });
+      const pending = fetchFileTransferItemText(item.id, { ...envOption, signal }).then(
+        (result) => {
+          textFetchInFlightRef.current.delete(item.id);
+          setTextLoading(item.id, false);
+          if (!result.ok) {
+            if (!result.aborted) {
+              toastManager.add({ type: "error", title: result.error });
+            }
+            return null;
           }
-          return null;
-        }
-        loadedTextByIdRef.current = {
-          ...loadedTextByIdRef.current,
-          [item.id]: result.textContent,
-        };
-        setLoadedTextById((current) => ({
-          ...current,
-          [item.id]: result.textContent,
-        }));
-        return result.textContent;
-      });
+          loadedTextByIdRef.current = {
+            ...loadedTextByIdRef.current,
+            [item.id]: result.textContent,
+          };
+          setLoadedTextById((current) => ({
+            ...current,
+            [item.id]: result.textContent,
+          }));
+          return result.textContent;
+        },
+      );
       textFetchInFlightRef.current.set(item.id, pending);
       return pending;
     },
@@ -985,7 +1279,7 @@ export function FileTransferPage() {
       setRefreshing(true);
     }
 
-    const result = await listFileTransferItems({ signal: controller.signal });
+    const result = await listFileTransferItems({ ...envOption, signal: controller.signal });
     if (controller.signal.aborted) return;
 
     setNowMs(readNowMs());
@@ -1008,8 +1302,9 @@ export function FileTransferPage() {
   });
 
   const loadHostDirectory = useStableCallback(
-    async (targetPath: string, query: string, sort: HostFsSort) => {
+    async (targetPath: string, query: string, sort: HostFsSort, recursive?: boolean) => {
       if (!targetPath) return;
+      const effectiveRecursive = recursive ?? hostRecursiveSearchRef.current;
       hostListAbortRef.current?.abort();
       const controller = new AbortController();
       hostListAbortRef.current = controller;
@@ -1017,10 +1312,45 @@ export function FileTransferPage() {
       setHostListLoading(true);
       setHostListError(null);
 
+      const trimmedQuery = query.trim();
+      if (effectiveRecursive && trimmedQuery.length > 0) {
+        const searchResult = await searchHostFs({
+          root: targetPath,
+          q: trimmedQuery,
+          recursive: true,
+          ...envOption,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        setNowMs(readNowMs());
+        if (searchResult.ok) {
+          const sortedEntries = [...searchResult.data.entries].sort((left, right) => {
+            if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+            if (sort === "name") return left.name.localeCompare(right.name);
+            return right.mtimeMs - left.mtimeMs || left.name.localeCompare(right.name);
+          });
+          setHostEntries(sortedEntries);
+          setHostTotalCount(sortedEntries.length);
+          setHostSkippedCount(0);
+          setHostSearchTruncated(searchResult.data.truncated);
+          setHostSearchScannedCount(searchResult.data.scannedCount);
+          setHostListError(null);
+        } else if (!searchResult.aborted) {
+          setHostListError(searchResult.error);
+        }
+
+        if (hostListAbortRef.current === controller) {
+          setHostListLoading(false);
+        }
+        return;
+      }
+
       const result = await listHostFsDirectory({
         path: targetPath,
         q: query,
         sort,
+        ...envOption,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -1034,6 +1364,8 @@ export function FileTransferPage() {
         setHostEntries(result.data.entries);
         setHostTotalCount(result.data.totalCount);
         setHostSkippedCount(result.data.skippedCount);
+        setHostSearchTruncated(false);
+        setHostSearchScannedCount(0);
         setHostListError(null);
       } else if (!result.aborted) {
         setHostListError(result.error);
@@ -1053,7 +1385,7 @@ export function FileTransferPage() {
     setHostRootsLoading(true);
     setHostRootsError(null);
 
-    const result = await fetchHostFsRoots({ signal: controller.signal });
+    const result = await fetchHostFsRoots({ ...envOption, signal: controller.signal });
     if (controller.signal.aborted) return;
 
     if (result.ok) {
@@ -1067,6 +1399,7 @@ export function FileTransferPage() {
           result.data.defaultPath,
           hostSearchQueryRef.current,
           hostSortRef.current,
+          hostRecursiveSearchRef.current,
         );
       }
     } else if (!result.aborted) {
@@ -1080,9 +1413,11 @@ export function FileTransferPage() {
     setHostSearchDraft("");
     setHostSearchQuery("");
     hostSearchQueryRef.current = "";
+    setHostSearchTruncated(false);
+    setHostSearchScannedCount(0);
     hostPathRef.current = nextPath;
     setHostPath(nextPath);
-    void loadHostDirectory(nextPath, "", hostSortRef.current);
+    void loadHostDirectory(nextPath, "", hostSortRef.current, false);
   });
 
   const handleHostSortChange = (nextSort: HostFsSort) => {
@@ -1090,8 +1425,60 @@ export function FileTransferPage() {
     hostSortRef.current = nextSort;
     setHostSort(nextSort);
     if (hostPathRef.current) {
-      void loadHostDirectory(hostPathRef.current, hostSearchQueryRef.current, nextSort);
+      void loadHostDirectory(
+        hostPathRef.current,
+        hostSearchQueryRef.current,
+        nextSort,
+        hostRecursiveSearchRef.current,
+      );
     }
+  };
+
+  const handleToggleRecursiveSearch = () => {
+    const nextRecursive = !hostRecursiveSearch;
+    hostRecursiveSearchRef.current = nextRecursive;
+    setHostRecursiveSearch(nextRecursive);
+    if (hostPathRef.current && hostSearchQueryRef.current.length > 0) {
+      void loadHostDirectory(
+        hostPathRef.current,
+        hostSearchQueryRef.current,
+        hostSortRef.current,
+        nextRecursive,
+      );
+    }
+  };
+
+  const handleSelectHost = (nextEnvId: EnvironmentId) => {
+    if (nextEnvId === effectiveEnvironmentId) return;
+    listAbortRef.current?.abort();
+    hostRootsAbortRef.current?.abort();
+    hostListAbortRef.current?.abort();
+    setSelectedEnvironmentId(nextEnvId);
+    setItems([]);
+    setLoading(true);
+    setLoadError(null);
+    setConnectionState("connecting");
+    lastSyncedVersionRef.current = null;
+    loadedTextByIdRef.current = {};
+    setLoadedTextById({});
+    setImagePreview(null);
+    setHostRoots([]);
+    setHostRootsLoading(true);
+    setHostRootsError(null);
+    hostPathRef.current = "";
+    setHostPath("");
+    setHostParentPath(null);
+    setHostBreadcrumbs([]);
+    setHostEntries([]);
+    setHostTotalCount(0);
+    setHostSkippedCount(0);
+    setHostListError(null);
+    setHostSearchDraft("");
+    setHostSearchQuery("");
+    hostSearchQueryRef.current = "";
+    setHostSearchTruncated(false);
+    setHostSearchScannedCount(0);
+    setHostPreviewEntry(null);
   };
 
   const handleRefresh = () => {
@@ -1101,6 +1488,7 @@ export function FileTransferPage() {
           hostPathRef.current,
           hostSearchQueryRef.current,
           hostSortRef.current,
+          hostRecursiveSearchRef.current,
         );
       } else {
         void loadHostRoots(true);
@@ -1113,6 +1501,7 @@ export function FileTransferPage() {
 
   const enqueueFiles = useStableCallback((incomingFiles: readonly File[]) => {
     enqueueWebDropboxUploads(incomingFiles, {
+      ...envOption,
       maxFileBytes: maxFileBytesRef.current,
     });
   });
@@ -1121,6 +1510,7 @@ export function FileTransferPage() {
     const targetDir = hostPathRef.current;
     if (incomingFiles.length === 0 || !targetDir) return;
     enqueueWebHostUploads(incomingFiles, {
+      ...envOption,
       targetDir,
       maxFileBytes: DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
     });
@@ -1128,8 +1518,102 @@ export function FileTransferPage() {
 
   const handleDownloadHostEntry = useStableCallback((entry: HostFsEntry) => {
     if (entry.kind !== "file") return;
-    startWebHostDownload(entry);
+    startWebHostDownload(entry, envOption);
   });
+
+  const handleSendHostEntryToComposer = useStableCallback((entry: HostFsEntry) => {
+    const snippet = entry.path;
+    if (!snippet.trim()) return;
+    const result = insertTextIntoActiveComposer(snippet, { allowRememberedFallback: true });
+    if (result.inserted) {
+      toastManager.add({
+        type: "success",
+        title: t("Inserted into composer"),
+        description: entry.name,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: t("No active composer target"),
+    });
+  });
+
+  const handleCreateFolderSubmit = async () => {
+    if (mkdirSubmitting || !hostPathRef.current) return;
+    const trimmed = mkdirNameDraft.trim();
+    if (!trimmed) {
+      toastManager.add({ type: "info", title: t("New folder empty") });
+      return;
+    }
+    setMkdirSubmitting(true);
+    const result = await createHostFsFolder({
+      parentPath: hostPathRef.current,
+      name: trimmed,
+      ...envOption,
+    });
+    setMkdirSubmitting(false);
+    if (result.ok) {
+      setMkdirDialogOpen(false);
+      setMkdirNameDraft("");
+      toastManager.add({
+        type: "success",
+        title: t("New folder created", { name: result.entry.name }),
+      });
+      void loadHostDirectory(
+        hostPathRef.current,
+        hostSearchQueryRef.current,
+        hostSortRef.current,
+        hostRecursiveSearchRef.current,
+      );
+      return;
+    }
+    toastManager.add({ type: "error", title: result.error });
+  };
+
+  const handleOpenRenameDialog = useStableCallback((entry: HostFsEntry) => {
+    setRenameTarget(entry);
+    setRenameDraft(entry.name);
+  });
+
+  const handleRenameSubmit = async () => {
+    if (renameSubmitting || !renameTarget) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      toastManager.add({ type: "info", title: t("Rename empty") });
+      return;
+    }
+    if (trimmed === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenameSubmitting(true);
+    const result = await renameHostFsEntry({
+      path: renameTarget.path,
+      newName: trimmed,
+      ...envOption,
+    });
+    setRenameSubmitting(false);
+    if (result.ok) {
+      const renamedName = result.entry.name;
+      setRenameTarget(null);
+      setRenameDraft("");
+      toastManager.add({
+        type: "success",
+        title: t("Rename succeeded", { name: renamedName }),
+      });
+      if (hostPathRef.current) {
+        void loadHostDirectory(
+          hostPathRef.current,
+          hostSearchQueryRef.current,
+          hostSortRef.current,
+          hostRecursiveSearchRef.current,
+        );
+      }
+      return;
+    }
+    toastManager.add({ type: "error", title: result.error });
+  };
 
   const handleSendText = async () => {
     if (sendingTextRef.current) return;
@@ -1143,7 +1627,7 @@ export function FileTransferPage() {
     setTextDraft("");
     let result: Awaited<ReturnType<typeof sendFileTransferText>>;
     try {
-      result = await sendFileTransferText({ text: draftSnapshot });
+      result = await sendFileTransferText({ text: draftSnapshot, ...envOption });
     } catch (error) {
       sendingTextRef.current = false;
       setSendingText(false);
@@ -1178,6 +1662,91 @@ export function FileTransferPage() {
       setTextDraft((current) => restoreTextDraftAfterFailedSend(current, draftSnapshot));
       toastManager.add({ type: "error", title: result.error });
     }
+  };
+
+  const handlePasteAndSendClipboard = async () => {
+    if (pastingClipboard) return;
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clipboard) {
+      toastManager.add({ type: "info", title: t("Clipboard denied") });
+      return;
+    }
+    setPastingClipboard(true);
+    let uploadedFiles: File[] = [];
+    let clipboardText = "";
+    let permissionError = false;
+
+    if (typeof clipboard.read === "function") {
+      try {
+        const clipboardItems = await clipboard.read();
+        const now = readNowMs();
+        for (let itemIndex = 0; itemIndex < clipboardItems.length; itemIndex += 1) {
+          const item = clipboardItems[itemIndex]!;
+          const imageType = item.types.find((type) => type.startsWith("image/"));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const ext = imageType.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") || "png";
+            uploadedFiles.push(
+              new File(
+                [blob],
+                `clipboard-${now}${itemIndex > 0 ? `-${itemIndex + 1}` : ""}.${ext}`,
+                {
+                  type: imageType,
+                  lastModified: now,
+                },
+              ),
+            );
+            continue;
+          }
+          if (!clipboardText && item.types.includes("text/plain")) {
+            const blob = await item.getType("text/plain");
+            clipboardText = await blob.text();
+          }
+        }
+      } catch {
+        permissionError = true;
+      }
+    }
+
+    if (
+      uploadedFiles.length === 0 &&
+      !clipboardText.trim() &&
+      typeof clipboard.readText === "function"
+    ) {
+      try {
+        clipboardText = await clipboard.readText();
+        permissionError = false;
+      } catch {
+        permissionError = true;
+      }
+    }
+
+    if (uploadedFiles.length > 0) {
+      setPastingClipboard(false);
+      enqueueFiles(uploadedFiles);
+      return;
+    }
+
+    const trimmedText = clipboardText.trim();
+    if (trimmedText.length > 0) {
+      const result = await sendFileTransferText({ text: clipboardText, ...envOption });
+      setPastingClipboard(false);
+      if (result.ok) {
+        setNowMs(readNowMs());
+        lastSyncedVersionRef.current = result.version;
+        setItems((current) => mergeTransferItem(current, result.item));
+        toastManager.add({ type: "success", title: t("Text sent") });
+      } else {
+        toastManager.add({ type: "error", title: result.error });
+      }
+      return;
+    }
+
+    setPastingClipboard(false);
+    toastManager.add({
+      type: "info",
+      title: permissionError ? t("Clipboard denied") : t("Clipboard empty"),
+    });
   };
 
   const handleTextKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1229,6 +1798,7 @@ export function FileTransferPage() {
     void fetchItems("initial");
 
     const unsubscribe = subscribeFileTransferEvents({
+      ...(effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {}),
       signal: abortController.signal,
       onStateChange: setConnectionState,
       onChange: (event) => {
@@ -1274,6 +1844,7 @@ export function FileTransferPage() {
           hostPathRef.current,
           hostSearchQueryRef.current,
           hostSortRef.current,
+          hostRecursiveSearchRef.current,
         );
       }
     });
@@ -1290,7 +1861,7 @@ export function FileTransferPage() {
         copiedTimerRef.current = null;
       }
     };
-  }, [fetchItems, loadHostDirectory, loadHostRoots]);
+  }, [fetchItems, loadHostDirectory, loadHostRoots, effectiveEnvironmentId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces host directory search queries before issuing server requests.
   useEffect(() => {
@@ -1302,7 +1873,12 @@ export function FileTransferPage() {
       hostSearchQueryRef.current = trimmed;
       setHostSearchQuery(trimmed);
       if (hostPathRef.current) {
-        void loadHostDirectory(hostPathRef.current, trimmed, hostSortRef.current);
+        void loadHostDirectory(
+          hostPathRef.current,
+          trimmed,
+          hostSortRef.current,
+          hostRecursiveSearchRef.current,
+        );
       }
     }, HOST_SEARCH_DEBOUNCE_MS);
     return () => {
@@ -1379,7 +1955,7 @@ export function FileTransferPage() {
   const handleRevealItem = async (item: FileTransferItem) => {
     if (busyItemIds.has(item.id)) return;
     setItemBusy(item.id, true);
-    const result = await revealFileTransferItem(item.id);
+    const result = await revealFileTransferItem(item.id, envOption);
     setItemBusy(item.id, false);
     if (result.ok) {
       toastManager.add({ type: "success", title: t("Reveal succeeded") });
@@ -1391,7 +1967,7 @@ export function FileTransferPage() {
   const handleDownloadItem = async (item: FileTransferItem) => {
     if (busyItemIds.has(item.id)) return;
     setItemBusy(item.id, true);
-    const result = await downloadFileTransferItem(item);
+    const result = await downloadFileTransferItem(item, envOption);
     setItemBusy(item.id, false);
     if (result.ok) return;
     toastManager.add({ type: "error", title: result.error });
@@ -1400,7 +1976,7 @@ export function FileTransferPage() {
   const handleDeleteItem = async (item: FileTransferItem) => {
     if (busyItemIds.has(item.id)) return;
     setItemBusy(item.id, true);
-    const result = await deleteFileTransferItem(item.id);
+    const result = await deleteFileTransferItem(item.id, envOption);
     setItemBusy(item.id, false);
     if (result.ok) {
       lastSyncedVersionRef.current = result.version;
@@ -1423,7 +1999,7 @@ export function FileTransferPage() {
   const handleClearScope = async (scope: "expired" | "all") => {
     if (clearingScope !== null) return;
     setClearingScope(scope);
-    const result = await clearFileTransferItems(scope);
+    const result = await clearFileTransferItems(scope, envOption);
     setClearingScope(null);
     if (result.ok) {
       lastSyncedVersionRef.current = result.version;
@@ -1594,7 +2170,39 @@ export function FileTransferPage() {
             </span>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1.5">
+            {allTargets.length > 1 && effectiveEnvironmentId ? (
+              <Select
+                value={effectiveEnvironmentId}
+                onValueChange={(value) => {
+                  if (value) handleSelectHost(value as EnvironmentId);
+                }}
+              >
+                <SelectTrigger size="compact" variant="ghost" aria-label={t("Select host")}>
+                  <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                  <SelectValue>
+                    {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {allTargets.map((target) => (
+                    <SelectItem key={target.environmentId} value={target.environmentId}>
+                      {target.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : null}
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={pastingClipboard}
+              aria-label={t("Paste and send clipboard")}
+              onClick={() => void handlePasteAndSendClipboard()}
+            >
+              {pastingClipboard ? <Spinner size="xs" /> : <ClipboardPasteIcon aria-hidden />}
+              <span className="hidden sm:inline">{t("Paste and send clipboard")}</span>
+            </Button>
             <Button
               size="icon-sm"
               variant="ghost-muted"
@@ -1788,6 +2396,19 @@ export function FileTransferPage() {
                     <span>{t("Parent folder")}</span>
                   </button>
 
+                  <button
+                    type="button"
+                    disabled={!hostPath}
+                    onClick={() => {
+                      setMkdirNameDraft("");
+                      setMkdirDialogOpen(true);
+                    }}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <FolderPlusIcon aria-hidden className="size-3.5" />
+                    <span>{t("New folder")}</span>
+                  </button>
+
                   <input
                     id={hostUploadInputId}
                     ref={hostUploadInputRef}
@@ -1826,14 +2447,18 @@ export function FileTransferPage() {
                     type="text"
                     value={hostSearchDraft}
                     aria-label={t("Search folder aria")}
-                    placeholder={t("Search folder placeholder")}
+                    placeholder={
+                      hostRecursiveSearch
+                        ? t("Recursive search placeholder")
+                        : t("Search folder placeholder")
+                    }
                     onChange={(event) => setHostSearchDraft(event.currentTarget.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && hostPath) {
                         const trimmed = hostSearchDraft.trim();
                         hostSearchQueryRef.current = trimmed;
                         setHostSearchQuery(trimmed);
-                        void loadHostDirectory(hostPath, trimmed, hostSort);
+                        void loadHostDirectory(hostPath, trimmed, hostSort, hostRecursiveSearch);
                       }
                     }}
                   />
@@ -1846,8 +2471,10 @@ export function FileTransferPage() {
                           setHostSearchDraft("");
                           setHostSearchQuery("");
                           hostSearchQueryRef.current = "";
+                          setHostSearchTruncated(false);
+                          setHostSearchScannedCount(0);
                           if (hostPath) {
-                            void loadHostDirectory(hostPath, "", hostSort);
+                            void loadHostDirectory(hostPath, "", hostSort, false);
                           }
                         }}
                         className="inline-grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground"
@@ -1857,6 +2484,21 @@ export function FileTransferPage() {
                     </InputGroupAddon>
                   ) : null}
                 </InputGroup>
+
+                <button
+                  type="button"
+                  aria-pressed={hostRecursiveSearch}
+                  onClick={handleToggleRecursiveSearch}
+                  className={cn(
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
+                    hostRecursiveSearch
+                      ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground"
+                      : "border-(--glimmer-line) bg-transparent text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+                  )}
+                >
+                  <FolderSearchIcon aria-hidden className="size-3.5" />
+                  <span>{t("Recursive search")}</span>
+                </button>
 
                 <div
                   role="group"
@@ -1910,6 +2552,12 @@ export function FileTransferPage() {
                 </div>
               ) : null}
 
+              {hostSearchTruncated && hostSearchQuery ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("Recursive search truncated", { scanned: hostSearchScannedCount })}
+                </p>
+              ) : null}
+
               {/* Frameless 34px table */}
               {hostListLoading && hostEntries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-14 text-muted-foreground">
@@ -1930,8 +2578,14 @@ export function FileTransferPage() {
                     nowMs={nowMs}
                     locale={locale}
                     folderLabel={t("Folder label")}
+                    previewLabel={t("Preview")}
+                    sendToChatLabel={t("Insert into composer")}
+                    renameLabel={t("Rename")}
                     downloadLabel={t("Download")}
                     onOpenDirectory={navigateHostDirectory}
+                    onPreviewFile={setHostPreviewEntry}
+                    onSendToComposer={handleSendHostEntryToComposer}
+                    onRenameEntry={handleOpenRenameDialog}
                     onDownloadFile={handleDownloadHostEntry}
                   />
                   <IncrementalLoadFooter
@@ -2151,6 +2805,7 @@ export function FileTransferPage() {
                           {item.isImage ? (
                             <FileTransferImageThumb
                               item={item}
+                              environmentId={effectiveEnvironmentId}
                               ariaLabel={t("Image preview aria", { name: item.name })}
                               onPreview={(target, src) =>
                                 setImagePreview({ item: target, initialSrc: src })
@@ -2319,11 +2974,125 @@ export function FileTransferPage() {
         {/* Image preview dialog */}
         <FileTransferImagePreviewDialog
           preview={imagePreview}
+          environmentId={effectiveEnvironmentId}
           downloading={imagePreview !== null && busyItemIds.has(imagePreview.item.id)}
           onClose={() => setImagePreview(null)}
           onDownload={(item) => void handleDownloadItem(item)}
           onReveal={(item) => void handleRevealItem(item)}
         />
+
+        {/* Host file read-only text/code/log preview dialog */}
+        <HostFsTextPreviewDialog
+          entry={hostPreviewEntry}
+          environmentId={effectiveEnvironmentId}
+          onClose={() => setHostPreviewEntry(null)}
+          onSendToComposer={handleSendHostEntryToComposer}
+          onDownload={handleDownloadHostEntry}
+        />
+
+        {/* New folder dialog */}
+        <Dialog
+          open={mkdirDialogOpen}
+          onOpenChange={(open) => {
+            if (!open && !mkdirSubmitting) {
+              setMkdirDialogOpen(false);
+            }
+          }}
+        >
+          <DialogPopup className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("New folder dialog title")}</DialogTitle>
+              <DialogDescription>
+                {t("New folder dialog description", { folder: activeFolderDisplayName })}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="px-6 pb-4">
+              <Input
+                value={mkdirNameDraft}
+                autoFocus
+                placeholder={t("New folder placeholder")}
+                aria-label={t("New folder")}
+                onChange={(event) => setMkdirNameDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleCreateFolderSubmit();
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={mkdirSubmitting}
+                onClick={() => setMkdirDialogOpen(false)}
+              >
+                {t("Cancel")}
+              </Button>
+              <Button
+                size="sm"
+                disabled={mkdirSubmitting || mkdirNameDraft.trim().length === 0}
+                onClick={() => void handleCreateFolderSubmit()}
+              >
+                {mkdirSubmitting ? t("Creating...") : t("Create")}
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+
+        {/* Rename dialog */}
+        <Dialog
+          open={renameTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !renameSubmitting) {
+              setRenameTarget(null);
+            }
+          }}
+        >
+          <DialogPopup className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("Rename dialog title")}</DialogTitle>
+              {renameTarget ? (
+                <DialogDescription>
+                  {t("Rename dialog description", { name: renameTarget.name })}
+                </DialogDescription>
+              ) : null}
+            </DialogHeader>
+            <div className="px-6 pb-4">
+              <Input
+                value={renameDraft}
+                autoFocus
+                placeholder={t("Rename placeholder")}
+                aria-label={t("Rename")}
+                onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleRenameSubmit();
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={renameSubmitting}
+                onClick={() => setRenameTarget(null)}
+              >
+                {t("Cancel")}
+              </Button>
+              <Button
+                size="sm"
+                disabled={renameSubmitting || renameDraft.trim().length === 0}
+                onClick={() => void handleRenameSubmit()}
+              >
+                {renameSubmitting ? t("Saving...") : t("Save")}
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
 
         {/* Clear all confirmation dialog */}
         <AlertDialog open={clearAllDialogOpen} onOpenChange={setClearAllDialogOpen}>

@@ -7,11 +7,38 @@ import { BuildProgressCard } from "./BuildProgressCard";
 import type { BuildProgressJob } from "./buildProgressClient";
 import { fetchWebCustomApi } from "./customHttpClient";
 
-vi.mock("./customHttpClient", () => ({ fetchWebCustomApi: vi.fn() }));
-vi.mock("../state/environments", () => ({
-  usePrimaryEnvironmentId: () => "build-host" as EnvironmentId,
+const mockHostState = vi.hoisted(() => ({
+  hosts: [
+    {
+      environmentId: "build-host" as EnvironmentId,
+      label: "Build Host",
+    },
+  ] as ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
 }));
-vi.mock("../state/session", () => ({ useEnvironmentScope: () => true }));
+
+vi.mock("./customHttpClient", () => ({ fetchWebCustomApi: vi.fn() }));
+vi.mock("./multiHostEnvironments", () => ({
+  useMultiHostEnvironments: () => {
+    const targets = mockHostState.hosts.map((host, index) => ({
+      environmentId: host.environmentId,
+      label: host.label,
+      isPrimary: index === 0,
+      connected: true,
+      presentation: null,
+    }));
+    return {
+      targets,
+      allTargets: targets,
+      primaryEnvironmentId: targets[0]?.environmentId ?? null,
+      isMultiHost: targets.length > 1,
+      labelById: new Map(targets.map((target) => [target.environmentId, target.label])),
+    };
+  },
+  useScopedMultiHostTargets: (targets: readonly { readonly environmentId: EnvironmentId }[]) => ({
+    allowedTargets: targets,
+    allowedIds: new Set(targets.map((target) => target.environmentId)),
+  }),
+}));
 
 const API_BASE = "/api/custom/build-progress";
 const SERVER_NOW_MS = 400_000;
@@ -33,12 +60,17 @@ function job(overrides: Partial<BuildProgressJob> = {}): BuildProgressJob {
   };
 }
 
-function setup(initialJobs: readonly BuildProgressJob[] = []) {
+function setup(
+  initialJobs: readonly BuildProgressJob[] = [],
+  initialHistory: readonly BuildProgressJob[] = [],
+) {
   let jobs = initialJobs;
+  let history = initialHistory;
   let serverNowMs = SERVER_NOW_MS;
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const snapshot = () => ({
     jobs,
+    history,
     historyAvgDurationMs: {},
     serverNowMs,
     updatedAt: new Date(serverNowMs).toISOString(),
@@ -64,13 +96,21 @@ function setup(initialJobs: readonly BuildProgressJob[] = []) {
       serverNowMs += 1;
       return Response.json({ ok: true, removed: true, ...snapshot() });
     }
+    if (
+      path.startsWith(`${API_BASE}/`) &&
+      path.endsWith("/push-transfer") &&
+      options?.method === "POST"
+    ) {
+      return Response.json({ ok: true, id: "transfer-1", name: "glimmer.exe" });
+    }
     return new Response(null, { status: 404 });
   });
   return {
     fetchApi,
-    sendJobs(nextJobs: readonly BuildProgressJob[]) {
+    sendJobs(nextJobs: readonly BuildProgressJob[], nextHistory?: readonly BuildProgressJob[]) {
       if (!stream) throw new Error("Build progress stream is unavailable");
       jobs = nextJobs;
+      if (nextHistory !== undefined) history = nextHistory;
       serverNowMs += 1;
       stream.enqueue(
         new TextEncoder().encode(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`),
@@ -167,5 +207,181 @@ describe("BuildProgressCard", () => {
         }),
       );
     }
+  });
+
+  it("expands completed history, shows tailError, jumps to sourceThreadId, and pushes artifact to transfer box", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const historyJobs: readonly BuildProgressJob[] = [
+      job({
+        jobId: "hist-ok",
+        label: "桌面端安装包",
+        status: "succeeded",
+        percent: 100,
+        finishedAtMs: SERVER_NOW_MS - 5_000,
+        sourceThreadId: "thread-release-1",
+        artifactPath: "D:/releases/glimmer-v2.7.0.exe",
+      }),
+      job({
+        jobId: "hist-fail",
+        label: "移动端构建",
+        status: "failed",
+        percent: 82,
+        error: "Gradle 构建失败",
+        tailError: "Task :app:bundleRelease FAILED\nExecution failed for task",
+        finishedAtMs: SERVER_NOW_MS - 10_000,
+      }),
+    ];
+    const { fetchApi } = setup([], historyJobs);
+    await using screen = await render(<BuildProgressCard />);
+
+    await screen.getByRole("button", { name: "历史 (2)" }).click();
+    await expect.element(screen.getByText("桌面端安装包")).toBeVisible();
+    await expect.element(screen.getByText("移动端构建")).toBeVisible();
+
+    await screen.getByRole("button", { name: "查看尾部报错" }).click();
+    await expect.element(screen.getByText(/Task :app:bundleRelease FAILED/)).toBeVisible();
+
+    await screen.getByRole("button", { name: "推到中转箱" }).click();
+    expect(fetchApi).toHaveBeenCalledWith(
+      `${API_BASE}/hist-ok/push-transfer`,
+      expect.objectContaining({
+        method: "POST",
+        environmentId: "build-host",
+      }),
+    );
+
+    const router = screen.router!;
+    await screen.getByRole("button", { name: "来源会话" }).click();
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe("/build-host/thread-release-1"),
+    );
+  });
+
+  it("aggregates builds across multiple hosts with host badges", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const previousHosts = mockHostState.hosts;
+    mockHostState.hosts = [
+      { environmentId: "host-a" as EnvironmentId, label: "主机甲" },
+      { environmentId: "host-b" as EnvironmentId, label: "主机乙" },
+    ];
+    try {
+      const fetchApi = vi.mocked(fetchWebCustomApi);
+      fetchApi.mockReset();
+      fetchApi.mockImplementation(async (path, options) => {
+        const envId = options?.environmentId;
+        const hostJob =
+          envId === "host-a"
+            ? job({ jobId: "job-a", label: "甲构建", percent: 30 })
+            : job({ jobId: "job-b", label: "乙构建", percent: 70 });
+        if (path === `${API_BASE}/status`) {
+          return Response.json({
+            ok: true,
+            jobs: [hostJob],
+            history: [],
+            historyAvgDurationMs: {},
+            serverNowMs: SERVER_NOW_MS,
+            updatedAt: new Date(SERVER_NOW_MS).toISOString(),
+          });
+        }
+        if (path === `${API_BASE}/events`) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                options?.signal?.addEventListener("abort", () => controller.close(), {
+                  once: true,
+                });
+              },
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      await using screen = await render(<BuildProgressCard />);
+      await expect.element(screen.getByText("甲构建")).toBeVisible();
+      await expect.element(screen.getByText("乙构建")).toBeVisible();
+      await expect.element(screen.getByText("主机甲")).toBeVisible();
+      await expect.element(screen.getByText("主机乙")).toBeVisible();
+    } finally {
+      mockHostState.hosts = previousHosts;
+    }
+  });
+
+  it("never shows 0s left when ETA expires and switches long-running preparing jobs to building + live elapsed", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const { sendJobs } = setup();
+    await using screen = await render(<BuildProgressCard />);
+    using _timers = fakeTimers();
+    using _hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+
+    // 1. Fresh preparing job (<60s) with 2s ETA counts down to 1s then flips directly to live elapsed instead of "0 秒".
+    await act(() =>
+      sendJobs([
+        job({
+          jobId: "job-countdown",
+          stage: "preparing",
+          percent: 10,
+          startedAtMs: SERVER_NOW_MS - 58_000,
+          updatedAtMs: SERVER_NOW_MS,
+          estimatedRemainingMs: 2_000,
+        }),
+      ]),
+    );
+    expect(screen.container.textContent).toContain("准备中");
+    expect(screen.container.textContent).toContain("预计还需 2 秒");
+
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.container.textContent).toContain("准备中");
+    expect(screen.container.textContent).toContain("预计还需 1 秒");
+
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.container.textContent).not.toContain("预计还需 0 秒");
+    expect(screen.container.textContent).not.toContain("准备中");
+    expect(screen.container.textContent).toContain("构建中");
+    expect(screen.container.textContent).toContain("已耗时 1 分 00 秒");
+
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.container.textContent).toContain("已耗时 1 分 01 秒");
+
+    // 2. Server snapshot already over ETA (estimatedRemainingMs: 0, 11m 20s elapsed) renders "构建中" + "已耗时 11 分 20 秒".
+    await act(() =>
+      sendJobs([
+        job({
+          jobId: "job-overtime",
+          stage: "preparing",
+          percent: 10,
+          startedAtMs: SERVER_NOW_MS - (11 * 60 + 20) * 1_000,
+          updatedAtMs: SERVER_NOW_MS,
+          estimatedRemainingMs: 0,
+        }),
+      ]),
+    );
+    expect(screen.container.textContent).not.toContain("预计还需 0 秒");
+    expect(screen.container.textContent).not.toContain("准备中");
+    expect(screen.container.textContent).toContain("构建中");
+    expect(screen.container.textContent).toContain("已耗时 11 分 20 秒");
+
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.container.textContent).toContain("已耗时 11 分 21 秒");
+  });
+
+  it("renders English Building and live Elapsed copy when preparing job runs past ETA", async () => {
+    using _locale = testUiLocale("en");
+    setup([
+      job({
+        jobId: "job-overtime-en",
+        stage: "preparing",
+        percent: 10,
+        startedAtMs: SERVER_NOW_MS - (11 * 60 + 20) * 1_000,
+        updatedAtMs: SERVER_NOW_MS,
+        estimatedRemainingMs: 0,
+      }),
+    ]);
+    await using screen = await render(<BuildProgressCard />);
+    await expect.element(screen.getByText("Building", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Elapsed 11m 20s", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("0s left");
+    expect(screen.container.textContent).not.toContain("Preparing");
   });
 });

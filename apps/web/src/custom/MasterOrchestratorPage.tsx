@@ -92,7 +92,6 @@ import {
   deleteOrchestratorTemplate,
   resetOrchestratorTemplates,
   setPinnedOrchestratorThread,
-  setShowOrchestratorInSidebar,
   useMasterOrchestratorState,
   type OrchestratorSituationSummary,
 } from "./orchestratorRooms";
@@ -441,6 +440,13 @@ export function MasterOrchestratorPage() {
     if (trimmed.length === 0) return;
 
     if (pinnedBinding !== null) {
+      if (pinnedThread === null) {
+        toastManager.add({
+          type: "warning",
+          title: t("Master thread missing warning"),
+        });
+        return;
+      }
       const targetRef = scopeThreadRef(
         pinnedBinding.environmentId as EnvironmentId,
         pinnedBinding.threadId as ThreadId,
@@ -482,6 +488,14 @@ export function MasterOrchestratorPage() {
       toastManager.add({
         type: "warning",
         title: t("Bind master thread first"),
+      });
+      return;
+    }
+
+    if (pinnedThread === null) {
+      toastManager.add({
+        type: "warning",
+        title: t("Master thread missing warning"),
       });
       return;
     }
@@ -658,18 +672,6 @@ export function MasterOrchestratorPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
-            <label
-              htmlFor="orchestrator-pin-sidebar-toggle"
-              className="hidden cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground md:inline-flex"
-            >
-              <span>{t("Pin orchestrator in sidebar")}</span>
-              <Switch
-                id="orchestrator-pin-sidebar-toggle"
-                size="sm"
-                checked={orchestrator.showInSidebar}
-                onCheckedChange={setShowOrchestratorInSidebar}
-              />
-            </label>
             <Button size="xs" variant="outline" onClick={() => void navigate({ href: "/rooms" })}>
               <MessagesSquareIcon aria-hidden />
               <span>{t("Group chat rooms")}</span>
@@ -1376,7 +1378,7 @@ export function MasterOrchestratorPage() {
                             <ArrowUpRightIcon aria-hidden />
                             <span>{t("Prefill and open")}</span>
                           </Button>
-                          {pinnedBinding !== null && pinnedEnvOnline ? (
+                          {pinnedBinding !== null && pinnedThread !== null && pinnedEnvOnline ? (
                             <Button
                               size="xs"
                               variant="default"

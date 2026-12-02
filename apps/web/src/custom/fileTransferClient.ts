@@ -165,7 +165,49 @@ export interface HostFsEntry {
   readonly size: number;
   readonly mtimeMs: number;
   readonly isImage: boolean;
+  readonly relativePath?: string | undefined;
 }
+
+export interface HostFsTextPreviewPayload {
+  readonly kind: "text";
+  readonly content: string;
+  readonly truncated: boolean;
+  readonly sizeBytes: number;
+  readonly mimeType: string;
+}
+
+export type HostFsTextPreviewResult =
+  | { readonly ok: true; readonly data: HostFsTextPreviewPayload }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export interface HostFsSearchPayload {
+  readonly entries: readonly HostFsEntry[];
+  readonly truncated: boolean;
+  readonly scannedCount: number;
+}
+
+export type HostFsSearchResult =
+  | { readonly ok: true; readonly data: HostFsSearchPayload }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export type HostFsMutationResult =
+  | { readonly ok: true; readonly entry: HostFsEntry }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
 
 export interface HostFsRootsPayload {
   readonly roots: readonly HostFsRoot[];
@@ -1734,6 +1776,9 @@ function parseHostFsEntry(raw: unknown): HostFsEntry | null {
         ? Math.max(0, record.mtimeMs)
         : 0,
     isImage: record.isImage === true,
+    ...(typeof record.relativePath === "string" && record.relativePath.length > 0
+      ? { relativePath: record.relativePath }
+      : {}),
   };
 }
 
@@ -1925,6 +1970,189 @@ export async function listHostFsDirectory(input: {
       return { ok: false, error: "aborted", aborted: true };
     }
     return { ok: false, error: fileTransferText("Host list error") };
+  }
+}
+
+export async function previewHostFsText(input: {
+  readonly path: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsTextPreviewResult> {
+  try {
+    const params = new URLSearchParams();
+    params.set("path", input.path);
+    params.set("mode", "text");
+    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/preview?${params.toString()}`, {
+      method: "GET",
+      environmentId: input.environmentId,
+      headers: { Accept: "application/json" },
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (
+      !response.ok ||
+      !payload ||
+      payload.ok !== true ||
+      payload.kind !== "text" ||
+      typeof payload.content !== "string"
+    ) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Preview error")),
+      };
+    }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
+    return {
+      ok: true,
+      data: {
+        kind: "text",
+        content: payload.content,
+        truncated: payload.truncated === true,
+        sizeBytes:
+          typeof payload.sizeBytes === "number" && Number.isFinite(payload.sizeBytes)
+            ? Math.max(0, payload.sizeBytes)
+            : payload.content.length,
+        mimeType:
+          typeof payload.mimeType === "string" && payload.mimeType.trim().length > 0
+            ? payload.mimeType.trim()
+            : "text/plain",
+      },
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, input.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("Preview error") };
+  }
+}
+
+export async function searchHostFs(input: {
+  readonly root: string;
+  readonly q: string;
+  readonly recursive?: boolean | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsSearchResult> {
+  try {
+    const params = new URLSearchParams();
+    params.set("root", input.root);
+    params.set("q", input.q.trim());
+    params.set("recursive", input.recursive === false ? "0" : "1");
+    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/search?${params.toString()}`, {
+      method: "GET",
+      environmentId: input.environmentId,
+      headers: { Accept: "application/json" },
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Host search error")),
+      };
+    }
+    const entries: HostFsEntry[] = [];
+    for (const rawEntry of payload.entries) {
+      const parsed = parseHostFsEntry(rawEntry);
+      if (parsed) entries.push(parsed);
+    }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
+    return {
+      ok: true,
+      data: {
+        entries,
+        truncated: payload.truncated === true,
+        scannedCount:
+          typeof payload.scannedCount === "number" && Number.isFinite(payload.scannedCount)
+            ? Math.max(0, Math.trunc(payload.scannedCount))
+            : entries.length,
+      },
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, input.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("Host search error") };
+  }
+}
+
+export async function createHostFsFolder(input: {
+  readonly parentPath: string;
+  readonly name: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsMutationResult> {
+  try {
+    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/mkdir`, {
+      method: "POST",
+      environmentId: input.environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        parentPath: input.parentPath,
+        name: input.name,
+      }),
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const entry = payload ? parseHostFsEntry(payload.entry) : null;
+    if (!response.ok || !payload || payload.ok !== true || !entry) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("New folder error")),
+      };
+    }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
+    return { ok: true, entry };
+  } catch (error) {
+    if (isAbortLikeError(error, input.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("New folder error") };
+  }
+}
+
+export async function renameHostFsEntry(input: {
+  readonly path: string;
+  readonly newName: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsMutationResult> {
+  try {
+    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/rename`, {
+      method: "POST",
+      environmentId: input.environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        path: input.path,
+        newName: input.newName,
+      }),
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const entry = payload ? parseHostFsEntry(payload.entry) : null;
+    if (!response.ok || !payload || payload.ok !== true || !entry) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Rename error")),
+      };
+    }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
+    return { ok: true, entry };
+  } catch (error) {
+    if (isAbortLikeError(error, input.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("Rename error") };
   }
 }
 

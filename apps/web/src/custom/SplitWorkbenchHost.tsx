@@ -436,12 +436,15 @@ function SplitTreeDivider({
 export function SplitWorkbenchHost({
   primaryTarget,
   suspended = false,
+  background = false,
   children,
 }: {
   readonly primaryTarget: ThreadRouteTarget | null;
   readonly suspended?: boolean;
+  readonly background?: boolean;
   readonly children: ReactNode;
 }) {
+  const interactionSuspended = suspended || background;
   const { t } = useSplitWorkbenchText();
   const state = useSplitWorkbench();
   const isMobile = useIsMobile();
@@ -489,14 +492,14 @@ export function SplitWorkbenchHost({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs active router thread or draft into primary pane's tab strip
   useEffect(() => {
-    if (suspended || primaryEnvId === null || primaryThreadId === null) return;
+    if (interactionSuspended || primaryEnvId === null || primaryThreadId === null) return;
     syncPrimaryRouteTarget({
       environmentId: primaryEnvId,
       threadId: primaryThreadId,
       ...(primaryTitle ? { title: primaryTitle } : {}),
       ...(primaryTabDraftId ? { draftId: primaryTabDraftId } : {}),
     });
-  }, [primaryEnvId, primaryTabDraftId, primaryThreadId, primaryTitle, suspended]);
+  }, [interactionSuspended, primaryEnvId, primaryTabDraftId, primaryThreadId, primaryTitle]);
 
   const effectiveLayout: SplitWorkbenchLayout = suspended || isMobile ? "single" : state.layout;
   const isSplitActive = effectiveLayout !== "single";
@@ -815,7 +818,13 @@ export function SplitWorkbenchHost({
   }, [isDragPending, isDragActive, updateInternalDragFromPointer, finishInternalDrag]);
 
   const handleGlobalSplitKeyDown = useStableCallback((event: KeyboardEvent) => {
-    if (suspended || isMobile || event.defaultPrevented || event.isComposing || event.repeat) {
+    if (
+      interactionSuspended ||
+      isMobile ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.repeat
+    ) {
       return;
     }
     if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) {
@@ -891,7 +900,7 @@ export function SplitWorkbenchHost({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes external sidebar drag movements to compute live drop preview from DOM rects
   useEffect(() => {
     return subscribeThreadContextSplitDrag((drag) => {
-      if (drag === null || suspended || isMobile) {
+      if (drag === null || interactionSuspended || isMobile) {
         setRawExternalDrop(null);
         return;
       }
@@ -908,13 +917,13 @@ export function SplitWorkbenchHost({
         }),
       );
     });
-  }, [canSplitMore, geometry.panes, isMobile, maximizedPane, suspended]);
+  }, [canSplitMore, geometry.panes, interactionSuspended, isMobile, maximizedPane]);
 
-  const externalDrop = suspended || isMobile ? null : rawExternalDrop;
+  const externalDrop = interactionSuspended || isMobile ? null : rawExternalDrop;
 
   const commitExternalThreadDrop = useStableCallback(
     (point: { readonly x: number; readonly y: number }, target: SplitPaneTarget) => {
-      if (suspended || isMobile) return;
+      if (interactionSuspended || isMobile) return;
       const resolved = resolveStageDrop({
         stage: stageRef.current,
         point,
@@ -964,7 +973,7 @@ export function SplitWorkbenchHost({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes external sidebar drag drop registry until this host unmounts
   useEffect(() => {
     return subscribeThreadContextSplitDrop(({ point, threads: droppedThreads }) => {
-      if (suspended || isMobile || droppedThreads.length === 0) return;
+      if (interactionSuspended || isMobile || droppedThreads.length === 0) return;
       const first = droppedThreads[0];
       if (!first) return;
       commitExternalThreadDrop(point, {
@@ -972,7 +981,7 @@ export function SplitWorkbenchHost({
         threadId: first.threadId,
       });
     });
-  }, [commitExternalThreadDrop, isMobile, suspended]);
+  }, [commitExternalThreadDrop, interactionSuspended, isMobile]);
 
   const isNativeSidebarThreadDrag = (event: ReactDragEvent<HTMLElement>) => {
     const types = Array.from(event.dataTransfer?.types ?? []);
@@ -980,7 +989,7 @@ export function SplitWorkbenchHost({
   };
 
   const handleStageDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
-    if (suspended || isMobile || !isNativeSidebarThreadDrag(event)) return;
+    if (interactionSuspended || isMobile || !isNativeSidebarThreadDrag(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const stage = stageRef.current;
@@ -1005,7 +1014,7 @@ export function SplitWorkbenchHost({
   };
 
   const handleStageDrop = (event: ReactDragEvent<HTMLDivElement>) => {
-    if (suspended || isMobile || !isNativeSidebarThreadDrag(event)) return;
+    if (interactionSuspended || isMobile || !isNativeSidebarThreadDrag(event)) return;
     event.preventDefault();
     event.stopPropagation();
     setRawExternalDrop(null);
@@ -1099,6 +1108,7 @@ export function SplitWorkbenchHost({
     <div
       data-slot="split-workbench-host"
       data-split-layout={effectiveLayout}
+      inert={background}
       className="relative flex h-svh min-h-0 min-w-0 flex-1 overflow-hidden bg-background md:h-dvh"
     >
       <div
@@ -1172,7 +1182,7 @@ export function SplitWorkbenchHost({
               data-pane-focus-root={PRIMARY_PANE_ID}
               inert={primaryHiddenByMaximize}
               onFocusCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
-              className="flex min-h-0 min-w-0 flex-1 flex-col outline-none [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col outline-none [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
             >
               <SplitManagedHeaderContext value={showWorkbenchChrome}>
                 <SplitPaneToolbarTargetContext
@@ -1239,7 +1249,7 @@ export function SplitWorkbenchHost({
                 canSplit={canSplitMore}
                 canCreateNewThread={canCreateNewThread}
                 defaultProjectTitle={defaultProjectTitle}
-                hidden={hidden}
+                hidden={hidden || background}
                 edgeGlowEnabled={state.edgeGlowEnabled}
                 primaryTarget={primarySplitTarget}
                 allSecondarySlots={visibleSecondaryPanes}
