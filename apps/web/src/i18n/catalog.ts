@@ -8670,6 +8670,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "History partially synced (scan limit reached)": "历史同步部分完成（扫描达到上限）",
   "History partially synced (some failures)": "历史同步部分完成（存在失败）",
   "History sync skipped some conversations": "历史同步跳过了部分会话",
+  " {totalConflicts} conflicted; local history kept.": " {totalConflicts} 个冲突，已保留本地历史。",
+  "History sync found conflicts": "历史同步发现冲突",
   "History synced": "历史同步完成",
   "History sync incomplete": "历史同步未完成",
   "Scan and import external conversations": "手动扫描导入外部历史会话",

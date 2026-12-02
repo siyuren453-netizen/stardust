@@ -306,6 +306,7 @@ const make = Effect.gen(function* () {
     let importedCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
+    let conflictCount = 0;
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
@@ -403,7 +404,7 @@ const make = Effect.gen(function* () {
               existing.value.runs.length > 0 ||
               stored.some((message, index) => message.id !== importedMessageId(threadId, index))
             )
-              return false;
+              return "conflict" as const;
 
             const runtime = yield* runtimes.getByThreadId({ threadId });
             const recorded = runtime.pipe(
@@ -423,14 +424,14 @@ const make = Effect.gen(function* () {
                   AgentSessionScanner.sameTranscriptFile(previous, source),
               )
             )
-              return false;
+              return "conflict" as const;
 
             const start = continuationStart(
               stored,
               thread.messages,
               thread.omittedMessageCount > 0,
             );
-            if (start === null) return false;
+            if (start === null) return "conflict" as const;
             const added = thread.messages.slice(start);
             if (added.length > 0) {
               const updatedAt = dateTime(thread.updatedAt);
@@ -603,6 +604,8 @@ const make = Effect.gen(function* () {
           importedCount += 1;
         } else if (imported === "updated") {
           updatedCount += 1;
+        } else if (imported === "conflict") {
+          conflictCount += 1;
         } else if (imported === false) {
           skippedCount += 1;
         }
@@ -613,6 +616,7 @@ const make = Effect.gen(function* () {
       importedCount,
       skippedCount,
       ...(updatedCount > 0 ? { updatedCount } : {}),
+      ...(conflictCount > 0 ? { conflictCount } : {}),
     } satisfies AgentSessionImportResult;
   });
 

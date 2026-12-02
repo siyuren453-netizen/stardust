@@ -565,7 +565,8 @@ it.effect("does not certify new native history after a partial import retry", ()
     // The thread holds only the original messages, so the continued transcript stays unrecorded.
     expect(yield* (yield* makeImporter([continued])).run).toEqual({
       importedCount: 0,
-      skippedCount: 1,
+      skippedCount: 0,
+      conflictCount: 1,
     });
     expect(yield* runtimes.list()).toEqual([]);
     expect(
@@ -603,8 +604,22 @@ it.effect("appends external continuations to an imported thread once", () =>
       { role: "user", text: "Continue", createdAt: timestamp },
       { role: "assistant", text: "Continued", createdAt: timestamp },
     );
+    const replacement = {
+      ...continued,
+      source: { ...continued.source, inode: first.source.inode + 1 },
+    };
+    expect(yield* (yield* makeImporter([replacement])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      conflictCount: 1,
+    });
+
+    const sql = yield* SqlClient.SqlClient;
     const followUp = yield* makeImporter([continued]);
-    expect(yield* followUp.run).toEqual({ importedCount: 0, updatedCount: 1, skippedCount: 0 });
+    yield* sql`CREATE TEMP TRIGGER fail_snapshot BEFORE UPDATE OF runtime_payload_json ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test snapshot failure'); END`;
+    expect(yield* followUp.run).toEqual({ importedCount: 0, skippedCount: 1 });
+    expect((yield* projections.getThreadRecords(threadId, ["messages"])).messages).toHaveLength(4);
+    yield* sql`DROP TRIGGER fail_snapshot`;
     expect(yield* followUp.run).toEqual({ importedCount: 0, skippedCount: 0 });
 
     const recorded = AgentSessionScanner.decodeImportedTranscriptPayload(
@@ -666,7 +681,8 @@ it.effect(
       });
       expect(yield* (yield* makeImporter([unrelated])).run).toEqual({
         importedCount: 0,
-        skippedCount: 1,
+        skippedCount: 0,
+        conflictCount: 1,
       });
       const records = yield* projections.getThreadRecords(threadId, ["messages"]);
       expect(records.messages.map((message) => message.text)).toEqual([
