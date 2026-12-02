@@ -6,6 +6,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import {
+  getDesktopActiveTaskCount,
+  setDesktopActiveTaskCount,
+} from "../../updates/desktopUpdateActiveTasks.ts";
+import {
   createWindowsTaskbarController,
   sharedWindowsPowerSaveBlocker,
   sharedWindowsTrayStatus,
@@ -71,12 +75,11 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
     const platform = yield* HostProcess.Platform;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     const taskbarController = createWindowsTaskbarController();
-    let lastActiveTasks = 0;
     let lastProgress: number | null = null;
     let disposed = false;
     const clear = (clearTasks = false) => {
       if (clearTasks) {
-        lastActiveTasks = 0;
+        setDesktopActiveTaskCount(0);
         lastProgress = null;
       }
       applyNotificationBadge(
@@ -84,7 +87,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
         {
           count: 0,
           image: null,
-          activeTasks: lastActiveTasks,
+          activeTasks: getDesktopActiveTaskCount(),
           progress: lastProgress,
         },
         taskbarController,
@@ -125,8 +128,8 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
               return;
             }
             if (badge.activeTasks !== undefined) {
-              lastActiveTasks = badge.activeTasks ?? 0;
-              if (lastActiveTasks === 0 && badge.progress === undefined) {
+              setDesktopActiveTaskCount(badge.activeTasks ?? 0);
+              if (!badge.activeTasks && badge.progress === undefined) {
                 lastProgress = null;
               }
             }
@@ -141,7 +144,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
                 {
                   count: badge.count,
                   image: badge.image,
-                  activeTasks: lastActiveTasks,
+                  activeTasks: getDesktopActiveTaskCount(),
                   progress: lastProgress,
                 },
                 taskbarController,

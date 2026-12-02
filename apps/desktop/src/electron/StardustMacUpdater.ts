@@ -182,17 +182,14 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
     beforeDownload: async (release) => {
       assertReplaceableAppLocation(deps.currentAppPath);
       const expectedBundleId = await readBundleIdentifier(deps.execFile, deps.currentAppPath);
-      return async (zipPath, versionDir) => {
-        const appPath = await prepareStardustUpdate({
+      return (zipPath, versionDir) =>
+        prepareStardustUpdate({
           zipPath,
           extractDir: NodePath.join(versionDir, "app"),
           expectedBundleId,
           expectedVersion: release.version,
           execFile: deps.execFile,
         });
-        await NodeFS.promises.rm(zipPath, { force: true });
-        return appPath;
-      };
     },
     start: (update, relaunch) => {
       assertReplaceableAppLocation(deps.currentAppPath);

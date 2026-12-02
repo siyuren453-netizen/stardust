@@ -521,6 +521,7 @@ describe("buildCommandObserver", () => {
               input: "$x = 1; pnpm tauri build --no-bundle",
               status: "completed",
               exitCode: 0,
+              output: "Log file: D:\\logs\\tauri.log\n",
               updatedAt: DateTime.makeUnsafe(BASE_TIME_MS + 35_000),
             }),
             deps,
@@ -591,6 +592,63 @@ describe("buildCommandObserver", () => {
             afterErrors.find((job) => job.jobId === "cmd:cmd-interrupt")?.error,
             "构建已中断",
           );
+        }),
+      ),
+    );
+
+    it.effect("distinguishes a background launch acknowledgement from the command result", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(BASE_TIME_MS + 10_000);
+          const buildProgress = yield* BuildProgressService.make(undefined, () => true);
+          const deps: BuildCommandObserver.ObserveCommandExecutionDeps = {
+            buildProgress,
+            resolveProjectName: () => Effect.succeed("Glimmer"),
+            trackedJobs: new Map(),
+          };
+          const cases = [
+            { id: "success", result: { status: "completed", exitCode: 0 }, error: undefined },
+            {
+              id: "failed",
+              result: { status: "completed", exitCode: 101 },
+              error: "编译失败（退出码 101）",
+            },
+            { id: "cancelled", result: { status: "cancelled" }, error: "构建已取消" },
+          ] as const;
+
+          for (const testCase of cases) {
+            const command = { id: testCase.id, input: "cargo build --release" };
+            const observe = (
+              update: Pick<
+                BuildCommandObserver.CommandExecutionTurnItem,
+                "status" | "exitCode" | "output"
+              >,
+            ) =>
+              BuildCommandObserver.observeCommandExecutionItem(
+                makeCommandItem({ ...command, ...update }),
+                deps,
+              );
+            const jobId = `cmd:${command.id}`;
+
+            yield* observe({
+              status: "completed",
+              exitCode: 0,
+              output: "Tool is running as a background task.\n",
+            });
+            yield* observe({ status: "completed", output: "    Finished release profile\n" });
+            const pending = yield* buildProgress.findJob(jobId);
+            assert.equal(pending?.status, "running");
+            assert.isBelow(pending?.percent ?? 100, 100);
+
+            yield* observe(testCase.result);
+            const settled = yield* buildProgress.findJob(jobId);
+            assert.equal(settled?.status, testCase.error === undefined ? "succeeded" : "failed");
+            assert.equal(settled?.error, testCase.error);
+
+            assert.isFalse(yield* observe({ status: "running", output: "Compiling late\n" }));
+            assert.isFalse(yield* observe({ status: "completed", exitCode: 0 }));
+            assert.deepEqual(yield* buildProgress.findJob(jobId), settled);
+          }
         }),
       ),
     );
@@ -696,6 +754,7 @@ describe("buildCommandObserver", () => {
             let projectLookupCount = 0;
 
             const threadWithProject = ThreadId.make("thread-surge");
+            const foregroundRunId = RunId.make("run-foreground");
             const threadWithoutProject = ThreadId.make("thread-fallback");
             const missingThread = ThreadId.make("thread-missing");
             const surgeProjectId = ProjectId.make("proj-surge");
@@ -780,6 +839,7 @@ describe("buildCommandObserver", () => {
                   makeCommandItem({
                     id: "stream-1",
                     threadId: threadWithProject,
+                    runId: foregroundRunId,
                     input: "pnpm tauri build --no-bundle",
                     status: "running",
                     output: "   Building [===>     ] 50/100",
@@ -799,6 +859,7 @@ describe("buildCommandObserver", () => {
                   makeCommandItem({
                     id: "stream-1",
                     threadId: threadWithProject,
+                    runId: foregroundRunId,
                     input: "pnpm tauri build --no-bundle",
                     status: "completed",
                     exitCode: 0,
@@ -810,6 +871,14 @@ describe("buildCommandObserver", () => {
                 jobId: "cmd:stream-1",
                 status: "succeeded",
               });
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-foreground-run-completed"),
+                type: "run.updated",
+                threadId: threadWithProject,
+                runId: foregroundRunId,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 20_000),
+                payload: { id: foregroundRunId, status: "completed" },
+              } as never);
 
               // Second command in the same thread hits projectNameCache without re-querying stores.
               yield* Queue.offer(
@@ -919,7 +988,7 @@ describe("buildCommandObserver", () => {
     );
 
     it.effect(
-      "reads package.json/tauri.conf.json from workspaceRoot, safely polls background .log tail (<=32KB), and settles zombie jobs on run.updated terminal",
+      "keeps polling a background build after its run ends and reports the command's actual result",
       () =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -1005,7 +1074,15 @@ describe("buildCommandObserver", () => {
             const taskLogUrl = NodeURL.pathToFileURL(taskLogPath).href;
 
             const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-            const buildProgress = yield* BuildProgressService.make(undefined, () => true);
+            const completed = yield* Queue.unbounded<BuildProgressService.BuildProgressJobRecord>();
+            const buildProgress = yield* BuildProgressService.make(
+              undefined,
+              () => true,
+              undefined,
+              {
+                onBuildCompleted: (job) => Queue.offer(completed, job).pipe(Effect.asVoid),
+              },
+            );
             const reported = yield* Queue.unbounded<{
               readonly jobId: string;
               readonly status: string;
@@ -1113,7 +1190,7 @@ describe("buildCommandObserver", () => {
               assert.equal(buildingReport.percent, 56);
               assert.equal(buildingReport.version, "2.7.2");
 
-              // 3) Run completes without a terminal turn-item update -> observer settles the job cleanly (no zombie).
+              // The agent turn can finish while the independent build is still compiling.
               yield* Queue.offer(events, {
                 id: EventId.make("evt-run-complete"),
                 type: "run.updated",
@@ -1122,17 +1199,73 @@ describe("buildCommandObserver", () => {
                 occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 10_000),
                 payload: { id: runCompletedId, status: "completed" },
               } as never);
-              const settledComplete = yield* Queue.take(reported);
-              assert.equal(settledComplete.jobId, "cmd:bg-tauri");
-              assert.equal(settledComplete.status, "succeeded");
-              assert.equal(settledComplete.percent, 100);
-
-              // Verify poller stopped after run completion: appending more log lines produces no further reports.
               yield* Effect.promise(() =>
-                NodeFSP.appendFile(taskLogPath, "    Bundling Late_2.7.2_x64-setup.exe\n"),
+                NodeFSP.appendFile(
+                  taskLogPath,
+                  "    Bundling dist/Late_2.7.2_x64-setup.exe\n    Finished 1 bundle\n",
+                ),
+              );
+              yield* TestClock.adjust("3 seconds");
+              const packagingReport = yield* Queue.take(reported);
+              assert.equal(packagingReport.jobId, "cmd:bg-tauri");
+              assert.equal(packagingReport.status, "running");
+              assert.equal(packagingReport.stage, "finalizing");
+              assert.isBelow(packagingReport.percent, 100);
+              const whilePackaging = yield* buildProgress.getStatus;
+              assert.isEmpty(whilePackaging.history);
+              assert.isTrue(Option.isNone(yield* Queue.poll(completed)));
+
+              yield* Effect.promise(() =>
+                NodeFSP.appendFile(taskLogPath, "\nProcess exited with code 0\n"),
+              );
+              yield* TestClock.adjust("3 seconds");
+              const settled = yield* Queue.take(reported);
+              assert.equal(settled.jobId, "cmd:bg-tauri");
+              assert.equal(settled.status, "succeeded");
+              assert.equal(settled.percent, 100);
+              const notification = yield* Queue.take(completed);
+              assert.equal(notification.jobId, "cmd:bg-tauri");
+              assert.equal(notification.status, "succeeded");
+
+              yield* Effect.promise(() =>
+                NodeFSP.appendFile(taskLogPath, "Process exited with code 1\n"),
               );
               yield* TestClock.adjust("6 seconds");
               assert.isTrue(Option.isNone(yield* Queue.poll(reported)));
+              assert.isTrue(Option.isNone(yield* Queue.poll(completed)));
+
+              const failedLogPath = NodePath.join(tmpDir, "task-bg-fail.log");
+              yield* Effect.promise(() => NodeFSP.writeFile(failedLogPath, ""));
+              const failedCommand = {
+                id: "bg-exit-fail",
+                threadId,
+                runId: runFailedId,
+                input: "cargo build --release",
+                output: `Tool is running as a background task.\nTask logs are available at: ${NodeURL.pathToFileURL(failedLogPath).href}\n`,
+              };
+              yield* Queue.offer(events, makeTurnItemEvent(makeCommandItem(failedCommand), 20));
+              assert.equal((yield* Queue.take(reported)).jobId, "cmd:bg-exit-fail");
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-background-turn-failed"),
+                type: "run.updated",
+                threadId,
+                runId: runFailedId,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 16_000),
+                payload: { id: runFailedId, status: "failed" },
+              } as never);
+              yield* Effect.promise(() =>
+                NodeFSP.appendFile(
+                  failedLogPath,
+                  "error: missing symbol\nProcess exited with code 101\n",
+                ),
+              );
+              yield* TestClock.adjust("3 seconds");
+              const logFailure = yield* Queue.take(completed);
+              assert.equal(logFailure.jobId, "cmd:bg-exit-fail");
+              assert.equal(logFailure.status, "failed");
+              assert.equal(logFailure.error, "编译失败（退出码 101）");
+              assert.include(logFailure.tailError ?? "", "error: missing symbol");
+              assert.equal((yield* Queue.take(reported)).jobId, logFailure.jobId);
 
               // 4) Run fails with dangling command -> settles to failed; rolled_back removes running job.
               yield* Queue.offer(

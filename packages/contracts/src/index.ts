@@ -82,6 +82,7 @@ export * from "./clientRpcPermissions.ts";
 export * from "./memory.ts";
 
 export * from "./artifactWall.ts";
+export * from "./buildProgress.ts";
 
 export * from "./diskSpace.ts";
 export * from "./storageManagement.ts";

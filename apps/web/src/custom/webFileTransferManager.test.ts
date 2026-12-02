@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts";
 
 import type {
   FileTransferItem,
@@ -182,9 +183,11 @@ describe("webFileTransferManager", () => {
     const unsubCompletion = subscribeWebFileTransferCompletion((event) => completions.push(event));
 
     const file = new File(["0123456789"], "report.pdf", { type: "application/pdf" });
-    enqueueWebDropboxUploads([file], { uploadImpl });
+    const environmentId = EnvironmentId.make("host-a");
+    enqueueWebDropboxUploads([file], { environmentId, uploadImpl });
 
     expect(handles).toHaveLength(1);
+    expect(getWebFileTransferSnapshot().dropboxUploads[0]).toMatchObject({ environmentId });
     expect(getWebFileTransferBadgeSnapshot()).toEqual({
       activeCount: 1,
       progressPercent: 0,
@@ -213,8 +216,30 @@ describe("webFileTransferManager", () => {
       hasError: false,
     });
     expect(notices).toHaveLength(1);
-    expect(notices[0]?.type).toBe("success");
+    expect(notices[0]).toMatchObject({ type: "success", environmentId });
     expect(completions).toHaveLength(0);
+  });
+
+  it("identifies the host that completed an upload even after another host starts one", async () => {
+    const { uploadImpl, handles } = createControlledDropboxUpload();
+    const hostA = EnvironmentId.make("host-a");
+    const hostB = EnvironmentId.make("host-b");
+    const completed = vi.fn<(event: WebFileTransferCompletionEvent) => void>();
+    const unsubscribe = subscribeWebFileTransferCompletion(completed);
+    try {
+      enqueueWebDropboxUploads([new File(["a"], "a.txt")], { uploadImpl, environmentId: hostA });
+      enqueueWebDropboxUploads([new File(["b"], "b.txt")], { uploadImpl, environmentId: hostB });
+      handles[0]!.resolve({ ok: true, version: 7, item: makeDropboxItem("a.txt") });
+      handles[1]!.resolve({ ok: false, error: "上传失败" });
+      await flushMicrotasks();
+
+      expect(completed.mock.calls.map(([event]) => [event.environmentId, event.status])).toEqual([
+        [hostA, "completed"],
+        [hostB, "failed"],
+      ]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("throttles rapid sub-1% progress ticks to 120ms while emitting >=1% jumps and lifecycle edges immediately", async () => {
@@ -366,14 +391,18 @@ describe("webFileTransferManager", () => {
       renamedFrom: "doc.txt",
     });
 
-    startWebHostDownload(
+    const hostA = EnvironmentId.make("host-a");
+    const hostB = EnvironmentId.make("host-b");
+    const firstDownloadId = startWebHostDownload(
       { path: "D:\\Docs\\missing.zip", name: "missing.zip", size: 500 },
-      { downloadImpl: download.downloadImpl },
+      { downloadImpl: download.downloadImpl, environmentId: hostA },
     );
     download.handles[0]!.resolve({ ok: false, error: "文件不存在" });
     await flushMicrotasks();
 
-    expect(getWebFileTransferSnapshot().hostDownloadError).toMatchObject({
+    expect(completions[1]).toMatchObject({ environmentId: hostA, status: "failed" });
+    expect(getWebFileTransferSnapshot().hostDownloadErrors[0]).toMatchObject({
+      environmentId: hostA,
       name: "missing.zip",
       error: "文件不存在",
     });
@@ -383,7 +412,17 @@ describe("webFileTransferManager", () => {
       hasError: true,
     });
 
-    dismissWebHostDownloadError();
+    const secondDownloadId = startWebHostDownload(
+      { path: "D:\\Docs\\missing.zip", name: "missing.zip", size: 500 },
+      { downloadImpl: download.downloadImpl, environmentId: hostB },
+    );
+    download.handles[1]!.resolve({ ok: false, error: "网络断开" });
+    await flushMicrotasks();
+    dismissWebHostDownloadError(secondDownloadId);
+    expect(getWebFileTransferSnapshot().hostDownloadErrors.map((error) => error.id)).toEqual([
+      firstDownloadId,
+    ]);
+    dismissWebHostDownloadError(firstDownloadId);
     expect(getWebFileTransferBadgeSnapshot()).toEqual({
       activeCount: 0,
       progressPercent: null,
@@ -508,7 +547,7 @@ describe("webFileTransferManager", () => {
 
     expect(completions).toHaveLength(1);
     expect(notices).toHaveLength(0);
-    expect(getWebFileTransferSnapshot().hostDownloadError).toBeNull();
+    expect(getWebFileTransferSnapshot().hostDownloadErrors).toHaveLength(0);
     expect(getWebFileTransferSnapshot().activeHostDownload?.id).toBe(secondTaskId);
 
     resolvers[1]!({ ok: true });

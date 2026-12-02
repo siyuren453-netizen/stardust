@@ -1135,15 +1135,14 @@ export function matchSwarmThreadTarget(
 ): EnvironmentThreadShell | null {
   const target = conversationId?.trim() ?? "";
   if (target.length === 0) return null;
-  const matches = (thread: EnvironmentThreadShell) =>
-    thread.deletedAt == null && (thread.activeProviderThreadId === target || thread.id === target);
-  if (environmentId) {
-    const sameEnv = threads.find(
-      (thread) => thread.environmentId === environmentId && matches(thread),
-    );
-    if (sameEnv) return sameEnv;
-  }
-  return threads.find(matches) ?? null;
+  return (
+    threads.find(
+      (thread) =>
+        (environmentId == null || thread.environmentId === environmentId) &&
+        thread.deletedAt == null &&
+        (thread.activeProviderThreadId === target || thread.id === target),
+    ) ?? null
+  );
 }
 
 export async function fetchSwarmBoardsSnapshot(input: {
@@ -1176,6 +1175,9 @@ export async function fetchSwarmBoardsSnapshot(input: {
       return { ok: false, error: `读取协作动态失败（HTTP ${response.status}）` };
     }
     const payload = (await response.json().catch(() => null)) as unknown;
+    if (!isPlainRecord(payload) || !Array.isArray(payload.boards)) {
+      return { ok: false, error: "协作服务返回的数据无法读取" };
+    }
     return { ok: true, boards: parseSwarmBoardsResponse(payload, input.nowMs ?? Date.now()) };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {

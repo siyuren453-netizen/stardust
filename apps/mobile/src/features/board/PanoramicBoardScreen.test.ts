@@ -109,7 +109,7 @@ vi.mock("../../state/entities", () => ({
   useThreadShells: () => [],
 }));
 vi.mock("../../state/environments", () => ({
-  useEnvironments: () => ({ isReady: true, environments: [] }),
+  useEnvironments: () => ({ isReady: true, environments: [], presentationById: new Map() }),
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: vi.fn() },
@@ -180,6 +180,7 @@ import { getMobileThemeVariables } from "../../lib/mobileTheme";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { resolveSwarmMemberToneColors } from "./BoardSwarmDetailSheet";
 import { resolveBoardThreadProviderVisual } from "./BoardTaskCard";
+import { selectMultiHostSwarmState, type BoardSwarmHostSnapshot } from "./boardHelpers";
 import {
   BOARD_HORIZONTAL_INSET,
   MIN_TOUCH_TARGET_HEIGHT,
@@ -260,6 +261,43 @@ function createDeferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function setupSwarmHosts() {
+  const hostA = makeHostTarget("env-a", "Mac Studio", "https://mac.local");
+  const hostB = makeHostTarget("env-b", "Win Desk", "https://win.local");
+  const calls: Array<{
+    readonly url: string;
+    readonly boardTail: number;
+    readonly signal: AbortSignal;
+    readonly deferred: ReturnType<typeof createDeferred<SwarmSnapshotFetchResult>>;
+  }> = [];
+  let snapshots: ReadonlyMap<string, BoardSwarmHostSnapshot> = new Map();
+  const onChange = vi.fn((value: typeof snapshots) => {
+    snapshots = value;
+  });
+  const controller = createMultiHostSwarmController({
+    fetchSnapshot: ({ connection, boardTail, signal }) => {
+      const deferred = createDeferred<SwarmSnapshotFetchResult>();
+      calls.push({ url: connection.httpBaseUrl, boardTail, signal, deferred });
+      return deferred.promise;
+    },
+    onChange,
+  });
+  async function succeed(index: number, ...ids: string[]) {
+    const { deferred } = calls[index]!;
+    deferred.resolve({ ok: true, boards: ids.map(makeSwarmBoard) });
+    await deferred.promise;
+  }
+  return {
+    hostA,
+    hostB,
+    calls,
+    controller,
+    onChange,
+    succeed,
+    state: (targets = [hostA, hostB]) => selectMultiHostSwarmState(targets, snapshots),
+  };
 }
 
 afterEach(() => {
@@ -728,72 +766,96 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(unsubscribed).toHaveBeenCalledTimes(1);
   });
 
-  it("aggregates Swarm boards across all online hosts, uses lightweight initial fetch, and aborts stale batches", async () => {
-    const calls: Array<{
-      readonly url: string;
-      readonly limit: number;
-      readonly boardTail: number;
-      readonly signal: AbortSignal;
-      readonly deferred: ReturnType<typeof createDeferred<SwarmSnapshotFetchResult>>;
-    }> = [];
-    const results: Array<{
-      readonly batchKey: string;
-      readonly boards: readonly BoardSwarmSummary[];
-      readonly error: string | null;
-      readonly anySucceeded: boolean;
-    }> = [];
+  it("refreshes fast hosts while a slow host is pending and keeps the last good boards on failure", async () => {
+    const { hostA, hostB, calls, controller, succeed, state } = setupSwarmHosts();
+    const targets = [hostA, hostB];
+    controller.load({ targets, mode: "initial" });
+    expect(calls.map(({ boardTail }) => boardTail)).toEqual([6, 6]);
+    await succeed(0, "mac-1");
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-1"]);
+    await succeed(1, "win-1");
 
-    const controller = createMultiHostSwarmController({
-      fetchSnapshot: ({ connection, limit, boardTail, signal }) => {
-        const deferred = createDeferred<SwarmSnapshotFetchResult>();
-        calls.push({ url: connection.httpBaseUrl, limit, boardTail, signal, deferred });
-        return deferred.promise;
-      },
-      onLoadingStart: vi.fn(),
-      onLoadingCancel: vi.fn(),
-      onResult: ({ batchKey, boards, error, anySucceeded }) =>
-        results.push({ batchKey, boards, error, anySucceeded }),
-      now: () => 5_000,
-    });
+    controller.load({ targets, mode: "poll" });
+    expect(calls.slice(2).map(({ boardTail }) => boardTail)).toEqual([30, 30]);
+    await succeed(2, "mac-2");
+    controller.load({ targets, mode: "poll" });
+    expect(calls).toHaveLength(5);
+    expect(calls[4]?.url).toBe(hostA.connection.httpBaseUrl);
+    expect(calls[3]?.signal.aborted).toBe(false);
+    await succeed(4, "mac-3");
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-3", "win-1"]);
 
-    const hostA = makeHostTarget("env-a", "Mac Studio", "https://mac.local");
-    const hostB = makeHostTarget("env-b", "Win Desk", "https://win.local");
+    await succeed(3, "win-2");
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-3", "win-2"]);
 
-    // Initial lightweight fetch across both online hosts.
-    const initialLoad = controller.load({
-      targets: [hostA, hostB],
-      batchKey: "batch-1",
-      mode: "initial",
-    });
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.boardTail).toBe(6);
-    expect(calls[1]?.boardTail).toBe(6);
+    controller.load({ targets, mode: "poll" });
+    await succeed(5, "mac-4");
+    controller.load({ targets, mode: "manual" });
+    expect(calls).toHaveLength(8);
+    expect(state().refreshing).toBe(true);
+    await succeed(7, "mac-5");
+    expect(state().refreshing).toBe(true);
+    calls[6]!.deferred.resolve({ ok: false, error: "超时" });
+    await calls[6]!.deferred.promise;
+    expect(state().refreshing).toBe(false);
+    expect(state().failedHosts.map((host) => host.environmentId)).toEqual([hostB.environmentId]);
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-5", "win-2"]);
 
-    calls[0]!.deferred.resolve({ ok: true, boards: [makeSwarmBoard("swarm-mac")] });
-    calls[1]!.deferred.resolve({ ok: false, error: "超时" });
-    await initialLoad;
+    controller.load({ targets, mode: "poll" });
+    await succeed(9);
+    expect(state().failedHosts).toEqual([]);
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-5"]);
+    controller.dispose();
+  });
 
-    expect(results).toHaveLength(1);
-    expect(results[0]?.anySucceeded).toBe(true);
-    expect(results[0]?.error).toBeNull();
-    expect(results[0]?.boards.map((b) => `${b.environmentLabel}:${b.swarmId}`)).toEqual([
-      "Mac Studio:swarm-mac",
+  it("prunes removed or replaced hosts and ignores late replies after pause and disposal", async () => {
+    const { hostA, hostB, calls, controller, onChange, succeed, state } = setupSwarmHosts();
+    const targets = [hostA, hostB];
+    controller.load({ targets, mode: "initial" });
+    await succeed(0, "mac-1");
+    await succeed(1, "win-1");
+
+    controller.load({ targets, mode: "poll" });
+    expect(state([hostA]).boards.map((board) => board.swarmId)).toEqual(["mac-1"]);
+    controller.load({ targets: [hostA], mode: "poll" });
+    expect(calls[2]?.signal.aborted).toBe(false);
+    expect(calls[3]?.signal.aborted).toBe(true);
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-1"]);
+    controller.load({ targets, mode: "poll" });
+    await succeed(4, "win-reconnected");
+    await succeed(3, "win-stale");
+    expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-1", "win-reconnected"]);
+
+    const routedA = makeHostTarget(hostA.environmentId, "Mac over relay", "https://relay.test");
+    expect(state([routedA, hostB]).boards.map((board) => board.swarmId)).toEqual([
+      "win-reconnected",
+    ]);
+    controller.load({ targets: [routedA, hostB], mode: "manual" });
+    expect(calls[2]?.signal.aborted).toBe(true);
+    await succeed(5, "mac-relay");
+    await succeed(2, "mac-stale");
+    expect(state([routedA, hostB]).boards.map((board) => board.swarmId)).toEqual([
+      "mac-relay",
+      "win-reconnected",
     ]);
 
-    // Poll mode fetches deeper tail (30 messages) and aborts if disposed mid-flight.
-    const pollLoad = controller.load({
-      targets: [hostA, hostB],
-      batchKey: "batch-1",
-      mode: "poll",
-    });
-    expect(calls[2]?.boardTail).toBe(30);
-    expect(calls[3]?.boardTail).toBe(30);
+    controller.load({ targets: [], mode: "paused" });
+    expect(calls[6]?.signal.aborted).toBe(true);
+    expect(state([routedA, hostB])).toEqual({ boards: [], failedHosts: [], refreshing: false });
+    onChange.mockClear();
+    await succeed(6, "win-after-disconnect");
+    expect(onChange).not.toHaveBeenCalled();
+
+    controller.load({ targets: [hostB], mode: "manual" });
+    controller.load({ targets: [hostB], mode: "paused" });
+    expect(calls[7]?.signal.aborted).toBe(true);
+    expect(state().refreshing).toBe(false);
+    controller.load({ targets: [hostB], mode: "poll" });
     controller.dispose();
-    expect(calls[2]?.signal.aborted).toBe(true);
-    expect(calls[3]?.signal.aborted).toBe(true);
-    calls[2]!.deferred.resolve({ ok: true, boards: [makeSwarmBoard("stale")] });
-    calls[3]!.deferred.resolve({ ok: true, boards: [makeSwarmBoard("stale-2")] });
-    await pollLoad;
-    expect(results).toHaveLength(1);
+    expect(calls[8]?.signal.aborted).toBe(true);
+    onChange.mockClear();
+    await succeed(7, "win-after-pause");
+    await succeed(8, "win-after-dispose");
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

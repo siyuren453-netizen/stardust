@@ -49,6 +49,7 @@ vi.mock("electron", () => ({
 }));
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
+import { getDesktopActiveTaskCount } from "../../updates/desktopUpdateActiveTasks.ts";
 import {
   formatWindowsTrayTooltip,
   sharedWindowsTrayStatus,
@@ -70,7 +71,7 @@ beforeEach(() => {
   sharedWindowsTrayStatus.reset();
 });
 
-it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
+it.effect("tracks active tasks on macOS while keeping notification focus and quit behavior", () =>
   Effect.gen(function* () {
     const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     yield* Effect.scoped(
@@ -88,10 +89,14 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
           yield* Effect.promise(() => expect(handler(event, invalid)).rejects.toBeDefined());
         }
         expect(native.setBadgeCount).not.toHaveBeenCalled();
-        yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
+        yield* Effect.promise(() => Promise.resolve(handler(event, { ...badge, activeTasks: 3 })));
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(2);
+        expect(getDesktopActiveTaskCount()).toBe(3);
+        expect(native.powerSaveStart).not.toHaveBeenCalled();
+        expect(native.setOverlayIcon).not.toHaveBeenCalled();
         native.listeners.get("browser-window-focus")!();
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+        expect(getDesktopActiveTaskCount()).toBe(3);
         expect(native.webContents.send).toHaveBeenCalledWith("desktop:set-notification-badge");
         native.getFocusedWindow.mockReturnValue({});
         yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
@@ -99,20 +104,25 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
         expect(native.webContents.send).toHaveBeenCalledTimes(2);
         yield* Effect.promise(() => Promise.resolve(handler(event, { count: 0, image: null })));
         expect(native.webContents.send).toHaveBeenCalledTimes(2);
+        expect(getDesktopActiveTaskCount()).toBe(3);
+        yield* Effect.promise(() => Promise.resolve(handler(event, null)));
+        expect(getDesktopActiveTaskCount()).toBe(0);
         native.getFocusedWindow.mockReturnValue(null);
-        yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
+        yield* Effect.promise(() => Promise.resolve(handler(event, { ...badge, activeTasks: 3 })));
         expect(native.listeners.has("before-quit")).toBe(false);
         native.listeners.get("will-quit")!({ defaultPrevented: true });
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(2);
+        expect(getDesktopActiveTaskCount()).toBe(3);
         const badgeCallsBeforeQuit = native.setBadgeCount.mock.calls.length;
         native.listeners.get("will-quit")!({ defaultPrevented: false });
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+        expect(getDesktopActiveTaskCount()).toBe(0);
         expect(native.setBadgeCount).toHaveBeenCalledTimes(badgeCallsBeforeQuit + 1);
         native.listeners.get("will-quit")!({ defaultPrevented: false });
         expect(native.setBadgeCount).toHaveBeenCalledTimes(badgeCallsBeforeQuit + 1);
       }),
     ).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Platform, "darwin"),
       Effect.provide([
         ElectronApp.layer,
         DesktopIpc.layerTest({

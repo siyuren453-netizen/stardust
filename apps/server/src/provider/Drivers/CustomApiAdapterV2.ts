@@ -388,7 +388,11 @@ function mapClientErrorToFailure(
         retryable: false,
       });
     }
-    if (cause.code === "network_error" || cause.code === "timeout") {
+    if (
+      cause.code === "network_error" ||
+      cause.code === "timeout" ||
+      cause.code === "stream_truncated"
+    ) {
       return makeProviderFailure({
         class: "transport_error",
         code: cause.code,
@@ -945,6 +949,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           options: approvalOptions,
         };
 
+        if (activeTurn.abortController.signal.aborted) return "cancel";
         activeTurn.pendingApprovals.set(requestId, {
           requestId,
           deferred: approvalDeferred,
@@ -1097,7 +1102,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
 
         const publishReasoning = Effect.fn("CustomApiAdapterV2.publishReasoning")(function* (
           streaming: boolean,
-          status: "running" | "completed" | "interrupted",
+          status: "running" | "completed" | "failed" | "interrupted",
         ) {
           const ts = yield* DateTime.now;
           reasoningStartedAt ??= ts;
@@ -1129,7 +1134,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
 
         const publishAssistant = Effect.fn("CustomApiAdapterV2.publishAssistant")(function* (
           streaming: boolean,
-          status: "running" | "completed" | "interrupted",
+          status: "running" | "completed" | "failed" | "interrupted",
           phase?: "commentary" | "final_answer",
         ) {
           const ts = yield* DateTime.now;
@@ -1222,7 +1227,11 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           }
         }
 
-        const finalStatus = activeTurn.interrupted ? "interrupted" : "completed";
+        const finalStatus = activeTurn.interrupted
+          ? "interrupted"
+          : chatError !== null
+            ? "failed"
+            : "completed";
         if (reasoningText.length > 0) {
           yield* publishReasoning(false, finalStatus);
         }
@@ -1274,19 +1283,21 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           break;
         }
 
-        threadState.history.push({
+        const assistantMessage: CustomApiChatMessage = {
           role: "assistant",
           content: result.text,
           ...(result.reasoning ? { reasoning: result.reasoning } : {}),
           toolCalls: result.toolCalls,
-        });
+        };
+        const toolResults: CustomApiChatMessage[] = [];
+        const cancelledToolResult = {
+          ok: false,
+          output: "Tool call cancelled because the turn was stopped.",
+        };
 
         for (let callIdx = 0; callIdx < result.toolCalls.length; callIdx++) {
           const call = result.toolCalls[callIdx]!;
-          if (activeTurn.interrupted || activeTurn.abortController.signal.aborted) {
-            yield* settleInterrupted();
-            return;
-          }
+          if (activeTurn.abortController.signal.aborted) break;
 
           const mcpTool = mcpByName.get(call.name);
           const sessionApprovalKey = customApiApprovalSessionKey(call.name, call.arguments);
@@ -1299,10 +1310,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
 
           if (needsApproval) {
             const decision = yield* requestApproval(call, sessionApprovalKey);
-            if (activeTurn.interrupted || activeTurn.abortController.signal.aborted) {
-              yield* settleInterrupted();
-              return;
-            }
+            if (activeTurn.abortController.signal.aborted) break;
             if (decision === "acceptForSession" || decision === "acceptAlways") {
               if (sessionApprovalKey !== null) {
                 threadState.sessionApprovedTools.add(sessionApprovalKey);
@@ -1342,7 +1350,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
                   output: "Permission denied by user.",
                 },
               });
-              threadState.history.push({
+              toolResults.push({
                 role: "tool",
                 toolCallId: call.id,
                 toolName: call.name,
@@ -1496,10 +1504,16 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           };
 
           yield* emitToolItem("running", null);
+          const signal = activeTurn.abortController.signal;
+          if (signal.aborted) {
+            yield* emitToolItem("interrupted", yield* DateTime.now, cancelledToolResult);
+            break;
+          }
 
           const cmdChunks: string[] = [];
           let cmdWake: (() => void) | null = null;
           let toolDone = false;
+          let toolInterrupted = false;
           let toolOutcome: Awaited<ReturnType<typeof executeCustomApiBuiltinTool>> = {
             ok: false,
             output: "Tool execution did not complete.",
@@ -1516,14 +1530,14 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
                   mcpSession,
                   mcpTool.mcpName,
                   call.arguments,
-                  activeTurn.abortController.signal,
+                  signal,
                   options.fetchImpl,
                 )
               : executeCustomApiBuiltinTool(call.name, call.arguments, {
                   cwd,
                   extraRoots,
                   env: options.environment,
-                  signal: activeTurn.abortController.signal,
+                  signal,
                   onCommandOutputDelta: (chunk) => {
                     cmdChunks.push(chunk);
                     notifyCmd();
@@ -1532,15 +1546,16 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
 
           void toolPromise.then(
             (res) => {
-              toolOutcome = res;
+              toolInterrupted = signal.aborted && !res.ok;
+              toolOutcome = toolInterrupted ? cancelledToolResult : res;
               toolDone = true;
               notifyCmd();
             },
             (err) => {
-              toolOutcome = {
-                ok: false,
-                output: err instanceof Error ? err.message : String(err),
-              };
+              toolInterrupted = signal.aborted;
+              toolOutcome = toolInterrupted
+                ? cancelledToolResult
+                : { ok: false, output: err instanceof Error ? err.message : String(err) };
               toolDone = true;
               notifyCmd();
             },
@@ -1574,20 +1589,30 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           }
 
           const toolFinishedAt = yield* DateTime.now;
-          const toolStatus = activeTurn.interrupted
+          const toolStatus = toolInterrupted
             ? "interrupted"
             : toolOutcome.ok
               ? "completed"
               : "failed";
           yield* emitToolItem(toolStatus, toolFinishedAt, toolOutcome);
 
-          threadState.history.push({
+          toolResults.push({
             role: "tool",
             toolCallId: call.id,
             toolName: call.name,
             content: toolOutcome.output,
           });
         }
+        // Strict providers require one result for every call before the next message.
+        for (const call of result.toolCalls.slice(toolResults.length)) {
+          toolResults.push({
+            role: "tool",
+            toolCallId: call.id,
+            toolName: call.name,
+            content: cancelledToolResult.output,
+          });
+        }
+        threadState.history.push(assistantMessage, ...toolResults);
       }
 
       if (activeTurn.interrupted || activeTurn.abortController.signal.aborted) {

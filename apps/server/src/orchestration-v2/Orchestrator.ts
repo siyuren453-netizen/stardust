@@ -297,9 +297,9 @@ export class OrchestratorArchiveBlockedError extends Schema.TaggedError<Orchestr
       case "pending-request":
         return "\u539F\u4F1A\u8BDD\u4ECD\u6709\u5F85\u5904\u7406\u5BA1\u6279\u6216\u8F93\u5165\u8BF7\u6C42\uFF0C\u6682\u4E0D\u80FD\u5F52\u6863\u3002";
       case "active-child":
-        return "\u539F\u4F1A\u8BDD\u4ECD\u6709\u6D3B\u8DC3\u7684\u76F4\u63A5\u5B50 Agent\uFF0C\u6682\u4E0D\u80FD\u5F52\u6863\u3002";
+        return "子会话还有未完成的任务或待处理请求，暂不能归档。";
       case "scheduled-task":
-        return "\u539F\u4F1A\u8BDD\u7ED1\u5B9A\u4E86\u5DF2\u542F\u7528\u7684\u5B9A\u65F6\u4EFB\u52A1\uFF0C\u8BF7\u5148\u5230\u5B9A\u65F6\u4EFB\u52A1\u7BA1\u7406\u4E2D\u5904\u7406\u3002";
+        return "原会话或子会话绑定了已启用的定时任务，请先到定时任务管理中处理。";
       case "unavailable":
         return "\u65E0\u6CD5\u6838\u5B9E\u539F\u4F1A\u8BDD\u7684\u8FD0\u884C\u72B6\u6001\u548C\u5B9A\u65F6\u4EFB\u52A1\uFF0C\u672A\u6267\u884C\u5F52\u6863\uFF0C\u8BF7\u91CD\u8BD5\u3002";
     }
@@ -4943,7 +4943,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    options?: { readonly now?: DateTime.Utc },
+    options?: {
+      readonly now?: DateTime.Utc;
+      readonly archiveDescendantIds?: ReadonlyArray<ThreadId>;
+    },
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5072,16 +5075,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.archive" && command.requireIdle === true) {
       // Run under the command executor immediately before planning archive events.
       // A failed safety read must never fall back to the legacy cancelling archive.
-      const reason = yield* projectionStore.getArchiveBlockReason(command.threadId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorArchiveBlockedError({
-              threadId: command.threadId,
-              reason: "unavailable",
-              cause,
-            }),
-        ),
-      );
+      const reason = yield* projectionStore
+        .getArchiveBlockReason(command.threadId, options?.archiveDescendantIds ?? [])
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorArchiveBlockedError({
+                threadId: command.threadId,
+                reason: "unavailable",
+                cause,
+              }),
+          ),
+        );
       if (reason !== null)
         return yield* new OrchestratorArchiveBlockedError({ threadId: command.threadId, reason });
     }
@@ -16965,7 +16970,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command,
           events,
           effects,
-          archiveNow === undefined ? undefined : { now: archiveNow },
+          archiveNow === undefined
+            ? undefined
+            : { now: archiveNow, archiveDescendantIds: sideChatIds },
         );
         // Cascade archive to recursive non-deleted child/subagent/side-chat descendants with the exact same archivedAt;
         // unarchive restores only the descendants that were archived together with this parent.

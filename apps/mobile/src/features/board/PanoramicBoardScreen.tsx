@@ -13,6 +13,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
+import { useGT } from "gt-react-native";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -99,6 +100,7 @@ import {
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
   selectBoardKpiTiles,
+  selectMultiHostSwarmState,
   selectTaskRefreshEnvironmentIds,
   shouldShowProjectFilterRow,
   splitSearchHighlightSegments,
@@ -106,6 +108,7 @@ import {
   type BoardScreenState,
   type BoardSegment,
   type BoardSurface,
+  type BoardSwarmHostSnapshot,
   type BoardSwarmHostTarget,
   type BoardTabFilters,
   type MultiHostSwarmController,
@@ -1169,13 +1172,6 @@ function SwarmBoardCard(props: {
   );
 }
 
-interface SwarmPollState {
-  readonly batchKey: string;
-  readonly boards: readonly BoardSwarmSummary[];
-  readonly loading: boolean;
-  readonly error: string | null;
-}
-
 function readTaskShellObservation(environmentId: EnvironmentId): TaskShellObservation {
   const shell = appAtomRegistry.get(environmentShell.stateValueAtom(environmentId));
   return {
@@ -1207,36 +1203,8 @@ function createScreenTaskRefreshController(
   });
 }
 
-function createScreenMultiHostSwarmController(
-  setSwarmState: (updater: (previous: SwarmPollState) => SwarmPollState) => void,
-  setNowMs: (nowMs: number) => void,
-): MultiHostSwarmController {
-  return createMultiHostSwarmController({
-    fetchSnapshot: fetchSwarmBoardsSnapshot,
-    onLoadingStart: (batchKey) => {
-      setSwarmState((previous) => ({
-        batchKey,
-        boards: previous.batchKey === batchKey ? previous.boards : [],
-        loading: true,
-        error: previous.batchKey === batchKey ? previous.error : null,
-      }));
-    },
-    onLoadingCancel: () => {
-      setSwarmState((previous) => (previous.loading ? { ...previous, loading: false } : previous));
-    },
-    onResult: ({ batchKey, nowMs, boards, error, anySucceeded }) => {
-      setNowMs(nowMs);
-      setSwarmState((previous) => ({
-        batchKey,
-        boards: anySucceeded ? boards : previous.batchKey === batchKey ? previous.boards : [],
-        loading: false,
-        error,
-      }));
-    },
-  });
-}
-
 export function PanoramicBoardScreen() {
+  const gt = useGT();
   const isFocused = useIsFocused();
   const navigation = useNavigation();
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -1250,7 +1218,7 @@ export function PanoramicBoardScreen() {
   const selectDetail = useSelectWorkspaceDetail();
   const { width: windowWidth } = useWindowDimensions();
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const { isReady: catalogReady, environments } = useEnvironments();
+  const { isReady: catalogReady, environments, presentationById } = useEnvironments();
   const cachesRead = useAtomValue(shellCachesReadAtom);
   const serverConfigs: ReadonlyMap<EnvironmentId, ServerConfig> = useServerConfigs();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, "environment retry");
@@ -1338,36 +1306,28 @@ export function PanoramicBoardScreen() {
     () =>
       Atom.make((get) => {
         const targets: BoardSwarmHostTarget[] = [];
-        for (const env of environments) {
-          if (env.connection.phase !== "connected") continue;
+        for (const [environmentId, env] of presentationById) {
+          if (!env.entry.enabled || env.connection.phase !== "connected") continue;
           const prepared = Option.getOrNull(
-            get(environmentSession.preparedConnectionValueAtom(env.environmentId)),
+            get(environmentSession.preparedConnectionValueAtom(environmentId)),
           );
           const connection = resolveCustomServerConnectionFromPrepared(prepared);
           if (connection === null) continue;
           targets.push({
-            environmentId: String(env.environmentId),
-            environmentLabel: env.label,
+            environmentId: String(environmentId),
+            environmentLabel: env.entry.target.label,
             connection,
-            connectionKey: `${env.environmentId}:${connection.httpBaseUrl}`,
+            connectionKey: `${environmentId}:${connection.httpBaseUrl}`,
           });
         }
         return targets;
       }),
-    [environments],
+    [presentationById],
   );
   const onlineSwarmTargets = useAtomValue(onlineSwarmTargetsAtom);
-  const swarmBatchKey = useMemo(
-    () => onlineSwarmTargets.map((target) => target.connectionKey).join("|"),
-    [onlineSwarmTargets],
+  const [swarmSnapshots, setSwarmSnapshots] = useState<ReadonlyMap<string, BoardSwarmHostSnapshot>>(
+    () => new Map(),
   );
-
-  const [swarmState, setSwarmState] = useState<SwarmPollState>({
-    batchKey: "",
-    boards: [],
-    loading: false,
-    error: null,
-  });
 
   const taskRefreshControllerRef = useRef<TaskBoardRefreshController | null>(null);
   const swarmControllerRef = useRef<MultiHostSwarmController | null>(null);
@@ -1382,46 +1342,36 @@ export function PanoramicBoardScreen() {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers one lightweight Swarm fetch on board entry to light up 协作 (N) and polls every 4s only while Collaboration tab is active
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles connected hosts and schedules collaboration snapshot requests
   useEffect(() => {
-    if (!screenVisible || onlineSwarmTargets.length === 0) {
-      swarmControllerRef.current?.cancel({ clearLoading: true });
+    if (!screenVisible) {
+      swarmControllerRef.current?.load({ targets: onlineSwarmTargets, mode: "paused" });
       return;
     }
 
-    if (swarmControllerRef.current === null) {
-      swarmControllerRef.current = createScreenMultiHostSwarmController(setSwarmState, setNowMs);
+    if (swarmControllerRef.current === null && onlineSwarmTargets.length > 0) {
+      swarmControllerRef.current = createMultiHostSwarmController({
+        fetchSnapshot: fetchSwarmBoardsSnapshot,
+        onChange: setSwarmSnapshots,
+      });
     }
     const controller = swarmControllerRef.current;
+    if (controller === null) return;
 
-    if (segment === "collaboration") {
-      void controller.load({
-        targets: onlineSwarmTargets,
-        batchKey: swarmBatchKey,
-        mode: "poll",
-      });
+    controller.load({
+      targets: onlineSwarmTargets,
+      mode: segment === "collaboration" ? "poll" : "initial",
+    });
+    if (segment === "collaboration" && onlineSwarmTargets.length > 0) {
       const timer = setInterval(() => {
-        void controller.load({
+        controller.load({
           targets: onlineSwarmTargets,
-          batchKey: swarmBatchKey,
           mode: "poll",
         });
       }, SWARM_POLL_INTERVAL_MS);
-      return () => {
-        clearInterval(timer);
-        controller.cancel();
-      };
+      return () => clearInterval(timer);
     }
-
-    void controller.load({
-      targets: onlineSwarmTargets,
-      batchKey: swarmBatchKey,
-      mode: "initial",
-    });
-    return () => {
-      controller.cancel();
-    };
-  }, [onlineSwarmTargets, screenVisible, segment, swarmBatchKey]);
+  }, [onlineSwarmTargets, screenVisible, segment]);
 
   const overviewBoard = useMemo(
     () =>
@@ -1455,9 +1405,17 @@ export function PanoramicBoardScreen() {
     [effectiveNowMs, environmentLabelById, projects, threads, treesFilters],
   );
 
-  const allSwarmBoards = swarmState.batchKey === swarmBatchKey ? swarmState.boards : [];
-  const swarmError = swarmState.batchKey === swarmBatchKey ? swarmState.error : null;
-  const swarmRefreshing = swarmState.batchKey === swarmBatchKey && swarmState.loading;
+  const {
+    boards: allSwarmBoards,
+    failedHosts,
+    refreshing: swarmRefreshing,
+  } = useMemo(
+    () => selectMultiHostSwarmState(onlineSwarmTargets, swarmSnapshots),
+    [onlineSwarmTargets, swarmSnapshots],
+  );
+  const visibleFailedHosts = failedHosts.filter(
+    (host) => collabHostId === null || host.environmentId === collabHostId,
+  );
 
   const filteredSwarmBoards = useMemo(() => {
     const q = collabQuery.trim().toLocaleLowerCase();
@@ -1492,6 +1450,9 @@ export function PanoramicBoardScreen() {
       ) ?? null
     );
   }, [allSwarmBoards, selectedSwarmKey]);
+  if (selectedSwarmKey !== null && selectedSwarm === null) {
+    setSelectedSwarmKey(null);
+  }
 
   const segmentOptions = useMemo<
     readonly { readonly value: BoardSegment; readonly label: string }[]
@@ -1662,12 +1623,8 @@ export function PanoramicBoardScreen() {
 
   const handleSwarmRefresh = () => {
     setNowMs(Date.now());
-    if (swarmControllerRef.current === null) {
-      swarmControllerRef.current = createScreenMultiHostSwarmController(setSwarmState, setNowMs);
-    }
-    void swarmControllerRef.current.load({
+    swarmControllerRef.current?.load({
       targets: onlineSwarmTargets,
-      batchKey: swarmBatchKey,
       mode: "manual",
     });
   };
@@ -1801,16 +1758,14 @@ export function PanoramicBoardScreen() {
 
   const listExtraData = `${effectiveNowMs}:${screenVisible ? 1 : 0}:${isRainyWindow ? 1 : 0}:${surface.isDark ? 1 : 0}:${activeFilters.query}:${expandedErrorKeys.join("|")}:${expandedTreeKeys.join("|")}:${onlineEnvironmentIds.size}`;
 
-  const emptySwarmTitle = swarmError
-    ? "暂时无法读取协作状态"
-    : onlineSwarmTargets.length === 0
+  const emptySwarmTitle =
+    onlineSwarmTargets.length === 0
       ? "当前没有在线主机"
       : collabQuery.trim().length > 0 || collabHostId !== null
         ? "当前条件下没有协作团队"
         : "当前没有运行中的协作团队";
-  const emptySwarmDetail = swarmError
-    ? swarmError
-    : onlineSwarmTargets.length === 0
+  const emptySwarmDetail =
+    onlineSwarmTargets.length === 0
       ? "连接主机后即可实时追踪多智能体协作动态。"
       : collabQuery.trim().length > 0 || collabHostId !== null
         ? "试试切换主机或清空搜索关键词。"
@@ -2399,6 +2354,22 @@ export function PanoramicBoardScreen() {
             </Pressable>
           </View>
 
+          {visibleFailedHosts.length > 0 ? (
+            <AppText
+              accessibilityLiveRegion="polite"
+              style={{
+                marginHorizontal: BOARD_HORIZONTAL_INSET,
+                marginBottom: 8,
+                fontSize: 13,
+                color: tokens.t2,
+              }}
+            >
+              {gt("Could not refresh collaboration for {hosts}.", {
+                hosts: visibleFailedHosts.map((host) => host.environmentLabel).join(", "),
+              })}
+            </AppText>
+          ) : null}
+
           {activeSwarms.length > 0 ? (
             activeSwarms.map((swarm) => (
               <SwarmBoardCard
@@ -2418,7 +2389,7 @@ export function PanoramicBoardScreen() {
                 onOpenThread={openThread}
               />
             ))
-          ) : (
+          ) : visibleFailedHosts.length === 0 ? (
             <View
               style={[
                 surface.cardStyle,
@@ -2455,7 +2426,7 @@ export function PanoramicBoardScreen() {
                 {emptySwarmDetail}
               </AppText>
             </View>
-          )}
+          ) : null}
 
           {completedSwarms.length > 0 ? (
             <View style={{ marginTop: 10 }}>

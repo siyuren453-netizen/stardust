@@ -1,8 +1,15 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
-import type { FileTransferItem, FileTransferSendTextResult } from "./fileTransferClient";
+import type {
+  FileTransferDeleteResult,
+  FileTransferItem,
+  FileTransferSendTextResult,
+  FileTransferUploadResult,
+} from "./fileTransferClient";
+import type { MultiHostEnvironmentsResult } from "./multiHostEnvironments";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -22,9 +29,18 @@ function createDeferred<T>(): Deferred<T> {
 
 const mocks = vi.hoisted(() => {
   const sendFileTransferText =
-    vi.fn<(input: { readonly text: string }) => Promise<FileTransferSendTextResult>>();
+    vi.fn<
+      (input: {
+        readonly text: string;
+        readonly environmentId?: EnvironmentId;
+      }) => Promise<FileTransferSendTextResult>
+    >();
   const toastAdd = vi.fn();
-  const listFileTransferItems = vi.fn(async () => ({
+  const deleteFileTransferItem =
+    vi.fn<
+      (id: string, options?: { environmentId?: EnvironmentId }) => Promise<FileTransferDeleteResult>
+    >();
+  const listFileTransferItems = vi.fn(async (_input?: { environmentId?: EnvironmentId }) => ({
     ok: true as const,
     data: {
       version: 1,
@@ -42,15 +58,28 @@ const mocks = vi.hoisted(() => {
   }));
   const sseUnsubscribe = vi.fn();
   const subscribeFileTransferEvents = vi.fn(() => sseUnsubscribe);
+  const useMultiHostEnvironments = vi.fn<() => MultiHostEnvironmentsResult>(() => ({
+    targets: [],
+    allTargets: [],
+    primaryEnvironmentId: null,
+    isMultiHost: false,
+    labelById: new Map(),
+  }));
   return {
     sendFileTransferText,
     toastAdd,
+    deleteFileTransferItem,
     listFileTransferItems,
     fetchHostFsRoots,
     sseUnsubscribe,
     subscribeFileTransferEvents,
+    useMultiHostEnvironments,
   };
 });
+
+vi.mock("./multiHostEnvironments", () => ({
+  useMultiHostEnvironments: mocks.useMultiHostEnvironments,
+}));
 
 vi.mock("../components/ui/toast", () => ({
   toastManager: {
@@ -77,10 +106,12 @@ vi.mock("./fileTransferClient", async (importOriginal) => {
     })),
     subscribeFileTransferEvents: mocks.subscribeFileTransferEvents,
     sendFileTransferText: mocks.sendFileTransferText,
+    deleteFileTransferItem: mocks.deleteFileTransferItem,
   };
 });
 
 import { FileTransferPage, restoreTextDraftAfterFailedSend } from "./FileTransferPage";
+import { enqueueWebDropboxUploads } from "./webFileTransferManager";
 
 function makeTextItem(id: string, text: string): FileTransferItem {
   return {
@@ -221,6 +252,140 @@ describe("FileTransferPage handleSendText draft preservation", () => {
       await Promise.resolve();
     });
     expect(textarea!.value).toBe("新输入的第二段");
+  });
+
+  it("keeps pending sends, upload receipts and drafts with the originating host", async () => {
+    const hostA = EnvironmentId.make("host-a");
+    const hostB = EnvironmentId.make("host-b");
+    let selected = hostA;
+    const environments = [hostA, hostB].map((environmentId) => ({
+      environmentId,
+      label: environmentId,
+      isPrimary: environmentId === selected,
+      connected: true,
+      presentation: null,
+    }));
+    const failedText = createDeferred<FileTransferSendTextResult>();
+    const otherText = createDeferred<FileTransferSendTextResult>();
+    const deleteOnA = createDeferred<FileTransferDeleteResult>();
+    const upload = createDeferred<FileTransferUploadResult>();
+    const uploadedFile: FileTransferItem = {
+      ...makeTextItem("a-file", "A-upload.txt"),
+      kind: "file",
+    };
+    const sentOnB = makeTextItem("b-text", "B 的文字");
+    const retriedOnA = makeTextItem("a-text", "A 的文字");
+    const itemOnA = makeTextItem("same-id", "A 要删除的记录");
+    const itemOnB = makeTextItem("same-id", "B 要保留的记录");
+    const aRefresh = createDeferred<Awaited<ReturnType<typeof mocks.listFileTransferItems>>>();
+    const emptyList = {
+      ok: true as const,
+      data: { version: 1, retentionDays: 7, maxFileBytes: 1000, items: [] },
+    };
+    mocks.toastAdd.mockClear();
+    mocks.sendFileTransferText.mockReset();
+    mocks.sendFileTransferText
+      .mockImplementationOnce(() => failedText.promise)
+      .mockImplementationOnce(() => otherText.promise)
+      .mockResolvedValueOnce({ ok: true, version: 4, item: retriedOnA });
+    mocks.deleteFileTransferItem.mockReset().mockImplementationOnce(() => deleteOnA.promise);
+    mocks.listFileTransferItems
+      .mockResolvedValueOnce({
+        ...emptyList,
+        data: { ...emptyList.data, items: [itemOnA] },
+      })
+      .mockResolvedValueOnce({
+        ...emptyList,
+        data: { ...emptyList.data, items: [itemOnB] },
+      })
+      .mockImplementationOnce(() => aRefresh.promise)
+      .mockResolvedValueOnce({
+        ...emptyList,
+        data: { ...emptyList.data, version: 2, items: [sentOnB, itemOnB] },
+      });
+
+    await mocks.useMultiHostEnvironments.withImplementation(
+      () => ({
+        primaryEnvironmentId: selected,
+        targets: environments,
+        allTargets: environments,
+        labelById: new Map(environments.map((entry) => [entry.environmentId, entry.label])),
+        isMultiHost: true,
+      }),
+      async () => {
+        // Both hosts are supplied by the environment hook instead of routing.
+        await using screen = await render(<FileTransferPage />, { router: false });
+        const textarea = () => screen.container.querySelector("textarea")!;
+        const switchHost = async (host: EnvironmentId) => {
+          selected = host;
+          await screen.rerender(<FileTransferPage />);
+        };
+        await act(() => setTextareaValue(textarea(), "A 的文字"));
+        await act(() => {
+          pressCtrlEnter(textarea());
+          screen.container
+            .querySelector<HTMLButtonElement>(
+              'button[aria-label="Delete"], button[aria-label="删除"]',
+            )!
+            .click();
+          enqueueWebDropboxUploads([new File(["a"], uploadedFile.name)], {
+            environmentId: hostA,
+            uploadImpl: () => ({ promise: upload.promise, cancel: vi.fn() }),
+          });
+        });
+
+        await switchHost(hostB);
+        expect(textarea().value).toBe("");
+        await act(() => setTextareaValue(textarea(), "B 的文字"));
+        await act(() => pressCtrlEnter(textarea()));
+        await act(() => setTextareaValue(textarea(), "B 的新草稿"));
+        await act(() => {
+          failedText.resolve({ ok: false, error: "A 发送失败" });
+          deleteOnA.resolve({ ok: true, version: 2, deletedId: itemOnA.id });
+          upload.resolve({ ok: true, version: 3, item: uploadedFile });
+        });
+        expect(mocks.deleteFileTransferItem).toHaveBeenCalledWith(itemOnA.id, {
+          environmentId: hostA,
+        });
+        expect(mocks.sendFileTransferText.mock.calls).toEqual([
+          [{ environmentId: hostA, text: "A 的文字" }],
+          [{ environmentId: hostB, text: "B 的文字" }],
+        ]);
+        expect(textarea().value).toBe("B 的新草稿");
+        expect(screen.container.textContent).not.toContain(uploadedFile.name);
+        expect(screen.container.textContent).toContain(itemOnB.name);
+        expect(mocks.toastAdd).not.toHaveBeenCalled();
+
+        await switchHost(hostA);
+        expect(textarea().value).toBe("A 的文字");
+        expect(screen.container.textContent).toContain(uploadedFile.name);
+        expect(screen.container.textContent).not.toContain(itemOnA.name);
+        expect(mocks.toastAdd).toHaveBeenCalledWith({ type: "error", title: "A 发送失败" });
+        await act(() => otherText.resolve({ ok: true, version: 2, item: sentOnB }));
+        expect(screen.container.textContent).not.toContain("B 的文字");
+        await act(() =>
+          aRefresh.resolve({
+            ...emptyList,
+            data: { ...emptyList.data, version: 3, items: [uploadedFile] },
+          }),
+        );
+        await act(() => pressCtrlEnter(textarea()));
+        expect(mocks.sendFileTransferText).toHaveBeenLastCalledWith({
+          environmentId: hostA,
+          text: "A 的文字",
+        });
+        expect(textarea().value).toBe("");
+        await switchHost(hostB);
+        expect(textarea().value).toBe("B 的新草稿");
+        expect(screen.container.textContent).toContain("B 的文字");
+        expect(screen.container.textContent).not.toContain(uploadedFile.name);
+        const removed = environments.pop()!;
+        await switchHost(hostA);
+        environments.push(removed);
+        await switchHost(hostB);
+        expect(textarea().value).toBe("");
+      },
+    );
   });
 
   it("tears down SSE and global paste listener when keep-alive hidden and refreshes silently on resume without resetting host roots", async () => {

@@ -3,9 +3,14 @@ import * as NodePath from "node:path";
 import type { ExpoConfig } from "expo/config";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
+import releaseConfig from "../../stardust.version.json";
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 import withoutIosPersonalTeamCapabilities from "./plugins/withoutIosPersonalTeamCapabilities.cjs";
+
+const glimmerIosIcon = `../../${BRAND_ASSET_PATHS.productionIosIconPng}`;
+const glimmerAndroidForeground = "./assets/glimmer-android-adaptive-1024.png";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -92,9 +97,9 @@ it.each([
       expect(typeof config.icon).toBe("string");
       expect(typeof config.ios?.icon).toBe("string");
       expect(config.icon).toMatch(/\.png$/);
-      expect(config.ios?.icon).toBe(config.icon);
+      expect(config.ios?.icon).toBe(glimmerIosIcon);
       expect(config.android?.icon).toBe(config.icon);
-      expect(config.android?.adaptiveIcon?.foregroundImage).toBe(config.icon);
+      expect(config.android?.adaptiveIcon?.foregroundImage).toBe(glimmerAndroidForeground);
       expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();
       expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
       const splash = findPluginEntry(config.plugins, "expo-splash-screen");
@@ -131,7 +136,8 @@ it.each(["production", "development"] as const)(
 
     expect(typeof config.icon).toBe("string");
     expect(config.icon).toMatch(/\.png$/);
-    expect(config.ios?.icon).toBe(config.icon);
+    expect(config.ios?.icon).toBe(glimmerIosIcon);
+    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, glimmerIosIcon))).toBe(true);
     expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
 
     const entitlements = config.ios?.entitlements ?? {};
@@ -245,8 +251,11 @@ it.each(["production", "development"] as const)(
     expect(typeof config.icon).toBe("string");
     expect(config.icon).toMatch(/\.png$/);
     expect(config.android?.icon).toBe(config.icon);
-    expect(config.android?.adaptiveIcon?.foregroundImage).toBe(config.icon);
-    expect(config.android?.adaptiveIcon?.backgroundColor).toBe("#1a1734");
+    expect(config.android?.adaptiveIcon?.foregroundImage).toBe(glimmerAndroidForeground);
+    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, glimmerAndroidForeground))).toBe(
+      true,
+    );
+    expect(config.android?.adaptiveIcon?.backgroundColor).toBe("#0a5fd2");
     expect(config.android?.adaptiveIcon?.backgroundImage).toBeUndefined();
     expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();
     expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
@@ -278,8 +287,8 @@ it.each(["production", "development"] as const)(
           }
         ).androidIcons?.shortcut_icon
       : undefined;
-    expect(shortcutIcon?.foregroundImage).toBe(config.icon);
-    expect(shortcutIcon?.backgroundColor).toBe("#1a1734");
+    expect(shortcutIcon?.foregroundImage).toBe(config.android?.adaptiveIcon?.foregroundImage);
+    expect(shortcutIcon?.backgroundColor).toBe(config.android?.adaptiveIcon?.backgroundColor);
     expect(shortcutIcon?.backgroundImage).toBeUndefined();
 
     // Android custom package builds keep widgets and sharing enabled.
@@ -393,5 +402,6 @@ it("preserves mobile version and Android versionCode overrides", async () => {
     APP_VARIANT: "production",
     T3CODE_ANDROID_VERSION_CODE: "0",
   });
+  expect(ignored.version).toBe(releaseConfig.version);
   expect(ignored.android?.versionCode).toBeUndefined();
 });

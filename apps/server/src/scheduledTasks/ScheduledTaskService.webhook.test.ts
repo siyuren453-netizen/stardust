@@ -123,6 +123,11 @@ const drainPendingDispatch = (workers: Map<string, Effect.Effect<void>>) =>
 
 type LaunchInput = ThreadLaunchService.ThreadLaunchInput;
 
+const recordAcceptedMessage = (sql: SqlClient.SqlClient, launch: LaunchInput) =>
+  sql`INSERT INTO orchestration_v2_projection_messages
+    (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+    VALUES (${launch.initialMessage!.messageId}, 'thread-1', 'user', 0, '', '', '{}')`;
+
 const webhookTaskInput = (overrides: Record<string, unknown> = {}) =>
   decodeUpsertInput({
     id: "scheduled-task:hook",
@@ -1119,7 +1124,7 @@ it.effect("a coalesced window dispatches the prompt saved after it opened", () =
   );
 });
 
-it.effect("retrying a running window keeps the prompt it was dispatched with", () => {
+it.effect("recovering an accepted window keeps its original prompt without redispatch", () => {
   const workers = new Map<string, Effect.Effect<void>>();
   return withService(
     ({ service, sql, launches }) =>
@@ -1134,14 +1139,19 @@ it.effect("retrying a running window keeps the prompt it was dispatched with", (
         yield* service.triggerWebhook(requestFor(task));
         yield* save("Prompt at dispatch");
         yield* sql`CREATE TRIGGER fail_completion BEFORE UPDATE ON scheduled_tasks
-          WHEN NEW.last_run_status = 'succeeded' BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
+          WHEN NEW.last_run_thread_id IS NOT NULL AND OLD.last_run_thread_id IS NULL
+          BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
         yield* TestClock.adjust("10 seconds");
         yield* drainPendingDispatch(workers);
         const launched = yield* Queue.take(launches);
+        yield* recordAcceptedMessage(sql, launched);
         assert.equal(launched.initialMessage?.text, "Prompt at dispatch");
         yield* save("Prompt saved after dispatch");
         yield* sql`DROP TRIGGER fail_completion`;
+        yield* workers.get("scheduled-tasks")!;
         yield* drainPendingDispatch(workers);
+        assert.equal(yield* Queue.size(launches), 0);
+        assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
         assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
         const owner = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries[0]!;
         const { delivery } = yield* service.getWebhookDelivery({
@@ -1460,7 +1470,7 @@ it.effect("start failures release both replay keys and relay claims for redelive
         );
         assert.equal(retry._tag === "accepted" && retry.outcome, "accepted");
         yield* Queue.take(launches);
-        assert.equal((yield* service.list()).tasks[0]!.lastRunStatus, "succeeded");
+        assert.equal((yield* service.list()).tasks[0]!.lastRunStatus, "running");
       }),
     { failLaunches: { remaining: 1 } },
   ),
@@ -1568,33 +1578,38 @@ it.effect(
     }),
 );
 
-it.effect("keeps replay keys when dispatch succeeds but completion bookkeeping fails", () =>
-  withService(({ service, sql, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(
-        yield* webhookTaskInput({
-          schedule: {
-            type: "webhook",
-            dedupe: { replayKey: "{{body}}" },
-          },
-        }),
-      );
-      yield* sql`CREATE TRIGGER fail_completion BEFORE UPDATE ON scheduled_tasks
-      WHEN NEW.last_run_status = 'succeeded' BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
-      yield* waitForSpan(
-        service.triggerWebhook(requestFor(task)),
-        "ScheduledTaskService.runWebhookDelivery",
-      );
-      yield* Queue.take(launches);
-      assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_replay_keys`).length, 1);
-      yield* sql`DROP TRIGGER fail_completion`;
-      const retry = yield* service.triggerWebhook(requestFor(task));
-      assert.equal(retry._tag === "accepted" && retry.outcome, "duplicate");
-      assert.equal(yield* Queue.size(launches), 0);
-      assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
-    }),
-  ),
-);
+it.effect("keeps replay keys when dispatch succeeds but completion bookkeeping fails", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, sql, launches }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: {
+              type: "webhook",
+              dedupe: { replayKey: "{{body}}" },
+            },
+          }),
+        );
+        yield* sql`CREATE TRIGGER fail_completion BEFORE UPDATE ON scheduled_tasks
+      WHEN NEW.last_run_thread_id IS NOT NULL AND OLD.last_run_thread_id IS NULL
+      BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
+        yield* waitForSpan(
+          service.triggerWebhook(requestFor(task)),
+          "ScheduledTaskService.runWebhookDelivery",
+        );
+        yield* recordAcceptedMessage(sql, yield* Queue.take(launches));
+        assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_replay_keys`).length, 1);
+        yield* sql`DROP TRIGGER fail_completion`;
+        const retry = yield* service.triggerWebhook(requestFor(task));
+        assert.equal(retry._tag === "accepted" && retry.outcome, "duplicate");
+        assert.equal(yield* Queue.size(launches), 0);
+        yield* workers.get("scheduled-tasks")!;
+        assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
+      }),
+    { workers },
+  );
+});
 
 it.effect.each([119_000, 120_000])(
   "bounds coalesced prompt logs and checks trimmed length for %i body characters",
@@ -1972,10 +1987,11 @@ it.effect.each([false, true])(
               requestFor(task, { headers: { group: "old" }, bodyText: '{"value":"old"}' }),
             );
             yield* sql`CREATE TRIGGER fail_old_completion BEFORE UPDATE ON scheduled_tasks
-        WHEN NEW.last_run_status = 'succeeded' BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
+        WHEN NEW.last_run_thread_id IS NOT NULL AND OLD.last_run_thread_id IS NULL
+        BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
             yield* TestClock.adjust("10 seconds");
             yield* drainPendingDispatch(workers);
-            yield* Queue.take(launches);
+            yield* recordAcceptedMessage(sql, yield* Queue.take(launches));
             yield* sql`DROP TRIGGER fail_old_completion`;
             assert.equal(
               (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE state = 'running'`)
@@ -2006,6 +2022,7 @@ it.effect.each([false, true])(
             yield* withService(
               ({ service: restarted, launches: recoveredLaunches }) =>
                 Effect.gen(function* () {
+                  yield* restartedWorkers.get("scheduled-tasks")!;
                   const [recovered] = yield* sql<{
                     run_count: number;
                     last_run_status: string;
@@ -2024,7 +2041,7 @@ it.effect.each([false, true])(
                   yield* restartedWorkers.get("webhook-coalescing")!;
                   assert.equal((yield* restarted.list()).tasks[0]!.runCount, 2);
                 }),
-              { sql, workers: restartedWorkers, completedLaunches },
+              { sql, workers: restartedWorkers },
             );
           }),
         {

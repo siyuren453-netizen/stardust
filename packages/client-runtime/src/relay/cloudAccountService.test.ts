@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   type CloudAccountSource,
@@ -242,6 +242,47 @@ describe("createCloudAccountService", () => {
       "activate:a:true",
     ]);
   });
+
+  it.each(["repeat sign-out", "sign in during cleanup"] as const)(
+    "finishes a failed sign-out before another account activates: %s",
+    async (action) => {
+      const started = Promise.withResolvers<void>();
+      const firstRemoval = Promise.withResolvers<void>();
+      const cleanUp = vi
+        .fn<() => Promise<void>>()
+        .mockImplementationOnce(() => {
+          started.resolve();
+          return firstRemoval.promise;
+        })
+        .mockResolvedValue(undefined);
+      const active: string[] = [];
+      const service = createCloudAccountService<CloudAccountSource>({
+        cleanUp,
+        activate: ({ accountId }) => {
+          active.push(accountId);
+        },
+        deactivate: () => {},
+        detach: () => {},
+      });
+      const { source, emit } = makeSource();
+      service.attach(source);
+      emit({ id: "a" });
+      await vi.waitFor(() => expect(active).toEqual(["a"]));
+      emit(null);
+      await started.promise;
+      if (action === "sign in during cleanup") emit({ id: "b" });
+      firstRemoval.reject(new Error("draft backup failed"));
+      if (action === "repeat sign-out") {
+        await vi.waitFor(() => expect(service.getState()._tag).toBe("SignOutFailed"));
+        emit(null);
+      }
+      await vi.waitFor(() => expect(cleanUp).toHaveBeenCalledTimes(2));
+      expect(cleanUp.mock.calls[1]).toEqual(cleanUp.mock.calls[0]);
+      expect(cleanUp).toHaveBeenCalledWith({ source, accountId: "a", wasActive: true });
+      if (action === "repeat sign-out") emit({ id: "b" });
+      await vi.waitFor(() => expect(active).toEqual(["a", "b"]));
+    },
+  );
 
   it("detaches from a replaced Clerk instance", () => {
     const { service, log } = makeService();

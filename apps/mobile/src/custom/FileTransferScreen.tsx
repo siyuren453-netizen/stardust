@@ -107,6 +107,7 @@ import {
   type FileTransferUploadEntry,
   type ScopedDropboxStateMap,
 } from "./fileTransferManager";
+import { useFileTransferHostState, useFileTransferTextDraft } from "./useFileTransferTextDraft";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
@@ -135,7 +136,6 @@ export interface FileTransferScreenProps {
 interface StatusBanner {
   readonly tone: "default" | "danger";
   readonly message: string;
-  readonly hostKey?: string | null | undefined;
 }
 
 interface TextPreviewPayload {
@@ -2088,7 +2088,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const hostKey = resolveFileTransferHostKey(props.selectedEnvironmentId, connection);
   const transferLifecycle = useFileTransferLifecycleSnapshotForHost(hostKey);
   const connectionKey = connection
-    ? `${connection.httpBaseUrl}\0${connection.authorizationHeader ?? connection.bearerToken ?? ""}`
+    ? `${hostKey ?? ""}\0${connection.httpBaseUrl}\0${connection.authorizationHeader ?? connection.bearerToken ?? ""}`
     : null;
 
   const [activeTab, setActiveTabState] = useState<ActiveTab>(() => lastSelectedFileTransferTab);
@@ -2105,15 +2105,21 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const [hostVisibleLimit, setHostVisibleLimit] = useState(FILE_TRANSFER_LIST_PAGE_SIZE);
   const [dropboxVisibleLimit, setDropboxVisibleLimit] = useState(FILE_TRANSFER_LIST_PAGE_SIZE);
   const [downloadsVisibleLimit, setDownloadsVisibleLimit] = useState(FILE_TRANSFER_LIST_PAGE_SIZE);
-  const [manualRefreshing, setManualRefreshing] = useState(false);
-  const [textDraft, setTextDraft] = useState("");
-  const [sendingText, setSendingText] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [loadingTextId, setLoadingTextId] = useState<string | null>(null);
-  const [previewTextItem, setPreviewTextItem] = useState<TextPreviewPayload | null>(null);
-  const [feedback, setFeedback] = useState<StatusBanner | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useFileTransferHostState(hostKey, false);
+  const { textDraft, setTextDraft, sendingText, beginSend, finishSend } =
+    useFileTransferTextDraft(hostKey);
+  const [deletingId, setDeletingId] = useFileTransferHostState<string | null>(hostKey, null);
+  const [clearing, setClearing] = useFileTransferHostState(hostKey, false);
+  const [copiedId, setCopiedId] = useFileTransferHostState<string | null>(hostKey, null);
+  const [loadingTextId, setLoadingTextId] = useFileTransferHostState<string | null>(hostKey, null);
+  const [previewTextItem, setPreviewTextItem] = useFileTransferHostState<TextPreviewPayload | null>(
+    hostKey,
+    null,
+  );
+  const [feedback, setFeedback, setFeedbackForHost] = useFileTransferHostState<StatusBanner | null>(
+    hostKey,
+    null,
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [downloadedFiles, setDownloadedFiles] = useState<ReadonlyArray<DownloadedMobileFile>>([]);
@@ -2129,9 +2135,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const hostListControllerRef = useRef<AbortController | null>(null);
   const hostLoadMoreControllerRef = useRef<AbortController | null>(null);
-  const textFetchControllerRef = useRef<AbortController | null>(null);
-  const sendingTextRef = useRef(false);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const textFetchControllersRef = useRef(new Map<string, AbortController>());
+  const copiedTimersRef = useRef(new Map<string | null, ReturnType<typeof setTimeout>>());
   const latestVersionByHostRef = useRef<Map<string, number>>(new Map());
   const manualRefreshRef = useRef<(() => Promise<void>) | null>(null);
   const hostPathRef = useRef("");
@@ -2144,8 +2149,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const connectionKeyRef = useRef<string | null>(null);
   const hostKeyRef = useRef<string | null>(null);
   const environmentIdRef = useRef<EnvironmentId | null>(null);
-  const retentionDaysRef = useRef(7);
-  const maxFileBytesRef = useRef(MOBILE_FILE_TRANSFER_MAX_BYTES);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks AppState so /wait long-polling pauses in background and immediately syncs on foreground resume
   useEffect(() => {
@@ -2160,25 +2163,26 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears screen-local directory/text controllers and copy-indicator timer on unmount while keeping managed transfers alive
   useEffect(() => {
     mountedRef.current = true;
+    const textFetchControllers = textFetchControllersRef.current;
+    const copiedTimers = copiedTimersRef.current;
     return () => {
       mountedRef.current = false;
       hostListControllerRef.current?.abort();
       hostListControllerRef.current = null;
       hostLoadMoreControllerRef.current?.abort();
       hostLoadMoreControllerRef.current = null;
-      textFetchControllerRef.current?.abort();
-      textFetchControllerRef.current = null;
-      if (copiedTimerRef.current !== null) {
-        clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
+      for (const controller of textFetchControllers.values()) controller.abort();
+      textFetchControllers.clear();
+      for (const timer of copiedTimers.values()) clearTimeout(timer);
+      copiedTimers.clear();
     };
   }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads host PC roots and initial directory when connected
   useEffect(() => {
+    hostPathRef.current = "";
+    hostQueryRef.current = "";
     if (!connection || !connectionKey) {
-      hostPathRef.current = "";
       return;
     }
 
@@ -2509,12 +2513,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const initialLoading = connection !== null && currentSync === null;
   const isConnected = connection !== null;
   const transferBusy = transferLifecycle.busy;
-  const scopedFeedback =
-    feedback !== null && (feedback.hostKey === undefined || feedback.hostKey === hostKey)
-      ? feedback
-      : null;
   const displayFeedback: StatusBanner | null =
-    scopedFeedback ??
+    feedback ??
     (transferLifecycle.lastNotice?.status !== "failed" && transferLifecycle.lastNotice
       ? {
           tone: transferLifecycle.lastNotice.tone,
@@ -2529,17 +2529,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     connectionKeyRef.current = connectionKey;
     hostKeyRef.current = hostKey;
     environmentIdRef.current = activeEnvironmentId;
-    retentionDaysRef.current = retentionDays;
-    maxFileBytesRef.current = maxFileBytes;
-  }, [
-    activeEnvironmentId,
-    connection,
-    connectionKey,
-    hostKey,
-    isFocused,
-    maxFileBytes,
-    retentionDays,
-  ]);
+  }, [activeEnvironmentId, connection, connectionKey, hostKey, isFocused]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to module-level transfer completions so lists refresh and focused downloads open cleanly
   useEffect(() => {
@@ -2550,9 +2540,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         hostKeyRef.current,
         environmentIdRef.current,
       );
-      if (isCurrentHost) {
-        setFeedback(null);
-      }
+      setFeedbackForHost(event.hostKey, null);
 
       const activeConnectionKey = connectionKeyRef.current;
       if (event.addedDropboxItems.length > 0) {
@@ -2567,8 +2555,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         setSyncStateByHost(
           (prevByHost) =>
             applyFileTransferCompletionToDropboxStates(prevByHost, event, {
-              fallbackRetentionDays: retentionDaysRef.current,
-              fallbackMaxFileBytes: maxFileBytesRef.current,
+              fallbackRetentionDays: 7,
+              fallbackMaxFileBytes: MOBILE_FILE_TRANSFER_MAX_BYTES,
             }).nextByHost,
         );
       } else if (event.refreshDropbox && isCurrentHost) {
@@ -2661,20 +2649,21 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       }
 
       if (event.downloadedFile) {
-        if (isFocusedRef.current) {
+        if (isCurrentHost && isFocusedRef.current) {
           void openOrShareTransferLocalFileAsync(event.downloadedFile).then((shareError) => {
             if (!mountedRef.current) return;
             if (shareError) {
               clearFileTransferNotice(event.hostKey);
               const savedWhere = Platform.OS === "android" ? "系统下载/Glimmer" : "「已下载」列表";
-              setFeedback({
+              setFeedbackForHost(event.hostKey, {
                 tone: "danger",
                 message: `文件已保存到${savedWhere}，但调起系统打开失败：${shareError}`,
-                hostKey: hostKeyRef.current,
               });
               return;
             }
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            if (hostKeyRef.current === event.hostKey && isFocusedRef.current) {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            }
           });
         }
         return;
@@ -2684,18 +2673,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     });
-  }, []);
+  }, [setFeedbackForHost]);
 
-  const showFeedback = (next: StatusBanner | null) => {
-    if (next !== null) {
-      clearFileTransferNotice(next.hostKey !== undefined ? next.hostKey : hostKey);
-      setFeedback({
-        ...next,
-        hostKey: next.hostKey !== undefined ? next.hostKey : hostKey,
-      });
-      return;
-    }
-    setFeedback(null);
+  const showFeedback = (next: StatusBanner) => {
+    clearFileTransferNotice(hostKey);
+    setFeedback(next);
   };
 
   const loadHostDirectoryNow = async (
@@ -2945,8 +2927,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       if (hostKeyRef.current === targetHostKey) {
         setNowMs(Date.now());
       }
-    } else if (hostKeyRef.current === targetHostKey) {
-      showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
+    } else {
+      showFeedback({ tone: "danger", message: result.error });
     }
     setManualRefreshing(false);
   };
@@ -2968,14 +2950,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           hostKey: targetHostKey,
           environmentId: targetEnvironmentId,
           addedRecords: [{ item, version }],
-          fallbackRetentionDays: retentionDaysRef.current,
-          fallbackMaxFileBytes: maxFileBytesRef.current,
+          fallbackRetentionDays: retentionDays,
+          fallbackMaxFileBytes: maxFileBytes,
         }).nextByHost,
     );
   };
 
-  const uploadBatchToHostDir = (entries: ReadonlyArray<FileTransferUploadEntry>) => {
-    const targetDir = hostPathRef.current;
+  const uploadBatchToHostDir = (
+    targetDir: string,
+    entries: ReadonlyArray<FileTransferUploadEntry>,
+  ) => {
     if (!connection || !targetDir || entries.length === 0 || transferBusy) return;
     setFeedback(null);
     startHostFsUploadBatch({
@@ -2988,7 +2972,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const handleHostUploadDocuments = async () => {
-    if (!isConnected || transferBusy || !hostPathRef.current) return;
+    const targetDir = currentHost?.currentPath;
+    if (!isConnected || transferBusy || !targetDir) return;
     Keyboard.dismiss();
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferDocumentsAsync();
@@ -2997,12 +2982,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return;
     }
     if (assets.length > 0) {
-      uploadBatchToHostDir(assets);
+      uploadBatchToHostDir(targetDir, assets);
     }
   };
 
   const handleHostUploadMedia = async () => {
-    if (!isConnected || transferBusy || !hostPathRef.current) return;
+    const targetDir = currentHost?.currentPath;
+    if (!isConnected || transferBusy || !targetDir) return;
     Keyboard.dismiss();
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferMediaAsync();
@@ -3011,7 +2997,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return;
     }
     if (assets.length > 0) {
-      uploadBatchToHostDir(assets);
+      uploadBatchToHostDir(targetDir, assets);
     }
   };
 
@@ -3098,15 +3084,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const handleSendText = async () => {
-    if (!connection || !hostKey || sendingTextRef.current) return;
-    const draftSnapshot = textDraft;
-    if (draftSnapshot.trim().length === 0) return;
+    if (!connection || !hostKey) return;
+    const draftSnapshot = beginSend();
+    if (draftSnapshot === null) return;
     const targetHostKey = hostKey;
     const targetEnvironmentId = activeEnvironmentId;
     Keyboard.dismiss();
-    sendingTextRef.current = true;
-    setSendingText(true);
-    setTextDraft("");
     setFeedback(null);
 
     const result = await sendMobileFileTransferText({
@@ -3114,25 +3097,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       text: draftSnapshot,
       sourceClient,
     });
-    sendingTextRef.current = false;
-    setSendingText(false);
+    finishSend(result.ok ? null : draftSnapshot);
 
     if (!result.ok) {
-      setTextDraft((current) => (current.length === 0 ? draftSnapshot : current));
-      if (hostKeyRef.current === targetHostKey) {
-        showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
-      }
+      showFeedback({ tone: "danger", message: result.error });
       return;
     }
     applyAddedItemForHost(targetHostKey, targetEnvironmentId, result.item, result.version);
     if (hostKeyRef.current === targetHostKey) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showFeedback({
-        tone: "default",
-        message: "文字已发送，已同步到其他设备。",
-        hostKey: targetHostKey,
-      });
     }
+    showFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
   };
 
   const resolveTextContentForItem = async (item: FileTransferItem): Promise<string | null> => {
@@ -3147,26 +3122,24 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return null;
     }
     const targetHostKey = hostKey;
-    textFetchControllerRef.current?.abort();
+    textFetchControllersRef.current.get(targetHostKey)?.abort();
     const controller = new AbortController();
-    textFetchControllerRef.current = controller;
+    textFetchControllersRef.current.set(targetHostKey, controller);
     setLoadingTextId(item.id);
     const result = await fetchMobileFileTransferItemText({
       connection,
       id: item.id,
       signal: controller.signal,
     });
-    if (textFetchControllerRef.current === controller) {
-      textFetchControllerRef.current = null;
+    if (textFetchControllersRef.current.get(targetHostKey) === controller) {
+      textFetchControllersRef.current.delete(targetHostKey);
     }
     if (!mountedRef.current || controller.signal.aborted) {
       return null;
     }
     setLoadingTextId((current) => (current === item.id ? null : current));
     if (!result.ok) {
-      if (hostKeyRef.current === targetHostKey) {
-        showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
-      }
+      showFeedback({ tone: "danger", message: result.error });
       return null;
     }
     setSyncStateByHost((prevByHost) => {
@@ -3186,21 +3159,25 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const markCopiedTextItem = (itemId: string) => {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopiedId(itemId);
-    if (copiedTimerRef.current !== null) {
-      clearTimeout(copiedTimerRef.current);
+    if (hostKeyRef.current === hostKey) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
-    copiedTimerRef.current = setTimeout(() => {
-      setCopiedId((current) => (current === itemId ? null : current));
-      copiedTimerRef.current = null;
-    }, 2_000);
+    setCopiedId(itemId);
+    const timer = copiedTimersRef.current.get(hostKey);
+    if (timer !== undefined) clearTimeout(timer);
+    copiedTimersRef.current.set(
+      hostKey,
+      setTimeout(() => {
+        setCopiedId((current) => (current === itemId ? null : current));
+        copiedTimersRef.current.delete(hostKey);
+      }, 2_000),
+    );
   };
 
   const handleCopyText = async (item: FileTransferItem) => {
     if (loadingTextId !== null) return;
     const content = await resolveTextContentForItem(item);
-    if (content === null) return;
+    if (content === null || hostKeyRef.current !== hostKey) return;
     const ok = await writeClipboardTextSafely(content);
     if (!ok) {
       showFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
@@ -3260,9 +3237,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setDeletingId(null);
       if (!result.ok) {
-        if (hostKeyRef.current === targetHostKey) {
-          showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
-        }
+        showFeedback({ tone: "danger", message: result.error });
         return;
       }
       const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
@@ -3279,13 +3254,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           },
         };
       });
-      if (hostKeyRef.current === targetHostKey) {
-        showFeedback({
-          tone: "default",
-          message: `已删除「${item.name}」。`,
-          hostKey: targetHostKey,
-        });
-      }
+      showFeedback({ tone: "default", message: `已删除「${item.name}」。` });
     };
     void executeDelete();
   };
@@ -3301,9 +3270,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setClearing(false);
       if (!result.ok) {
-        if (hostKeyRef.current === targetHostKey) {
-          showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
-        }
+        showFeedback({ tone: "danger", message: result.error });
         return;
       }
       const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
@@ -3324,17 +3291,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       }
       if (hostKeyRef.current === targetHostKey) {
         await manualRefreshRef.current?.();
-        showFeedback({
-          tone: "default",
-          message:
-            scope === "all"
-              ? `已清空 ${result.deletedCount} 条互传记录。`
-              : result.deletedCount > 0
-                ? `已清理 ${result.deletedCount} 条过期记录。`
-                : "当前没有已过期的记录。",
-          hostKey: targetHostKey,
-        });
       }
+      showFeedback({
+        tone: "default",
+        message:
+          scope === "all"
+            ? `已清空 ${result.deletedCount} 条互传记录。`
+            : result.deletedCount > 0
+              ? `已清理 ${result.deletedCount} 条过期记录。`
+              : "当前没有已过期的记录。",
+      });
     };
 
     if (scope === "all") {
@@ -4857,7 +4823,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             placeholder="输入或粘贴文字、网址、验证码，跨端立即可见…"
             multiline
             textAlignVertical="top"
-            editable={!sendingText}
             style={[{ minHeight: 74, maxHeight: 160, paddingTop: 10 }, surface.inputStyle]}
           />
 

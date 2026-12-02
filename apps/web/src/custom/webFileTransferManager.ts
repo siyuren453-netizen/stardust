@@ -23,6 +23,7 @@ const MAX_CONCURRENT_UPLOADS = 2;
 export const WEB_TRANSFER_PROGRESS_THROTTLE_MS = 120;
 
 export interface WebUploadQueueTask {
+  readonly environmentId: EnvironmentId | null | undefined;
   readonly id: string;
   readonly fileName: string;
   readonly sizeBytes: number;
@@ -34,6 +35,7 @@ export interface WebUploadQueueTask {
 }
 
 export interface WebActiveHostDownload {
+  readonly environmentId: EnvironmentId | null | undefined;
   readonly id: string;
   readonly path: string;
   readonly name: string;
@@ -42,6 +44,7 @@ export interface WebActiveHostDownload {
 }
 
 export interface WebHostDownloadError {
+  readonly environmentId: EnvironmentId | null | undefined;
   readonly id: string;
   readonly name: string;
   readonly error: string;
@@ -51,7 +54,7 @@ export interface WebFileTransferManagerSnapshot {
   readonly dropboxUploads: readonly WebUploadQueueTask[];
   readonly hostUploads: readonly WebUploadQueueTask[];
   readonly activeHostDownload: WebActiveHostDownload | null;
-  readonly hostDownloadError: WebHostDownloadError | null;
+  readonly hostDownloadErrors: readonly WebHostDownloadError[];
 }
 
 export interface WebFileTransferBadgeState {
@@ -60,7 +63,9 @@ export interface WebFileTransferBadgeState {
   readonly hasError: boolean;
 }
 
-export type WebFileTransferCompletionEvent =
+export type WebFileTransferCompletionEvent = {
+  readonly environmentId: EnvironmentId | null | undefined;
+} & (
   | {
       readonly kind: "dropbox-upload";
       readonly taskId: string;
@@ -87,9 +92,11 @@ export type WebFileTransferCompletionEvent =
       readonly path: string;
       readonly fileName: string;
       readonly error?: string | undefined;
-    };
+    }
+);
 
 export interface WebFileTransferNotice {
+  readonly environmentId: EnvironmentId | null | undefined;
   readonly type: "success" | "error";
   readonly title: string;
 }
@@ -125,7 +132,7 @@ const INITIAL_SNAPSHOT: WebFileTransferManagerSnapshot = Object.freeze({
   dropboxUploads: Object.freeze([]),
   hostUploads: Object.freeze([]),
   activeHostDownload: null,
-  hostDownloadError: null,
+  hostDownloadErrors: Object.freeze([]),
 });
 
 const INITIAL_BADGE: WebFileTransferBadgeState = Object.freeze({
@@ -172,7 +179,7 @@ function nextTaskId(prefix: "upload" | "host-upload" | "host-download"): string 
 
 function computeBadgeState(snapshot: WebFileTransferManagerSnapshot): WebFileTransferBadgeState {
   let activeCount = 0;
-  let hasError = snapshot.hostDownloadError !== null;
+  let hasError = snapshot.hostDownloadErrors.length > 0;
   let totalKnownBytes = 0;
   let totalLoadedBytes = 0;
   let fallbackPercentSum = 0;
@@ -462,11 +469,13 @@ function pumpDropboxUploadQueue(): void {
         });
         emitNotice({
           type: "success",
+          environmentId: nextEntry.environmentId,
           title: fileTransferText("Upload succeeded", { name: result.item.name }),
         });
         emitCompletion({
           kind: "dropbox-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "completed",
           fileName: result.item.name,
           item: result.item,
@@ -480,6 +489,7 @@ function pumpDropboxUploadQueue(): void {
         emitCompletion({
           kind: "dropbox-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "cancelled",
           fileName: nextEntry.file.name || "file",
         });
@@ -490,10 +500,11 @@ function pumpDropboxUploadQueue(): void {
             task.id === nextEntry.id ? { ...task, status: "error", error: result.error } : task,
           ),
         });
-        emitNotice({ type: "error", title: result.error });
+        emitNotice({ type: "error", title: result.error, environmentId: nextEntry.environmentId });
         emitCompletion({
           kind: "dropbox-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "failed",
           fileName: nextEntry.file.name || "file",
           error: result.error,
@@ -566,6 +577,7 @@ function pumpHostUploadQueue(): void {
         });
         emitNotice({
           type: "success",
+          environmentId: nextEntry.environmentId,
           title: result.renamedFrom
             ? fileTransferText("Host upload saved as", { name: result.entry.name })
             : fileTransferText("Upload succeeded", { name: result.entry.name }),
@@ -573,6 +585,7 @@ function pumpHostUploadQueue(): void {
         emitCompletion({
           kind: "host-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "completed",
           fileName: result.entry.name,
           targetDir: nextEntry.targetDir,
@@ -587,6 +600,7 @@ function pumpHostUploadQueue(): void {
         emitCompletion({
           kind: "host-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "cancelled",
           fileName: nextEntry.file.name || "file",
           targetDir: nextEntry.targetDir,
@@ -598,10 +612,11 @@ function pumpHostUploadQueue(): void {
             task.id === nextEntry.id ? { ...task, status: "error", error: result.error } : task,
           ),
         });
-        emitNotice({ type: "error", title: result.error });
+        emitNotice({ type: "error", title: result.error, environmentId: nextEntry.environmentId });
         emitCompletion({
           kind: "host-upload",
           taskId: nextEntry.id,
+          environmentId: nextEntry.environmentId,
           status: "failed",
           fileName: nextEntry.file.name || "file",
           targetDir: nextEntry.targetDir,
@@ -660,10 +675,13 @@ export function useWebFileTransferBadge(): {
   );
 }
 
-export function useActiveHostDownloadPath(): string | null {
+export function useActiveHostDownloadPath(environmentId: EnvironmentId | null): string | null {
   return useSyncExternalStore(
     subscribeWebFileTransferManager,
-    () => currentSnapshot.activeHostDownload?.path ?? null,
+    () => {
+      const active = currentSnapshot.activeHostDownload;
+      return active && (active.environmentId ?? null) === environmentId ? active.path : null;
+    },
     () => null,
   );
 }
@@ -694,6 +712,7 @@ export function enqueueWebDropboxUploads(
   for (const file of incomingFiles) {
     if (file.size > limit) {
       emitNotice({
+        environmentId: options?.environmentId,
         type: "error",
         title: fileTransferText("File too large", {
           name: file.name,
@@ -713,6 +732,7 @@ export function enqueueWebDropboxUploads(
     });
     nextTasks.push({
       id,
+      environmentId: options?.environmentId,
       fileName: file.name || "file",
       sizeBytes: file.size,
       loadedBytes: 0,
@@ -754,6 +774,7 @@ export function cancelOrDismissWebDropboxUpload(taskId: string): void {
         taskId,
         status: "cancelled",
         fileName: existingTask.fileName,
+        environmentId: existingTask.environmentId,
       });
     }
   }
@@ -778,6 +799,7 @@ export function enqueueWebHostUploads(
   for (const file of incomingFiles) {
     if (file.size > limit) {
       emitNotice({
+        environmentId: options.environmentId,
         type: "error",
         title: fileTransferText("File too large", {
           name: file.name,
@@ -797,6 +819,7 @@ export function enqueueWebHostUploads(
     });
     nextTasks.push({
       id,
+      environmentId: options.environmentId,
       fileName: file.name || "file",
       sizeBytes: file.size,
       loadedBytes: 0,
@@ -839,6 +862,7 @@ export function cancelOrDismissWebHostUpload(taskId: string): void {
         taskId,
         status: "cancelled",
         fileName: existingTask.fileName,
+        environmentId: existingTask.environmentId,
         targetDir: existingTask.targetDir ?? "",
       });
     }
@@ -856,6 +880,8 @@ export function startWebHostDownload(
 ): string {
   cancelWebHostDownload();
 
+  const environmentId = options?.environmentId;
+
   const runGeneration = managerGeneration;
   const taskId = nextTaskId("host-download");
   const downloadImpl = options?.downloadImpl ?? downloadHostFsFile;
@@ -865,6 +891,7 @@ export function startWebHostDownload(
     ...currentSnapshot,
     activeHostDownload: {
       id: taskId,
+      environmentId,
       path: entry.path,
       name: entry.name,
       progress: {
@@ -874,11 +901,13 @@ export function startWebHostDownload(
       },
       hasStreamProgress: false,
     },
-    hostDownloadError: null,
+    hostDownloadErrors: currentSnapshot.hostDownloadErrors.filter(
+      (error) => (error.environmentId ?? null) !== (environmentId ?? null),
+    ),
   });
 
   const handle = downloadImpl(entry, {
-    environmentId: options?.environmentId,
+    environmentId,
     onProgress: (progress) => {
       if (settled) return;
       dispatchThrottledDownloadProgress(runGeneration, taskId, progress, (latest) => {
@@ -887,6 +916,7 @@ export function startWebHostDownload(
           ...currentSnapshot,
           activeHostDownload: {
             id: taskId,
+            environmentId,
             path: entry.path,
             name: entry.name,
             progress: latest,
@@ -914,21 +944,20 @@ export function startWebHostDownload(
       activeHostDownloadHandle = null;
     }
 
-    if (currentSnapshot.activeHostDownload?.id === taskId) {
-      setSnapshot({
-        ...currentSnapshot,
-        activeHostDownload: null,
-        hostDownloadError:
-          outcome.status === "failed"
-            ? { id: taskId, name: entry.name, error: outcome.error }
-            : currentSnapshot.hostDownloadError,
-      });
-    } else if (outcome.status === "failed") {
-      setSnapshot({
-        ...currentSnapshot,
-        hostDownloadError: { id: taskId, name: entry.name, error: outcome.error },
-      });
-    }
+    setSnapshot({
+      ...currentSnapshot,
+      activeHostDownload:
+        currentSnapshot.activeHostDownload?.id === taskId
+          ? null
+          : currentSnapshot.activeHostDownload,
+      hostDownloadErrors:
+        outcome.status === "failed"
+          ? [
+              ...currentSnapshot.hostDownloadErrors,
+              { id: taskId, environmentId, name: entry.name, error: outcome.error },
+            ]
+          : currentSnapshot.hostDownloadErrors,
+    });
 
     if (outcome.status === "cancelled" && outcome.triggerCancel) {
       handle.cancel();
@@ -938,6 +967,7 @@ export function startWebHostDownload(
       emitCompletion({
         kind: "host-download",
         taskId,
+        environmentId,
         status: "completed",
         path: entry.path,
         fileName: entry.name,
@@ -946,15 +976,17 @@ export function startWebHostDownload(
       emitCompletion({
         kind: "host-download",
         taskId,
+        environmentId,
         status: "cancelled",
         path: entry.path,
         fileName: entry.name,
       });
     } else {
-      emitNotice({ type: "error", title: outcome.error });
+      emitNotice({ type: "error", title: outcome.error, environmentId });
       emitCompletion({
         kind: "host-download",
         taskId,
+        environmentId,
         status: "failed",
         path: entry.path,
         fileName: entry.name,
@@ -1011,6 +1043,7 @@ export function cancelWebHostDownload(): void {
     emitCompletion({
       kind: "host-download",
       taskId: activeTask.id,
+      environmentId: activeTask.environmentId,
       status: "cancelled",
       path: activeTask.path,
       fileName: activeTask.name,
@@ -1018,11 +1051,12 @@ export function cancelWebHostDownload(): void {
   }
 }
 
-export function dismissWebHostDownloadError(): void {
-  if (currentSnapshot.hostDownloadError === null) return;
+export function dismissWebHostDownloadError(taskId: string): void {
+  const errors = currentSnapshot.hostDownloadErrors.filter((error) => error.id !== taskId);
+  if (errors.length === currentSnapshot.hostDownloadErrors.length) return;
   setSnapshot({
     ...currentSnapshot,
-    hostDownloadError: null,
+    hostDownloadErrors: errors,
   });
 }
 

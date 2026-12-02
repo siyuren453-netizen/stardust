@@ -579,6 +579,12 @@ describe("panoramic board", () => {
     if (result.ok) {
       expect(result.boards).toHaveLength(1);
     }
+    await expect(
+      fetchSwarmBoardsSnapshot({
+        connection: { httpBaseUrl: "https://glimmer.test/" },
+        fetchImpl: async () => Response.json({ message: "暂时不可用" }),
+      }),
+    ).resolves.toMatchObject({ ok: false });
   });
 
   it("respects explicit swarm status and derives completed status for zombie or stale boards", () => {
@@ -959,8 +965,19 @@ describe("panoramic board", () => {
       id: ThreadId.make("direct-thread-id"),
       activeProviderThreadId: null,
     });
-    expect(matchSwarmThreadTarget("provider-thread-xyz", [t1, t2], "env-a")?.id).toBe(t1.id);
-    expect(matchSwarmThreadTarget("direct-thread-id", [t1, t2], "env-a")?.id).toBe(t2.id);
+    const otherHostThread = makeThreadShellFixture({
+      environmentId: EnvironmentId.make("env-b"),
+      id: t2.id,
+      activeProviderThreadId: t1.activeProviderThreadId,
+    });
+    const threads = [otherHostThread, t1, t2];
+    expect(matchSwarmThreadTarget("provider-thread-xyz", threads, "env-a")).toBe(t1);
+    expect(matchSwarmThreadTarget("direct-thread-id", threads, "env-a")).toBe(t2);
+    expect(
+      matchSwarmThreadTarget("provider-thread-xyz", [otherHostThread, t2], "env-a"),
+    ).toBeNull();
+    expect(matchSwarmThreadTarget("direct-thread-id", [otherHostThread, t1], "env-a")).toBeNull();
+    expect(matchSwarmThreadTarget("provider-thread-xyz", threads)).toBe(otherHostThread);
     expect(matchSwarmThreadTarget("brain-conv-unmatched", [t1, t2], "env-a")).toBeNull();
   });
 });

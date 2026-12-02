@@ -111,6 +111,7 @@ function extractStardustError(exit: Exit.Exit<unknown, unknown>): StardustUpdate
 }
 
 function createUpdaterFixture(options: {
+  readonly cacheRoot?: string;
   readonly handleDownload: (
     url: string,
     headers: Record<string, string>,
@@ -119,8 +120,9 @@ function createUpdaterFixture(options: {
   readonly releaseJson?: () => unknown;
   readonly checkActiveWork?: () => Promise<ActiveWorkSummary>;
 }) {
-  const cacheRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "stardust-updater-"));
-  temporaryDirs.push(cacheRoot);
+  const cacheRoot =
+    options.cacheRoot ?? NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "stardust-updater-"));
+  if (options.cacheRoot === undefined) temporaryDirs.push(cacheRoot);
   const sleeps: number[] = [];
   const requestHeaders: Array<Record<string, string>> = [];
   const progressEvents: Array<{ percent: number; transferred: number; total: number }> = [];
@@ -179,6 +181,42 @@ function createUpdaterFixture(options: {
 }
 
 describe("StardustUpdater resilience and active-work protection", () => {
+  it.effect(
+    "rechecks the complete cached installer after restart and downloads again if corrupted",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handleDownload = async () => makeStreamResponse({ chunks: [FULL_PAYLOAD] });
+          const first = createUpdaterFixture({ handleDownload });
+          yield* first.service.checkForUpdates;
+          yield* first.service.downloadUpdate;
+          first.dispose();
+          const assetPath = NodePath.join(first.cacheRoot, "2.7.0", ASSET_NAME);
+
+          const restarted = createUpdaterFixture({ cacheRoot: first.cacheRoot, handleDownload });
+          yield* restarted.service.checkForUpdates;
+          const downloads: string[] = [];
+          yield* restarted.service.on("update-downloaded", (info: { downloadedFile: string }) => {
+            downloads.push(info.downloadedFile);
+          });
+          yield* restarted.service.downloadUpdate;
+          expect(restarted.downloadAttempts()).toBe(0);
+          expect(downloads).toEqual([assetPath]);
+          restarted.dispose();
+
+          NodeFS.writeFileSync(assetPath, Buffer.alloc(FULL_PAYLOAD.length, 7));
+          const corrupted = createUpdaterFixture({ cacheRoot: first.cacheRoot, handleDownload });
+          yield* corrupted.service.checkForUpdates;
+          yield* Effect.all([corrupted.service.downloadUpdate, corrupted.service.downloadUpdate], {
+            concurrency: "unbounded",
+          });
+          expect(corrupted.downloadAttempts()).toBe(1);
+          expect(NodeFS.readFileSync(assetPath)).toEqual(FULL_PAYLOAD);
+          corrupted.dispose();
+        }),
+      ),
+  );
+
   it("parses valid Content-Range headers and rejects malformed ones", () => {
     expect(parseContentRange("bytes 10-61/62")).toEqual({ start: 10, end: 61, total: 62 });
     expect(parseContentRange("bytes 0-9/*")).toEqual({ start: 0, end: 9, total: null });

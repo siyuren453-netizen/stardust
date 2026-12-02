@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
+  type BuildProgressReport,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -27,7 +28,7 @@ import { forkParked } from "../serverActivation.ts";
 import { isProtectedSystemPath } from "../storageTidyFs.ts";
 import * as BuildProgressService from "./buildProgressService.ts";
 
-export type BuildPlatform = (typeof BuildProgressService.BuildProgressReport.Type)["platform"];
+export type BuildPlatform = BuildProgressReport["platform"];
 
 export type BuildStageKey = "preparing" | "building" | "packaging" | "signing" | "finalizing";
 
@@ -66,6 +67,7 @@ export interface TrackedBuildCommand {
   readonly workspaceMeta?: WorkspaceBuildMetadata | null | undefined;
   readonly classification: BuildCommandClassification;
   readonly terminal: boolean;
+  readonly background?: boolean | undefined;
   readonly outputCursor?: OutputCursor | undefined;
   readonly outputTail?: string | undefined;
   readonly artifactPath?: string | undefined;
@@ -142,6 +144,9 @@ const INSTALLER_ARTIFACT_EXT_RE =
 const PRIMARY_INSTALLER_EXT_RE = /\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa)$/i;
 const ERROR_SIGNAL_LINE_RE =
   /(?:^|\b)(?:error(?:\[[^\]]+\]|\s+TS\d+)?|fatal|exception|failed|failure|panic|traceback|cannot find|not found|syntaxerror|typeerror|referenceerror|npm ERR!|ERR_PNPM_|BUILD FAILED|FAILURE:)\b|编译失败|报错|失败/i;
+const BACKGROUND_LAUNCH_RE =
+  /^(?:Tool is running as a background task\.|Command running in background with ID: \S+)/m;
+const PROCESS_EXIT_FOOTER_RE = /(?:^|\n)Process exited with (?:exit )?code (-?\d+)[ \t]*\n\s*$/;
 
 interface OutputCounts {
   readonly compiling: number;
@@ -1427,6 +1432,14 @@ function stripAnsi(text: string): string {
   return text.replace(ANSI_ESCAPE_RE, "").replace(/\r\n?/gu, "\n");
 }
 
+function backgroundLogExitCode(output: string): number | undefined {
+  // Build tools can print a success banner for an intermediate step of the shell command.
+  const code = stripAnsi(output).match(PROCESS_EXIT_FOOTER_RE)?.[1];
+  if (code === undefined) return undefined;
+  const exitCode = Number(code);
+  return Number.isSafeInteger(exitCode) ? exitCode : undefined;
+}
+
 function extractBuildTailError(
   output: string | undefined,
   maxLength = MAX_TAIL_ERROR_LENGTH,
@@ -1765,27 +1778,21 @@ function computeIncrementalOutputScan(
 const pollTrackedBuildLog = Effect.fn("BuildCommandObserver.pollTrackedBuildLog")(function* (
   itemId: string,
   deps: Pick<ObserveCommandExecutionDeps, "buildProgress" | "trackedJobs" | "hostPlatform">,
-  options?: { readonly emitReport?: boolean },
-): Effect.fn.Return<{ readonly continuePolling: boolean; readonly reported: boolean }> {
+): Effect.fn.Return<boolean> {
   const current = deps.trackedJobs?.get(itemId);
   if (!current || current.terminal || !current.logPath || !current.input) {
-    return { continuePolling: false, reported: false };
+    return false;
   }
 
+  const logPath = current.logPath;
   const readResult = yield* Effect.promise(() =>
-    readSafeLogTail(current.logPath!, current.logSnapshot, MAX_LOG_TAIL_BYTES),
+    readSafeLogTail(logPath, current.logSnapshot, MAX_LOG_TAIL_BYTES),
   );
-  if (!readResult.ok) {
-    return { continuePolling: !readResult.permanent, reported: false };
-  }
-  if (readResult.unchanged) {
-    return { continuePolling: true, reported: false };
-  }
-
   const latest = deps.trackedJobs?.get(itemId);
-  if (!latest || latest.terminal) {
-    return { continuePolling: false, reported: false };
-  }
+  if (!latest || latest.terminal) return false;
+  if (latest.logPath !== logPath) return true;
+  if (!readResult.ok) return !readResult.permanent;
+  if (readResult.unchanged) return true;
 
   const scan = computeIncrementalOutputScan(readResult.content, latest.logSnapshot?.cursor);
   const classified = scan.unchanged
@@ -1817,6 +1824,18 @@ const pollTrackedBuildLog = Effect.fn("BuildCommandObserver.pollTrackedBuildLog"
       cursor: scan.cursor,
     },
   };
+  const exitCode = latest.background ? backgroundLogExitCode(readResult.content) : undefined;
+  if (exitCode !== undefined) {
+    deps.trackedJobs?.set(itemId, { ...updated, terminal: true, outputCursor: undefined });
+    yield* reportTrackedBuild(
+      itemId,
+      updated,
+      exitCode === 0 ? "succeeded" : "failed",
+      deps,
+      exitCode === 0 ? undefined : `编译失败（退出码 ${exitCode}）`,
+    );
+    return false;
+  }
   deps.trackedJobs?.set(itemId, updated);
 
   const changed =
@@ -1827,26 +1846,34 @@ const pollTrackedBuildLog = Effect.fn("BuildCommandObserver.pollTrackedBuildLog"
     next.platform !== latest.classification.platform ||
     detectedArtifactPath !== latest.artifactPath;
 
-  if (changed && options?.emitReport !== false) {
-    const jobId = clampText(`cmd:${itemId}`, "cmd:unknown", 200);
-    const sourceThreadId = clampText(String(latest.threadId), "unknown", 200);
-    yield* deps.buildProgress.report({
-      jobId,
-      project: latest.project,
-      platform: next.platform,
-      version: next.version,
-      label: next.label,
-      stage: next.stage,
-      percent: clampInt(next.percent, 0, 100),
-      status: "running",
-      startedAtMs: latest.startedAtMs ?? 0,
-      sourceThreadId,
-      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
-    });
-    return { continuePolling: true, reported: true };
-  }
+  if (changed) yield* reportTrackedBuild(itemId, updated, "running", deps);
+  return true;
+});
 
-  return { continuePolling: true, reported: false };
+const reportTrackedBuild = Effect.fn("BuildCommandObserver.reportTrackedBuild")(function* (
+  itemId: string,
+  job: TrackedBuildCommand,
+  status: BuildProgressService.BuildProgressJobRecord["status"],
+  deps: Pick<ObserveCommandExecutionDeps, "buildProgress">,
+  error?: string,
+) {
+  const { classification, artifactPath } = job;
+  const tailError = status === "failed" ? extractBuildTailError(job.outputTail) : undefined;
+  yield* deps.buildProgress.report({
+    jobId: clampText(`cmd:${itemId}`, "cmd:unknown", 200),
+    project: job.project,
+    platform: classification.platform,
+    version: classification.version,
+    label: classification.label,
+    stage: status === "succeeded" ? "finalizing" : classification.stage,
+    percent: status === "succeeded" ? 100 : clampInt(classification.percent, 0, 99),
+    status,
+    startedAtMs: job.startedAtMs ?? 0,
+    sourceThreadId: clampText(String(job.threadId), "unknown", 200),
+    ...(error !== undefined ? { error } : {}),
+    ...(tailError ? { tailError } : {}),
+    ...(artifactPath ? { artifactPath } : {}),
+  });
 });
 
 export const observeCommandExecutionItem = Effect.fn(
@@ -1920,118 +1947,54 @@ export const observeCommandExecutionItem = Effect.fn(
       workspaceRoot,
       hostPlatform: deps.hostPlatform,
     }) ?? existing?.artifactPath;
-  const detectedLogPath = extractBackgroundLogPath(output ?? outputTail) ?? existing?.logPath;
-  const jobId = clampText(`cmd:${item.id}`, "cmd:unknown", 200);
-  const startedAtMs = existing?.startedAtMs ?? resolveStartedAtMs(item);
-  const sourceThreadId = clampText(String(item.threadId), "unknown", 200);
-
-  if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
-    if (deps.trackedJobs) {
-      setBounded(
-        deps.trackedJobs,
-        item.id,
-        {
-          threadId: item.threadId,
-          runId: item.runId ?? existing?.runId ?? null,
-          input: item.input,
-          startedAtMs,
-          project,
-          workspaceRoot,
-          workspaceMeta,
-          classification: next,
-          terminal: false,
-          outputCursor,
-          outputTail,
-          artifactPath: detectedArtifactPath,
-          logPath: detectedLogPath,
-          logSnapshot: existing?.logSnapshot,
-        },
-        MAX_TRACKED_JOBS,
-      );
-    }
-    yield* deps.buildProgress.report({
-      jobId,
-      project,
-      platform: next.platform,
-      version: next.version,
-      label: next.label,
-      stage: next.stage,
-      percent: clampInt(next.percent, 0, 100),
-      status: "running",
-      startedAtMs,
-      sourceThreadId,
-      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
-    });
-    if (detectedLogPath && deps.onLogPathDetected) {
-      yield* deps.onLogPathDetected(item.id, detectedLogPath);
-    }
-    return true;
-  }
-
-  if (deps.onJobTerminated) {
-    yield* deps.onJobTerminated(item.id);
-  }
-
-  if (deps.trackedJobs) {
-    setBounded(
-      deps.trackedJobs,
-      item.id,
-      {
-        threadId: item.threadId,
-        runId: item.runId ?? existing?.runId ?? null,
-        input: item.input,
-        startedAtMs,
-        project,
-        workspaceRoot,
-        workspaceMeta,
-        classification: next,
-        terminal: true,
-        outputTail,
-        artifactPath: detectedArtifactPath,
-        logPath: detectedLogPath,
-      },
-      MAX_TRACKED_JOBS,
-    );
-  }
-
+  const logPath = extractBackgroundLogPath(output ?? outputTail) ?? existing?.logPath;
+  const launchAcknowledged = output !== undefined && BACKGROUND_LAUNCH_RE.test(stripAnsi(output));
+  const background = launchAcknowledged || existing?.background === true;
+  const failed =
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted" ||
+    (item.status === "completed" &&
+      ((item.exitCode !== undefined && item.exitCode !== 0) ||
+        item.outputIndicatesFailure === true));
+  // A provider can finish the tool call as soon as it launches the background process.
   const succeeded =
     item.status === "completed" &&
-    (item.exitCode === undefined || item.exitCode === 0) &&
-    !item.outputIndicatesFailure;
-
-  if (succeeded) {
-    yield* deps.buildProgress.report({
-      jobId,
-      project,
-      platform: next.platform,
-      version: next.version,
-      label: next.label,
-      stage: "finalizing",
-      percent: 100,
-      status: "succeeded",
-      startedAtMs,
-      sourceThreadId,
-      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
-    });
-    return true;
-  }
-
-  const tailError = extractBuildTailError(output ?? outputTail, MAX_TAIL_ERROR_LENGTH);
-  yield* deps.buildProgress.report({
-    jobId,
+    !failed &&
+    (!background || (item.exitCode === 0 && !launchAcknowledged));
+  const terminal = failed || succeeded;
+  const job: TrackedBuildCommand = {
+    threadId: item.threadId,
+    runId: item.runId ?? existing?.runId ?? null,
+    input: item.input,
+    startedAtMs: existing?.startedAtMs ?? resolveStartedAtMs(item),
     project,
-    platform: next.platform,
-    version: next.version,
-    label: next.label,
-    stage: next.stage,
-    percent: clampInt(next.percent, 0, 100),
-    status: "failed",
-    startedAtMs,
-    sourceThreadId,
-    error: formatFailureReason(item),
-    ...(tailError ? { tailError } : {}),
-    ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
-  });
+    workspaceRoot,
+    workspaceMeta,
+    classification: next,
+    terminal,
+    background,
+    outputCursor: terminal ? undefined : outputCursor,
+    outputTail,
+    artifactPath: detectedArtifactPath,
+    logPath,
+    logSnapshot: logPath === existing?.logPath ? existing?.logSnapshot : undefined,
+  };
+  if (deps.trackedJobs) setBounded(deps.trackedJobs, item.id, job, MAX_TRACKED_JOBS);
+
+  if (terminal) {
+    if (deps.onJobTerminated) yield* deps.onJobTerminated(item.id);
+    yield* reportTrackedBuild(
+      item.id,
+      job,
+      succeeded ? "succeeded" : "failed",
+      deps,
+      failed ? formatFailureReason(item) : undefined,
+    );
+  } else {
+    yield* reportTrackedBuild(item.id, job, "running", deps);
+    if (logPath && deps.onLogPathDetected) yield* deps.onLogPathDetected(item.id, logPath);
+  }
   return true;
 });
 
@@ -2056,83 +2019,24 @@ const settleTrackedJobsForRunTerminal = Effect.fn(
     readonly runId: RunId;
     readonly status: OrchestrationV2Run["status"];
   },
-  deps: Pick<
-    ObserveCommandExecutionDeps,
-    "buildProgress" | "trackedJobs" | "hostPlatform" | "onJobTerminated"
-  >,
-): Effect.fn.Return<number> {
-  if (!TERMINAL_RUN_STATUSES.has(input.status) || !deps.trackedJobs) return 0;
+  deps: Pick<ObserveCommandExecutionDeps, "buildProgress" | "trackedJobs" | "onJobTerminated">,
+): Effect.fn.Return<void> {
+  if (input.status === "completed" || !deps.trackedJobs) return;
 
-  const matchingIds: Array<string> = [];
   for (const [itemId, job] of deps.trackedJobs) {
-    if (!job.terminal && job.threadId === input.threadId && job.runId === input.runId) {
-      matchingIds.push(itemId);
-    }
-  }
-  if (matchingIds.length === 0) return 0;
+    if (job.terminal || job.threadId !== input.threadId || job.runId !== input.runId) continue;
+    // A turn can fail while the provider process and its background commands stay alive.
+    if (job.background && input.status === "failed") continue;
 
-  let settled = 0;
-  for (const itemId of matchingIds) {
-    if (deps.onJobTerminated) {
-      yield* deps.onJobTerminated(itemId);
-    }
-    const existing = deps.trackedJobs.get(itemId);
-    if (!existing || existing.terminal) continue;
-
-    if (existing.logPath && input.status !== "rolled_back") {
-      yield* pollTrackedBuildLog(itemId, deps, { emitReport: false }).pipe(Effect.ignore);
-    }
-    const latest = deps.trackedJobs.get(itemId) ?? existing;
-    deps.trackedJobs.set(itemId, { ...latest, terminal: true, outputCursor: undefined });
-
-    const jobId = clampText(`cmd:${itemId}`, "cmd:unknown", 200);
-    const sourceThreadId = clampText(String(latest.threadId), "unknown", 200);
-    const startedAtMs = latest.startedAtMs ?? 0;
+    deps.trackedJobs.set(itemId, { ...job, terminal: true, outputCursor: undefined });
+    if (deps.onJobTerminated) yield* deps.onJobTerminated(itemId);
 
     if (input.status === "rolled_back") {
-      yield* deps.buildProgress.removeRunning(jobId);
-      settled += 1;
-      continue;
+      yield* deps.buildProgress.removeRunning(clampText(`cmd:${itemId}`, "cmd:unknown", 200));
+    } else {
+      yield* reportTrackedBuild(itemId, job, "failed", deps, formatRunTerminalError(input.status));
     }
-
-    if (input.status === "completed") {
-      yield* deps.buildProgress.report({
-        jobId,
-        project: latest.project,
-        platform: latest.classification.platform,
-        version: latest.classification.version,
-        label: latest.classification.label,
-        stage: "finalizing",
-        percent: 100,
-        status: "succeeded",
-        startedAtMs,
-        sourceThreadId,
-        ...(latest.artifactPath ? { artifactPath: latest.artifactPath } : {}),
-      });
-      settled += 1;
-      continue;
-    }
-
-    const tailError = extractBuildTailError(latest.outputTail, MAX_TAIL_ERROR_LENGTH);
-    yield* deps.buildProgress.report({
-      jobId,
-      project: latest.project,
-      platform: latest.classification.platform,
-      version: latest.classification.version,
-      label: latest.classification.label,
-      stage: latest.classification.stage,
-      percent: clampInt(latest.classification.percent, 0, 100),
-      status: "failed",
-      startedAtMs,
-      sourceThreadId,
-      error: formatRunTerminalError(input.status),
-      ...(tailError ? { tailError } : {}),
-      ...(latest.artifactPath ? { artifactPath: latest.artifactPath } : {}),
-    });
-    settled += 1;
   }
-
-  return settled;
 });
 
 const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(function* (options?: {
@@ -2199,10 +2103,8 @@ const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(functi
     if (!job || job.terminal || !job.logPath) return;
 
     // Perform an immediate poll first so progress advances without waiting for the first tick.
-    const initial = yield* pollTrackedBuildLog(itemId, deps).pipe(
-      Effect.orElseSucceed(() => ({ continuePolling: true, reported: false })),
-    );
-    if (!initial.continuePolling) return;
+    const initial = yield* pollTrackedBuildLog(itemId, deps).pipe(Effect.orElseSucceed(() => true));
+    if (!initial) return;
 
     const poller = yield* Effect.gen(function* () {
       for (let iteration = 0; iteration < MAX_LOG_POLL_ITERATIONS; iteration += 1) {
@@ -2210,9 +2112,9 @@ const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(functi
         const current = trackedJobs.get(itemId);
         if (!current || current.terminal || !current.logPath) break;
         const step = yield* pollTrackedBuildLog(itemId, deps).pipe(
-          Effect.orElseSucceed(() => ({ continuePolling: false, reported: false })),
+          Effect.orElseSucceed(() => false),
         );
-        if (!step.continuePolling) break;
+        if (!step) break;
       }
     }).pipe(
       Effect.ensuring(

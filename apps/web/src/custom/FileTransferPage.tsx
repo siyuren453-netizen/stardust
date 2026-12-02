@@ -113,7 +113,10 @@ import {
 } from "./fileTransferClient";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
-import { useMultiHostEnvironments } from "./multiHostEnvironments";
+import {
+  useMultiHostEnvironments,
+  type MultiHostEnvironmentsResult,
+} from "./multiHostEnvironments";
 import {
   cancelOrDismissWebDropboxUpload,
   cancelOrDismissWebHostUpload,
@@ -491,12 +494,14 @@ function HostFsTextPreviewDialog({
   onClose,
   onSendToComposer,
   onDownload,
+  onCopyFailed,
 }: {
   readonly entry: HostFsEntry | null;
   readonly environmentId: EnvironmentId | null;
   readonly onClose: () => void;
   readonly onSendToComposer: (target: HostFsEntry) => void;
   readonly onDownload: (target: HostFsEntry) => void;
+  readonly onCopyFailed: () => void;
 }) {
   const { t } = useFileTransferText();
   const [state, setState] = useState<{
@@ -540,7 +545,7 @@ function HostFsTextPreviewDialog({
     if (!currentData || !entry) return;
     const ok = await writeTextToClipboard(currentData.content).catch(() => false);
     if (!ok) {
-      toastManager.add({ type: "error", title: t("Copy failed") });
+      onCopyFailed();
       return;
     }
     const activePath = entry.path;
@@ -687,12 +692,20 @@ function ActiveTransferBar({
   );
 }
 
-function HostTransferActivitySection() {
+function HostTransferActivitySection({ environmentId }: { environmentId: EnvironmentId | null }) {
   const { locale, t } = useFileTransferText();
-  const { hostUploads, activeHostDownload, hostDownloadError } = useWebFileTransferSnapshot();
+  const snapshot = useWebFileTransferSnapshot();
+  const matchesHost = (task: { environmentId?: EnvironmentId | null | undefined }) =>
+    (task.environmentId ?? null) === environmentId;
+  const hostUploads = snapshot.hostUploads.filter(matchesHost);
+  const activeHostDownload =
+    snapshot.activeHostDownload && matchesHost(snapshot.activeHostDownload)
+      ? snapshot.activeHostDownload
+      : null;
+  const hostDownloadError = snapshot.hostDownloadErrors.find(matchesHost);
   const showDownloadProgress = activeHostDownload !== null && activeHostDownload.hasStreamProgress;
 
-  if (hostUploads.length === 0 && !showDownloadProgress && hostDownloadError === null) {
+  if (hostUploads.length === 0 && !showDownloadProgress && !hostDownloadError) {
     return null;
   }
 
@@ -735,23 +748,25 @@ function HostTransferActivitySection() {
         />
       ) : null}
 
-      {hostDownloadError !== null ? (
+      {hostDownloadError ? (
         <ActiveTransferBar
           fileName={formatDownloadErrorTitle(locale, hostDownloadError.name)}
           detail={hostDownloadError.error}
           percent={null}
           isError
           actionLabel={t("Dismiss upload")}
-          onAction={dismissWebHostDownloadError}
+          onAction={() => dismissWebHostDownloadError(hostDownloadError.id)}
         />
       ) : null}
     </section>
   );
 }
 
-function DropboxUploadQueueSection() {
+function DropboxUploadQueueSection({ environmentId }: { environmentId: EnvironmentId | null }) {
   const { t } = useFileTransferText();
-  const { dropboxUploads } = useWebFileTransferSnapshot();
+  const dropboxUploads = useWebFileTransferSnapshot().dropboxUploads.filter(
+    (task) => (task.environmentId ?? null) === environmentId,
+  );
 
   if (dropboxUploads.length === 0) {
     return null;
@@ -1010,6 +1025,7 @@ function IncrementalLoadFooter({
 
 function HostFsEntriesTable({
   entries,
+  environmentId,
   nowMs,
   locale,
   folderLabel,
@@ -1024,6 +1040,7 @@ function HostFsEntriesTable({
   onDownloadFile,
 }: {
   readonly entries: readonly HostFsEntry[];
+  readonly environmentId: EnvironmentId | null;
   readonly nowMs: number;
   readonly locale: "zh-CN" | "en";
   readonly folderLabel: string;
@@ -1037,7 +1054,7 @@ function HostFsEntriesTable({
   readonly onRenameEntry: (target: HostFsEntry) => void;
   readonly onDownloadFile: (target: HostFsEntry) => void;
 }) {
-  const activeDownloadPath = useActiveHostDownloadPath();
+  const activeDownloadPath = useActiveHostDownloadPath(environmentId);
   const cols = formatTableHeaders(locale);
   return (
     <div className="-mx-2">
@@ -1073,9 +1090,10 @@ function HostFsEntriesTable({
   );
 }
 
+type TransferToast = Parameters<typeof toastManager.add>[0];
+
 export function FileTransferPage() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
-  const { locale, t } = useFileTransferText();
   const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
   const effectiveEnvironmentId: EnvironmentId | null =
@@ -1083,6 +1101,98 @@ export function FileTransferPage() {
     allTargets.some((target) => target.environmentId === selectedEnvironmentId)
       ? selectedEnvironmentId
       : (primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null);
+  const [visitedHosts, setVisitedHosts] = useState(() => [effectiveEnvironmentId]);
+  const registeredHosts = new Set<EnvironmentId | null>(
+    allTargets.map((target) => target.environmentId),
+  );
+  registeredHosts.add(effectiveEnvironmentId);
+  const retainedHosts = visitedHosts.filter((id) => registeredHosts.has(id));
+  if (
+    retainedHosts.length !== visitedHosts.length ||
+    !visitedHosts.includes(effectiveEnvironmentId)
+  ) {
+    if (!retainedHosts.includes(effectiveEnvironmentId)) retainedHosts.push(effectiveEnvironmentId);
+    setVisitedHosts(retainedHosts);
+  }
+  const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
+
+  const pendingNoticesRef = useRef(new Map<EnvironmentId | null, TransferToast[]>());
+  const isCurrentHost = useStableCallback(
+    (environmentId: EnvironmentId | null) => environmentId === effectiveEnvironmentId,
+  );
+  const notifyHost = useStableCallback(
+    (environmentId: EnvironmentId | null, notice: TransferToast) => {
+      if (isCurrentHost(environmentId)) {
+        toastManager.add(notice);
+      } else if (registeredHosts.has(environmentId)) {
+        const pending = pendingNoticesRef.current.get(environmentId);
+        if (pending) pending.push(notice);
+        else pendingNoticesRef.current.set(environmentId, [notice]);
+      }
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Routes background transfer notifications by their originating host.
+  useEffect(() => {
+    setWebFileTransferNotifier(({ environmentId, type, title }) => {
+      notifyHost(environmentId ?? null, { type, title });
+    });
+    return () => setWebFileTransferNotifier(({ type, title }) => toastManager.add({ type, title }));
+  }, [notifyHost]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Delivers a background notification when its originating host is shown.
+  useEffect(() => {
+    for (const id of pendingNoticesRef.current.keys()) {
+      if (!registeredHosts.has(id)) pendingNoticesRef.current.delete(id);
+    }
+    if (keepAliveHidden) return;
+    const notices = pendingNoticesRef.current.get(effectiveEnvironmentId);
+    if (notices) {
+      pendingNoticesRef.current.delete(effectiveEnvironmentId);
+      for (const notice of notices) toastManager.add(notice);
+    }
+  }, [effectiveEnvironmentId, keepAliveHidden, registeredHosts]);
+
+  return visitedHosts.map((environmentId) => (
+    <FileTransferHostPage
+      key={environmentId ?? ""}
+      effectiveEnvironmentId={environmentId}
+      allTargets={allTargets}
+      labelById={labelById}
+      activeTab={activeTab}
+      onSwitchTab={setActiveTab}
+      onSelectHost={setSelectedEnvironmentId}
+      inactiveHost={environmentId !== effectiveEnvironmentId}
+      keepAliveHidden={keepAliveHidden || environmentId !== effectiveEnvironmentId}
+      isCurrentHost={isCurrentHost}
+      notifyHost={notifyHost}
+    />
+  ));
+}
+
+function FileTransferHostPage({
+  effectiveEnvironmentId,
+  allTargets,
+  labelById,
+  activeTab,
+  onSwitchTab,
+  onSelectHost,
+  inactiveHost,
+  keepAliveHidden,
+  isCurrentHost,
+  notifyHost,
+}: Pick<MultiHostEnvironmentsResult, "allTargets" | "labelById"> & {
+  readonly effectiveEnvironmentId: EnvironmentId | null;
+  readonly activeTab: ActiveTab;
+  readonly onSwitchTab: (tab: ActiveTab) => void;
+  readonly onSelectHost: (environmentId: EnvironmentId) => void;
+  readonly inactiveHost: boolean;
+  readonly keepAliveHidden: boolean;
+  readonly isCurrentHost: (environmentId: EnvironmentId | null) => boolean;
+  readonly notifyHost: (environmentId: EnvironmentId | null, notice: TransferToast) => void;
+}) {
+  const { locale, t } = useFileTransferText();
+  const notify = (notice: TransferToast) => notifyHost(effectiveEnvironmentId, notice);
 
   const fileInputId = useId();
   const hostUploadInputId = useId();
@@ -1093,7 +1203,6 @@ export function FileTransferPage() {
   const hostScrollRef = useRef<HTMLDivElement | null>(null);
   const dropboxScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
   const [isWideSplit, setIsWideSplit] = useState(true);
   const [nowMs, setNowMs] = useState(readNowMs);
 
@@ -1168,9 +1277,8 @@ export function FileTransferPage() {
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostSearchQueryRef = useRef("");
   const hostRecursiveSearchRef = useRef(false);
-  const activeTabRef = useRef<ActiveTab>("host-fs");
   const isWideSplitRef = useRef(true);
-  const initializedEnvRef = useRef<EnvironmentId | null | undefined>(undefined);
+  const initializedRef = useRef(false);
   const hostRootsLoadedRef = useRef(false);
   const envOption = effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {};
 
@@ -1256,7 +1364,7 @@ export function FileTransferPage() {
           setTextLoading(item.id, false);
           if (!result.ok) {
             if (!result.aborted) {
-              toastManager.add({ type: "error", title: result.error });
+              notify({ type: "error", title: result.error });
             }
             return null;
           }
@@ -1285,17 +1393,25 @@ export function FileTransferPage() {
       setRefreshing(true);
     }
 
+    const versionAtStart = lastSyncedVersionRef.current;
     const result = await listFileTransferItems({ ...envOption, signal: controller.signal });
     if (controller.signal.aborted) return;
 
     setNowMs(readNowMs());
     if (result.ok) {
-      setItems(result.data.items);
-      pruneLoadedTexts(new Set(result.data.items.map((item) => item.id)));
-      setRetentionDays(result.data.retentionDays);
-      setMaxFileBytes(result.data.maxFileBytes);
-      maxFileBytesRef.current = result.data.maxFileBytes;
-      lastSyncedVersionRef.current = result.data.version;
+      const syncedVersion = lastSyncedVersionRef.current;
+      if (
+        syncedVersion === versionAtStart ||
+        syncedVersion === null ||
+        result.data.version >= syncedVersion
+      ) {
+        setItems(result.data.items);
+        pruneLoadedTexts(new Set(result.data.items.map((item) => item.id)));
+        setRetentionDays(result.data.retentionDays);
+        setMaxFileBytes(result.data.maxFileBytes);
+        maxFileBytesRef.current = result.data.maxFileBytes;
+        lastSyncedVersionRef.current = result.data.version;
+      }
       setLoadError(null);
     } else if (!result.aborted) {
       setLoadError(result.error);
@@ -1455,41 +1571,6 @@ export function FileTransferPage() {
     }
   };
 
-  const handleSelectHost = (nextEnvId: EnvironmentId) => {
-    if (nextEnvId === effectiveEnvironmentId) return;
-    initializedEnvRef.current = undefined;
-    hostRootsLoadedRef.current = false;
-    listAbortRef.current?.abort();
-    hostRootsAbortRef.current?.abort();
-    hostListAbortRef.current?.abort();
-    setSelectedEnvironmentId(nextEnvId);
-    setItems([]);
-    setLoading(true);
-    setLoadError(null);
-    setConnectionState("connecting");
-    lastSyncedVersionRef.current = null;
-    loadedTextByIdRef.current = {};
-    setLoadedTextById({});
-    setImagePreview(null);
-    setHostRoots([]);
-    setHostRootsLoading(true);
-    setHostRootsError(null);
-    hostPathRef.current = "";
-    setHostPath("");
-    setHostParentPath(null);
-    setHostBreadcrumbs([]);
-    setHostEntries([]);
-    setHostTotalCount(0);
-    setHostSkippedCount(0);
-    setHostListError(null);
-    setHostSearchDraft("");
-    setHostSearchQuery("");
-    hostSearchQueryRef.current = "";
-    setHostSearchTruncated(false);
-    setHostSearchScannedCount(0);
-    setHostPreviewEntry(null);
-  };
-
   const handleRefresh = () => {
     if (isWideSplit || activeTab === "host-fs") {
       if (hostPathRef.current) {
@@ -1535,14 +1616,14 @@ export function FileTransferPage() {
     if (!snippet.trim()) return;
     const result = insertTextIntoActiveComposer(snippet, { allowRememberedFallback: true });
     if (result.inserted) {
-      toastManager.add({
+      notify({
         type: "success",
         title: t("Inserted into composer"),
         description: entry.name,
       });
       return;
     }
-    toastManager.add({
+    notify({
       type: "info",
       title: t("No active composer target"),
     });
@@ -1552,7 +1633,7 @@ export function FileTransferPage() {
     if (mkdirSubmitting || !hostPathRef.current) return;
     const trimmed = mkdirNameDraft.trim();
     if (!trimmed) {
-      toastManager.add({ type: "info", title: t("New folder empty") });
+      notify({ type: "info", title: t("New folder empty") });
       return;
     }
     setMkdirSubmitting(true);
@@ -1565,7 +1646,7 @@ export function FileTransferPage() {
     if (result.ok) {
       setMkdirDialogOpen(false);
       setMkdirNameDraft("");
-      toastManager.add({
+      notify({
         type: "success",
         title: t("New folder created", { name: result.entry.name }),
       });
@@ -1577,7 +1658,7 @@ export function FileTransferPage() {
       );
       return;
     }
-    toastManager.add({ type: "error", title: result.error });
+    notify({ type: "error", title: result.error });
   };
 
   const handleOpenRenameDialog = useStableCallback((entry: HostFsEntry) => {
@@ -1589,7 +1670,7 @@ export function FileTransferPage() {
     if (renameSubmitting || !renameTarget) return;
     const trimmed = renameDraft.trim();
     if (!trimmed) {
-      toastManager.add({ type: "info", title: t("Rename empty") });
+      notify({ type: "info", title: t("Rename empty") });
       return;
     }
     if (trimmed === renameTarget.name) {
@@ -1607,7 +1688,7 @@ export function FileTransferPage() {
       const renamedName = result.entry.name;
       setRenameTarget(null);
       setRenameDraft("");
-      toastManager.add({
+      notify({
         type: "success",
         title: t("Rename succeeded", { name: renamedName }),
       });
@@ -1621,14 +1702,14 @@ export function FileTransferPage() {
       }
       return;
     }
-    toastManager.add({ type: "error", title: result.error });
+    notify({ type: "error", title: result.error });
   };
 
   const handleSendText = async () => {
     if (sendingTextRef.current) return;
     const draftSnapshot = textDraft;
     if (!draftSnapshot.trim()) {
-      toastManager.add({ type: "info", title: t("Text send empty") });
+      notify({ type: "info", title: t("Text send empty") });
       return;
     }
     sendingTextRef.current = true;
@@ -1641,7 +1722,7 @@ export function FileTransferPage() {
       sendingTextRef.current = false;
       setSendingText(false);
       setTextDraft((current) => restoreTextDraftAfterFailedSend(current, draftSnapshot));
-      toastManager.add({
+      notify({
         type: "error",
         title:
           error instanceof Error && error.message.trim().length > 0
@@ -1666,10 +1747,10 @@ export function FileTransferPage() {
         }));
       }
       setItems((current) => mergeTransferItem(current, result.item));
-      toastManager.add({ type: "success", title: t("Text sent") });
+      notify({ type: "success", title: t("Text sent") });
     } else {
       setTextDraft((current) => restoreTextDraftAfterFailedSend(current, draftSnapshot));
-      toastManager.add({ type: "error", title: result.error });
+      notify({ type: "error", title: result.error });
     }
   };
 
@@ -1677,7 +1758,7 @@ export function FileTransferPage() {
     if (pastingClipboard) return;
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     if (!clipboard) {
-      toastManager.add({ type: "info", title: t("Clipboard denied") });
+      notify({ type: "info", title: t("Clipboard denied") });
       return;
     }
     setPastingClipboard(true);
@@ -1744,15 +1825,15 @@ export function FileTransferPage() {
         setNowMs(readNowMs());
         lastSyncedVersionRef.current = result.version;
         setItems((current) => mergeTransferItem(current, result.item));
-        toastManager.add({ type: "success", title: t("Text sent") });
+        notify({ type: "success", title: t("Text sent") });
       } else {
-        toastManager.add({ type: "error", title: result.error });
+        notify({ type: "error", title: result.error });
       }
       return;
     }
 
     setPastingClipboard(false);
-    toastManager.add({
+    notify({
       type: "info",
       title: permissionError ? t("Clipboard denied") : t("Clipboard empty"),
     });
@@ -1772,7 +1853,7 @@ export function FileTransferPage() {
     const payload = extractClipboardTransferPayload(event.clipboardData, readNowMs());
     if (payload.files.length > 0) {
       event.preventDefault();
-      if (!isWideSplitRef.current && activeTabRef.current === "host-fs") {
+      if (!isWideSplitRef.current && activeTab === "host-fs") {
         enqueueHostFiles(payload.files);
       } else {
         enqueueFiles(payload.files);
@@ -1780,7 +1861,7 @@ export function FileTransferPage() {
       return;
     }
 
-    if (!isWideSplitRef.current && activeTabRef.current !== "dropbox") {
+    if (!isWideSplitRef.current && activeTab !== "dropbox") {
       return;
     }
 
@@ -1792,15 +1873,11 @@ export function FileTransferPage() {
       current.trim().length > 0 ? `${current}\n${payload.text}` : payload.text,
     );
     textInputRef.current?.focus();
-    toastManager.add({ type: "info", title: t("Pasted into text box") });
+    notify({ type: "info", title: t("Pasted into text box") });
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, SSE live updates, and background transfer completion sync while visible; parking via keep-alive tears down page SSE/fetches immediately while background uploads/downloads continue.
   useEffect(() => {
-    setWebFileTransferNotifier((notice) => {
-      toastManager.add({ type: notice.type, title: notice.title });
-    });
-
     if (keepAliveHidden) {
       listAbortRef.current?.abort();
       hostRootsAbortRef.current?.abort();
@@ -1810,14 +1887,20 @@ export function FileTransferPage() {
 
     const abortController = new AbortController();
     textFetchAbortRef.current = abortController;
-    const isInitialForEnv = initializedEnvRef.current !== effectiveEnvironmentId;
-    initializedEnvRef.current = effectiveEnvironmentId;
-    if (isInitialForEnv) {
+    if (!initializedRef.current) {
+      initializedRef.current = true;
       void loadHostRoots(true);
       void fetchItems("initial");
     } else {
       if (!hostRootsLoadedRef.current) {
         void loadHostRoots(true);
+      } else if (hostPathRef.current) {
+        void loadHostDirectory(
+          hostPathRef.current,
+          hostSearchQueryRef.current,
+          hostSortRef.current,
+          hostRecursiveSearchRef.current,
+        );
       }
       void fetchItems("silent");
     }
@@ -1851,14 +1934,7 @@ export function FileTransferPage() {
     });
 
     const unsubscribeTransferCompletion = subscribeWebFileTransferCompletion((event) => {
-      if (event.kind === "dropbox-upload" && event.status === "completed" && event.item) {
-        setNowMs(readNowMs());
-        if (event.version !== undefined) {
-          lastSyncedVersionRef.current = event.version;
-        }
-        setItems((current) => mergeTransferItem(current, event.item!));
-        return;
-      }
+      if ((event.environmentId ?? null) !== effectiveEnvironmentId) return;
       if (
         event.kind === "host-upload" &&
         event.status === "completed" &&
@@ -1881,12 +1957,36 @@ export function FileTransferPage() {
       listAbortRef.current?.abort();
       hostRootsAbortRef.current?.abort();
       hostListAbortRef.current?.abort();
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
     };
   }, [fetchItems, loadHostDirectory, loadHostRoots, effectiveEnvironmentId, keepAliveHidden]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears the copy indicator timer when the host page unmounts.
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Applies upload receipts to the originating list even while another host is visible.
+  useEffect(() => {
+    return subscribeWebFileTransferCompletion((event) => {
+      if (
+        (event.environmentId ?? null) !== effectiveEnvironmentId ||
+        event.kind !== "dropbox-upload" ||
+        event.status !== "completed" ||
+        !event.item
+      )
+        return;
+      if (event.version !== undefined) {
+        if (lastSyncedVersionRef.current !== null && event.version < lastSyncedVersionRef.current)
+          return;
+        lastSyncedVersionRef.current = event.version;
+      }
+      const item = event.item;
+      setNowMs(readNowMs());
+      setItems((current) => mergeTransferItem(current, item));
+    });
+  }, [effectiveEnvironmentId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces host directory search queries while visible before issuing server requests.
   useEffect(() => {
@@ -1921,11 +2021,6 @@ export function FileTransferPage() {
     };
   }, [handleGlobalPaste, keepAliveHidden]);
 
-  const handleSwitchTab = (nextTab: ActiveTab) => {
-    activeTabRef.current = nextTab;
-    setActiveTab(nextTab);
-  };
-
   const handleInsertItemIntoComposer = async (item: FileTransferItem) => {
     let snippet: string | null = null;
     if (item.kind === "text") {
@@ -1938,17 +2033,17 @@ export function FileTransferPage() {
     } else {
       snippet = item.name;
     }
-    if (!snippet || !snippet.trim()) return;
+    if (!snippet || !snippet.trim() || !isCurrentHost(effectiveEnvironmentId)) return;
     const result = insertTextIntoActiveComposer(snippet, { allowRememberedFallback: true });
     if (result.inserted) {
-      toastManager.add({
+      notify({
         type: "success",
         title: t("Inserted into composer"),
         description: item.name,
       });
       return;
     }
-    toastManager.add({
+    notify({
       type: "info",
       title: t("No active composer target"),
     });
@@ -1961,12 +2056,10 @@ export function FileTransferPage() {
         ? await ensureFullTextLoaded(item)
         : (item.textPreview ?? item.name);
     }
-    if (content === null) {
-      return;
-    }
+    if (content === null || !isCurrentHost(effectiveEnvironmentId)) return;
     const copied = await writeTextToClipboard(content).catch(() => false);
     if (!copied) {
-      toastManager.add({ type: "error", title: t("Copy failed") });
+      notify({ type: "error", title: t("Copy failed") });
       return;
     }
     setCopiedId(item.id);
@@ -1985,9 +2078,9 @@ export function FileTransferPage() {
     const result = await revealFileTransferItem(item.id, envOption);
     setItemBusy(item.id, false);
     if (result.ok) {
-      toastManager.add({ type: "success", title: t("Reveal succeeded") });
+      notify({ type: "success", title: t("Reveal succeeded") });
     } else {
-      toastManager.add({ type: "error", title: result.error });
+      notify({ type: "error", title: result.error });
     }
   };
 
@@ -1997,7 +2090,7 @@ export function FileTransferPage() {
     const result = await downloadFileTransferItem(item, envOption);
     setItemBusy(item.id, false);
     if (result.ok) return;
-    toastManager.add({ type: "error", title: result.error });
+    notify({ type: "error", title: result.error });
   };
 
   const handleDeleteItem = async (item: FileTransferItem) => {
@@ -2014,12 +2107,10 @@ export function FileTransferPage() {
         loadedTextByIdRef.current = next;
         setLoadedTextById(next);
       }
-      if (imagePreview?.item.id === item.id) {
-        setImagePreview(null);
-      }
-      toastManager.add({ type: "success", title: t("Delete succeeded") });
+      setImagePreview((current) => (current?.item.id === item.id ? null : current));
+      notify({ type: "success", title: t("Delete succeeded") });
     } else {
-      toastManager.add({ type: "error", title: result.error });
+      notify({ type: "error", title: result.error });
     }
   };
 
@@ -2036,18 +2127,18 @@ export function FileTransferPage() {
         loadedTextByIdRef.current = {};
         setLoadedTextById({});
         setImagePreview(null);
-        toastManager.add({ type: "success", title: t("Clear all succeeded") });
+        notify({ type: "success", title: t("Clear all succeeded") });
       } else if (result.deletedCount > 0) {
-        toastManager.add({
+        notify({
           type: "success",
           title: t("Clear expired succeeded", { count: result.deletedCount }),
         });
         void fetchItems("silent");
       } else {
-        toastManager.add({ type: "info", title: t("Clear expired none") });
+        notify({ type: "info", title: t("Clear expired none") });
       }
     } else {
-      toastManager.add({ type: "error", title: result.error });
+      notify({ type: "error", title: result.error });
     }
   };
 
@@ -2177,6 +2268,8 @@ export function FileTransferPage() {
   const hostPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "host-fs");
   const dropboxPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "dropbox");
 
+  if (inactiveHost) return null;
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div
@@ -2205,7 +2298,7 @@ export function FileTransferPage() {
               <Select
                 value={effectiveEnvironmentId}
                 onValueChange={(value) => {
-                  if (value) handleSelectHost(value as EnvironmentId);
+                  if (value) onSelectHost(value as EnvironmentId);
                 }}
               >
                 <SelectTrigger size="compact" variant="ghost" aria-label={t("Select host")}>
@@ -2256,7 +2349,7 @@ export function FileTransferPage() {
               type="button"
               role="tab"
               aria-selected={activeTab === "host-fs"}
-              onClick={() => handleSwitchTab("host-fs")}
+              onClick={() => onSwitchTab("host-fs")}
               className={cn(
                 "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 activeTab === "host-fs"
@@ -2271,7 +2364,7 @@ export function FileTransferPage() {
               type="button"
               role="tab"
               aria-selected={activeTab === "dropbox"}
-              onClick={() => handleSwitchTab("dropbox")}
+              onClick={() => onSwitchTab("dropbox")}
               className={cn(
                 "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 activeTab === "dropbox"
@@ -2565,7 +2658,7 @@ export function FileTransferPage() {
               </div>
 
               {/* Isolated active transfer queue bar */}
-              <HostTransferActivitySection />
+              <HostTransferActivitySection environmentId={effectiveEnvironmentId} />
 
               {hostListError ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
@@ -2604,6 +2697,7 @@ export function FileTransferPage() {
               ) : hostEntries.length > 0 ? (
                 <div>
                   <HostFsEntriesTable
+                    environmentId={effectiveEnvironmentId}
                     entries={visibleHostEntries}
                     nowMs={nowMs}
                     locale={locale}
@@ -2735,7 +2829,7 @@ export function FileTransferPage() {
               </div>
 
               {/* Isolated dropbox upload queue */}
-              <DropboxUploadQueueSection />
+              <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
 
               {loadError ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
@@ -3018,6 +3112,7 @@ export function FileTransferPage() {
           onClose={() => setHostPreviewEntry(null)}
           onSendToComposer={handleSendHostEntryToComposer}
           onDownload={handleDownloadHostEntry}
+          onCopyFailed={() => notify({ type: "error", title: t("Copy failed") })}
         />
 
         {/* New folder dialog */}

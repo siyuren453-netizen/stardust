@@ -136,10 +136,20 @@ function isRetryableHttpStatus(status: number): boolean {
 
 async function readExistingFileSize(filePath: string): Promise<number> {
   try {
-    const stat = await NodeFS.promises.stat(filePath);
+    const stat = await NodeFS.promises.lstat(filePath);
     return stat.isFile() ? stat.size : 0;
   } catch {
     return 0;
+  }
+}
+
+async function hasVerifiedAsset(assetPath: string, release: StardustRelease): Promise<boolean> {
+  if ((await readExistingFileSize(assetPath)) !== release.asset.size) return false;
+  try {
+    await verifyFileSha256(assetPath, release.asset.sha256);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -464,8 +474,13 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
     const release = latest;
     if (!release)
       throw new StardustUpdateError("no-download", "no release found by the last check");
+    const versionDir = NodePath.join(installer.cacheRoot, release.version);
+    const assetPath = NodePath.join(versionDir, release.asset.name);
+    const hasCachedAsset = await hasVerifiedAsset(assetPath, release);
     if (
-      prepared?.release.asset.sha256 === release.asset.sha256 &&
+      hasCachedAsset &&
+      prepared?.release.version === release.version &&
+      prepared.release.asset.sha256 === release.asset.sha256 &&
       prepared.release.asset.name === release.asset.name &&
       NodeFS.existsSync(prepared.payloadPath)
     ) {
@@ -478,7 +493,6 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
     const prepare = await installer.beforeDownload(release);
     prepared = null;
     await NodeFS.promises.mkdir(installer.cacheRoot, { recursive: true });
-    const versionDir = NodePath.join(installer.cacheRoot, release.version);
     // Drop earlier downloads; only the release being fetched is kept.
     for (const entry of await NodeFS.promises.readdir(installer.cacheRoot, {
       withFileTypes: true,
@@ -494,35 +508,36 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
         });
       }
     }
-    const assetPath = NodePath.join(versionDir, release.asset.name);
-    const partialPath = `${assetPath}.part`;
-    const partialMetaPath = `${partialPath}.meta.json`;
-    const existingMeta = await readPartialMeta(partialMetaPath);
-    const existingSize = await readExistingFileSize(partialPath);
-    const canKeepPartial =
-      existingSize > 0 &&
-      existingSize <= release.asset.size &&
-      matchesPartialMeta(existingMeta, release);
-    if (!canKeepPartial) {
-      await NodeFS.promises.rm(versionDir, { recursive: true, force: true });
-      await NodeFS.promises.mkdir(versionDir, { recursive: true });
-      await writePartialMeta(partialMetaPath, release);
-    } else {
-      await NodeFS.promises.mkdir(versionDir, { recursive: true });
-    }
     try {
-      await downloadToFile({
-        fetch: deps.fetch,
-        url: release.asset.url,
-        filePath: partialPath,
-        expectedSize: release.asset.size,
-        now,
-        sleep,
-        onProgress: (progress) => events.emit("download-progress", progress),
-      });
-      await verifyFileSha256(partialPath, release.asset.sha256);
-      await NodeFS.promises.rm(partialMetaPath, { force: true }).catch(() => {});
-      await NodeFS.promises.rename(partialPath, assetPath);
+      if (!hasCachedAsset) {
+        const partialPath = `${assetPath}.part`;
+        const partialMetaPath = `${partialPath}.meta.json`;
+        const existingMeta = await readPartialMeta(partialMetaPath);
+        const existingSize = await readExistingFileSize(partialPath);
+        const canKeepPartial =
+          existingSize > 0 &&
+          existingSize <= release.asset.size &&
+          matchesPartialMeta(existingMeta, release);
+        if (canKeepPartial) {
+          await NodeFS.promises.rm(assetPath, { force: true });
+        } else {
+          await NodeFS.promises.rm(versionDir, { recursive: true, force: true });
+          await NodeFS.promises.mkdir(versionDir, { recursive: true });
+          await writePartialMeta(partialMetaPath, release);
+        }
+        await downloadToFile({
+          fetch: deps.fetch,
+          url: release.asset.url,
+          filePath: partialPath,
+          expectedSize: release.asset.size,
+          now,
+          sleep,
+          onProgress: (progress) => events.emit("download-progress", progress),
+        });
+        await verifyFileSha256(partialPath, release.asset.sha256);
+        await NodeFS.promises.rename(partialPath, assetPath);
+        await NodeFS.promises.rm(partialMetaPath, { force: true }).catch(() => {});
+      }
       const payloadPath = await prepare(assetPath, versionDir);
       prepared = { release, payloadPath, versionDir };
     } catch (error) {

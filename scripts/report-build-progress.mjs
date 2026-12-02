@@ -100,6 +100,7 @@ async function writeFallback(stateDir, report) {
   }
 }
 
+/** @param {import("@t3tools/contracts").BuildProgressReport} input */
 export async function reportBuildProgress(input) {
   const report = { ...input, updatedAtMs: input.updatedAtMs ?? Date.now() };
   const stateDirs = resolveFallbackStateDirs();

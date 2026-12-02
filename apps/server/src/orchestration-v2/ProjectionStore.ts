@@ -609,6 +609,7 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly getArchiveBlockReason: (
     threadId: ThreadId,
+    descendantIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<
     "active-run" | "pending-request" | "active-child" | "scheduled-task" | "unavailable" | null,
     ProjectionStoreV2Error
@@ -7214,12 +7215,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const getArchiveBlockReason: ProjectionStoreV2Shape["getArchiveBlockReason"] = Effect.fn(
       "ProjectionStore.getArchiveBlockReason",
-    )(function* (threadId) {
+    )(function* (threadId, descendantIds) {
       return yield* sql<{
         reason: "active-run" | "pending-request" | "active-child" | "scheduled-task" | null;
       }>`
+        WITH children(id) AS (
+          SELECT t.thread_id FROM json_each(${encodeIdList(descendantIds)}) AS ids
+          JOIN orchestration_v2_projection_threads AS t ON t.thread_id = ids.value
+          WHERE t.archived_at IS NULL AND t.deleted_at IS NULL
+            AND COALESCE(json_extract(t.payload_json, '$.assistantProfile.kind'), '') NOT IN ('butler', 'assistant')
+        )
         SELECT CASE
-          WHEN EXISTS (SELECT 1 FROM scheduled_tasks WHERE thread_id = ${threadId} AND enabled = 1)
+          WHEN EXISTS (SELECT 1 FROM scheduled_tasks
+            WHERE enabled = 1 AND (thread_id = ${threadId} OR thread_id IN (SELECT id FROM children)))
             THEN 'scheduled-task'
           WHEN EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
             WHERE thread_id = ${threadId} AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
@@ -7228,16 +7236,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             WHERE thread_id = ${threadId} AND status = 'pending')
             THEN 'pending-request'
           WHEN EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents
-            WHERE thread_id = ${threadId} AND status IN ('pending', 'queued', 'starting', 'running', 'waiting'))
-            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_threads child
-              WHERE child.deleted_at IS NULL
-                AND json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
-                AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                AND (EXISTS (SELECT 1 FROM orchestration_v2_projection_runs run
-                  WHERE run.thread_id = child.thread_id
-                    AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
-                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-                    WHERE request.thread_id = child.thread_id AND request.status = 'pending')))
+            WHERE (thread_id = ${threadId} OR thread_id IN (SELECT id FROM children))
+              AND status IN ('pending', 'queued', 'starting', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id IN (SELECT id FROM children)
+                AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests
+              WHERE thread_id IN (SELECT id FROM children) AND status = 'pending')
             THEN 'active-child'
           ELSE NULL END AS reason
       `.pipe(

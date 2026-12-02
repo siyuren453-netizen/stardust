@@ -347,8 +347,8 @@ describe("CustomApiClient security & protocol parsing", () => {
           'data: {"choices":[{"delta":{"content":"<think> more</think>Reading now"}}]}\n\n',
           'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\\"path\\":\\"REA"}}]}}]}\n\n',
           'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"DME.md\\"}"}}]}}]}\n\n',
-          'data: {"usage":{"prompt_tokens":12,"completion_tokens":8},"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
-          "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          'data: {"usage":{"prompt_tokens":12,"completion_tokens":8},"choices":[]}\n\n',
         ]),
     });
     expect(openAiResult.reasoning).toBe("Check file more");
@@ -385,6 +385,7 @@ describe("CustomApiClient security & protocol parsing", () => {
           'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n',
           'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done!"}}\n\n',
           'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n',
+          'event: message_stop\ndata: {"type":"message_stop"}\n\n',
         ]),
     });
     expect(anthropicResult.reasoning).toBe("Plan first");
@@ -419,6 +420,56 @@ describe("CustomApiClient security & protocol parsing", () => {
     expect(ollamaResult.text).toBe("Listing now");
     expect(ollamaResult.toolCalls[0]?.name).toBe("list_files");
   });
+
+  it.each([
+    {
+      protocol: "openai-compatible",
+      json: { choices: [{ message: { content: "complete" } }] },
+      truncated: () =>
+        makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[],"usage":{"completion_tokens":2}}\n\n',
+        ]),
+    },
+    {
+      protocol: "anthropic-compatible",
+      json: { content: [{ type: "text", text: "complete" }] },
+      truncated: () =>
+        makeSseResponse([
+          'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+          'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+        ]),
+    },
+    {
+      protocol: "ollama",
+      json: { message: { content: "complete" }, done: true },
+      truncated: () =>
+        makeNdjsonResponse(['{"message":{"content":"partial"},"done":false,"done_reason":"stop"}']),
+    },
+  ] as const)(
+    "rejects truncated $protocol streams while accepting complete JSON replies",
+    async ({ protocol, json, truncated }) => {
+      const onDelta = vi.fn();
+      const request = {
+        protocol,
+        baseUrl: "https://api.example.com",
+        model: "test-model",
+        messages: [{ role: "user", content: "Hello" }],
+        dnsLookup: ALLOW_PUBLIC_DNS,
+      } as const;
+      await expect(
+        streamCustomApiChat({
+          ...request,
+          fetchImpl: async () => truncated(),
+          onDelta,
+        }),
+      ).rejects.toMatchObject({ code: "stream_truncated", retryable: true });
+      expect(onDelta).toHaveBeenCalledExactlyOnceWith({ type: "text", delta: "partial" });
+      await expect(
+        streamCustomApiChat({ ...request, fetchImpl: async () => Response.json(json) }),
+      ).resolves.toMatchObject({ text: "complete" });
+    },
+  );
 
   it("redacts sk-/Bearer tokens and the exact runtime apiKey literal in HTTP and network error messages", async () => {
     await expect(
@@ -697,6 +748,7 @@ describe("CustomApiClient security & protocol parsing", () => {
         seenUrls.push(String(url));
         return makeSseResponse([
           'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+          'data: {"type":"message_stop"}\n\n',
         ]);
       },
     });
@@ -801,6 +853,7 @@ describe("CustomApiClient security & protocol parsing", () => {
           'data:{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"README.md\\"}"}}\n\n',
           'data:{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_inline","name":"list_files","input":{"path":"src"}}}\n\n',
           'data:{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":15,"output_tokens":9}}\n\n',
+          "event:message_stop\ndata:{}\n\n",
         ]);
       },
     });
@@ -1241,11 +1294,17 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
           const instanceId = ProviderInstanceId.make("custom_api_1");
 
           const runScenario = Effect.fn("CustomApi.test.runScenario")(function* (
-            decision: "accept" | "decline",
+            decision: "accept" | "decline" | "truncated",
           ) {
             let round = 0;
             const mockFetch = vi.fn<typeof fetch>(async () => {
               round += 1;
+              if (decision === "truncated") {
+                return makeSseResponse([
+                  'data: {"choices":[{"delta":{"reasoning_content":"Thinking"}}]}\n\n',
+                  'data: {"choices":[{"delta":{"content":"Partial answer"}}]}\n\n',
+                ]);
+              }
               if (round === 1) {
                 return makeSseResponse([
                   'data: {"choices":[{"delta":{"reasoning_content":"Need to create a file"}}]}\n\n',
@@ -1300,7 +1359,8 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                     collectedEvents.push(event);
                     if (
                       event.type === "runtime_request.updated" &&
-                      event.runtimeRequest.status === "pending"
+                      event.runtimeRequest.status === "pending" &&
+                      decision !== "truncated"
                     ) {
                       yield* session.respondToRuntimeRequest({
                         requestId: event.runtimeRequest.id,
@@ -1369,13 +1429,38 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
           expect(NodeFS.readFileSync(NodePath.join(ws.dir, "result-accept.txt"), "utf8")).toBe(
             "verified",
           );
+
+          const truncatedEvents = yield* runScenario("truncated");
+          expect(truncatedEvents).toContainEqual(
+            expect.objectContaining({
+              type: "turn.terminal",
+              status: "failed",
+              failure: expect.objectContaining({ code: "stream_truncated", retryable: true }),
+            }),
+          );
+          for (const [type, text] of [
+            ["assistant_message", "Partial answer"],
+            ["reasoning", "Thinking"],
+          ]) {
+            expect(truncatedEvents).toContainEqual(
+              expect.objectContaining({
+                type: "turn_item.updated",
+                turnItem: expect.objectContaining({
+                  type,
+                  text,
+                  status: "failed",
+                  streaming: false,
+                }),
+              }),
+            );
+          }
         }),
       ),
   );
 
-  effectIt.effect(
-    "gates non-read-only MCP tools under auto-accept-edits while allowing read-only MCP tools",
-    () =>
+  effectIt.effect.each(["decline", "stop at approval", "stop during execution"] as const)(
+    "settles the full tool batch when the user chooses %s",
+    (action) =>
       Effect.scoped(
         Effect.gen(function* () {
           const ws = yield* Effect.acquireRelease(Effect.sync(makeTempWorkspace), (workspace) =>
@@ -1386,6 +1471,8 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
 
           let modelRound = 0;
           const mcpCalls: string[] = [];
+          const executionStarted = Promise.withResolvers<void>();
+          const toolResults: Array<Array<{ tool_call_id: string; content: string }>> = [];
           const mockFetch = vi.fn<typeof fetch>(async (url, init) => {
             if (String(url).startsWith("http://127.0.0.1:4321/mcp")) {
               const payload = JSON.parse(String(init?.body ?? "{}")) as {
@@ -1414,6 +1501,13 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                 });
               }
               mcpCalls.push(payload.params?.name ?? "");
+              if (payload.params?.name === "mutate_remote") {
+                const signal = init?.signal;
+                return new Promise<Response>((_resolve, reject) => {
+                  signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+                  executionStarted.resolve();
+                });
+              }
               return Response.json({
                 jsonrpc: "2.0",
                 id: 1,
@@ -1423,11 +1517,48 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
 
             modelRound += 1;
             if (modelRound === 1) {
+              const calls = [
+                { id: "call_ro", name: "read_status" },
+                { id: "call_rw", name: "mutate_remote" },
+                ...(action === "decline" ? [] : [{ id: "call_later", name: "read_status" }]),
+              ].map(({ id, name }, index) => ({
+                index,
+                id,
+                function: { name: `t3_mcp__${name}`, arguments: "{}" },
+              }));
               return makeSseResponse([
-                `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_ro","function":{"name":"t3_mcp__read_status","arguments":"{}"}},{"index":1,"id":"call_rw","function":{"name":"t3_mcp__mutate_remote","arguments":"{}"}}]}}]}\n\n`,
+                `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: calls } }] })}\n\n`,
                 'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
                 "data: [DONE]\n\n",
               ]);
+            }
+            const { messages } = JSON.parse(String(init?.body)) as {
+              messages: Array<{
+                role: string;
+                tool_calls?: Array<{ id: string }>;
+                tool_call_id: string;
+                content: string;
+              }>;
+            };
+            const batchIndex = messages.findIndex((message) => message.tool_calls?.length);
+            const expectedIds = messages[batchIndex]?.tool_calls?.map((call) => call.id);
+            const results = messages.slice(
+              batchIndex + 1,
+              batchIndex + 1 + (expectedIds?.length ?? 0),
+            );
+            if (
+              !expectedIds ||
+              !results.every(
+                (result, index) =>
+                  result.role === "tool" && result.tool_call_id === expectedIds[index],
+              ) ||
+              messages.filter((message) => message.role === "tool").length !== expectedIds.length
+            ) {
+              return Response.json({ error: "Missing tool results" }, { status: 400 });
+            }
+            toolResults.push(results);
+            if (modelRound === 3) {
+              return Response.json({ error: "Service temporarily unavailable" }, { status: 503 });
             }
             return makeSseResponse([
               'data: {"choices":[{"delta":{"content":"All done"}}]}\n\n',
@@ -1473,32 +1604,6 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                 },
               });
 
-              const terminalDeferred = yield* Deferred.make<void>();
-              const sub = yield* session.subscribeEvents!;
-              const collector = yield* Stream.runForEach(sub.events, (event) =>
-                Effect.gen(function* () {
-                  if (
-                    event.type === "turn_item.updated" &&
-                    event.turnItem.type === "approval_request" &&
-                    event.turnItem.status === "waiting"
-                  ) {
-                    approvalPrompts.push(event.turnItem.prompt ?? "");
-                  }
-                  if (
-                    event.type === "runtime_request.updated" &&
-                    event.runtimeRequest.status === "pending"
-                  ) {
-                    yield* session.respondToRuntimeRequest({
-                      requestId: event.runtimeRequest.id,
-                      decision: "decline",
-                    });
-                  }
-                  if (event.type === "turn.terminal") {
-                    yield* Deferred.succeed(terminalDeferred, undefined);
-                  }
-                }),
-              ).pipe(Effect.forkIn(yield* Effect.scope));
-
               const providerThread = yield* session.ensureThread({
                 threadId,
                 modelSelection: { instanceId, model: "deepseek-chat" },
@@ -1508,26 +1613,86 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                   cwd: ws.dir,
                 },
               });
-
-              yield* session.startTurn(
-                makeTestTurnInput({
-                  threadId,
-                  providerThread,
-                  cwd: ws.dir,
-                  instanceId,
-                  model: "deepseek-chat",
-                  text: "Check and mutate",
-                  runtimeMode: "auto-accept-edits",
-                }),
-              );
-
-              yield* Deferred.await(terminalDeferred);
-              yield* Fiber.interrupt(collector).pipe(Effect.ignore);
+              const runTurn = (runOrdinal: number) =>
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const terminalDeferred = yield* Deferred.make<
+                      "completed" | "failed" | "interrupted" | "cancelled"
+                    >();
+                    const sub = yield* session.subscribeEvents!;
+                    yield* Stream.runForEach(sub.events, (event) =>
+                      Effect.gen(function* () {
+                        if (
+                          event.type === "turn_item.updated" &&
+                          event.turnItem.type === "approval_request" &&
+                          event.turnItem.status === "waiting"
+                        ) {
+                          approvalPrompts.push(event.turnItem.prompt ?? "");
+                        }
+                        if (
+                          event.type === "runtime_request.updated" &&
+                          event.runtimeRequest.status === "pending" &&
+                          event.runtimeRequest.providerTurnId !== null
+                        ) {
+                          if (action !== "stop at approval") {
+                            yield* session.respondToRuntimeRequest({
+                              requestId: event.runtimeRequest.id,
+                              decision: action === "decline" ? "decline" : "accept",
+                            });
+                          }
+                          if (action !== "decline") {
+                            if (action === "stop during execution")
+                              yield* Effect.promise(() => executionStarted.promise);
+                            yield* session.interruptTurn({
+                              providerThread,
+                              providerTurnId: event.runtimeRequest.providerTurnId,
+                            });
+                          }
+                        }
+                        if (event.type === "turn.terminal") {
+                          yield* Deferred.succeed(terminalDeferred, event.status);
+                        }
+                      }),
+                    ).pipe(Effect.forkIn(yield* Effect.scope));
+                    const input = makeTestTurnInput({
+                      threadId,
+                      providerThread,
+                      cwd: ws.dir,
+                      instanceId,
+                      model: "deepseek-chat",
+                      text: runOrdinal === 1 ? "Check and mutate" : "Continue the conversation",
+                      runtimeMode: "auto-accept-edits",
+                    });
+                    yield* session.startTurn({
+                      ...input,
+                      runOrdinal,
+                      providerTurnOrdinal: runOrdinal,
+                    });
+                    return yield* Deferred.await(terminalDeferred);
+                  }),
+                );
+              expect(yield* runTurn(1)).toBe(action === "decline" ? "completed" : "interrupted");
+              if (action !== "decline") {
+                expect(yield* runTurn(2)).toBe("completed");
+                expect(yield* runTurn(3)).toBe("failed");
+                expect(yield* runTurn(4)).toBe("completed");
+              }
             }),
           ).pipe(Effect.provide(envLayer));
 
-          expect(mcpCalls).toEqual(["read_status"]);
+          expect(mcpCalls).toEqual(
+            action === "stop during execution" ? ["read_status", "mutate_remote"] : ["read_status"],
+          );
           expect(approvalPrompts).toEqual(["Allow calling tool t3_mcp__mutate_remote?"]);
+          expect(toolResults[0]?.map((result) => result.content)).toEqual([
+            "ran:read_status",
+            ...(action === "decline"
+              ? [expect.stringContaining("Permission denied")]
+              : [expect.stringContaining("cancelled"), expect.stringContaining("cancelled")]),
+          ]);
+          if (action !== "decline") {
+            expect(toolResults).toEqual([toolResults[0], toolResults[0], toolResults[0]]);
+          }
         }),
       ),
   );
@@ -1929,6 +2094,7 @@ it("encodes image content for OpenAI and Anthropic gateways", async () => {
             ])
           : makeSseResponse([
               'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+              'data: {"type":"message_stop"}\n\n',
             ]);
       },
     });

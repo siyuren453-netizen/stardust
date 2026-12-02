@@ -90,6 +90,41 @@ describe("Stardust versions", () => {
 });
 
 describe("parseStardustRelease", () => {
+  it("selects the Glimmer Windows x64 installer and falls back to historical names", () => {
+    const value = githubRelease("2.7.3");
+    const asset = value.assets[1]!;
+    value.assets = [
+      asset,
+      ...[
+        "Glimmer-Windows-v2.7.3-arm64-Setup.exe",
+        "Glimmer-Windows-v2.7.3-x64.exe",
+        "Glimmer-Windows-v2.7.3-x64-Setup.exe.blockmap",
+        "Glimmer-Windows-v2.7.2-x64-Setup.exe",
+      ].map((name) => ({ ...asset, name })),
+    ];
+    expect(() => parseStardustRelease(value, "Windows-x64")).toThrow(
+      "The latest release has no verifiable Windows x64 build.",
+    );
+
+    const current = { ...asset, name: "Glimmer-Windows-v2.7.3-x64-Setup.exe" };
+    value.assets.push(current);
+    expect(parseStardustRelease(value, "Windows-x64").asset.name).toBe(current.name);
+    for (const name of [
+      "Stardust-v2.7.3-Windows-x64-Setup.exe",
+      "Stardust-2.7.3-Windows-x64-Setup.exe",
+      "T3-Stardust-v2.7.3-Windows-x64-Setup.exe",
+      "T3-Stardust-2.7.3-Windows-x64-Setup.exe",
+    ]) {
+      value.assets.push({ ...asset, name });
+      expect(parseStardustRelease(value, "Windows-x64").asset.name).toBe(current.name);
+      current.digest = "";
+      expect(parseStardustRelease(value, "Windows-x64").asset.name).toBe(name);
+      current.digest = asset.digest;
+      value.assets.pop();
+    }
+    expect(parseStardustRelease(value, "macOS-arm64").asset.name).toBe(asset.name);
+  });
+
   it("prefers the Stardust asset while accepting previously published names", () => {
     const value = githubRelease("1.3.0");
     const oldAsset = value.assets[1]!;

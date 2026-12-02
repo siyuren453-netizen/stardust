@@ -358,7 +358,15 @@ const serverMessages = new Map([
     "The original conversation still has active subagents.",
   ],
   [
+    "子会话还有未完成的任务或待处理请求，暂不能归档。",
+    "The original conversation still has active subagents.",
+  ],
+  [
     "原会话绑定了已启用的定时任务，请先到定时任务管理中处理。",
+    "Disable its scheduled task before archiving the original conversation.",
+  ],
+  [
+    "原会话或子会话绑定了已启用的定时任务，请先到定时任务管理中处理。",
     "Disable its scheduled task before archiving the original conversation.",
   ],
   [

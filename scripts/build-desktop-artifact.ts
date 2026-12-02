@@ -48,6 +48,7 @@ import { reportBuildProgress } from "./report-build-progress.mjs";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -4424,7 +4425,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const version =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   const jobId = NodeCrypto.randomUUID();
-  const startedAtMs = Date.now();
+  const startedAtMs = yield* Clock.currentTimeMillis;
   let percent = 0;
   const report = (
     nextPercent: number,

@@ -1876,6 +1876,7 @@
   "ad25ae072f65b934": "No archived threads",
   "ef5fd3138f95f318": "Could not load every archive",
   "26a8e439cedbce61": "Loading archive...",
+  "0951d46896e26665": "Could not refresh collaboration for {hosts}.",
   "2f38f2e60ed18790": "{count, plural, =1 {View browser} other {View {count} browser tabs}}",
   "50abaf3c0482c1fb": "Watch and control browser tabs open in this thread",
   "a210f8081a5d0e42": {

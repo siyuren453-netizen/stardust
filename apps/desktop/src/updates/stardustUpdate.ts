@@ -231,6 +231,7 @@ export type StardustUpdateTarget = "macOS-arm64" | "Windows-x64";
 function stardustAssetNames(target: StardustUpdateTarget, version: string): ReadonlyArray<string> {
   const suffix = target === "macOS-arm64" ? "macOS-arm64.zip" : "Windows-x64-Setup.exe";
   return [
+    ...(target === "Windows-x64" ? [`Glimmer-Windows-v${version}-x64-Setup.exe`] : []),
     `Stardust-v${version}-${suffix}`,
     `Stardust-${version}-${suffix}`,
     `T3-Stardust-v${version}-${suffix}`,

@@ -1,7 +1,8 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "composite": true,
+    "incremental": true,
+    "allowJs": true,
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },

@@ -19,7 +19,6 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 
-/** The continuation action intentionally archives one segment, never its descendants. */
 export function ArchiveOriginalThreadButton({
   environmentId,
   threadId,

@@ -852,6 +852,34 @@ export interface BoardSwarmHostTarget {
   readonly connectionKey: string;
 }
 
+export interface BoardSwarmHostSnapshot {
+  readonly connectionKey: string;
+  readonly boards: readonly BoardSwarmSummary[];
+  readonly failed: boolean;
+  readonly refreshing: boolean;
+}
+
+export function selectMultiHostSwarmState(
+  targets: readonly BoardSwarmHostTarget[],
+  snapshots: ReadonlyMap<string, BoardSwarmHostSnapshot>,
+) {
+  const entries = [];
+  const failedHosts: BoardSwarmHostTarget[] = [];
+  let refreshing = false;
+  for (const target of targets) {
+    const snapshot = snapshots.get(target.environmentId);
+    if (snapshot?.connectionKey !== target.connectionKey) continue;
+    entries.push({
+      environmentId: target.environmentId,
+      environmentLabel: target.environmentLabel,
+      boards: snapshot.boards,
+    });
+    if (snapshot.failed) failedHosts.push(target);
+    refreshing ||= snapshot.refreshing;
+  }
+  return { boards: mergeMultiHostSwarmBoards(entries), failedHosts, refreshing };
+}
+
 export interface MultiHostSwarmControllerDeps {
   readonly fetchSnapshot: (input: {
     readonly connection: CustomServerConnection;
@@ -859,122 +887,128 @@ export interface MultiHostSwarmControllerDeps {
     readonly boardTail: number;
     readonly signal: AbortSignal;
   }) => Promise<SwarmSnapshotFetchResult>;
-  readonly onLoadingStart: (batchKey: string) => void;
-  readonly onLoadingCancel: () => void;
-  readonly onResult: (payload: {
-    readonly batchKey: string;
-    readonly nowMs: number;
-    readonly boards: readonly BoardSwarmSummary[];
-    readonly error: string | null;
-    readonly anySucceeded: boolean;
-  }) => void;
-  readonly now?: (() => number) | undefined;
+  readonly onChange: (snapshots: ReadonlyMap<string, BoardSwarmHostSnapshot>) => void;
 }
 
 export interface MultiHostSwarmController {
   readonly load: (input: {
     readonly targets: readonly BoardSwarmHostTarget[];
-    readonly batchKey: string;
-    readonly mode: "initial" | "poll" | "manual";
-  }) => Promise<void>;
-  readonly cancel: (options?: { readonly clearLoading?: boolean | undefined }) => void;
+    readonly mode: "initial" | "poll" | "manual" | "paused";
+  }) => void;
   readonly dispose: () => void;
+}
+
+interface SwarmHostRequest {
+  readonly controller: AbortController;
+  manual: boolean;
+}
+
+interface SwarmHostState {
+  readonly connectionKey: string;
+  boards: readonly BoardSwarmSummary[];
+  failed: boolean;
+  request: SwarmHostRequest | null;
 }
 
 export function createMultiHostSwarmController(
   deps: MultiHostSwarmControllerDeps,
 ): MultiHostSwarmController {
-  const now = deps.now ?? Date.now;
-  let requestSeq = 0;
-  let activeController: AbortController | null = null;
+  const hosts = new Map<string, SwarmHostState>();
   let disposed = false;
 
-  return {
-    load: ({ targets, batchKey, mode }) => {
-      if (disposed) return Promise.resolve();
-      activeController?.abort();
-      activeController = null;
-      const seq = requestSeq + 1;
-      requestSeq = seq;
-
-      if (targets.length === 0) {
-        if (mode === "manual") {
-          deps.onLoadingCancel();
-        }
-        return Promise.resolve();
-      }
-
-      const controller = new AbortController();
-      activeController = controller;
-      if (mode === "manual") {
-        deps.onLoadingStart(batchKey);
-      }
-
-      const limit = mode === "initial" ? 10 : 15;
-      const boardTail = mode === "initial" ? 6 : 30;
-
-      return Promise.all(
-        targets.map((target) =>
-          deps
-            .fetchSnapshot({
-              connection: target.connection,
-              limit,
-              boardTail,
-              signal: controller.signal,
-            })
-            .then(
-              (result) => ({ target, result }),
-              () => ({
-                target,
-                result: { ok: false as const, error: "无法连接协作服务" },
-              }),
-            ),
-        ),
-      ).then((settled) => {
-        if (disposed || seq !== requestSeq || controller.signal.aborted) return;
-        if (activeController === controller) {
-          activeController = null;
-        }
-        const okEntries: Array<{
-          readonly environmentId: string;
-          readonly environmentLabel: string;
-          readonly boards: readonly BoardSwarmSummary[];
-        }> = [];
-        const errors: string[] = [];
-        for (const entry of settled) {
-          if (entry.result.ok) {
-            okEntries.push({
-              environmentId: entry.target.environmentId,
-              environmentLabel: entry.target.environmentLabel,
-              boards: entry.result.boards,
-            });
-          } else {
-            errors.push(entry.result.error);
-          }
-        }
-        const mergedBoards = mergeMultiHostSwarmBoards(okEntries);
-        deps.onResult({
-          batchKey,
-          nowMs: now(),
-          boards: mergedBoards,
-          error: okEntries.length === 0 ? (errors[0] ?? "无法连接协作服务") : null,
-          anySucceeded: okEntries.length > 0,
-        });
+  function publish() {
+    const snapshots = new Map<string, BoardSwarmHostSnapshot>();
+    for (const [id, host] of hosts) {
+      snapshots.set(id, {
+        connectionKey: host.connectionKey,
+        boards: host.boards,
+        failed: host.failed,
+        refreshing: host.request?.manual ?? false,
       });
-    },
-    cancel: (options) => {
-      requestSeq += 1;
-      activeController?.abort();
-      activeController = null;
-      if (options?.clearLoading === true && !disposed) {
-        deps.onLoadingCancel();
+    }
+    deps.onChange(snapshots);
+  }
+
+  function cancelRequest(host: SwarmHostState) {
+    const request = host.request;
+    host.request = null;
+    request?.controller.abort();
+  }
+
+  async function refreshHost(
+    host: SwarmHostState,
+    request: SwarmHostRequest,
+    target: BoardSwarmHostTarget,
+    lightweight: boolean,
+  ) {
+    let result: SwarmSnapshotFetchResult;
+    try {
+      result = await deps.fetchSnapshot({
+        connection: target.connection,
+        limit: lightweight ? 10 : 15,
+        boardTail: lightweight ? 6 : 30,
+        signal: request.controller.signal,
+      });
+    } catch {
+      result = { ok: false, error: "无法连接协作服务" };
+    }
+    if (host.request !== request) return;
+    host.request = null;
+    host.failed = !result.ok;
+    if (result.ok) host.boards = result.boards;
+    publish();
+  }
+
+  return {
+    load: ({ targets, mode }) => {
+      if (disposed) return;
+      const nextKeys = new Map(
+        targets.map((target) => [target.environmentId, target.connectionKey]),
+      );
+      let changed = false;
+      for (const [id, host] of hosts) {
+        if (nextKeys.get(id) !== host.connectionKey) {
+          cancelRequest(host);
+          hosts.delete(id);
+          changed = true;
+        } else if (mode === "paused" && host.request !== null) {
+          changed ||= host.request.manual;
+          cancelRequest(host);
+        }
       }
+
+      if (mode !== "paused") {
+        const manual = mode === "manual";
+        for (const target of targets) {
+          let host = hosts.get(target.environmentId);
+          if (!host) {
+            host = {
+              connectionKey: target.connectionKey,
+              boards: [],
+              failed: false,
+              request: null,
+            };
+            hosts.set(target.environmentId, host);
+          }
+          if (host.request) {
+            if (manual && !host.request.manual) {
+              host.request.manual = true;
+              changed = true;
+            }
+            continue;
+          }
+          const request = { controller: new AbortController(), manual };
+          host.request = request;
+          changed ||= manual;
+          void refreshHost(host, request, target, mode === "initial");
+        }
+      }
+      if (changed) publish();
     },
     dispose: () => {
       disposed = true;
-      requestSeq += 1;
-      activeController?.abort();
-      activeController = null;
+      for (const host of hosts.values()) cancelRequest(host);
+      hosts.clear();
     },
   };
 }

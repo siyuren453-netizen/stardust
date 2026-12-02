@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { BuildProgressReport, BuildProgressTimestamp } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,29 +25,7 @@ const CLOCK_GAP_MS = 30_000;
 const MIN_REMAINING_MS = 5_000;
 const MAX_BUILD_PROGRESS_HISTORY = 20;
 
-const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
-const optionalPathText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000));
-const optionalErrorText = Schema.String.check(Schema.isMaxLength(2_000));
-const timestamp = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8.64e15 }));
-
-export const BuildProgressReport = Schema.Struct({
-  jobId: nonEmptyText,
-  project: nonEmptyText,
-  platform: Schema.Literals(["windows", "ios", "android", "web", "macos", "linux", "other"]),
-  version: nonEmptyText,
-  label: Schema.optionalKey(nonEmptyText),
-  stage: nonEmptyText,
-  percent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-  status: Schema.Literals(["running", "succeeded", "failed"]),
-  startedAtMs: Schema.optionalKey(timestamp),
-  updatedAtMs: Schema.optionalKey(timestamp),
-  pid: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 31 - 1 }))),
-  error: Schema.optionalKey(optionalErrorText),
-  sourceThreadId: Schema.optionalKey(nonEmptyText),
-  artifactPath: Schema.optionalKey(optionalPathText),
-  tailError: Schema.optionalKey(optionalErrorText),
-});
-type Report = typeof BuildProgressReport.Type;
+type Report = BuildProgressReport;
 export type BuildProgressJobRecord = Report & {
   readonly startedAtMs: number;
   readonly updatedAtMs: number;
@@ -67,17 +46,17 @@ type Snapshot = BuildProgressSnapshot;
 
 const PersistedCompletedJob = Schema.Struct({
   ...BuildProgressReport.fields,
-  startedAtMs: timestamp,
-  updatedAtMs: timestamp,
-  finishedAtMs: Schema.optionalKey(timestamp),
+  startedAtMs: BuildProgressTimestamp,
+  updatedAtMs: BuildProgressTimestamp,
+  finishedAtMs: Schema.optionalKey(BuildProgressTimestamp),
 });
 
 const decodeReport = Schema.decodeUnknownOption(BuildProgressReport);
 const decodeHistory = Schema.decodeUnknownOption(
   Schema.Struct({
-    historyAvgDurationMs: Schema.Record(Schema.String, timestamp),
-    completedAtMs: Schema.Record(Schema.String, timestamp),
-    dismissedAtMs: Schema.Record(Schema.String, timestamp),
+    historyAvgDurationMs: Schema.Record(Schema.String, BuildProgressTimestamp),
+    completedAtMs: Schema.Record(Schema.String, BuildProgressTimestamp),
+    dismissedAtMs: Schema.Record(Schema.String, BuildProgressTimestamp),
     completedHistory: Schema.optionalKey(Schema.Array(PersistedCompletedJob)),
   }),
 );

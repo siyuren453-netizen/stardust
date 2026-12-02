@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -155,9 +156,67 @@ it.effect("checks enabled bound schedules without decoding prompts or pausing or
       { enabled: 1, thread_id: root },
     ]);
     yield* sql`UPDATE scheduled_tasks SET enabled = 0`;
-    assert.isNull(yield* projections.getArchiveBlockReason(root));
+    assert.isNull(yield* projections.getArchiveBlockReason(root, []));
     yield* sql`UPDATE scheduled_tasks SET enabled = 1, thread_id = 'unrelated'`;
-    assert.isNull(yield* projections.getArchiveBlockReason(root));
+    assert.isNull(yield* projections.getArchiveBlockReason(root, []));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("preserves a grandchild's queued run when archiving the original conversation", () =>
+  Effect.gen(function* () {
+    yield* create;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const original = yield* projections.getThread(root);
+    const child = ThreadId.make("archive:child");
+    const grandchild = ThreadId.make("archive:grandchild");
+    const now = yield* DateTime.now;
+    for (const [id, parentThreadId] of [
+      [child, root],
+      [grandchild, child],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`create:${id}`),
+        type: "thread.created",
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...original,
+          id,
+          lineage: { parentThreadId, rootThreadId: root, relationshipToParent: "subagent" },
+        },
+      });
+    }
+    const runId = RunId.make("run:grandchild");
+    yield* projections.apply({
+      id: EventId.make("queue:grandchild"),
+      type: "run.created",
+      threadId: grandchild,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: runId,
+        threadId: grandchild,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection: original.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:grandchild"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "queued",
+        queuePosition: 1,
+        requestedAt: now,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* reject("queued-grandchild", "active-child");
+    assert.isNull((yield* projections.getThread(child)).archivedAt);
+    assert.isNull((yield* projections.getThread(grandchild)).archivedAt);
+    const { runs } = yield* projections.getThreadRecords(grandchild, ["runs"]);
+    assert.equal(runs[0]?.status, "queued");
   }).pipe(Effect.provide(layer)),
 );
 

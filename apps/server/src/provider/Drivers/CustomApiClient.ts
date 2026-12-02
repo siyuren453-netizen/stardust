@@ -1216,6 +1216,14 @@ function nextFreeNumericKey(map: ReadonlyMap<number, unknown>): number {
   return max + 1;
 }
 
+function truncatedStreamError(): CustomApiClientError {
+  return new CustomApiClientError({
+    message: "模型回复在完成前断开，已收到的内容已保留。请重试。",
+    code: "stream_truncated",
+    retryable: true,
+  });
+}
+
 async function consumeOpenAiResponse(
   response: Response,
   onDelta?: (delta: CustomApiStreamDelta) => void,
@@ -1316,6 +1324,7 @@ async function consumeOpenAiResponse(
     return { text, reasoning, toolCalls, finishReason, usage, model };
   }
 
+  let sawDone = false;
   for await (const line of iterateResponseLines(response.body)) {
     const trimmed = line.trim();
     if (
@@ -1329,7 +1338,10 @@ async function consumeOpenAiResponse(
     }
     const dataText = trimmed.startsWith("data:") ? trimmed.slice(5).trim() : trimmed;
     if (!dataText) continue;
-    if (dataText === "[DONE]") break;
+    if (dataText === "[DONE]") {
+      sawDone = true;
+      break;
+    }
 
     let chunk: Record<string, unknown>;
     try {
@@ -1383,7 +1395,7 @@ async function consumeOpenAiResponse(
     const choices = Array.isArray(chunk.choices) ? chunk.choices : [];
     const choice = choices[0] as Record<string, unknown> | undefined;
     if (!choice) continue;
-    if (typeof choice.finish_reason === "string") {
+    if (typeof choice.finish_reason === "string" && choice.finish_reason.trim()) {
       finishReason = choice.finish_reason;
     }
     const delta = (choice.delta ?? {}) as Record<string, unknown>;
@@ -1471,6 +1483,8 @@ async function consumeOpenAiResponse(
     text += flushed.text;
     onDelta?.({ type: "text", delta: flushed.text });
   }
+
+  if (!sawDone && finishReason === null) throw truncatedStreamError();
 
   const toolCalls: CustomApiToolCall[] = [...toolAccumulator.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -1581,9 +1595,19 @@ async function consumeAnthropicResponse(
     };
   }
 
+  let sawMessageStop = false;
+  let eventType: string | undefined;
   for await (const line of iterateResponseLines(response.body)) {
     const trimmed = line.trim();
-    if (!trimmed || !trimmed.startsWith("data:")) continue;
+    if (!trimmed) {
+      eventType = undefined;
+      continue;
+    }
+    if (trimmed.startsWith("event:")) {
+      eventType = trimmed.slice(6).trim();
+      continue;
+    }
+    if (!trimmed.startsWith("data:")) continue;
     const dataText = trimmed.slice(5).trim();
     if (!dataText || dataText === "[DONE]") continue;
 
@@ -1594,8 +1618,11 @@ async function consumeAnthropicResponse(
       continue;
     }
 
-    const evtType = evt.type;
-    if (evtType === "message_start" && evt.message && typeof evt.message === "object") {
+    const evtType = evt.type ?? eventType;
+    if (evtType === "message_stop") {
+      sawMessageStop = true;
+      break;
+    } else if (evtType === "message_start" && evt.message && typeof evt.message === "object") {
       const msg = evt.message as Record<string, unknown>;
       if (typeof msg.model === "string") model = msg.model;
       if (msg.usage && typeof msg.usage === "object") {
@@ -1677,6 +1704,8 @@ async function consumeAnthropicResponse(
     text += flushed.text;
     onDelta?.({ type: "text", delta: flushed.text });
   }
+
+  if (!sawMessageStop) throw truncatedStreamError();
 
   const toolCalls: CustomApiToolCall[] = [...blocks.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -1786,6 +1815,7 @@ async function consumeOllamaResponse(
     }
   };
 
+  let sawDone = false;
   if (!response.body) {
     const json = (await response.json()) as Record<string, unknown>;
     handleChunk(json);
@@ -1800,6 +1830,10 @@ async function consumeOllamaResponse(
         continue;
       }
       handleChunk(chunk);
+      if (chunk.done === true) {
+        sawDone = true;
+        break;
+      }
     }
   }
 
@@ -1812,6 +1846,8 @@ async function consumeOllamaResponse(
     text += flushed.text;
     onDelta?.({ type: "text", delta: flushed.text });
   }
+
+  if (response.body && !sawDone) throw truncatedStreamError();
 
   return {
     text,

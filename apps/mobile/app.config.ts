@@ -3,6 +3,7 @@ import { AndroidConfig, withAndroidManifest, withStringsXml } from "expo/config-
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import releaseConfig from "../../stardust.version.json";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -270,7 +271,7 @@ const config: ExpoConfig = {
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: isGlimmerBrand ? "glimmer" : variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? releaseConfig.version,
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,

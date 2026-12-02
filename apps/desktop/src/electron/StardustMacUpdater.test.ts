@@ -96,9 +96,10 @@ interface FakeOptions {
   readonly appPath?: (home: string) => string;
 }
 
-function makeFixture(options: FakeOptions = {}) {
-  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-stardust-updater-"));
-  temporaryDirs.push(home);
+function makeFixture(options: FakeOptions = {}, existingHome?: string) {
+  const home =
+    existingHome ?? NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-stardust-updater-"));
+  if (existingHome === undefined) temporaryDirs.push(home);
   const currentAppPath =
     options.appPath?.(home) ?? NodePath.join(home, "Applications", "T3 Stardust.app");
   makeBundle(currentAppPath, BUNDLE_ID, options.runningVersion ?? "1.2.1");
@@ -289,11 +290,24 @@ describe("StardustMacUpdater download", () => {
       ]);
       const versionDir = NodePath.join(fixture.paths.cacheRoot, "1.2.2");
       expect(NodeFS.existsSync(NodePath.join(versionDir, "app", "T3 Stardust.app"))).toBe(true);
-      // The verified zip is dropped once the bundle checks out.
-      expect(NodeFS.readdirSync(versionDir)).toEqual(["app"]);
+      expect(
+        NodeFS.readFileSync(NodePath.join(versionDir, release("1.2.2").assets[0]!.name)),
+      ).toEqual(payload);
       expect(fixture.paths.cacheRoot).toBe(
         NodePath.join(fixture.home, "Library", "Caches", "T3 Stardust", "updates"),
       );
+
+      fixture.dispose();
+      const restarted = makeFixture({}, fixture.home);
+      yield* restarted.run(restarted.service.checkForUpdates);
+      expect(Exit.isSuccess(yield* restarted.run(restarted.service.downloadUpdate))).toBe(true);
+      expect(restarted.fetches).toHaveLength(1);
+      expect(restarted.execs).toEqual(fixture.execs);
+      expect(restarted.events.at(-1)).toMatchObject({
+        name: "update-downloaded",
+        payload: { version: "1.2.2" },
+      });
+      restarted.dispose();
     }),
   );
 

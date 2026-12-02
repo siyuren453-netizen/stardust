@@ -12,7 +12,7 @@ import {
   STARDUST_LATEST_RELEASE_API,
   appBundleOfResourcesPath,
 } from "../updates/stardustUpdate.ts";
-import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
+import { getDesktopActiveTaskCount } from "../updates/desktopUpdateActiveTasks.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 import * as StardustMacUpdater from "./StardustMacUpdater.ts";
 import * as StardustWindowsUpdater from "./StardustWindowsUpdater.ts";
@@ -120,7 +120,7 @@ export const layer = Layer.unwrap(
       },
       quitApp: () => Electron.app.quit(),
       checkActiveWork: async () => ({
-        activeTaskCount: sharedWindowsPowerSaveBlocker.getActiveTaskCount(),
+        activeTaskCount: getDesktopActiveTaskCount(),
         activeBuildCount: 0,
       }),
       onWillQuit: (listener) => {
@@ -142,7 +142,8 @@ export const layer = Layer.unwrap(
         spawnInstaller: fixturePort === null ? spawnWindowsInstaller : denyFixtureInstall,
       });
     }
-    const currentAppPath = platform === "darwin" ? appBundleOfResourcesPath(resourcesPath) : null;
+    const currentAppPath =
+      platform === "darwin" && arch === "arm64" ? appBundleOfResourcesPath(resourcesPath) : null;
     if (!currentAppPath) return ElectronUpdater.layer;
     return StardustMacUpdater.layer({
       ...shared,

@@ -1876,6 +1876,7 @@
   "ad25ae072f65b934": "Keine archivierten Threads",
   "ef5fd3138f95f318": "Nicht alle Archive konnten geladen werden",
   "26a8e439cedbce61": "Archiv wird geladen...",
+  "0951d46896e26665": "Die Zusammenarbeit auf {hosts} konnte nicht aktualisiert werden.",
   "2f38f2e60ed18790": "{count, plural, =1 {Browser ansehen} other {{count} Browser-Tabs ansehen}}",
   "50abaf3c0482c1fb": "In diesem Thread geöffnete Browser-Tabs ansehen und steuern",
   "a210f8081a5d0e42": {

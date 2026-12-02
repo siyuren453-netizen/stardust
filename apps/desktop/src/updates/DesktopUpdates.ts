@@ -43,7 +43,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
-import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
+import { getDesktopActiveTaskCount } from "./desktopUpdateActiveTasks.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -1007,13 +1007,12 @@ export const make = Effect.gen(function* () {
           Effect.catchCause(() => Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0 })),
         )
       : { activeTaskCount: 0, activeBuildCount: 0 };
-    const blockerTaskCount = sharedWindowsPowerSaveBlocker.getActiveTaskCount();
     const localBuilds = yield* probeLocalActiveBuilds;
     const labels = [
       ...new Set([...(updaterSummary.activeBuildLabels ?? []), ...localBuilds.activeBuildLabels]),
     ];
     return {
-      activeTaskCount: Math.max(updaterSummary.activeTaskCount, blockerTaskCount),
+      activeTaskCount: Math.max(updaterSummary.activeTaskCount, getDesktopActiveTaskCount()),
       activeBuildCount: Math.max(updaterSummary.activeBuildCount, localBuilds.activeBuildCount),
       ...(labels.length > 0 ? { activeBuildLabels: labels } : {}),
     };

@@ -1,8 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Check the real path and reject symlinks before opening the database.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as NodeSqliteClient from "../packages/shared/src/nodeSqliteClient.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../apps/server/src/persistence/Migrations.ts";
 
 const filename = process.argv[2];
@@ -19,6 +22,16 @@ const root = NodeFS.realpathSync(allowedRoot) + NodePath.sep;
 if (real !== filename || !real.startsWith(root) || !NodeFS.lstatSync(filename).isFile())
   throw new Error("Only an isolated database copy inside T3_MIGRATE_COPY_ROOT may be migrated");
 
+const encodeProgress = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      name: Schema.String,
+      milliseconds: Schema.Number,
+    }),
+  ),
+);
+
 await Effect.runPromise(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -33,8 +46,8 @@ await Effect.runPromise(
       const migrated = yield* runMigrations({ toMigrationInclusive: id });
       if (migrated.length !== 1 || migrated[0]?.[0] !== id)
         throw new Error("Migration ledger mismatch");
-      console.log(
-        JSON.stringify({ id, name: migrated[0][1], milliseconds: performance.now() - start }),
+      yield* Console.log(
+        encodeProgress({ id, name: migrated[0][1], milliseconds: performance.now() - start }),
       );
     }
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename }))),

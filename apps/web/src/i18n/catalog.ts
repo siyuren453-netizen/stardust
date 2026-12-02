@@ -9469,9 +9469,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Resolve pending approvals or questions before archiving the original conversation.":
     "原会话仍有待处理审批或输入请求，暂不能归档。",
   "The original conversation still has active subagents.":
-    "原会话仍有活跃的直接子 Agent，暂不能归档。",
+    "子会话还有未完成的任务或待处理请求，暂不能归档。",
   "Disable its scheduled task before archiving the original conversation.":
-    "原会话绑定了已启用的定时任务，请先到定时任务管理中处理。",
+    "原会话或子会话绑定了已启用的定时任务，请先到定时任务管理中处理。",
   "Couldn’t verify activity or scheduled tasks. The conversation wasn’t archived.":
     "无法核实原会话的运行状态和定时任务，未执行归档，请重试。",
   "The local search worker stopped.": "本地搜索进程已停止",

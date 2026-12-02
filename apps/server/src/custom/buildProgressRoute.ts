@@ -4,7 +4,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  BuildProgressReport,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +24,7 @@ import { validateAndResolveHostPath } from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 
 const BASE = "/api/custom/build-progress";
-const decodeReport = Schema.decodeUnknownEffect(BuildProgress.BuildProgressReport);
+const decodeReport = Schema.decodeUnknownEffect(BuildProgressReport);
 
 function json(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
