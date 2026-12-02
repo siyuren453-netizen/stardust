@@ -45,6 +45,7 @@ type SidebarContextProps = {
   setMobileSheetMounted: (mounted: boolean) => void;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
+  suspended: boolean;
   toggleSidebar: () => void;
   /** Runs before the desktop sidebar collapses. */
   onCollapse: (listener: () => void) => () => void;
@@ -134,9 +135,14 @@ function moveFocusOutOfCollapsingSidebar() {
   );
   const wrapper = sidebar?.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
   if (!sidebar || !wrapper) return;
-  const trigger = Array.from(
-    wrapper.querySelectorAll<HTMLElement>('[data-sidebar="trigger"]'),
-  ).find((element) => !sidebar.contains(element));
+  const isVisible = (element: HTMLElement) => element.getClientRects().length > 0;
+  const trigger =
+    Array.from(wrapper.querySelectorAll<HTMLElement>('[data-sidebar="trigger"]')).find(
+      (element) => !sidebar.contains(element) && isVisible(element),
+    ) ??
+    Array.from(wrapper.querySelectorAll<HTMLElement>('[data-activity-rail-item="chat"]')).find(
+      (element) => !sidebar.contains(element) && isVisible(element),
+    );
   trigger?.focus({ preventScroll: true });
 }
 
@@ -197,6 +203,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
 function SidebarProvider({
   defaultOpen = true,
   suspended = false,
+  allowMobileSheetWhenSuspended = false,
   onResume,
   storageKey,
   className,
@@ -206,6 +213,7 @@ function SidebarProvider({
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
   suspended?: boolean;
+  allowMobileSheetWhenSuspended?: boolean;
   onResume?: () => void;
   storageKey?: string;
 }) {
@@ -213,7 +221,7 @@ function SidebarProvider({
   const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey));
   const stored = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const open = !suspended && stored.open;
-  const openMobile = !suspended && stored.openMobile;
+  const openMobile = (!suspended || allowMobileSheetWhenSuspended) && stored.openMobile;
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
   if (openMobile && !mobileSheetMounted) {
     setMobileSheetMounted(true);
@@ -234,12 +242,23 @@ function SidebarProvider({
     setOpen: store.setOpen,
     setOpenMobile: store.setOpenMobile,
     state,
+    suspended,
     toggleSidebar: suspended
       ? () => {
-          onResume?.();
           if (isMobileViewport()) {
+            if (allowMobileSheetWhenSuspended) {
+              store.setOpenMobile(!store.getSnapshot().openMobile);
+              return;
+            }
+            onResume?.();
             store.setOpenMobile(true);
-          } else if (!store.getSnapshot().open) {
+            return;
+          }
+          if (allowMobileSheetWhenSuspended) {
+            return;
+          }
+          onResume?.();
+          if (!store.getSnapshot().open) {
             store.setOpen(true);
           }
         }
@@ -312,7 +331,8 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
 }) {
-  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted, suspended } =
+    useSidebar();
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -409,6 +429,7 @@ function Sidebar({
           className={cn(
             "relative w-(--sidebar-width) bg-transparent",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            "[[data-utility-sidebar-hidden=true]_&]:transition-none!",
             "group-data-[collapsible=offcanvas]:w-0",
             "group-data-[side=right]:rotate-180",
             variant === "floating" || variant === "inset"
@@ -421,8 +442,9 @@ function Sidebar({
           className={cn(
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            "[[data-utility-sidebar-hidden=true]_&]:transition-none! [[data-utility-sidebar-hidden=true]_&]:invisible [[data-utility-sidebar-hidden=true]_&]:pointer-events-none",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
+              ? "left-0 [[data-has-activity-rail=true]_&]:left-12 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]_[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]:not([data-sidebar-drag-state=expanded])_[data-collapsible=offcanvas]_&]:invisible"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -441,9 +463,10 @@ function Sidebar({
           </div>
         </div>
       </div>
-      {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
-        <SidebarRestoreHandle options={resolvedResizable} />
-      )}
+      {!suspended &&
+        offcanvasCollapsed &&
+        side === "left" &&
+        resolvedResizable?.collapseOnResize && <SidebarRestoreHandle options={resolvedResizable} />}
     </SidebarInstanceContext>
   );
 }
@@ -497,6 +520,12 @@ function commitSidebarWidth(
   options.onResize?.(width);
 }
 
+function readActivityRailOffset(wrapper: HTMLElement): number {
+  if (wrapper.dataset.hasActivityRail !== "true") return 0;
+  const rail = wrapper.querySelector<HTMLElement>("[data-primary-activity-rail]");
+  return rail ? Math.round(rail.getBoundingClientRect().width) : 0;
+}
+
 function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOptions }) {
   const { setOpen } = useSidebar();
   const gt = useGT();
@@ -509,6 +538,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
     if (!wrapper || !container || !gap) return null;
+    const railOffset = readActivityRailOffset(wrapper);
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
     return {
@@ -523,7 +553,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
         const width = clampSidebarWidth(nextWidth, options);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
+        container.style.left = restorePending ? `${railOffset}px` : `${-width}px`;
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
           element.style.transitionDuration = "0ms";
@@ -550,7 +580,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const { ref: handleRef, ...drag } = resize;
   return (
     <div
-      className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag]"
+      className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag] [[data-has-activity-rail=true]_&]:left-[calc(3rem+8px)]"
       data-slot="sidebar-restore-edge"
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") setNear(true);
@@ -615,6 +645,7 @@ function SidebarRail({
     if (!wrapper || !sidebarRoot || !sidebarContainer) return null;
 
     const side = sidebarInstance?.side ?? "left";
+    const railOffset = side === "left" ? readActivityRailOffset(wrapper) : 0;
     const canCollapse = open && side === "left" && options.collapseOnResize;
     let collapsePending = false;
     if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
@@ -633,7 +664,9 @@ function SidebarRail({
         );
       });
       // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
+      if (canCollapse) {
+        sidebarContainer.style.left = collapsePending ? `${-value}px` : `${railOffset}px`;
+      }
     };
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");

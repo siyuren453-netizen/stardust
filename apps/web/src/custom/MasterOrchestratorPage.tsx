@@ -657,9 +657,9 @@ export function MasterOrchestratorPage() {
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b sm:gap-3"
+          className="relative z-20 gap-2 border-b sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
             <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
               <CompassIcon aria-hidden className="size-4 shrink-0 text-primary" />
               <span className="truncate">{t("Master orchestrator")}</span>
@@ -671,7 +671,7 @@ export function MasterOrchestratorPage() {
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
+          <div className="flex h-full shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
             <Button size="xs" variant="outline" onClick={() => void navigate({ href: "/rooms" })}>
               <MessagesSquareIcon aria-hidden />
               <span>{t("Group chat rooms")}</span>

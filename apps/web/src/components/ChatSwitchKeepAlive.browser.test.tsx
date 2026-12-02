@@ -32,6 +32,12 @@ import {
 import { act, render } from "../../test/render";
 import { testUiLocale } from "../../test/uiLocale";
 
+const mockEnv = vi.hoisted(() => ({
+  isElectron: true,
+}));
+
+vi.mock("~/env", () => mockEnv);
+
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, layerMod] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -164,6 +170,17 @@ function mountStylesheet(): Disposable {
 describe("ChatSwitchKeepAlive", () => {
   it("preserves workspace DOM, timeline viewport, and scrollTop across utility pages, modals, and bounded LRU thread switches", async () => {
     await page.viewport(1440, 900);
+    const previousThemeId = document.documentElement.dataset.themeId;
+    document.documentElement.dataset.themeId = "stardust";
+    using _restoreTheme = {
+      [Symbol.dispose]: () => {
+        if (previousThemeId === undefined) {
+          delete document.documentElement.dataset.themeId;
+        } else {
+          document.documentElement.dataset.themeId = previousThemeId;
+        }
+      },
+    };
     using _locale = testUiLocale("en");
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     using _styles = mountStylesheet();
@@ -250,16 +267,40 @@ describe("ChatSwitchKeepAlive", () => {
         )
         .toBe(true);
 
+      const readAppRegion = (element: Element) =>
+        window.getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
+
       const hiddenWorkbench = document.querySelector<HTMLElement>(
         '[data-keep-alive-workbench="hidden"]',
       );
+      expect(hiddenWorkbench?.getAttribute("data-keep-alive-hidden")).toBe("true");
       expect(hiddenWorkbench?.getAttribute("aria-hidden")).toBe("true");
       expect(hiddenWorkbench?.contains(initialWorkspaceRoot!)).toBe(true);
+      const hiddenWorkbenchDragRegions = Array.from(
+        hiddenWorkbench?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
+      );
+      expect(hiddenWorkbenchDragRegions.length).toBeGreaterThan(0);
+      for (const dragEl of hiddenWorkbenchDragRegions) {
+        expect(readAppRegion(dragEl)).toBe("none");
+      }
+      for (const hiddenInset of hiddenWorkbench?.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-inset"]',
+      ) ?? []) {
+        expect(window.getComputedStyle(hiddenInset).zIndex).toBe("auto");
+      }
 
       const activeUtilitySlot = document.querySelector<HTMLElement>(
         `[data-keep-alive-utility="${key}"][data-keep-alive-utility-state="visible"]`,
       );
       expect(activeUtilitySlot).not.toBeNull();
+      expect(activeUtilitySlot?.getAttribute("data-keep-alive-hidden")).toBeNull();
+      const activeUtilityDragRegions = Array.from(
+        activeUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
+      );
+      expect(activeUtilityDragRegions.length).toBeGreaterThan(0);
+      expect(activeUtilityDragRegions.some((dragEl) => readAppRegion(dragEl) === "drag")).toBe(
+        true,
+      );
       utilityDomByKey.set(key, activeUtilitySlot!);
 
       // Deferred quiescing clears parked composer data-testid after paint so utility pages do not collide.
@@ -272,12 +313,30 @@ describe("ChatSwitchKeepAlive", () => {
         .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
         .not.toBeNull();
 
+      const visibleWorkbench = document.querySelector<HTMLElement>(
+        '[data-keep-alive-workbench="visible"]',
+      );
+      expect(visibleWorkbench?.getAttribute("data-keep-alive-hidden")).toBeNull();
+
       const parkedUtilitySlot = document.querySelector<HTMLElement>(
         `[data-keep-alive-utility="${key}"][data-keep-alive-utility-state="hidden"]`,
       );
       expect(parkedUtilitySlot).toBe(utilityDomByKey.get(key));
+      expect(parkedUtilitySlot?.getAttribute("data-keep-alive-hidden")).toBe("true");
       expect(parkedUtilitySlot?.hasAttribute("inert")).toBe(true);
       expect(parkedUtilitySlot?.getAttribute("aria-hidden")).toBe("true");
+      const parkedUtilityDragRegions = Array.from(
+        parkedUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
+      );
+      expect(parkedUtilityDragRegions.length).toBeGreaterThan(0);
+      for (const dragEl of parkedUtilityDragRegions) {
+        expect(readAppRegion(dragEl)).toBe("none");
+      }
+      for (const parkedInset of parkedUtilitySlot?.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-inset"]',
+      ) ?? []) {
+        expect(window.getComputedStyle(parkedInset).zIndex).toBe("auto");
+      }
 
       expect(document.querySelector("[data-chat-workspace-root]")).toBe(initialWorkspaceRoot);
       const restoredScrollA = document.querySelector<HTMLElement>(

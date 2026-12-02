@@ -127,14 +127,18 @@ export function AssistantConversation({
 
   const header = (
     <header
+      data-assistant-conversation-header=""
       className={cn(
-        "relative z-20 flex shrink-0 flex-col items-center px-3 pt-2.5 pb-1 sm:px-5",
+        "relative z-20 flex shrink-0 flex-col items-center px-3 sm:px-5",
         isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
       )}
     >
-      <div className="relative flex w-full items-center justify-center">
+      <div
+        data-assistant-conversation-header-row=""
+        className="relative flex min-h-[var(--workspace-topbar-height)] w-full items-stretch justify-center"
+      >
         {onBack ? (
-          <div className="absolute start-0 flex items-center [-webkit-app-region:no-drag]">
+          <div className="absolute inset-y-0 start-0 flex h-full items-center [-webkit-app-region:no-drag]">
             <Button
               size="icon-sm-pill"
               variant="ghost-muted"
@@ -146,170 +150,178 @@ export function AssistantConversation({
           </div>
         ) : null}
 
-        <div className="inline-flex max-w-[min(22rem,calc(100%-5.5rem))] items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) py-1 ps-1.5 pe-1.5 shadow-2xs [-webkit-app-region:no-drag]">
-          <AssistantAvatar
-            preset={preset}
-            seed={assistant.id}
-            size="sm"
-            mood={activeMood}
-            pokeable
-            hideStatusDot
-          />
-          <Popover open={menuOpen && !keepAliveHidden} onOpenChange={setMenuOpen}>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={t("Assistant options")}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-sm font-medium tracking-tight text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                />
-              }
-            >
-              <span className="truncate">{assistant.title}</span>
-              <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-            </PopoverTrigger>
-            <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
-                  <AssistantAvatar
-                    preset={preset}
-                    seed={assistant.id}
-                    size="sm"
-                    mood={activeMood}
-                    hideStatusDot
+        <div className="flex max-w-[min(22rem,calc(100%-5.5rem))] items-center py-1 [-webkit-app-region:no-drag]">
+          <div className="inline-flex max-w-full items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) py-1 ps-1.5 pe-1.5 shadow-2xs">
+            <AssistantAvatar
+              preset={preset}
+              seed={assistant.id}
+              size="sm"
+              mood={activeMood}
+              pokeable
+              hideStatusDot
+            />
+            <Popover open={menuOpen && !keepAliveHidden} onOpenChange={setMenuOpen}>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={t("Assistant options")}
+                    className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-sm font-medium tracking-tight text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
-                        {assistant.title}
-                      </span>
-                      {isDefault ? (
-                        <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
-                          {t("Primary")}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="truncate text-2xs text-(--glimmer-t3)">
-                      {formatModelSlugName(active.modelSelection.model)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setDialog("materials");
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Materials and rules")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canOperate || !supported}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setDialog("settings");
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Edit settings")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={creating || !canOperate || !supported}
-                    onClick={() => void openNew()}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("New conversation")}</span>
-                  </button>
-                  <Link
-                    to="/$environmentId/$threadId"
-                    params={buildThreadRouteParams(threadRef)}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <ExternalLinkIcon
-                      className="size-3.5 shrink-0 text-(--glimmer-t3)"
-                      aria-hidden
+                }
+              >
+                <span className="truncate">{assistant.title}</span>
+                <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+              </PopoverTrigger>
+              <PopoverPopup
+                align="center"
+                side="bottom"
+                width="sm"
+                padding="compact"
+                sideOffset={8}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
+                    <AssistantAvatar
+                      preset={preset}
+                      seed={assistant.id}
+                      size="sm"
+                      mood={activeMood}
+                      hideStatusDot
                     />
-                    <span>{t("Open full thread view")}</span>
-                  </Link>
-                </div>
-
-                {historyItems.length > 1 ? (
-                  <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
-                      <HistoryIcon className="size-3 shrink-0" aria-hidden />
-                      <span>{t("Conversation history")}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
+                          {assistant.title}
+                        </span>
+                        {isDefault ? (
+                          <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
+                            {t("Primary")}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="truncate text-2xs text-(--glimmer-t3)">
+                        {formatModelSlugName(active.modelSelection.model)}
+                      </p>
                     </div>
-                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                      {historyItems.map((item) => {
-                        const isCurrent = item.id === active.id;
-                        const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
-                        return (
-                          <div
-                            key={item.id}
-                            className={cn(
-                              "flex w-full items-center gap-1 rounded-lg transition-colors",
-                              isCurrent
-                                ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
-                                : "hover:bg-(--glimmer-hover)",
-                            )}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMenuOpen(false);
-                                onSelect(item.id);
-                              }}
+                  </div>
+
+                  <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setDialog("materials");
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                      <span>{t("Materials and rules")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canOperate || !supported}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setDialog("settings");
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                      <span>{t("Edit settings")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={creating || !canOperate || !supported}
+                      onClick={() => void openNew()}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                      <span>{t("New conversation")}</span>
+                    </button>
+                    <Link
+                      to="/$environmentId/$threadId"
+                      params={buildThreadRouteParams(threadRef)}
+                      onClick={() => setMenuOpen(false)}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <ExternalLinkIcon
+                        className="size-3.5 shrink-0 text-(--glimmer-t3)"
+                        aria-hidden
+                      />
+                      <span>{t("Open full thread view")}</span>
+                    </Link>
+                  </div>
+
+                  {historyItems.length > 1 ? (
+                    <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
+                      <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
+                        <HistoryIcon className="size-3 shrink-0" aria-hidden />
+                        <span>{t("Conversation history")}</span>
+                      </div>
+                      <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                        {historyItems.map((item) => {
+                          const isCurrent = item.id === active.id;
+                          const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
+                          return (
+                            <div
+                              key={item.id}
                               className={cn(
-                                "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
+                                "flex w-full items-center gap-1 rounded-lg transition-colors",
+                                isCurrent
+                                  ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                  : "hover:bg-(--glimmer-hover)",
                               )}
                             >
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-xs font-medium leading-tight">
-                                  {item.title}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuOpen(false);
+                                  onSelect(item.id);
+                                }}
+                                className={cn(
+                                  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
+                                )}
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-xs font-medium leading-tight">
+                                    {item.title}
+                                  </span>
+                                  <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
+                                    {item.time}
+                                  </span>
                                 </span>
-                                <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
-                                  {item.time}
-                                </span>
-                              </span>
-                              {isCurrent ? (
-                                <CheckIcon
-                                  className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
-                                  aria-hidden
-                                />
-                              ) : null}
-                            </button>
-                            <Link
-                              to="/$environmentId/$threadId"
-                              params={buildThreadRouteParams(itemThreadRef)}
-                              onClick={() => setMenuOpen(false)}
-                              title={t("Open full thread view")}
-                              aria-label={`${t("Open full thread view")} · ${item.title}`}
-                              className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <ExternalLinkIcon className="size-3" aria-hidden />
-                            </Link>
-                          </div>
-                        );
-                      })}
+                                {isCurrent ? (
+                                  <CheckIcon
+                                    className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
+                                    aria-hidden
+                                  />
+                                ) : null}
+                              </button>
+                              <Link
+                                to="/$environmentId/$threadId"
+                                params={buildThreadRouteParams(itemThreadRef)}
+                                onClick={() => setMenuOpen(false)}
+                                title={t("Open full thread view")}
+                                aria-label={`${t("Open full thread view")} · ${item.title}`}
+                                className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <ExternalLinkIcon className="size-3" aria-hidden />
+                              </Link>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-              </div>
-            </PopoverPopup>
-          </Popover>
+                  ) : null}
+                </div>
+              </PopoverPopup>
+            </Popover>
+          </div>
         </div>
 
-        <div className="absolute end-0 flex items-center gap-1.5 [-webkit-app-region:no-drag]">
+        <div className="absolute inset-y-0 end-0 flex h-full items-center gap-1.5 [-webkit-app-region:no-drag]">
           <Link
             to="/$environmentId/$threadId"
             params={buildThreadRouteParams(threadRef)}
@@ -334,7 +346,7 @@ export function AssistantConversation({
       </div>
 
       {(!supported || familyStatus === "failed") && (
-        <p className="mt-1.5 text-center text-xs text-muted-foreground" role="status">
+        <p className="mt-1 pb-1.5 text-center text-xs text-muted-foreground" role="status">
           {t(
             !supported
               ? "Update the environment to enable assistant settings and new conversations."

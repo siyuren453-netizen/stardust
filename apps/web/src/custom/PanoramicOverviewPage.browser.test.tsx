@@ -5,7 +5,7 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -25,6 +25,8 @@ const mockState = vi.hoisted(() => ({
   unarchiveThread: vi.fn(async () => AsyncResult.success(undefined)),
   navigateToMainApp: vi.fn(),
 }));
+
+vi.mock("../env", () => ({ isElectron: true }));
 
 vi.mock("../state/entities", () => ({
   useThreadShells: () => mockState.threads,
@@ -884,6 +886,136 @@ describe("PanoramicOverviewPage", () => {
       vi.unstubAllGlobals();
       mockState.threads = [];
       mockState.projects = [];
+    }
+  });
+
+  it("keeps all header tabs and refresh button clickable with full-height no-drag hit targets in Electron mode across Sessions, Swarm, and Assistants", async () => {
+    await page.viewport(1280, 800);
+    const previousThemeId = document.documentElement.dataset.themeId;
+    document.documentElement.dataset.themeId = "stardust";
+
+    const session = makeThread({
+      id: ThreadId.make("sess-electron-tabs"),
+      title: "Electron header click target session",
+      updatedAt: "2026-11-29T14:00:00.000Z",
+    });
+    const assistant = makeThread({
+      id: ThreadId.make("bot-electron-tabs"),
+      title: "Electron Header Assistant",
+      latestRun: null,
+      latestUserMessageAt: null,
+      visibleItemCount: 0,
+      assistantProfile: {
+        kind: "assistant",
+        preset: "research",
+        role: "Research",
+      },
+    });
+
+    using _scenario = setupScenario(
+      [makeProject(PROJ_ALPHA, "Glimmer Repo")],
+      [session, assistant],
+    );
+
+    try {
+      await using screen = await render(
+        <div className="h-[720px] w-[1180px]">
+          <PanoramicOverviewPage />
+        </div>,
+      );
+
+      const readAppRegion = (element: Element) =>
+        window.getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
+
+      const header = screen.container.querySelector<HTMLElement>("[data-liquid-workspace-header]")!;
+      expect(header).not.toBeNull();
+      expect(header.classList.contains("drag-region")).toBe(true);
+      expect(readAppRegion(header)).toBe("drag");
+
+      const headerRect = header.getBoundingClientRect();
+      const tablist = header.querySelector<HTMLElement>('[role="tablist"]')!;
+      expect(tablist).not.toBeNull();
+      expect(readAppRegion(tablist)).toBe("no-drag");
+      const tablistRect = tablist.getBoundingClientRect();
+      expect(tablistRect.top).toBeLessThanOrEqual(headerRect.top + 1);
+      expect(tablistRect.bottom).toBeGreaterThanOrEqual(headerRect.bottom - 1);
+
+      const sessionsTab = screen
+        .getByRole("tab", {
+          name: overviewText("Sessions overview"),
+        })
+        .element() as HTMLButtonElement;
+      const assistantsTab = screen
+        .getByRole("tab", {
+          name: overviewText("Assistants overview"),
+        })
+        .element() as HTMLButtonElement;
+      const swarmTab = screen
+        .getByRole("tab", {
+          name: new RegExp(overviewText("Swarm collaboration")),
+        })
+        .element() as HTMLButtonElement;
+      const refreshButton = screen
+        .getByRole("button", {
+          name: overviewText("Refresh board"),
+        })
+        .element() as HTMLButtonElement;
+
+      const rightActions = refreshButton.parentElement!;
+      expect(readAppRegion(rightActions)).toBe("no-drag");
+      const rightActionsRect = rightActions.getBoundingClientRect();
+      expect(rightActionsRect.top).toBeLessThanOrEqual(headerRect.top + 1);
+      expect(rightActionsRect.bottom).toBeGreaterThanOrEqual(headerRect.bottom - 1);
+
+      const assertHitTargetAndNoDrag = (button: HTMLButtonElement) => {
+        expect(readAppRegion(button)).toBe("no-drag");
+        const rect = button.getBoundingClientRect();
+        expect(rect.width).toBeGreaterThan(0);
+        expect(rect.height).toBeGreaterThan(0);
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const hits = document.elementsFromPoint(cx, cy);
+        expect(hits[0] === button || button.contains(hits[0]!)).toBe(true);
+      };
+
+      for (const tab of [sessionsTab, assistantsTab, swarmTab]) {
+        assertHitTargetAndNoDrag(tab);
+        // Verify top and bottom edges of the header above/below each tab remain no-drag (no HTCAPTION strip).
+        const rect = tab.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        for (const edgeY of [headerRect.top + 2, headerRect.bottom - 2]) {
+          const edgeHit = document.elementsFromPoint(cx, edgeY)[0];
+          expect(edgeHit).not.toBeNull();
+          expect(readAppRegion(edgeHit!)).toBe("no-drag");
+        }
+      }
+      assertHitTargetAndNoDrag(refreshButton);
+
+      // Walk Sessions -> Swarm -> Assistants -> Sessions and verify tabs remain unobstructed while Swarm is active.
+      expect(sessionsTab.getAttribute("aria-selected")).toBe("true");
+      await expect.element(screen.getByText("Electron header click target session")).toBeVisible();
+
+      await userEvent.click(swarmTab);
+      expect(swarmTab.getAttribute("aria-selected")).toBe("true");
+      await expect.element(screen.getByText(overviewText("No swarm boards found"))).toBeVisible();
+      assertHitTargetAndNoDrag(sessionsTab);
+      assertHitTargetAndNoDrag(assistantsTab);
+      assertHitTargetAndNoDrag(swarmTab);
+      assertHitTargetAndNoDrag(refreshButton);
+
+      await userEvent.click(assistantsTab);
+      expect(assistantsTab.getAttribute("aria-selected")).toBe("true");
+      await expect.element(screen.getByText("Electron Header Assistant")).toBeVisible();
+
+      await userEvent.click(sessionsTab);
+      expect(sessionsTab.getAttribute("aria-selected")).toBe("true");
+      await expect.element(screen.getByText("Electron header click target session")).toBeVisible();
+    } finally {
+      if (previousThemeId === undefined) {
+        delete document.documentElement.dataset.themeId;
+      } else {
+        document.documentElement.dataset.themeId = previousThemeId;
+      }
     }
   });
 });

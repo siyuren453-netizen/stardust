@@ -186,45 +186,49 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           >
             <SearchIcon />
           </SharedTooltipTrigger>
-          <QuickPromptsPopover
-            side="bottom"
-            align="end"
-            trigger={
-              <SharedTooltipTrigger
-                side="bottom"
-                label={customT("Quick prompts")}
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant={actionButtonVariant}
-                    aria-label={customT("Quick prompts")}
-                    data-sidebar-header-action="quick-prompts"
-                  />
-                }
-              >
-                <BookmarkIcon />
-              </SharedTooltipTrigger>
-            }
-          />
-          <SharedTooltipTrigger
-            side="bottom"
-            label={gt("Settings")}
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant={actionButtonVariant}
-                aria-label={gt("Settings")}
-                aria-current={isSettings ? "page" : undefined}
-                data-pressed={isSettings ? "" : undefined}
-                data-sidebar-header-action="settings"
-                onClick={handleSettingsClick}
-              />
-            }
-          >
-            <SettingsIcon />
-          </SharedTooltipTrigger>
+          <span className="inline-flex md:hidden">
+            <QuickPromptsPopover
+              side="bottom"
+              align="end"
+              trigger={
+                <SharedTooltipTrigger
+                  side="bottom"
+                  label={customT("Quick prompts")}
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant={actionButtonVariant}
+                      aria-label={customT("Quick prompts")}
+                      data-sidebar-header-action="quick-prompts"
+                    />
+                  }
+                >
+                  <BookmarkIcon />
+                </SharedTooltipTrigger>
+              }
+            />
+          </span>
+          <span className="inline-flex md:hidden">
+            <SharedTooltipTrigger
+              side="bottom"
+              label={gt("Settings")}
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={actionButtonVariant}
+                  aria-label={gt("Settings")}
+                  aria-current={isSettings ? "page" : undefined}
+                  data-pressed={isSettings ? "" : undefined}
+                  data-sidebar-header-action="settings"
+                  onClick={handleSettingsClick}
+                />
+              }
+            >
+              <SettingsIcon />
+            </SharedTooltipTrigger>
+          </span>
           <span className="hidden md:inline-flex">
             <SharedTooltipTrigger
               side="bottom"

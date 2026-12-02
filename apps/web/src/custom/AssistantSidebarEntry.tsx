@@ -66,11 +66,14 @@ const DOCK_LABEL_CLASS = "max-w-full truncate text-2xs leading-3 font-medium";
 
 const LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
 
-const ATTENTION_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn)";
+const ATTENTION_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn,var(--warning))";
 
-const ERROR_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-del)";
+export const ERROR_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-del,var(--destructive))";
 
-const UNREAD_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-accent)";
+const UNREAD_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-accent,var(--primary))";
 
 export type OverviewSidebarIndicator =
   | { readonly kind: "attention"; readonly count: number }
@@ -359,18 +362,48 @@ function useAssistantSidebarEntryState(enabled: boolean) {
   };
 }
 
-export function AssistantSidebarEntry() {
-  const uiText = useUiText();
+export interface PrimaryNavigationState {
+  readonly pathname: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly primaryActiveHostId: EnvironmentId | null;
+  readonly isMultiHost: boolean;
+  readonly activeHostBadges: readonly ActiveAssistantHostBadge[];
+  readonly isChat: boolean;
+  readonly isOverview: boolean;
+  readonly isBots: boolean;
+  readonly isTransfer: boolean;
+  readonly isMetrics: boolean;
+  readonly chatShortLabel: string;
+  readonly boardShortLabel: string;
+  readonly botsShortLabel: string;
+  readonly transferShortLabel: string;
+  readonly metricsShortLabel: string;
+  readonly overviewFullLabel: string;
+  readonly overviewTooltip: string;
+  readonly overviewIndicator: OverviewSidebarIndicator | null;
+  readonly overviewDotClass: string | null;
+  readonly assistantTooltip: string;
+  readonly assistantIndicator: ButlerSidebarIndicator | null;
+  readonly assistantDotClass: string | null;
+  readonly transferLabel: string;
+  readonly transferTooltip: string;
+  readonly transferActiveCount: number;
+  readonly transferCountLabel: string;
+  readonly transferProgressPercent: number | null;
+  readonly transferHasError: boolean;
+  readonly metricsLabel: string;
+}
+
+export function usePrimaryNavigationState(options?: {
+  readonly mountActiveFamilies?: boolean;
+}): PrimaryNavigationState {
   const t = useAssistantText();
   const { t: overview } = useOverviewText();
   const { t: fileTransfer } = useFileTransferText();
   const { t: systemMetrics } = useSystemMetricsText();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const navigateToMainApp = useNavigateToMainApp();
-  const { isMobile, setOpenMobile } = useSidebar();
-  // Keep assistant family state live on both desktop and mobile now that the unified sidebar owns navigation.
   const { environmentId, hubStatus, overviewIndicator, isMultiHost, activeHostBadges } =
-    useAssistantSidebarEntryState(true);
+    useAssistantSidebarEntryState(options?.mountActiveFamilies ?? true);
   const transferBadge = useWebFileTransferBadge();
   const transferActiveCount = Math.max(0, Math.trunc(transferBadge.activeCount));
   const transferProgressPercent =
@@ -379,12 +412,12 @@ export function AssistantSidebarEntry() {
       : null;
   const transferCountLabel = transferActiveCount > 99 ? "99+" : String(transferActiveCount);
 
-  const indicator = resolveButlerSidebarIndicator(hubStatus);
+  const assistantIndicator = resolveButlerSidebarIndicator(hubStatus);
   const unreadLabel = hubStatus.unreadCount > 99 ? "99+" : String(hubStatus.unreadCount);
   const primaryActiveHostId = activeHostBadges[0]?.environmentId ?? environmentId;
 
   const isOverview = pathname === "/overview";
-  const isBots = pathname === "/bots";
+  const isBots = pathname === "/bots" || pathname.startsWith("/bots/");
   const isTransfer = pathname === "/transfer";
   const isMetrics = pathname === "/metrics";
   const isChat = !isDedicatedDockPath(pathname);
@@ -411,19 +444,19 @@ export function AssistantSidebarEntry() {
         : null;
 
   const assistantStatusText =
-    indicator?.kind === "waiting"
-      ? indicator.count > 1
-        ? t("{count} waiting", { count: String(indicator.count) })
+    assistantIndicator?.kind === "waiting"
+      ? assistantIndicator.count > 1
+        ? t("{count} waiting", { count: String(assistantIndicator.count) })
         : t("Waiting")
-      : indicator?.kind === "error"
-        ? indicator.count > 1
-          ? t("{count} failed", { count: String(indicator.count) })
+      : assistantIndicator?.kind === "error"
+        ? assistantIndicator.count > 1
+          ? t("{count} failed", { count: String(assistantIndicator.count) })
           : t("Error")
-        : indicator?.kind === "working"
-          ? indicator.count > 1
-            ? t("{count} running", { count: String(indicator.count) })
+        : assistantIndicator?.kind === "working"
+          ? assistantIndicator.count > 1
+            ? t("{count} running", { count: String(assistantIndicator.count) })
             : t("Running")
-          : indicator?.kind === "unread"
+          : assistantIndicator?.kind === "unread"
             ? t("{count} unread", { count: unreadLabel })
             : null;
   const activeHostSummary =
@@ -436,13 +469,13 @@ export function AssistantSidebarEntry() {
       : `${t("Assistant messages")} · ${assistantStatusText}`
     : t("Assistant messages");
   const assistantDotClass =
-    indicator?.kind === "error"
+    assistantIndicator?.kind === "error"
       ? ERROR_DOT_CLASS
-      : indicator?.kind === "waiting"
+      : assistantIndicator?.kind === "waiting"
         ? ATTENTION_DOT_CLASS
-        : indicator?.kind === "working"
+        : assistantIndicator?.kind === "working"
           ? LAMP_DOT_SM_CLASS
-          : indicator?.kind === "unread"
+          : assistantIndicator?.kind === "unread"
             ? UNREAD_DOT_CLASS
             : null;
 
@@ -466,18 +499,59 @@ export function AssistantSidebarEntry() {
   const metricsLabel = systemMetrics("System metrics");
   const metricsShortLabel = systemMetrics("Nav stats");
 
+  return {
+    pathname,
+    environmentId,
+    primaryActiveHostId,
+    isMultiHost,
+    activeHostBadges,
+    isChat,
+    isOverview,
+    isBots,
+    isTransfer,
+    isMetrics,
+    chatShortLabel,
+    boardShortLabel,
+    botsShortLabel,
+    transferShortLabel,
+    metricsShortLabel,
+    overviewFullLabel,
+    overviewTooltip,
+    overviewIndicator,
+    overviewDotClass,
+    assistantTooltip,
+    assistantIndicator,
+    assistantDotClass,
+    transferLabel,
+    transferTooltip,
+    transferActiveCount,
+    transferCountLabel,
+    transferProgressPercent,
+    transferHasError: transferBadge.hasError,
+    metricsLabel,
+  };
+}
+
+export function AssistantSidebarEntry() {
+  const uiText = useUiText();
+  const navigateToMainApp = useNavigateToMainApp();
+  const { isMobile, setOpenMobile } = useSidebar();
+  // Desktop hosts the 5-item primary navigation in PrimaryActivityRail; only mount active families
+  // from this mobile mode dock on < md viewports so we never duplicate subscriptions.
+  const nav = usePrimaryNavigationState({ mountActiveFamilies: isMobile });
+
   const closeSidebar = () => {
     if (isMobile) setOpenMobile(false);
   };
   const handleChatClick = () => {
     closeSidebar();
-    if (!isChat) {
+    if (!nav.isChat) {
       void navigateToMainApp();
     }
   };
 
   return (
-    <div data-slot="assistant-sidebar-entry" className="mb-1.5">
+    <div data-slot="assistant-sidebar-entry" className="mb-1.5 md:hidden">
       <nav
         aria-label={uiText("Navigation")}
         data-slot="sidebar-mode-dock"
@@ -485,41 +559,41 @@ export function AssistantSidebarEntry() {
       >
         <SharedTooltipTrigger
           side="bottom"
-          label={chatShortLabel}
+          label={nav.chatShortLabel}
           render={
             <button
               type="button"
-              aria-label={chatShortLabel}
-              aria-current={isChat ? "page" : undefined}
+              aria-label={nav.chatShortLabel}
+              aria-current={nav.isChat ? "page" : undefined}
               data-mode-dock-item="chat"
               onClick={handleChatClick}
-              className={dockSlotClass(isChat)}
+              className={dockSlotClass(nav.isChat)}
             >
               <MessagesSquareIcon className="size-[15px] shrink-0" aria-hidden="true" />
-              <span className={DOCK_LABEL_CLASS}>{chatShortLabel}</span>
+              <span className={DOCK_LABEL_CLASS}>{nav.chatShortLabel}</span>
             </button>
           }
         />
 
         <SharedTooltipTrigger
           side="bottom"
-          label={overviewTooltip}
+          label={nav.overviewTooltip}
           render={
             <Link
               to="/overview"
-              aria-label={overviewTooltip}
-              aria-current={isOverview ? "page" : undefined}
+              aria-label={nav.overviewTooltip}
+              aria-current={nav.isOverview ? "page" : undefined}
               onClick={closeSidebar}
               data-mode-dock-item="overview"
-              className={dockSlotClass(isOverview)}
+              className={dockSlotClass(nav.isOverview)}
             >
               <LayoutGridIcon className="size-[15px] shrink-0" aria-hidden="true" />
-              <span className={DOCK_LABEL_CLASS}>{boardShortLabel}</span>
-              {overviewIndicator && overviewDotClass ? (
+              <span className={DOCK_LABEL_CLASS}>{nav.boardShortLabel}</span>
+              {nav.overviewIndicator && nav.overviewDotClass ? (
                 <span
                   aria-hidden="true"
-                  data-overview-status={overviewIndicator.kind}
-                  className={cn("pointer-events-none absolute top-1 right-1", overviewDotClass)}
+                  data-overview-status={nav.overviewIndicator.kind}
+                  className={cn("pointer-events-none absolute top-1 right-1", nav.overviewDotClass)}
                 />
               ) : null}
             </Link>
@@ -528,26 +602,31 @@ export function AssistantSidebarEntry() {
 
         <SharedTooltipTrigger
           side="bottom"
-          label={assistantTooltip}
+          label={nav.assistantTooltip}
           render={
             <Link
               to="/bots"
-              search={{ host: (isBots ? environmentId : primaryActiveHostId) ?? undefined }}
+              search={{
+                host: (nav.isBots ? nav.environmentId : nav.primaryActiveHostId) ?? undefined,
+              }}
               activeOptions={{ includeSearch: false }}
-              aria-label={assistantTooltip}
-              aria-current={isBots ? "page" : undefined}
+              aria-label={nav.assistantTooltip}
+              aria-current={nav.isBots ? "page" : undefined}
               onClick={closeSidebar}
               data-butler-sidebar-row=""
               data-mode-dock-item="bots"
-              className={dockSlotClass(isBots)}
+              className={dockSlotClass(nav.isBots)}
             >
               <BotMessageSquareIcon className="size-[15px] shrink-0" aria-hidden="true" />
-              <span className={DOCK_LABEL_CLASS}>{botsShortLabel}</span>
-              {indicator && assistantDotClass ? (
+              <span className={DOCK_LABEL_CLASS}>{nav.botsShortLabel}</span>
+              {nav.assistantIndicator && nav.assistantDotClass ? (
                 <span
                   aria-hidden="true"
-                  data-butler-status={indicator.kind}
-                  className={cn("pointer-events-none absolute top-1 right-1", assistantDotClass)}
+                  data-butler-status={nav.assistantIndicator.kind}
+                  className={cn(
+                    "pointer-events-none absolute top-1 right-1",
+                    nav.assistantDotClass,
+                  )}
                 />
               ) : null}
             </Link>
@@ -556,41 +635,41 @@ export function AssistantSidebarEntry() {
 
         <SharedTooltipTrigger
           side="bottom"
-          label={transferTooltip}
+          label={nav.transferTooltip}
           render={
             <Link
               to="/transfer"
-              aria-label={transferTooltip}
-              aria-current={isTransfer ? "page" : undefined}
+              aria-label={nav.transferTooltip}
+              aria-current={nav.isTransfer ? "page" : undefined}
               onClick={closeSidebar}
               data-mode-dock-item="transfer"
-              className={dockSlotClass(isTransfer)}
+              className={dockSlotClass(nav.isTransfer)}
             >
               <ArrowUpDownIcon className="size-[15px] shrink-0" aria-hidden="true" />
-              <span className={DOCK_LABEL_CLASS}>{transferShortLabel}</span>
-              {transferActiveCount > 0 ? (
+              <span className={DOCK_LABEL_CLASS}>{nav.transferShortLabel}</span>
+              {nav.transferActiveCount > 0 ? (
                 <>
                   <span
                     aria-hidden="true"
                     data-sidebar-transfer-badge="active"
                     className="glimmer-num pointer-events-none absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--glimmer-accent) px-1 text-4xs leading-none font-medium text-(--glimmer-accent-fg)"
                   >
-                    {transferCountLabel}
+                    {nav.transferCountLabel}
                   </span>
-                  {transferProgressPercent !== null ? (
+                  {nav.transferProgressPercent !== null ? (
                     <span
                       aria-hidden="true"
-                      data-sidebar-transfer-progress={String(transferProgressPercent)}
+                      data-sidebar-transfer-progress={String(nav.transferProgressPercent)}
                       className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-(--glimmer-track)"
                     >
                       <span
                         className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
-                        style={{ width: `${transferProgressPercent}%` }}
+                        style={{ width: `${nav.transferProgressPercent}%` }}
                       />
                     </span>
                   ) : null}
                 </>
-              ) : transferBadge.hasError ? (
+              ) : nav.transferHasError ? (
                 <span
                   aria-hidden="true"
                   data-sidebar-transfer-badge="error"
@@ -603,28 +682,28 @@ export function AssistantSidebarEntry() {
 
         <SharedTooltipTrigger
           side="bottom"
-          label={metricsLabel}
+          label={nav.metricsLabel}
           render={
             <Link
               to="/metrics"
-              aria-label={metricsLabel}
-              aria-current={isMetrics ? "page" : undefined}
+              aria-label={nav.metricsLabel}
+              aria-current={nav.isMetrics ? "page" : undefined}
               onClick={closeSidebar}
               data-mode-dock-item="metrics"
-              className={dockSlotClass(isMetrics)}
+              className={dockSlotClass(nav.isMetrics)}
             >
               <ActivityIcon className="size-[15px] shrink-0" aria-hidden="true" />
-              <span className={DOCK_LABEL_CLASS}>{metricsShortLabel}</span>
+              <span className={DOCK_LABEL_CLASS}>{nav.metricsShortLabel}</span>
             </Link>
           }
         />
       </nav>
-      {isMultiHost && activeHostBadges.length > 0 ? (
+      {nav.isMultiHost && nav.activeHostBadges.length > 0 ? (
         <div
           data-slot="assistant-multihost-badges"
           className="mt-1 flex flex-wrap items-center gap-1 px-0.5"
         >
-          {activeHostBadges.map((badge) => {
+          {nav.activeHostBadges.map((badge) => {
             const dotClass =
               badge.kind === "error"
                 ? ERROR_DOT_CLASS

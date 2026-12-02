@@ -92,13 +92,14 @@ const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
       data-slot="workspace-utility-slot"
       data-keep-alive-utility={pageKey}
       data-keep-alive-utility-state={active ? "visible" : "hidden"}
+      data-keep-alive-hidden={hidden ? "true" : undefined}
       inert={hidden || modalOpen}
       aria-hidden={hidden || undefined}
       style={hidden ? HIDDEN_KEEP_ALIVE_STYLE : undefined}
       className={
         active
-          ? "flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
-          : "pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+          ? "relative z-1 flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+          : "pointer-events-none invisible absolute inset-0 -z-10 flex min-h-0 min-w-0 flex-col overflow-hidden [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
       }
     >
       <KeepAliveHiddenContext value={hidden}>
@@ -264,13 +265,14 @@ function ChatRouteLayout() {
         {workbenchTarget !== null ? (
           <div
             data-keep-alive-workbench={workbenchVisible ? "visible" : "hidden"}
+            data-keep-alive-hidden={!workbenchVisible ? "true" : undefined}
             inert={!workbenchVisible}
             aria-hidden={!workbenchVisible || undefined}
             style={workbenchVisible ? undefined : HIDDEN_KEEP_ALIVE_STYLE}
             className={
               workbenchVisible
-                ? "flex h-full min-h-0 min-w-0 flex-1"
-                : "pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 overflow-hidden"
+                ? "relative z-1 flex h-full min-h-0 min-w-0 flex-1"
+                : "pointer-events-none invisible absolute inset-0 -z-10 flex min-h-0 min-w-0 overflow-hidden"
             }
           >
             <KeepAliveWorkbench
@@ -293,7 +295,7 @@ function ChatRouteLayout() {
         {!workbenchVisible && activeUtilityPage === null ? (
           <div
             data-slot="workspace-utility-slot"
-            className="flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+            className="relative z-1 flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
           >
             {modalOpen ? <SidebarInset className="h-dvh" /> : <Outlet />}
           </div>

@@ -869,9 +869,9 @@ export function SystemMetricsPage() {
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
+          className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-3">
             <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
               {t("System metrics")}
             </h1>
@@ -881,7 +881,7 @@ export function SystemMetricsPage() {
             </span>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full shrink-0 items-center gap-1">
             {allTargets.length > 1 && effectiveEnvironmentId ? (
               <Select
                 value={effectiveEnvironmentId}

@@ -954,16 +954,16 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
+          className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-3">
             <h1 className="hidden shrink-0 text-sm leading-5 font-semibold tracking-tight text-foreground @min-[36rem]/panoramic:block">
               {t("Panoramic board")}
             </h1>
             <div
               role="tablist"
               aria-label={t("Panoramic board")}
-              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-none sm:shrink-0"
+              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-none sm:shrink-0"
             >
               {tabs.map((tab) => {
                 const selected = activeTab === tab.id;
@@ -978,7 +978,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                       setNowMs(Date.now());
                     }}
                     className={cn(
-                      "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-composer-control px-2.5 text-stardust-body leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                      "[-webkit-app-region:no-drag] inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-composer-control px-2.5 text-stardust-body leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                       selected
                         ? "bg-(--glimmer-pick-desk) text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -996,7 +996,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             </div>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full shrink-0 items-center gap-1.5">
             {isMultiHost ? (
               <Select
                 value={effectiveSelectedHostId}

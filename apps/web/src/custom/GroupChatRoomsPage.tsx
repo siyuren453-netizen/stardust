@@ -843,9 +843,9 @@ export function GroupChatRoomsPage() {
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b sm:gap-3"
+          className="relative z-20 gap-2 border-b sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
             <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
               <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-primary" />
               <span className="truncate">{t("Group chat rooms")}</span>
@@ -864,7 +864,7 @@ export function GroupChatRoomsPage() {
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+          <div className="flex h-full shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
             {activeRoom ? (
               <Button
                 size="xs"

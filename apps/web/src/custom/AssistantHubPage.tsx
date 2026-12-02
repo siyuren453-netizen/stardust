@@ -962,12 +962,12 @@ const AssistantHubContent = memo(function AssistantHubContent({
           <div
             data-assistant-sidebar-header=""
             className={cn(
-              "flex h-10 shrink-0 items-center justify-between gap-2 px-3",
+              "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 px-3",
               isElectron && "drag-region",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
-            <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            <div className="flex h-full min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
               {environments.length > 1 ? (
                 <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
                   <Select
@@ -1261,12 +1261,13 @@ const AssistantHubContent = memo(function AssistantHubContent({
           {showDesktopDelegatedMain ? (
             <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
               <header
+                data-assistant-delegated-header=""
                 className={cn(
-                  "flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-7",
+                  "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-7",
                   isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
                 )}
               >
-                <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
+                <div className="flex h-full min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
                   <h2 className="truncate text-sm leading-5 font-semibold text-foreground">
                     {t("Delegated tasks")}
                   </h2>
