@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  EN_FAILURE_ACTION_LABELS,
+  EN_FAILURE_CATEGORY_LABELS,
+  EN_FAILURE_DIAGNOSTIC_UI_COPY,
   FAILURE_ACTION_LABELS,
+  FAILURE_CATEGORY_LABELS,
   diagnoseThreadFailure,
+  formatFallbackModelSuggestionHint,
+  getFailureActionLabels,
+  getFailureCategoryLabels,
+  getFailureDiagnosticUiCopy,
   redactFailureDetails,
+  resolveFailureDiagnosticLocale,
   type ThreadFailureCategory,
 } from "./failureDiagnostics.ts";
+
+const CJK_RE = /[\u4e00-\u9fff]/;
 
 describe("diagnoseThreadFailure", () => {
   it("returns null when message, class, and code are all absent or blank", () => {
@@ -20,6 +31,59 @@ describe("diagnoseThreadFailure", () => {
   });
 
   it.each<[string, Parameters<typeof diagnoseThreadFailure>[0], ThreadFailureCategory, string]>([
+    [
+      "context overflow via context_length_exceeded code",
+      {
+        errorCode: "context_length_exceeded",
+        errorMessage: "This model's maximum context length is 200000 tokens.",
+      },
+      "context_overflow",
+      "当前会话上下文已超限",
+    ],
+    [
+      "context overflow via prompt is too long",
+      {
+        errorMessage: "API error 400: prompt is too long: 215400 tokens > 200000 maximum",
+      },
+      "context_overflow",
+      "当前会话上下文已超限",
+    ],
+    [
+      "context overflow via Chinese context window error",
+      {
+        errorMessage: "请求失败：上下文窗口已满，无法继续发送",
+      },
+      "context_overflow",
+      "当前会话上下文已超限",
+    ],
+    [
+      "auth expired via auth class & 401/invalid_credential",
+      {
+        errorClass: "auth",
+        errorCode: "invalid_credential",
+        errorMessage: "401 Unauthorized: not logged in",
+      },
+      "auth_expired",
+      "账号登录已过期或凭证无效",
+    ],
+    [
+      "auth expired via invalid_api_key",
+      {
+        errorMessage: JSON.stringify({
+          error: { message: "Incorrect API key provided", code: "invalid_api_key" },
+        }),
+      },
+      "auth_expired",
+      "账号登录已过期或凭证无效",
+    ],
+    [
+      "auth expired via session/token expired",
+      {
+        errorMessage: "OAuth access token has expired; please sign in again",
+      },
+      "auth_expired",
+      "账号登录已过期或凭证无效",
+    ],
     [
       "model capacity via usage_limit class",
       { errorClass: "usage_limit", errorMessage: "Limit reached for this window" },
@@ -73,12 +137,8 @@ describe("diagnoseThreadFailure", () => {
       "权限不足或审批受阻",
     ],
     [
-      "permission blocked via auth class & 401/invalid_credential",
-      {
-        errorClass: "auth",
-        errorCode: "invalid_credential",
-        errorMessage: "401 Unauthorized: not logged in",
-      },
+      "permission blocked via 403 Forbidden",
+      { errorMessage: "HTTP 403 Forbidden: scope required for repository write" },
       "permission_blocked",
       "权限不足或审批受阻",
     ],
@@ -169,7 +229,93 @@ describe("diagnoseThreadFailure", () => {
     expect(diagnosis?.suggestion.length).toBeGreaterThan(0);
   });
 
+  it("guides users to /compact or new thread handoff for context_overflow", () => {
+    const zh = diagnoseThreadFailure({
+      errorMessage: "maximum context length exceeded (210000 tokens)",
+    });
+    expect(zh?.category).toBe("context_overflow");
+    expect(zh?.severity).toBe("warning");
+    expect(zh?.suggestion).toContain("/compact");
+    expect(zh?.suggestion).toContain("新会话");
+
+    const en = diagnoseThreadFailure({
+      locale: "en-US",
+      errorMessage: "maximum context length exceeded (210000 tokens)",
+    });
+    expect(en?.category).toBe("context_overflow");
+    expect(en?.suggestion).toContain("/compact");
+    expect(en?.suggestion).toContain("new thread");
+    expect(en?.title).not.toMatch(CJK_RE);
+    expect(en?.summary).not.toMatch(CJK_RE);
+    expect(en?.suggestion).not.toMatch(CJK_RE);
+  });
+
+  it("emits zero hardcoded Chinese strings across all categories and helpers in English locale", () => {
+    expect(resolveFailureDiagnosticLocale("en")).toBe("en");
+    expect(resolveFailureDiagnosticLocale("en-US")).toBe("en");
+    expect(resolveFailureDiagnosticLocale("zh-CN")).toBe("zh");
+    expect(resolveFailureDiagnosticLocale(undefined)).toBe("zh");
+
+    const samples: ReadonlyArray<Parameters<typeof diagnoseThreadFailure>[0]> = [
+      { errorMessage: "prompt is too long: exceeded context window" },
+      { errorMessage: "401 Unauthorized: invalid_api_key" },
+      { errorMessage: "HTTP 429 rate limit exceeded" },
+      { errorMessage: "fetch failed: ECONNRESET" },
+      { errorMessage: "EPERM: operation not permitted" },
+      { errorMessage: "spawn pnpm ENOENT" },
+      { errorMessage: "error TS2322: Type mismatch" },
+      { errorMessage: "CONFLICT (content): Merge conflict" },
+      { errorMessage: "Unexpected binary frame mismatch" },
+      { errorCode: "E_WEIRD" },
+    ];
+
+    for (const sample of samples) {
+      const result = diagnoseThreadFailure({ ...sample, locale: "en" });
+      expect(result).not.toBeNull();
+      expect(result?.title).not.toMatch(CJK_RE);
+      expect(result?.summary).not.toMatch(CJK_RE);
+      expect(result?.suggestion).not.toMatch(CJK_RE);
+      for (const action of result?.actions ?? []) {
+        expect(action.label).not.toMatch(CJK_RE);
+      }
+    }
+
+    const enCategories = getFailureCategoryLabels("en-GB");
+    expect(enCategories).toBe(EN_FAILURE_CATEGORY_LABELS);
+    for (const label of Object.values(enCategories)) {
+      expect(label).not.toMatch(CJK_RE);
+    }
+
+    const enActions = getFailureActionLabels("en");
+    expect(enActions).toBe(EN_FAILURE_ACTION_LABELS);
+    for (const label of Object.values(enActions)) {
+      expect(label).not.toMatch(CJK_RE);
+    }
+
+    const enUi = getFailureDiagnosticUiCopy("en");
+    expect(enUi).toBe(EN_FAILURE_DIAGNOSTIC_UI_COPY);
+    for (const label of Object.values(enUi)) {
+      expect(label).not.toMatch(CJK_RE);
+    }
+
+    const enHint = formatFallbackModelSuggestionHint("Claude Sonnet", "en-US");
+    expect(enHint).toBe(" (Fallback model: Claude Sonnet)");
+    expect(enHint).not.toMatch(CJK_RE);
+
+    expect(formatFallbackModelSuggestionHint("Claude Sonnet", "zh-CN")).toBe(
+      "（备用模型：Claude Sonnet）",
+    );
+    expect(FAILURE_CATEGORY_LABELS.context_overflow).toBe("上下文超限");
+    expect(FAILURE_CATEGORY_LABELS.auth_expired).toBe("登录认证");
+  });
+
   it("disambiguates overlapping error signals using root-cause priority", () => {
+    // Context overflow must win over generic capacity/limit words.
+    const contextOverLimit = diagnoseThreadFailure({
+      errorMessage: "Request reached your context window limit: maximum context length exceeded",
+    });
+    expect(contextOverLimit?.category).toBe("context_overflow");
+
     // Provider error wrapping a capacity message must become model_capacity, not unknown or network_proxy.
     const capacityOver503 = diagnoseThreadFailure({
       errorClass: "provider_error",
@@ -177,6 +323,12 @@ describe("diagnoseThreadFailure", () => {
     });
     expect(capacityOver503?.category).toBe("model_capacity");
     expect(capacityOver503?.severity).toBe("warning");
+
+    // 401 unauthorized must route to auth_expired, distinct from permission_blocked.
+    const authOverPermission = diagnoseThreadFailure({
+      errorMessage: "HTTP 401 Unauthorized: permission denied due to expired token",
+    });
+    expect(authOverPermission?.category).toBe("auth_expired");
 
     // Command exited with code 1 caused by EPERM must become permission_blocked, not build_or_test_failed.
     const epermWrapped = diagnoseThreadFailure({

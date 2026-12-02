@@ -25,6 +25,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -76,6 +77,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -6107,5 +6109,193 @@ describe("OrchestratorMcpService thread stop", () => {
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+
+  it.effect(
+    "sendToThread skips peer wait registration by default and registers & settles when awaitReply is true",
+    () =>
+      Effect.gen(function* () {
+        const sourceThreadId = ThreadId.make("thread:peer-send-source");
+        const targetThreadId = ThreadId.make("thread:peer-send-target");
+        const activeRunId = RunId.make("run:peer-send-target-active");
+        const completedRunId = RunId.make("run:peer-send-target-done");
+        const now = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
+
+        const sourceShell = {
+          ...liveThreadShell(sourceThreadId, {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }),
+          title: "常驻管家",
+        };
+        const targetShell = {
+          ...liveThreadShell(targetThreadId, {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }),
+          title: "微光开发与迭代",
+        };
+
+        let targetStatus: "running" | "completed" = "running";
+        let currentRunId: RunId = activeRunId;
+
+        const recordsForThread = (id: ThreadId) =>
+          Effect.sync(() => {
+            if (id === sourceThreadId) {
+              return {
+                ...idleThreadProjection(sourceShell),
+                runs: [
+                  {
+                    id: RunId.make("run:peer-send-source-active"),
+                    ordinal: 1,
+                    status: "running",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                  },
+                ],
+              } as unknown as OrchestrationV2ThreadProjection;
+            }
+            return {
+              ...idleThreadProjection(targetShell),
+              runs: [
+                {
+                  id: currentRunId,
+                  threadId: targetThreadId,
+                  ordinal: 1,
+                  status: targetStatus,
+                },
+              ],
+              messages:
+                targetStatus === "completed"
+                  ? [
+                      {
+                        id: MessageId.make("msg:peer-reply"),
+                        runId: currentRunId,
+                        role: "assistant",
+                        text: "已收到并完成核对。",
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ]
+                  : [],
+            } as unknown as OrchestrationV2ThreadProjection;
+          });
+
+        const database = SqlitePersistence.layerMemory;
+        const peerLayer = PeerThreadDispatchService.layer.pipe(Layer.provide(database));
+        const layerDeps = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          peerLayer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(id === sourceThreadId ? sourceShell : targetShell),
+            getThreadRecords: (id) => recordsForThread(id),
+            getProjectThreadRecords: ({ threadId: id }) => recordsForThread(id),
+            sendToThread: () =>
+              Effect.sync(
+                () =>
+                  ({
+                    run: {
+                      id: currentRunId,
+                      status: targetStatus,
+                      delegatedTaskId: undefined,
+                    },
+                    delivery: "started" as const,
+                  }) as never,
+              ),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("env:peer-send"),
+          requestNamespace: "session:peer-send",
+          thread: {
+            threadId: sourceThreadId,
+            providerSessionId: "session:peer-send",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const peerDispatch = yield* PeerThreadDispatchService.PeerThreadDispatchService;
+
+          // 1) Default (awaitReply omitted) and explicit awaitReply: false do NOT register peer waits.
+          yield* service.sendToThread(scope, {
+            threadId: targetThreadId,
+            message: "巡检提醒：请留意构建状态。",
+            clientRequestId: "peer-notify-default",
+          });
+          yield* service.sendToThread(scope, {
+            threadId: targetThreadId,
+            message: "进度汇报：已完成打包。",
+            awaitReply: false,
+            clientRequestId: "peer-notify-false",
+          });
+          assert.equal((yield* peerDispatch.listActiveWaits).waits.length, 0);
+
+          // 2) awaitReply: true registers a peer wait while the target run is still running.
+          yield* service.sendToThread(scope, {
+            threadId: targetThreadId,
+            message: "请核对版本并回复结果。",
+            awaitReply: true,
+            clientRequestId: "peer-await-running",
+          });
+          const activeWhileRunning = (yield* peerDispatch.listActiveWaits).waits;
+          assert.equal(activeWhileRunning.length, 1);
+          assert.equal(activeWhileRunning[0]?.sourceThreadId, sourceThreadId);
+          assert.equal(activeWhileRunning[0]?.targetThreadId, targetThreadId);
+
+          // 3) Settling the run clears the wait and records completion summary.
+          targetStatus = "completed";
+          yield* PeerThreadDispatchService.completePeerDispatchForRun(
+            peerDispatch,
+            (id) => recordsForThread(id),
+            {
+              id: activeRunId,
+              threadId: targetThreadId,
+              ordinal: 1,
+              status: "completed",
+            } as OrchestrationV2Run,
+          );
+          const waitsAfterSettle = (yield* peerDispatch.listActiveWaits).waits;
+          assert.equal(
+            waitsAfterSettle.filter(
+              (wait) => wait.status === "dispatched" || wait.status === "waiting",
+            ).length,
+            0,
+          );
+
+          // 4) When awaitReply: true and the target run already completed synchronously before check,
+          //    sendToThread registers and immediately settles it without leaving a hanging wait.
+          currentRunId = completedRunId;
+          targetStatus = "completed";
+          yield* service.sendToThread(scope, {
+            threadId: targetThreadId,
+            message: "即时完成测试。",
+            awaitReply: true,
+            clientRequestId: "peer-await-instant",
+          });
+          const waitsAfterInstant = (yield* peerDispatch.listActiveWaits).waits;
+          assert.equal(
+            waitsAfterInstant.filter(
+              (wait) => wait.status === "dispatched" || wait.status === "waiting",
+            ).length,
+            0,
+          );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(layerDeps))));
+      }),
   );
 });

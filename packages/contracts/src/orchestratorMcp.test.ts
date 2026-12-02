@@ -4,11 +4,25 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpFileTransferListInput,
+  OrchestratorMcpFileTransferListResult,
+  OrchestratorMcpFileTransferReadInput,
+  OrchestratorMcpFileTransferReadResult,
+  OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadWaitResult,
 } from "./orchestratorMcp.ts";
 
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeFileTransferListInput = Schema.decodeUnknownSync(OrchestratorMcpFileTransferListInput);
+const decodeFileTransferListResult = Schema.decodeUnknownSync(
+  OrchestratorMcpFileTransferListResult,
+);
+const decodeFileTransferReadInput = Schema.decodeUnknownSync(OrchestratorMcpFileTransferReadInput);
+const decodeFileTransferReadResult = Schema.decodeUnknownSync(
+  OrchestratorMcpFileTransferReadResult,
+);
+const decodeThreadSendInput = Schema.decodeUnknownSync(OrchestratorMcpThreadSendInput);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
@@ -80,5 +94,95 @@ describe("orchestrator MCP contracts", () => {
         next,
       }).next,
     ).toBe(next);
+  });
+
+  it("decodes file transfer MCP inputs with clamping and union read results", () => {
+    expect(decodeFileTransferListInput({ limit: 500, kind: "file" })).toEqual({
+      limit: 100,
+      kind: "file",
+    });
+    expect(decodeFileTransferReadInput({ id: "  abc-123  ", maxBytes: 999_999 })).toEqual({
+      id: "abc-123",
+      maxBytes: 262_144,
+    });
+    expect(() => decodeFileTransferListInput({ limit: 0 })).toThrow();
+    expect(() => decodeFileTransferReadInput({ id: "   " })).toThrow();
+
+    const listed = decodeFileTransferListResult({
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000001",
+          kind: "text",
+          name: "Note",
+          mimeType: "text/plain; charset=utf-8",
+          sizeBytes: 12,
+          isImage: false,
+          sourceClient: "web",
+          sourceLabel: "网页端",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          expiresAt: "2026-12-08T00:00:00.000Z",
+          textPreview: "hello",
+        },
+      ],
+      total: 1,
+      version: 3,
+    });
+    expect(listed.items).toHaveLength(1);
+    expect(listed.version).toBe(3);
+
+    const textRead = decodeFileTransferReadResult({
+      id: "00000000-0000-4000-8000-000000000001",
+      kind: "text",
+      name: "Note",
+      mimeType: "text/plain; charset=utf-8",
+      sizeBytes: 12,
+      isImage: false,
+      sourceClient: "web",
+      sourceLabel: "网页端",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      expiresAt: "2026-12-08T00:00:00.000Z",
+      content: "hello",
+      truncated: false,
+    });
+    expect(textRead.kind).toBe("text");
+
+    const binaryRead = decodeFileTransferReadResult({
+      id: "00000000-0000-4000-8000-000000000002",
+      kind: "file",
+      binary: true,
+      localPath: "/tmp/photo.png",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 2048,
+      isImage: true,
+      sourceClient: "ios",
+      sourceLabel: "iPhone",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      expiresAt: "2026-12-08T00:00:00.000Z",
+    });
+    expect(binaryRead).toMatchObject({ kind: "file", binary: true, localPath: "/tmp/photo.png" });
+  });
+
+  it("decodes optional awaitReply on t3_thread_send input", () => {
+    expect(
+      decodeThreadSendInput({
+        threadId: "thread-peer-1",
+        message: "FYI status update",
+      }).awaitReply,
+    ).toBeUndefined();
+    expect(
+      decodeThreadSendInput({
+        threadId: "thread-peer-1",
+        message: "Please review and reply",
+        awaitReply: true,
+      }).awaitReply,
+    ).toBe(true);
+    expect(
+      decodeThreadSendInput({
+        threadId: "thread-peer-1",
+        message: "No wait",
+        awaitReply: false,
+      }).awaitReply,
+    ).toBe(false);
   });
 });

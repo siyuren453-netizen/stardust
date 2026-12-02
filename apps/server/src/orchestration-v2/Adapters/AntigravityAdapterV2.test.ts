@@ -3530,4 +3530,230 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
       ]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "syncs a revived Swarm worker back to running from members.json when post_message runs in a resumed turn",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-revive-",
+        });
+        const rootSessionId = "mock-session-1";
+        const workerConvId = "34343434-3434-4000-8000-343434343434";
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fileSystem
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fileSystem.writeFileString(target, JSON.stringify(value))));
+        };
+        yield* writeJson([workerConvId, ".system_generated", "messages", "launch.json"], {
+          sender: rootSessionId,
+          content: "Finish backend sync",
+          sourceMetadata: {
+            tool: {
+              conversationId: rootSessionId,
+              toolCall: {
+                id: "call_swarm_revived",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "backend",
+                  brief: "Finish backend sync",
+                }),
+              },
+            },
+          },
+        });
+        yield* writeJson([rootSessionId, ".system_generated", "swarm", "members.json"], {
+          title: "Swarm recovery",
+          members: {
+            coordinator: {
+              conversation_id: rootSessionId,
+              role: "coordinator",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+            backend: {
+              conversation_id: workerConvId,
+              role: "worker",
+              phase: "FAILED",
+              desired_state: "STOPPED",
+            },
+          },
+        });
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const instanceId = ProviderInstanceId.make("antigravity-swarm-revive-test");
+        const threadId = ThreadId.make("thread-antigravity-swarm-revive");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          profileDirectory: profile,
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    // Coordinator calls post_message, waking @backend so members.json flips to RUNNING.
+                    yield* writeJson(
+                      [rootSessionId, ".system_generated", "swarm", "members.json"],
+                      {
+                        title: "Swarm recovery",
+                        members: {
+                          coordinator: {
+                            conversation_id: rootSessionId,
+                            role: "coordinator",
+                            phase: "RUNNING",
+                            wake_mode: "mentions",
+                          },
+                          backend: {
+                            conversation_id: workerConvId,
+                            role: "worker",
+                            phase: "RUNNING",
+                            desired_state: "RUNNING",
+                            applied_model: "gemini-pro",
+                          },
+                        },
+                      },
+                    ).pipe(Effect.orDie);
+                    yield* sessionUpdate!({
+                      sessionId: rootSessionId,
+                      update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: "call_post_wake",
+                        title: "Run post_message",
+                        kind: "other",
+                        status: "completed",
+                        rawInput: { text: "@backend please resume" },
+                      },
+                    });
+                    // Park worker so the turn settles cleanly after projecting running state.
+                    yield* writeJson(
+                      [rootSessionId, ".system_generated", "swarm", "members.json"],
+                      {
+                        title: "Swarm recovery",
+                        members: {
+                          coordinator: {
+                            conversation_id: rootSessionId,
+                            role: "coordinator",
+                            phase: "RUNNING",
+                            wake_mode: "mentions",
+                          },
+                          backend: {
+                            conversation_id: workerConvId,
+                            role: "worker",
+                            phase: "RUNNING",
+                            wake_mode: "mentions",
+                          },
+                        },
+                      },
+                    ).pipe(Effect.orDie);
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-swarm-revive"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session.startTurn({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project-antigravity-swarm-revive"),
+            title: "Antigravity swarm revive",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: process.cwd(),
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          threadId,
+          runId: RunId.make("run-antigravity-swarm-revive"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-antigravity-swarm-revive"),
+          rootNodeId: NodeId.make("node-antigravity-swarm-revive"),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-antigravity-swarm-revive"),
+            text: "resume @backend",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const revivedRunning = events.find(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_revived" &&
+            event.subagent.status === "running",
+        );
+        assert.isDefined(revivedRunning);
+        if (revivedRunning?.type === "subagent.updated") {
+          assert.equal(revivedRunning.subagent.title, "@backend");
+          assert.equal(revivedRunning.subagent.model, "gemini-pro");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
 });

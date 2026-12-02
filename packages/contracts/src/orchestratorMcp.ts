@@ -600,6 +600,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
         "JSON Schema for a result the turn must return as data, read back as `output` from `t3_thread_wait`. Never steers.",
     }),
   ),
+  awaitReply: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Default false: sends without registering a cross-thread wait. Set true only to register a wait and receive a `[跨会话协作回执]` reply when the target turn finishes.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
@@ -1016,6 +1022,100 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+export const OrchestratorMcpFileTransferKind = Schema.Literals(["file", "text"]);
+export type OrchestratorMcpFileTransferKind = typeof OrchestratorMcpFileTransferKind.Type;
+
+export const OrchestratorMcpFileTransferSourceClient = Schema.Literals([
+  "windows-desktop",
+  "web",
+  "ios",
+  "android",
+  "desktop",
+  "unknown",
+]);
+export type OrchestratorMcpFileTransferSourceClient =
+  typeof OrchestratorMcpFileTransferSourceClient.Type;
+
+export const OrchestratorMcpFileTransferListInput = Schema.Struct({
+  limit: Schema.optional(clampedPositiveInt(100)).annotate({
+    description: "Default 20, max 100.",
+  }),
+  kind: Schema.optional(OrchestratorMcpFileTransferKind).annotate({
+    description: "Filter by 'file' or 'text'.",
+  }),
+});
+export type OrchestratorMcpFileTransferListInput = typeof OrchestratorMcpFileTransferListInput.Type;
+
+export const OrchestratorMcpFileTransferItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: OrchestratorMcpFileTransferKind,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: NonNegativeInt,
+  isImage: Schema.Boolean,
+  sourceClient: OrchestratorMcpFileTransferSourceClient,
+  sourceLabel: Schema.String,
+  createdAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+  textPreview: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpFileTransferItem = typeof OrchestratorMcpFileTransferItem.Type;
+
+export const OrchestratorMcpFileTransferListResult = Schema.Struct({
+  items: Schema.Array(OrchestratorMcpFileTransferItem),
+  total: NonNegativeInt,
+  version: NonNegativeInt,
+});
+export type OrchestratorMcpFileTransferListResult =
+  typeof OrchestratorMcpFileTransferListResult.Type;
+
+export const OrchestratorMcpFileTransferReadInput = Schema.Struct({
+  id: TrimmedNonEmptyString.annotate({
+    description: "Item UUID from `file_transfer_list`.",
+  }),
+  maxBytes: Schema.optional(clampedPositiveInt(262_144)).annotate({
+    description: "Default 65536 (64 KB), max 262144 (256 KB).",
+  }),
+});
+export type OrchestratorMcpFileTransferReadInput = typeof OrchestratorMcpFileTransferReadInput.Type;
+
+const OrchestratorMcpFileTransferReadBaseFields = {
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: NonNegativeInt,
+  isImage: Schema.Boolean,
+  sourceClient: OrchestratorMcpFileTransferSourceClient,
+  sourceLabel: Schema.String,
+  createdAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+} as const;
+
+export const OrchestratorMcpFileTransferReadResult = Schema.Union([
+  Schema.Struct({
+    ...OrchestratorMcpFileTransferReadBaseFields,
+    kind: Schema.Literal("text"),
+    content: Schema.String,
+    truncated: Schema.Boolean,
+  }),
+  Schema.Struct({
+    ...OrchestratorMcpFileTransferReadBaseFields,
+    kind: Schema.Literal("file"),
+    binary: Schema.Literal(false),
+    localPath: Schema.String,
+    content: Schema.String,
+    truncated: Schema.Boolean,
+  }),
+  Schema.Struct({
+    ...OrchestratorMcpFileTransferReadBaseFields,
+    kind: Schema.Literal("file"),
+    binary: Schema.Literal(true),
+    localPath: Schema.String,
+  }),
+]);
+export type OrchestratorMcpFileTransferReadResult =
+  typeof OrchestratorMcpFileTransferReadResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",

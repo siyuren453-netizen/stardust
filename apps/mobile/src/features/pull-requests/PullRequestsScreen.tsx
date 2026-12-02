@@ -422,30 +422,32 @@ export function PullRequestsScreen(
               <EmptyState
                 title={
                   showOptionalGithubSetupHint
-                    ? gt("尚未配置 GitHub PR（可选）")
+                    ? gt("GitHub PRs not configured (optional)")
                     : result.error
-                      ? gt("无法加载 GitHub PR")
+                      ? gt("Couldn't load GitHub PRs")
                       : targets.length && connectedTargets.length === 0
-                        ? gt("主机环境当前离线")
+                        ? gt("Host environment is offline")
                         : targets.length
                           ? query
-                            ? gt("未找到匹配的 GitHub PR")
-                            : gt("暂无匹配的 GitHub PR")
-                          : gt("请先连接主机环境")
+                            ? gt("No matching GitHub PRs found")
+                            : gt("No GitHub PRs yet")
+                          : gt("Connect a host environment first")
                 }
                 detail={
                   showOptionalGithubSetupHint
                     ? gt(
-                        "这是可选的 GitHub Pull Request 视图，未配置 GitHub 凭据不影响正常对话、助手与看板。如需浏览 PR，请在对应电脑环境中执行 gh auth login 登录 GitHub。",
+                        "This GitHub Pull Request view is optional and does not affect chats, assistants, or the board. To browse PRs, run gh auth login on your computer environment.",
                       )
                     : (result.error ??
                       (targets.length && connectedTargets.length === 0
-                        ? gt("重新连接主机环境后即可同步并查看 GitHub PR。")
+                        ? gt("Reconnect your host environment to sync and view GitHub PRs.")
                         : targets.length
                           ? gt(
-                              "这是可选的 GitHub PR 视图，所选环境关联仓库的 Pull Request 会显示在这里。",
+                              "This is an optional GitHub PR view. Pull requests from repositories linked to the selected environment appear here.",
                             )
-                          : gt("在「设置」中连接主机环境后，可按需浏览关联仓库的 GitHub PR。")))
+                          : gt(
+                              "Connect a host environment in Settings to browse GitHub PRs for its repositories.",
+                            )))
                 }
                 variant="plain"
               />

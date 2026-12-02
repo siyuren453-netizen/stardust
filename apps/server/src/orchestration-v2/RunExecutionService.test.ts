@@ -60,6 +60,7 @@ import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as HeavyLoadQueueService from "../custom/heavyLoadQueueService.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -5329,4 +5330,101 @@ it.effect("drops a child's held text once the child is handed to another run", (
 
     assert.deepEqual(yield* Ref.get(staleWrites), []);
   }),
+);
+
+it.effect(
+  "heartbeats the heavy-load queue lease during long active runs and releases the slot on completion",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const key = "heavy-load-heartbeat";
+        const ids = backgroundScenarioIds(key);
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const heavyQueue = yield* HeavyLoadQueueService.makeHeavyLoadQueueService({
+          maxConcurrent: 1,
+          leaseTtlMs: 5 * 60 * 1_000,
+        });
+        let heartbeatCalls = 0;
+        const trackedHeavyQueue: HeavyLoadQueueService.HeavyLoadQueueService["Service"] = {
+          ...heavyQueue,
+          heartbeat: (selector) =>
+            Effect.sync(() => {
+              heartbeatCalls += 1;
+            }).pipe(Effect.andThen(heavyQueue.heartbeat(selector))),
+        };
+
+        const acquired = yield* heavyQueue.acquire({
+          threadId: ids.threadId,
+          runId: ids.runId,
+          title: "Long Heavy Run",
+          modelSelection: {
+            instanceId: providerInstanceId,
+            model: "gpt-6.2-astra",
+          },
+        });
+        assert.strictEqual(acquired.status, "acquired");
+
+        const waiterFiber = yield* Effect.forkChild(
+          heavyQueue.acquire({
+            threadId: ThreadId.make(`thread:${key}:waiter`),
+            runId: RunId.make(`run:${key}:waiter`),
+            title: "Queued Heavy Run",
+            modelSelection: {
+              instanceId: providerInstanceId,
+              model: "claude-opus-4-6",
+            },
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
+        const subscribed = yield* Deferred.make<void>();
+        const scenario = yield* runBackgroundItemScenario(key, () => Stream.fromQueue(events), {
+          onSubscribe: Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid),
+        }).pipe(
+          Effect.provideService(HeavyLoadQueueService.HeavyLoadQueueService, trackedHeavyQueue),
+          Effect.forkChild,
+        );
+
+        yield* Deferred.await(subscribed);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        // Advance 8 minutes (4 x 2-minute heartbeat cycles) past the initial 5-minute lease TTL.
+        for (let step = 0; step < 4; step += 1) {
+          yield* TestClock.adjust(Duration.minutes(2));
+        }
+
+        assert.isAtLeast(heartbeatCalls, 3);
+        const midRunStatus = yield* heavyQueue.getStatus;
+        assert.deepEqual(
+          midRunStatus.active.map((item) => item.runId),
+          [ids.runId],
+        );
+        assert.deepEqual(
+          midRunStatus.queued.map((item) => item.runId),
+          [RunId.make(`run:${key}:waiter`)],
+        );
+
+        // Completing the run stops heartbeating and immediately releases the slot for the waiter.
+        yield* Queue.offer(events, rootTerminalEvent(ids, "completed"));
+        yield* Fiber.join(scenario);
+
+        const waiterOutcome = yield* Fiber.join(waiterFiber);
+        assert.strictEqual(waiterOutcome.status, "acquired");
+
+        const postRunStatus = yield* heavyQueue.getStatus;
+        assert.deepEqual(
+          postRunStatus.active.map((item) => item.runId),
+          [RunId.make(`run:${key}:waiter`)],
+        );
+        assert.strictEqual(postRunStatus.queued.length, 0);
+
+        // Heartbeat fiber must stop once providerEventFiber finishes.
+        const heartbeatCountAfterCompletion = heartbeatCalls;
+        yield* TestClock.adjust(Duration.minutes(4));
+        assert.strictEqual(heartbeatCalls, heartbeatCountAfterCompletion);
+      }),
+    ),
 );

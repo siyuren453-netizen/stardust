@@ -75,25 +75,25 @@ const internalErrorResponse = () =>
   );
 
 export function makeHeavyLoadQueueRoutes() {
-  const statusRoute = HttpRouter.add(
-    "GET",
-    `${HEAVY_LOAD_QUEUE_API_BASE}/status`,
-    Effect.gen(function* () {
-      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
-      const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
-      const snapshot = yield* queue.getStatus;
-      return jsonNoStore({
-        ok: true,
-        ...snapshot,
-      });
-    }).pipe(
-      Effect.catchTags({
-        EnvironmentAuthInvalidError: unauthorizedResponse,
-        EnvironmentScopeRequiredError: forbiddenResponse,
-      }),
-      Effect.orElseSucceed(internalErrorResponse),
-    ),
+  const statusHandler = Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
+    const snapshot = yield* queue.getStatus;
+    return jsonNoStore({
+      ok: true,
+      ...snapshot,
+    });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: unauthorizedResponse,
+      EnvironmentScopeRequiredError: forbiddenResponse,
+    }),
+    Effect.orElseSucceed(internalErrorResponse),
   );
+
+  const rootStatusRoute = HttpRouter.add("GET", HEAVY_LOAD_QUEUE_API_BASE, statusHandler);
+
+  const statusRoute = HttpRouter.add("GET", `${HEAVY_LOAD_QUEUE_API_BASE}/status`, statusHandler);
 
   const eventsRoute = HttpRouter.add(
     "GET",
@@ -240,15 +240,16 @@ export function makeHeavyLoadQueueRoutes() {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
       const body = parseJsonRecord(rawBody);
-      const queueId = readOptionalTrimmedString(body?.queueId);
+      const ticketId = readOptionalTrimmedString(body?.ticketId);
+      const queueId = readOptionalTrimmedString(body?.queueId) ?? ticketId;
       const threadId = readOptionalTrimmedString(body?.threadId);
-      if (queueId === undefined && threadId === undefined) {
+      if (ticketId === undefined && queueId === undefined && threadId === undefined) {
         return jsonNoStore(
           {
             ok: false,
             errorCode: "invalid_request",
-            error: "请提供 threadId 或 queueId。",
-            message: "Expected threadId or queueId in JSON body.",
+            error: "请提供 threadId、queueId 或 ticketId。",
+            message: "Expected threadId, queueId, or ticketId in JSON body.",
           },
           400,
         );
@@ -256,12 +257,14 @@ export function makeHeavyLoadQueueRoutes() {
 
       const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
       const result = yield* queue.prioritize({
+        ...(ticketId === undefined ? {} : { ticketId }),
         ...(queueId === undefined ? {} : { queueId }),
         ...(threadId === undefined ? {} : { threadId }),
       });
       return jsonNoStore({
         ok: true,
         found: result.found,
+        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
         ...(result.queueId === undefined ? {} : { queueId: result.queueId }),
         ...(result.threadId === undefined ? {} : { threadId: result.threadId }),
         ...result.snapshot,
@@ -283,15 +286,16 @@ export function makeHeavyLoadQueueRoutes() {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
       const body = parseJsonRecord(rawBody);
-      const queueId = readOptionalTrimmedString(body?.queueId);
+      const ticketId = readOptionalTrimmedString(body?.ticketId);
+      const queueId = readOptionalTrimmedString(body?.queueId) ?? ticketId;
       const threadId = readOptionalTrimmedString(body?.threadId);
-      if (queueId === undefined && threadId === undefined) {
+      if (ticketId === undefined && queueId === undefined && threadId === undefined) {
         return jsonNoStore(
           {
             ok: false,
             errorCode: "invalid_request",
-            error: "请提供 threadId 或 queueId。",
-            message: "Expected threadId or queueId in JSON body.",
+            error: "请提供 threadId、queueId 或 ticketId。",
+            message: "Expected threadId, queueId, or ticketId in JSON body.",
           },
           400,
         );
@@ -299,6 +303,7 @@ export function makeHeavyLoadQueueRoutes() {
 
       const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
       const result = yield* queue.cancel({
+        ...(ticketId === undefined ? {} : { ticketId }),
         ...(queueId === undefined ? {} : { queueId }),
         ...(threadId === undefined ? {} : { threadId }),
       });
@@ -317,7 +322,14 @@ export function makeHeavyLoadQueueRoutes() {
     ),
   );
 
-  return Layer.mergeAll(statusRoute, eventsRoute, configRoute, prioritizeRoute, cancelRoute);
+  return Layer.mergeAll(
+    rootStatusRoute,
+    statusRoute,
+    eventsRoute,
+    configRoute,
+    prioritizeRoute,
+    cancelRoute,
+  );
 }
 
 export const layerHeavyLoadQueueRoute = makeHeavyLoadQueueRoutes();

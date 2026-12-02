@@ -66,7 +66,9 @@ function normalizeProgress(value: number | null | undefined): number | null {
   return Math.min(1, value);
 }
 
-function computeWindowsTaskbarFeedback(input: WindowsTaskbarFeedbackInput): WindowsTaskbarFeedback {
+export function computeWindowsTaskbarFeedback(
+  input: WindowsTaskbarFeedbackInput,
+): WindowsTaskbarFeedback {
   const activeTaskCount = normalizeCount(input.activeTaskCount);
   const attentionCount = normalizeCount(input.attentionCount);
   const previousAttentionCount = normalizeCount(input.previousAttentionCount);
@@ -81,10 +83,18 @@ function computeWindowsTaskbarFeedback(input: WindowsTaskbarFeedbackInput): Wind
     };
   }
 
+  if (progress !== null) {
+    return {
+      progressValue: progress,
+      progressMode: "normal",
+      flashFrame: false,
+    };
+  }
+
   if (activeTaskCount > 0) {
     return {
-      progressValue: progress !== null ? progress : 2,
-      progressMode: progress !== null ? "normal" : "indeterminate",
+      progressValue: 2,
+      progressMode: "indeterminate",
       flashFrame: false,
     };
   }
@@ -245,13 +255,176 @@ export function createPowerSaveBlockerController(
 
 export const sharedWindowsPowerSaveBlocker = createPowerSaveBlockerController();
 
+export interface StartHiddenToTrayInput {
+  readonly argv: ReadonlyArray<string>;
+  readonly wasOpenedAsHidden?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly trayCreated?: boolean;
+}
+
+export function shouldStartHiddenToTray(input: StartHiddenToTrayInput): boolean {
+  if (input.platform !== undefined && input.platform !== "win32") {
+    return false;
+  }
+  if (input.trayCreated === false) {
+    return false;
+  }
+  if (input.wasOpenedAsHidden === true) {
+    return true;
+  }
+  return input.argv.some((arg) => arg.trim() === "--hidden");
+}
+
+export interface WindowsTrayStatusSnapshot {
+  readonly activeTaskCount: number;
+  readonly attentionCount: number;
+  readonly progress: number | null;
+}
+
+export function formatWindowsTrayTooltip(
+  appName: string,
+  status?: Partial<WindowsTrayStatusSnapshot> | null,
+): string {
+  const baseName = appName.trim().length > 0 ? appName.trim() : "微光";
+  if (!status) return baseName;
+  const parts: string[] = [baseName];
+  const activeTaskCount = normalizeCount(status.activeTaskCount ?? 0);
+  const attentionCount = normalizeCount(status.attentionCount ?? 0);
+  const progress = normalizeProgress(status.progress);
+  if (activeTaskCount > 0) {
+    parts.push(`运行中 ${activeTaskCount}`);
+  }
+  if (attentionCount > 0) {
+    parts.push(`待处理 ${attentionCount}`);
+  }
+  if (progress !== null) {
+    parts.push(`构建 ${Math.round(progress * 100)}%`);
+  }
+  return parts.join(" · ");
+}
+
+export interface WindowsTrayStatusController {
+  readonly getSnapshot: () => WindowsTrayStatusSnapshot;
+  readonly update: (patch: Partial<WindowsTrayStatusSnapshot>) => WindowsTrayStatusSnapshot;
+  readonly clear: () => WindowsTrayStatusSnapshot;
+  readonly subscribe: (listener: (snapshot: WindowsTrayStatusSnapshot) => void) => () => void;
+  readonly reset: () => void;
+}
+
+const IDLE_TRAY_STATUS: WindowsTrayStatusSnapshot = {
+  activeTaskCount: 0,
+  attentionCount: 0,
+  progress: null,
+};
+
+export function createWindowsTrayStatusController(): WindowsTrayStatusController {
+  let snapshot: WindowsTrayStatusSnapshot = IDLE_TRAY_STATUS;
+  const listeners = new Set<(next: WindowsTrayStatusSnapshot) => void>();
+
+  const emit = () => {
+    for (const listener of listeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Isolate tray tooltip update failures from IPC notification handlers.
+      }
+    }
+  };
+
+  return {
+    getSnapshot: () => snapshot,
+    update(patch) {
+      const next: WindowsTrayStatusSnapshot = {
+        activeTaskCount:
+          patch.activeTaskCount !== undefined
+            ? normalizeCount(patch.activeTaskCount)
+            : snapshot.activeTaskCount,
+        attentionCount:
+          patch.attentionCount !== undefined
+            ? normalizeCount(patch.attentionCount)
+            : snapshot.attentionCount,
+        progress:
+          patch.progress !== undefined ? normalizeProgress(patch.progress) : snapshot.progress,
+      };
+      const changed =
+        next.activeTaskCount !== snapshot.activeTaskCount ||
+        next.attentionCount !== snapshot.attentionCount ||
+        next.progress !== snapshot.progress;
+      snapshot = next;
+      if (changed) emit();
+      return snapshot;
+    },
+    clear() {
+      const changed =
+        snapshot.activeTaskCount !== 0 ||
+        snapshot.attentionCount !== 0 ||
+        snapshot.progress !== null;
+      snapshot = IDLE_TRAY_STATUS;
+      if (changed) emit();
+      return snapshot;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    reset() {
+      listeners.clear();
+      snapshot = IDLE_TRAY_STATUS;
+    },
+  };
+}
+
+export const sharedWindowsTrayStatus = createWindowsTrayStatusController();
+
+export interface WindowsLoginItemSettingsPayload {
+  readonly openAtLogin: boolean;
+  readonly openAsHidden: boolean;
+  readonly args: string[];
+}
+
+export function syncWindowsLoginItemSettings(options: {
+  readonly enabled: boolean;
+  readonly isPackaged: boolean;
+  readonly setLoginItemSettings?: (settings: WindowsLoginItemSettingsPayload) => void;
+}): boolean {
+  const apply =
+    options.setLoginItemSettings ??
+    (options.isPackaged
+      ? (settings: WindowsLoginItemSettingsPayload) => {
+          const setter = Electron.app?.setLoginItemSettings;
+          if (typeof setter === "function") {
+            setter.call(Electron.app, settings);
+          }
+        }
+      : null);
+  if (!apply) return false;
+  try {
+    apply({
+      openAtLogin: options.enabled,
+      openAsHidden: options.enabled,
+      args: options.enabled ? ["--hidden"] : [],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface WindowsTrayKeepAliveController {
   readonly isTrayCreated: () => boolean;
   readonly isCloseToTrayEnabled: () => boolean;
+  readonly isLaunchHiddenToTrayEnabled: () => boolean;
+  readonly isStartHiddenPending: () => boolean;
   readonly isQuitRequested: () => boolean;
   readonly attachTray: (isAlive: () => boolean) => () => void;
   readonly setCloseToTrayEnabled: (enabled: boolean) => boolean;
   readonly toggleCloseToTray: () => boolean;
+  readonly setLaunchHiddenToTrayEnabled: (enabled: boolean) => boolean;
+  readonly toggleLaunchHiddenToTray: () => boolean;
+  readonly setStartHiddenPending: (pending: boolean) => void;
+  readonly clearStartHiddenPending: () => void;
   readonly loadPreferences: (store?: WindowsTrayPreferencesStore) => boolean;
   readonly markQuitRequested: () => void;
   readonly clearQuitRequested: () => void;
@@ -264,10 +437,14 @@ export interface WindowsTrayKeepAliveController {
 
 export function createWindowsTrayKeepAliveController(options?: {
   readonly initialCloseToTray?: boolean;
+  readonly initialLaunchHiddenToTray?: boolean;
   readonly preferencesStore?: WindowsTrayPreferencesStore;
 }): WindowsTrayKeepAliveController {
   let closeToTrayEnabled =
     options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+  let launchHiddenToTrayEnabled =
+    options?.initialLaunchHiddenToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray;
+  let startHiddenPending = false;
   let quitRequested = false;
   let store: WindowsTrayPreferencesStore | null = options?.preferencesStore ?? null;
   const activeTrayChecks = new Set<() => boolean>();
@@ -283,19 +460,34 @@ export function createWindowsTrayKeepAliveController(options?: {
     return false;
   };
 
-  const setCloseToTrayEnabled = (enabled: boolean): boolean => {
-    closeToTrayEnabled = enabled;
+  const persistPreferences = (): void => {
     try {
-      store?.save({ closeToTray: enabled });
+      store?.save({
+        closeToTray: closeToTrayEnabled,
+        launchHiddenToTray: launchHiddenToTrayEnabled,
+      });
     } catch {
       // Degrade gracefully when preference persistence is unavailable.
     }
+  };
+
+  const setCloseToTrayEnabled = (enabled: boolean): boolean => {
+    closeToTrayEnabled = enabled;
+    persistPreferences();
     return closeToTrayEnabled;
+  };
+
+  const setLaunchHiddenToTrayEnabled = (enabled: boolean): boolean => {
+    launchHiddenToTrayEnabled = enabled;
+    persistPreferences();
+    return launchHiddenToTrayEnabled;
   };
 
   return {
     isTrayCreated,
     isCloseToTrayEnabled: () => closeToTrayEnabled,
+    isLaunchHiddenToTrayEnabled: () => launchHiddenToTrayEnabled,
+    isStartHiddenPending: () => startHiddenPending,
     isQuitRequested: () => quitRequested,
     attachTray(isAlive) {
       quitRequested = false;
@@ -306,12 +498,23 @@ export function createWindowsTrayKeepAliveController(options?: {
     },
     setCloseToTrayEnabled,
     toggleCloseToTray: () => setCloseToTrayEnabled(!closeToTrayEnabled),
+    setLaunchHiddenToTrayEnabled,
+    toggleLaunchHiddenToTray: () => setLaunchHiddenToTrayEnabled(!launchHiddenToTrayEnabled),
+    setStartHiddenPending(pending) {
+      startHiddenPending = pending;
+    },
+    clearStartHiddenPending() {
+      startHiddenPending = false;
+    },
     loadPreferences(nextStore) {
       store = nextStore ?? store ?? createFileWindowsTrayPreferencesStore();
       try {
-        closeToTrayEnabled = store.load().closeToTray;
+        const loaded = store.load();
+        closeToTrayEnabled = loaded.closeToTray;
+        launchHiddenToTrayEnabled = loaded.launchHiddenToTray;
       } catch {
         closeToTrayEnabled = DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+        launchHiddenToTrayEnabled = DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray;
       }
       return closeToTrayEnabled;
     },
@@ -334,6 +537,9 @@ export function createWindowsTrayKeepAliveController(options?: {
       activeTrayChecks.clear();
       closeToTrayEnabled =
         options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+      launchHiddenToTrayEnabled =
+        options?.initialLaunchHiddenToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray;
+      startHiddenPending = false;
       quitRequested = false;
       store = options?.preferencesStore ?? null;
     },
@@ -353,6 +559,7 @@ export interface TrayLike {
 interface WindowsTrayController {
   readonly isCreated: boolean;
   readonly refreshMenu: () => void;
+  readonly updateStatus: (status: Partial<WindowsTrayStatusSnapshot>) => void;
   readonly dispose: () => void;
 }
 
@@ -362,9 +569,16 @@ interface CreateWindowsTrayControllerOptions {
   readonly iconPath: string | null;
   readonly powerSaveController: PowerSaveBlockerController;
   readonly keepAliveController?: WindowsTrayKeepAliveController;
+  readonly statusController?: WindowsTrayStatusController;
   readonly preferencesStore?: WindowsTrayPreferencesStore;
+  readonly isPackaged?: boolean;
   readonly onShowMainWindow: () => void;
+  readonly onNewThread?: () => void;
+  readonly onOpenAssistant?: () => void;
+  readonly onOpenFileTransfer?: () => void;
+  readonly onCopyPairingUrl?: () => void;
   readonly onQuit: () => void;
+  readonly setLoginItemSettings?: (settings: WindowsLoginItemSettingsPayload) => void;
   readonly createTray?: (iconPath: string) => TrayLike | null;
   readonly buildMenu?: (template: Electron.MenuItemConstructorOptions[]) => Electron.Menu;
 }
@@ -401,9 +615,15 @@ function defaultCreateTray(iconPath: string): TrayLike | null {
 function buildWindowsTrayMenuTemplate(options: {
   readonly powerSaveEnabled: boolean;
   readonly closeToTrayEnabled: boolean;
+  readonly launchHiddenToTrayEnabled: boolean;
   readonly onShowMainWindow: () => void;
+  readonly onNewThread?: (() => void) | undefined;
+  readonly onOpenAssistant?: (() => void) | undefined;
+  readonly onOpenFileTransfer?: (() => void) | undefined;
+  readonly onCopyPairingUrl?: (() => void) | undefined;
   readonly onTogglePowerSave: () => void;
   readonly onToggleCloseToTray: () => void;
+  readonly onToggleLaunchHiddenToTray: () => void;
   readonly onQuit: () => void;
 }): Electron.MenuItemConstructorOptions[] {
   return [
@@ -413,6 +633,31 @@ function buildWindowsTrayMenuTemplate(options: {
         options.onShowMainWindow();
       },
     },
+    {
+      label: "新建会话",
+      click: () => {
+        options.onNewThread?.();
+      },
+    },
+    {
+      label: "打开助手",
+      click: () => {
+        options.onOpenAssistant?.();
+      },
+    },
+    {
+      label: "打开文件互传",
+      click: () => {
+        options.onOpenFileTransfer?.();
+      },
+    },
+    {
+      label: "复制配对地址",
+      click: () => {
+        options.onCopyPairingUrl?.();
+      },
+    },
+    { type: "separator" },
     {
       label: "长任务防休眠",
       type: "checkbox",
@@ -427,6 +672,14 @@ function buildWindowsTrayMenuTemplate(options: {
       checked: options.closeToTrayEnabled,
       click: () => {
         options.onToggleCloseToTray();
+      },
+    },
+    {
+      label: "开机静默启动到托盘",
+      type: "checkbox",
+      checked: options.launchHiddenToTrayEnabled,
+      click: () => {
+        options.onToggleLaunchHiddenToTray();
       },
     },
     { type: "separator" },
@@ -446,6 +699,7 @@ export function createWindowsTrayController(
     return {
       isCreated: false,
       refreshMenu: () => undefined,
+      updateStatus: () => undefined,
       dispose: () => undefined,
     };
   }
@@ -457,11 +711,13 @@ export function createWindowsTrayController(
     return {
       isCreated: false,
       refreshMenu: () => undefined,
+      updateStatus: () => undefined,
       dispose: () => undefined,
     };
   }
 
   const keepAliveController = options.keepAliveController ?? sharedWindowsTrayKeepAlive;
+  const statusController = options.statusController ?? sharedWindowsTrayStatus;
   if (options.preferencesStore !== undefined || options.keepAliveController === undefined) {
     keepAliveController.loadPreferences(options.preferencesStore);
   }
@@ -469,18 +725,41 @@ export function createWindowsTrayController(
   let disposed = false;
   const detachTray = keepAliveController.attachTray(() => !disposed && !tray.isDestroyed?.());
 
+  const applyTooltip = (snapshot: WindowsTrayStatusSnapshot) => {
+    if (disposed || tray.isDestroyed?.()) return;
+    tray.setToolTip(formatWindowsTrayTooltip(options.tooltip, snapshot));
+  };
+
+  const unsubscribeStatus = statusController.subscribe(applyTooltip);
+
   const refreshMenu = () => {
     if (disposed || tray.isDestroyed?.()) return;
     const template = buildWindowsTrayMenuTemplate({
       powerSaveEnabled: options.powerSaveController.isEnabled(),
       closeToTrayEnabled: keepAliveController.isCloseToTrayEnabled(),
+      launchHiddenToTrayEnabled: keepAliveController.isLaunchHiddenToTrayEnabled(),
       onShowMainWindow: options.onShowMainWindow,
+      onNewThread: options.onNewThread,
+      onOpenAssistant: options.onOpenAssistant,
+      onOpenFileTransfer: options.onOpenFileTransfer,
+      onCopyPairingUrl: options.onCopyPairingUrl,
       onTogglePowerSave: () => {
         options.powerSaveController.toggleEnabled();
         refreshMenu();
       },
       onToggleCloseToTray: () => {
         keepAliveController.toggleCloseToTray();
+        refreshMenu();
+      },
+      onToggleLaunchHiddenToTray: () => {
+        const next = keepAliveController.toggleLaunchHiddenToTray();
+        syncWindowsLoginItemSettings({
+          enabled: next,
+          isPackaged: options.isPackaged ?? false,
+          ...(options.setLoginItemSettings
+            ? { setLoginItemSettings: options.setLoginItemSettings }
+            : {}),
+        });
         refreshMenu();
       },
       onQuit: () => {
@@ -491,7 +770,7 @@ export function createWindowsTrayController(
     tray.setContextMenu(buildMenu(template));
   };
 
-  tray.setToolTip(options.tooltip);
+  applyTooltip(statusController.getSnapshot());
   tray.on("click", options.onShowMainWindow);
   tray.on("double-click", options.onShowMainWindow);
   refreshMenu();
@@ -499,11 +778,16 @@ export function createWindowsTrayController(
   return {
     isCreated: true,
     refreshMenu,
+    updateStatus(patch) {
+      statusController.update(patch);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubscribeStatus();
       detachTray();
       keepAliveController.clearQuitRequested();
+      keepAliveController.clearStartHiddenPending();
       try {
         if (!tray.isDestroyed?.()) {
           tray.destroy();

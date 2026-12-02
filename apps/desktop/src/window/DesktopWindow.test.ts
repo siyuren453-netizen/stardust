@@ -2112,4 +2112,41 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect(
+    "suppresses automatic main window creation on backend ready while hidden-to-tray launch is pending, then reveals on explicit trigger",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+        });
+
+        sharedWindowsTrayKeepAlive.reset();
+        sharedWindowsTrayKeepAlive.setStartHiddenPending(true);
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          assert.equal(yield* Ref.get(createCount), 0);
+          assert.isTrue(sharedWindowsTrayKeepAlive.isStartHiddenPending());
+
+          yield* desktopWindow.revealOrCreateMain;
+          assert.equal(yield* Ref.get(createCount), 1);
+          assert.isFalse(sharedWindowsTrayKeepAlive.isStartHiddenPending());
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              sharedWindowsTrayKeepAlive.reset();
+            }),
+          ),
+        );
+      }),
+  );
 });

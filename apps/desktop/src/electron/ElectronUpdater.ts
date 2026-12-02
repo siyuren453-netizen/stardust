@@ -6,6 +6,8 @@ import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater } from "electron-updater";
 
+import type { ActiveWorkSummary } from "../updates/stardustUpdate.ts";
+
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
 
@@ -99,7 +101,9 @@ export class ElectronUpdater extends Context.Service<
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
+      readonly force?: boolean;
     }) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
+    readonly checkActiveWork?: Effect.Effect<ActiveWorkSummary>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
       listener: (...args: Args) => void,

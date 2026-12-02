@@ -613,6 +613,10 @@ export interface ProjectionStoreV2Shape {
     "active-run" | "pending-request" | "active-child" | "scheduled-task" | "unavailable" | null,
     ProjectionStoreV2Error
   >;
+  /** Non-deleted recursive child/subagent/side-chat descendants eligible for archive/unarchive cascading. */
+  readonly listArchiveDescendantThreadIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -7241,6 +7245,74 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
       );
     });
+    const listArchiveDescendantThreadIds: ProjectionStoreV2Shape["listArchiveDescendantThreadIds"] =
+      Effect.fn("ProjectionStore.listArchiveDescendantThreadIds")(function* (rootThreadId) {
+        const MAX_DEPTH = 64;
+        const MAX_DESCENDANTS = 2_048;
+        const visited = new Set<string>([rootThreadId]);
+        const result: Array<ThreadId> = [];
+        let frontier: ReadonlyArray<string> = [rootThreadId];
+
+        for (
+          let depth = 0;
+          depth < MAX_DEPTH && frontier.length > 0 && result.length < MAX_DESCENDANTS;
+          depth += 1
+        ) {
+          const frontierJson = encodeIdList(frontier);
+          const rows = yield* sql<{
+            readonly thread_id: string;
+            readonly assistant_kind: string | null;
+          }>`
+            SELECT
+              t.thread_id,
+              CASE
+                WHEN json_valid(t.payload_json)
+                  THEN json_extract(t.payload_json, '$.assistantProfile.kind')
+                ELSE NULL
+              END AS assistant_kind
+            FROM orchestration_v2_projection_threads AS t
+            WHERE t.deleted_at IS NULL
+              AND (
+                (
+                  json_valid(t.payload_json)
+                  AND json_extract(t.payload_json, '$.lineage.parentThreadId') IN (
+                    SELECT value FROM json_each(${frontierJson})
+                  )
+                  AND (
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'fork'
+                    OR json_extract(t.payload_json, '$.lineage.sideChat') IS 1
+                  )
+                )
+                OR t.thread_id IN (
+                  SELECT s.child_thread_id
+                  FROM orchestration_v2_projection_subagents AS s
+                  WHERE s.child_thread_id IS NOT NULL
+                    AND s.thread_id IN (SELECT value FROM json_each(${frontierJson}))
+                )
+              )
+            ORDER BY t.thread_id ASC
+          `.pipe(
+            Effect.mapError(
+              (cause) => new ProjectionStoreReadError({ threadId: rootThreadId, cause }),
+            ),
+          );
+
+          const nextFrontier: Array<string> = [];
+          for (const row of rows) {
+            if (visited.has(row.thread_id)) continue;
+            visited.add(row.thread_id);
+            if (row.assistant_kind === "butler" || row.assistant_kind === "assistant") {
+              continue;
+            }
+            result.push(ThreadId.make(row.thread_id));
+            nextFrontier.push(row.thread_id);
+            if (result.length >= MAX_DESCENDANTS) break;
+          }
+          frontier = nextFrontier;
+        }
+
+        return result;
+      });
     const getForkSourceRunIds = Effect.fn("ProjectionStore.getForkSourceRunIds")(
       function* (threadId: ThreadId) {
         const rows = yield* sql<{ readonly run_ids: string }>`
@@ -10229,6 +10301,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
       getArchiveBlockReason: readOnReader(getArchiveBlockReason),
+      listArchiveDescendantThreadIds: readOnReader(listArchiveDescendantThreadIds),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),

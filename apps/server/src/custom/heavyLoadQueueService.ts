@@ -61,6 +61,7 @@ export interface HeavyLoadClassification {
 }
 
 export interface HeavyLoadQueueActiveItem {
+  readonly ticketId: string;
   readonly queueId: string;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -68,12 +69,15 @@ export interface HeavyLoadQueueActiveItem {
   readonly model: string;
   readonly effort: string | null;
   readonly reason: HeavyLoadReason;
+  readonly enqueuedAt: string;
+  readonly enqueuedAtMs: number;
   readonly startedAt: string;
   readonly startedAtMs: number;
   readonly bypassed: boolean;
 }
 
 export interface HeavyLoadQueueWaitingItem {
+  readonly ticketId: string;
   readonly queueId: string;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -124,18 +128,21 @@ export type HeavyLoadAcquireResult =
     };
 
 export interface HeavyLoadTargetSelector {
+  readonly ticketId?: string | undefined;
   readonly queueId?: string | undefined;
   readonly threadId?: ThreadId | string | undefined;
 }
 
 export interface HeavyLoadReleaseSelector {
   readonly ticketId?: string | undefined;
+  readonly queueId?: string | undefined;
   readonly runId?: RunId | string | undefined;
   readonly threadId?: ThreadId | string | undefined;
 }
 
 export interface HeavyLoadPrioritizeResult {
   readonly found: boolean;
+  readonly ticketId?: string | undefined;
   readonly queueId?: string | undefined;
   readonly threadId?: ThreadId | undefined;
   readonly snapshot: HeavyLoadQueueSnapshot;
@@ -150,6 +157,7 @@ export interface MakeHeavyLoadQueueServiceOptions {
   readonly enabled?: boolean | undefined;
   readonly maxConcurrent?: number | undefined;
   readonly slotTtlMs?: number | undefined;
+  readonly leaseTtlMs?: number | undefined;
   readonly stateDir?: string | undefined;
 }
 
@@ -185,6 +193,7 @@ const LOW_EFFORT_VALUES: ReadonlySet<string> = new Set([
 const MOCK_OR_REPLAY_MODEL_RE = /(?:^|[-_/.:])(replay|mock|test-model)(?:$|[-_/.:])/i;
 const LIGHTWEIGHT_MODEL_RE =
   /(?:^|[-_/.:])(haiku|mini|nano|flash|lite|fast|instant|small|spark)(?:$|[-_/.:\d])/i;
+const GPT_6_2_SOL_MODEL_RE = /(?:^|[-_/.:])gpt[-_.]?6[._-]2[-_.]?sol(?:$|[-_/.:\d])/i;
 const FLAGSHIP_MODEL_RE =
   /(?:^|[-_/.:])(opus|astra|o1|o3|pro)(?:$|[-_/.:\d])|(?:^|[-_/.:])gpt[-_.]?[56](?:[._-]\d+)?(?:$|[-_/.:])/i;
 
@@ -282,7 +291,7 @@ export function classifyHeavyLoadRun(input: ClassifyHeavyLoadRunInput): HeavyLoa
     return { isHeavy: false, reason: null, effort, model };
   }
 
-  if (LIGHTWEIGHT_MODEL_RE.test(model)) {
+  if (LIGHTWEIGHT_MODEL_RE.test(model) || GPT_6_2_SOL_MODEL_RE.test(model)) {
     return { isHeavy: false, reason: null, effort, model };
   }
 
@@ -305,10 +314,12 @@ interface ActiveSlotRecord {
   readonly model: string;
   readonly effort: string | null;
   readonly reason: HeavyLoadReason;
+  readonly enqueuedAtMs: number;
   readonly startedAtMs: number;
-  readonly expiresAtMs: number;
+  expiresAtMs: number;
   readonly bypassed: boolean;
   readonly ancestorBypassed: boolean;
+  leaseGeneration: number;
   ttlFiber: Fiber.Fiber<void> | null;
 }
 
@@ -330,6 +341,7 @@ export class HeavyLoadQueueService extends Context.Service<
     readonly acquire: (
       input: HeavyLoadAcquireInput,
     ) => Effect.Effect<HeavyLoadAcquireResult, never>;
+    readonly heartbeat: (selector: HeavyLoadReleaseSelector) => Effect.Effect<boolean, never>;
     readonly release: (selector: HeavyLoadReleaseSelector) => Effect.Effect<boolean, never>;
     readonly prioritize: (
       selector: HeavyLoadTargetSelector,
@@ -434,7 +446,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
       : yield* Effect.promise(() => loadStoredHeavyLoadQueueConfig(configPath));
   let enabled = storedConfig?.enabled ?? options?.enabled ?? true;
   let maxConcurrent = storedConfig?.maxConcurrent ?? clampMaxConcurrent(options?.maxConcurrent);
-  const slotTtlMs = clampSlotTtlMs(options?.slotTtlMs);
+  const slotTtlMs = clampSlotTtlMs(options?.leaseTtlMs ?? options?.slotTtlMs);
   let writeQueue: Promise<void> = Promise.resolve();
 
   const persistConfig = (config: HeavyLoadQueueConfig): Promise<void> => {
@@ -465,6 +477,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     const activeItems: HeavyLoadQueueActiveItem[] = [...activeById.values()]
       .toSorted((left, right) => left.startedAtMs - right.startedAtMs)
       .map((slot) => ({
+        ticketId: slot.queueId,
         queueId: slot.queueId,
         threadId: slot.threadId,
         runId: slot.runId,
@@ -472,11 +485,14 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: slot.model,
         effort: slot.effort,
         reason: slot.reason,
+        enqueuedAt: formatIsoSafe(slot.enqueuedAtMs),
+        enqueuedAtMs: slot.enqueuedAtMs,
         startedAt: formatIsoSafe(slot.startedAtMs),
         startedAtMs: slot.startedAtMs,
         bypassed: slot.bypassed,
       }));
     const queuedItems: HeavyLoadQueueWaitingItem[] = queued.map((entry, index) => ({
+      ticketId: entry.queueId,
       queueId: entry.queueId,
       threadId: entry.threadId,
       runId: entry.runId,
@@ -519,25 +535,41 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     return fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.asVoid);
   };
 
-  const armSlotTtl = (slot: ActiveSlotRecord): Effect.Effect<void> =>
-    Effect.sleep(Duration.millis(slotTtlMs)).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          slot.ttlFiber = null;
-          return releaseInternal({ ticketId: slot.queueId });
-        }),
-      ),
-      Effect.asVoid,
-      Effect.forkIn(scope),
-      Effect.tap((fiber) =>
-        Effect.sync(() => {
-          if (activeById.has(slot.queueId) || ancestorBypassedById.has(slot.queueId)) {
-            slot.ttlFiber = fiber;
-          }
-        }),
-      ),
-      Effect.asVoid,
-    );
+  const armSlotTtl = (slot: ActiveSlotRecord, delayMs = slotTtlMs): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const generation = slot.leaseGeneration + 1;
+      slot.leaseGeneration = generation;
+      return Effect.sleep(Duration.millis(Math.max(1, delayMs))).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            if (slot.leaseGeneration !== generation) {
+              return;
+            }
+            const currentNowMs = yield* Clock.currentTimeMillis;
+            if (currentNowMs < slot.expiresAtMs) {
+              slot.ttlFiber = null;
+              yield* armSlotTtl(slot, slot.expiresAtMs - currentNowMs);
+              return;
+            }
+            slot.ttlFiber = null;
+            yield* releaseInternal({ ticketId: slot.queueId });
+          }),
+        ),
+        Effect.asVoid,
+        Effect.forkIn(scope),
+        Effect.tap((fiber) =>
+          Effect.sync(() => {
+            if (
+              slot.leaseGeneration === generation &&
+              (activeById.has(slot.queueId) || ancestorBypassedById.has(slot.queueId))
+            ) {
+              slot.ttlFiber = fiber;
+            }
+          }),
+        ),
+        Effect.asVoid,
+      );
+    });
 
   // Internal queue transition helpers share the enclosing service operation span.
   const releaseAllQueued = Effect.fnUntraced(function* (nowMs: number) {
@@ -553,10 +585,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: next.model,
         effort: next.effort,
         reason: next.reason,
+        enqueuedAtMs: next.enqueuedAtMs,
         startedAtMs: nowMs,
         expiresAtMs: nowMs + slotTtlMs,
         bypassed: true,
         ancestorBypassed: false,
+        leaseGeneration: 0,
         ttlFiber: null,
       };
       activeById.set(slot.queueId, slot);
@@ -592,10 +626,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: next.model,
         effort: next.effort,
         reason: next.reason,
+        enqueuedAtMs: next.enqueuedAtMs,
         startedAtMs: nowMs,
         expiresAtMs: nowMs + slotTtlMs,
         bypassed: false,
         ancestorBypassed: false,
+        leaseGeneration: 0,
         ttlFiber: null,
       };
       activeById.set(slot.queueId, slot);
@@ -673,8 +709,14 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     slot: ActiveSlotRecord,
     selector: HeavyLoadReleaseSelector,
   ): boolean => {
-    if (selector.ticketId !== undefined) {
-      return slot.queueId === selector.ticketId;
+    const ticketId =
+      selector.ticketId !== undefined && selector.ticketId.trim().length > 0
+        ? selector.ticketId.trim()
+        : selector.queueId !== undefined && selector.queueId.trim().length > 0
+          ? selector.queueId.trim()
+          : undefined;
+    if (ticketId !== undefined) {
+      return slot.queueId === ticketId;
     }
     if (selector.runId !== undefined) {
       return String(slot.runId) === String(selector.runId);
@@ -684,6 +726,33 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     }
     return false;
   };
+
+  const heartbeat = Effect.fn("HeavyLoadQueueService.heartbeat")(function* (
+    selector: HeavyLoadReleaseSelector,
+  ): Effect.fn.Return<boolean, never> {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* sweepExpired(nowMs);
+    const matched: ActiveSlotRecord[] = [];
+    for (const slot of activeById.values()) {
+      if (matchesReleaseSelector(slot, selector)) {
+        matched.push(slot);
+      }
+    }
+    for (const slot of ancestorBypassedById.values()) {
+      if (matchesReleaseSelector(slot, selector)) {
+        matched.push(slot);
+      }
+    }
+    if (matched.length === 0) {
+      return false;
+    }
+    for (const slot of matched) {
+      slot.expiresAtMs = nowMs + slotTtlMs;
+      yield* cancelTtlFiber(slot);
+      yield* armSlotTtl(slot);
+    }
+    return true;
+  });
 
   const releaseInternal = Effect.fn("HeavyLoadQueueService.release")(function* (
     selector: HeavyLoadReleaseSelector,
@@ -752,10 +821,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: classification.model,
         effort: classification.effort,
         reason,
+        enqueuedAtMs: nowMs,
         startedAtMs: nowMs,
         expiresAtMs: nowMs + slotTtlMs,
         bypassed: true,
         ancestorBypassed: true,
+        leaseGeneration: 0,
         ttlFiber: null,
       };
       ancestorBypassedById.set(ticketId, slot);
@@ -773,10 +844,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: classification.model,
         effort: classification.effort,
         reason,
+        enqueuedAtMs: nowMs,
         startedAtMs: nowMs,
         expiresAtMs: nowMs + slotTtlMs,
         bypassed: true,
         ancestorBypassed: false,
+        leaseGeneration: 0,
         ttlFiber: null,
       };
       activeById.set(ticketId, slot);
@@ -795,10 +868,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
         model: classification.model,
         effort: classification.effort,
         reason,
+        enqueuedAtMs: nowMs,
         startedAtMs: nowMs,
         expiresAtMs: nowMs + slotTtlMs,
         bypassed: false,
         ancestorBypassed: false,
+        leaseGeneration: 0,
         ttlFiber: null,
       };
       activeById.set(ticketId, slot);
@@ -861,8 +936,14 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
   });
 
   const matchesTarget = (entry: QueuedEntryRecord, selector: HeavyLoadTargetSelector): boolean => {
-    if (selector.queueId !== undefined && selector.queueId.trim().length > 0) {
-      return entry.queueId === selector.queueId.trim();
+    const targetId =
+      selector.ticketId !== undefined && selector.ticketId.trim().length > 0
+        ? selector.ticketId.trim()
+        : selector.queueId !== undefined && selector.queueId.trim().length > 0
+          ? selector.queueId.trim()
+          : undefined;
+    if (targetId !== undefined) {
+      return entry.queueId === targetId;
     }
     if (selector.threadId !== undefined && String(selector.threadId).trim().length > 0) {
       return String(entry.threadId) === String(selector.threadId).trim();
@@ -893,10 +974,12 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
       model: entry.model,
       effort: entry.effort,
       reason: entry.reason,
+      enqueuedAtMs: entry.enqueuedAtMs,
       startedAtMs: nowMs,
       expiresAtMs: nowMs + slotTtlMs,
       bypassed: true,
       ancestorBypassed: false,
+      leaseGeneration: 0,
       ttlFiber: null,
     };
     activeById.set(slot.queueId, slot);
@@ -914,6 +997,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     notifyListeners(nowMs);
     return {
       found: true,
+      ticketId: entry.queueId,
       queueId: entry.queueId,
       threadId: entry.threadId,
       snapshot: buildSnapshot(nowMs),
@@ -1020,6 +1104,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
 
   return HeavyLoadQueueService.of({
     acquire,
+    heartbeat,
     release: releaseInternal,
     prioritize,
     cancel,

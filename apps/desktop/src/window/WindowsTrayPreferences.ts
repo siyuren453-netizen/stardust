@@ -8,15 +8,22 @@ export const WINDOWS_TRAY_PREFERENCES_FILE_NAME = "windows-tray-preferences.json
 
 export interface WindowsTrayPreferences {
   readonly closeToTray: boolean;
+  readonly launchHiddenToTray: boolean;
+}
+
+export interface WindowsTrayPreferencesPatch {
+  readonly closeToTray: boolean;
+  readonly launchHiddenToTray?: boolean;
 }
 
 export const DEFAULT_WINDOWS_TRAY_PREFERENCES: WindowsTrayPreferences = {
   closeToTray: true,
+  launchHiddenToTray: false,
 };
 
 export interface WindowsTrayPreferencesStore {
   readonly load: () => WindowsTrayPreferences;
-  readonly save: (preferences: WindowsTrayPreferences) => boolean;
+  readonly save: (preferences: WindowsTrayPreferencesPatch) => boolean;
 }
 
 interface CreateFileWindowsTrayPreferencesStoreOptions {
@@ -41,10 +48,19 @@ function normalizeWindowsTrayPreferences(value: unknown): WindowsTrayPreferences
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return DEFAULT_WINDOWS_TRAY_PREFERENCES;
   }
-  const closeToTray = (value as { readonly closeToTray?: unknown }).closeToTray;
+  const record = value as {
+    readonly closeToTray?: unknown;
+    readonly launchHiddenToTray?: unknown;
+  };
   return {
     closeToTray:
-      typeof closeToTray === "boolean" ? closeToTray : DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray,
+      typeof record.closeToTray === "boolean"
+        ? record.closeToTray
+        : DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray,
+    launchHiddenToTray:
+      typeof record.launchHiddenToTray === "boolean"
+        ? record.launchHiddenToTray
+        : DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray,
   };
 }
 
@@ -83,7 +99,15 @@ export function createFileWindowsTrayPreferencesStore(
       const directory = NodePath.dirname(filePath);
       tempFileSequence += 1;
       const tempPath = `${filePath}.${process.pid}.${tempFileSequence}.tmp`;
-      const payload = `${JSON.stringify({ closeToTray: preferences.closeToTray }, null, 2)}\n`;
+      const normalized = normalizeWindowsTrayPreferences(preferences);
+      const payload = `${JSON.stringify(
+        {
+          closeToTray: normalized.closeToTray,
+          launchHiddenToTray: normalized.launchHiddenToTray,
+        },
+        null,
+        2,
+      )}\n`;
       try {
         NodeFS.mkdirSync(directory, { recursive: true });
         NodeFS.writeFileSync(tempPath, payload, "utf8");

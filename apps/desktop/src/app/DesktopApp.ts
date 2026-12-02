@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type * as Electron from "electron";
+import * as Electron from "electron";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,6 +25,8 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import {
   createWindowsTrayController,
   sharedWindowsPowerSaveBlocker,
+  sharedWindowsTrayKeepAlive,
+  shouldStartHiddenToTray,
 } from "../window/WindowsDesktopPolish.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
@@ -205,7 +207,138 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   );
 });
 
-const startLocalBackend = Effect.gen(function* () {
+function readWasOpenedAsHidden(): boolean {
+  try {
+    const getLoginItemSettings = Electron.app?.getLoginItemSettings;
+    if (typeof getLoginItemSettings !== "function") return false;
+    const settings = getLoginItemSettings.call(Electron.app) as {
+      readonly wasOpenedAsHidden?: unknown;
+    };
+    return settings.wasOpenedAsHidden === true;
+  } catch {
+    return false;
+  }
+}
+
+function writeClipboardText(text: string): boolean {
+  try {
+    const writeText = Electron.clipboard?.writeText;
+    if (typeof writeText !== "function") return false;
+    writeText.call(Electron.clipboard, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const resolveDesktopPairingUrl = Effect.gen(function* () {
+  const serverExposureOption = yield* Effect.serviceOption(
+    DesktopServerExposure.DesktopServerExposure,
+  );
+  if (Option.isNone(serverExposureOption)) return null;
+  const serverExposure = serverExposureOption.value;
+  if (serverExposure.getState) {
+    const exposureState = yield* serverExposure.getState.pipe(Effect.orElseSucceed(() => null));
+    if (exposureState?.endpointUrl) return exposureState.endpointUrl;
+    const customUrl = exposureState?.customHttpsEndpointUrls?.[0];
+    if (customUrl) return customUrl;
+  }
+  if (serverExposure.backendConfig) {
+    const config = yield* serverExposure.backendConfig.pipe(Effect.orElseSucceed(() => null));
+    if (config?.httpBaseUrl) {
+      return config.httpBaseUrl.href.replace(/\/+$/, "");
+    }
+  }
+  return null;
+});
+
+const installWindowsTray = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (environment.platform !== "win32") return false;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const assetsOption = yield* Effect.serviceOption(DesktopAssets.DesktopAssets);
+  const trayRuntimeContext = yield* Effect.context<
+    | DesktopWindow.DesktopWindow
+    | ElectronApp.ElectronApp
+    | DesktopServerExposure.DesktopServerExposure
+  >();
+  const runTrayEffect = Effect.runForkWith(trayRuntimeContext);
+  const iconPaths = Option.isSome(assetsOption)
+    ? yield* assetsOption.value.iconPaths
+    : { ico: Option.none<string>(), icns: Option.none<string>(), png: Option.none<string>() };
+  const iconPath = Option.getOrNull(Option.orElse(iconPaths.ico, () => iconPaths.png));
+  const tray = createWindowsTrayController({
+    platform: environment.platform,
+    tooltip: environment.displayName,
+    iconPath,
+    powerSaveController: sharedWindowsPowerSaveBlocker,
+    isPackaged: environment.isPackaged,
+    onShowMainWindow: () => {
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
+      runTrayEffect(desktopWindow.revealOrCreateMain.pipe(Effect.ignoreCause));
+    },
+    onNewThread: () => {
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
+      runTrayEffect(
+        desktopWindow.dispatchMenuAction("new-thread", { reveal: true }).pipe(Effect.ignoreCause),
+      );
+    },
+    onOpenAssistant: () => {
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
+      runTrayEffect(
+        desktopWindow
+          .dispatchMenuAction("open-assistant", { reveal: true })
+          .pipe(Effect.ignoreCause),
+      );
+    },
+    onOpenFileTransfer: () => {
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
+      runTrayEffect(
+        desktopWindow
+          .dispatchMenuAction("open-file-transfer", { reveal: true })
+          .pipe(Effect.ignoreCause),
+      );
+    },
+    onCopyPairingUrl: () => {
+      runTrayEffect(
+        resolveDesktopPairingUrl.pipe(
+          Effect.tap((url) =>
+            Effect.sync(() => {
+              if (url) writeClipboardText(url);
+            }),
+          ),
+          Effect.ignoreCause,
+        ),
+      );
+    },
+    onQuit: () => {
+      runTrayEffect(electronApp.quit.pipe(Effect.ignoreCause));
+    },
+  });
+  if (!tray.isCreated) return false;
+  let disposed = false;
+  const disposeTrayAndPowerSave = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      tray.dispose();
+    } finally {
+      sharedWindowsPowerSaveBlocker.dispose();
+    }
+  };
+  // Wait for will-quit or scope shutdown; before-quit can be prevented by unsaved-draft prompts.
+  yield* electronApp.on("will-quit", (event?: Electron.Event) => {
+    if (event?.defaultPrevented) return;
+    disposeTrayAndPowerSave();
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(disposeTrayAndPowerSave));
+  return true;
+});
+
+const startLocalBackend = Effect.fn("desktop.startLocalBackend")(function* (
+  startHiddenToTray: boolean,
+) {
   const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -296,7 +429,9 @@ const startLocalBackend = Effect.gen(function* () {
   if (yield* Ref.get(state.quitting)) {
     return false;
   }
-  yield* desktopWindow.showConnectingSplash;
+  if (!startHiddenToTray) {
+    yield* desktopWindow.showConnectingSplash;
+  }
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
@@ -307,57 +442,20 @@ const startLocalBackend = Effect.gen(function* () {
     ),
   );
   return true;
-}).pipe(Effect.withSpan("desktop.startLocalBackend"));
+});
 
-const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: boolean) {
+const bootstrap = Effect.fn("desktop.bootstrap")(function* (
+  backendStarted: boolean,
+  options: { readonly startHiddenToTray: boolean; readonly trayInstalled: boolean },
+) {
   const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
-  const electronApp = yield* ElectronApp.ElectronApp;
-  const assetsOption = yield* Effect.serviceOption(DesktopAssets.DesktopAssets);
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
-  const trayRuntimeContext = yield* Effect.context<
-    DesktopWindow.DesktopWindow | ElectronApp.ElectronApp
-  >();
-  const runTrayEffect = Effect.runForkWith(trayRuntimeContext);
-  const installWindowsTray = Effect.gen(function* () {
-    if (environment.platform !== "win32") return;
-    const iconPaths = Option.isSome(assetsOption)
-      ? yield* assetsOption.value.iconPaths
-      : { ico: Option.none<string>(), icns: Option.none<string>(), png: Option.none<string>() };
-    const iconPath = Option.getOrNull(Option.orElse(iconPaths.ico, () => iconPaths.png));
-    const tray = createWindowsTrayController({
-      platform: environment.platform,
-      tooltip: environment.displayName,
-      iconPath,
-      powerSaveController: sharedWindowsPowerSaveBlocker,
-      onShowMainWindow: () => {
-        runTrayEffect(desktopWindow.revealOrCreateMain.pipe(Effect.ignoreCause));
-      },
-      onQuit: () => {
-        runTrayEffect(electronApp.quit.pipe(Effect.ignoreCause));
-      },
-    });
-    let disposed = false;
-    const disposeTrayAndPowerSave = () => {
-      if (disposed) return;
-      disposed = true;
-      try {
-        tray.dispose();
-      } finally {
-        sharedWindowsPowerSaveBlocker.dispose();
-      }
-    };
-    // Wait for will-quit or scope shutdown; before-quit can be prevented by unsaved-draft prompts.
-    yield* electronApp.on("will-quit", (event?: Electron.Event) => {
-      if (event?.defaultPrevented) return;
-      disposeTrayAndPowerSave();
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(disposeTrayAndPowerSave));
-  });
+  const ensureWindowsTray = options.trayInstalled ? Effect.succeed(true) : installWindowsTray;
   const startAppActivation = appActivation.start.pipe(
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
@@ -384,8 +482,10 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.
     yield* DesktopCliShim.install;
     if (!(yield* Ref.get(state.quitting))) {
-      yield* desktopWindow.createMainIfBackendReady;
-      yield* installWindowsTray;
+      if (!options.startHiddenToTray) {
+        yield* desktopWindow.createMainIfBackendReady;
+      }
+      yield* ensureWindowsTray;
     }
     // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
     yield* startAppActivation;
@@ -395,13 +495,14 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const config = yield* primaryBackend.currentConfig;
   if (
+    !options.startHiddenToTray &&
     !environment.isDevelopment &&
     Option.isSome(config) &&
     Option.isNone(config.value.preflightFailure)
   ) {
     yield* desktopWindow.ensureMain;
   }
-  yield* installWindowsTray;
+  yield* ensureWindowsTray;
   yield* startAppActivation;
   yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
 });
@@ -480,16 +581,35 @@ const startup = Effect.gen(function* () {
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
-  const backendStarted = yield* startLocalBackend.pipe(
+  const launchArgs = yield* HostProcess.Arguments;
+  const wasOpenedAsHidden = readWasOpenedAsHidden();
+  const hiddenLaunchRequested = shouldStartHiddenToTray({
+    platform: environment.platform,
+    argv: launchArgs,
+    wasOpenedAsHidden,
+  });
+  const earlyTrayCreated = hiddenLaunchRequested ? yield* installWindowsTray : false;
+  const startHiddenToTray = shouldStartHiddenToTray({
+    platform: environment.platform,
+    argv: launchArgs,
+    wasOpenedAsHidden,
+    trayCreated: earlyTrayCreated,
+  });
+  sharedWindowsTrayKeepAlive.setStartHiddenPending(startHiddenToTray);
+  if (startHiddenToTray) {
+    yield* logStartupInfo("starting hidden in Windows system tray");
+  }
+  const backendStarted = yield* startLocalBackend(startHiddenToTray).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
   yield* previewPasskeys.configure;
   yield* applicationMenu.configure;
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
-  yield* bootstrap(backendStarted).pipe(
-    Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
-  );
+  yield* bootstrap(backendStarted, {
+    startHiddenToTray,
+    trayInstalled: earlyTrayCreated,
+  }).pipe(Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)));
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(

@@ -1,9 +1,12 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load concurrency settings card renders concise Chinese UI copy */
-import type { EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { NavigationContext, StackActions } from "@react-navigation/native";
 import * as Option from "effect/Option";
-import { useEffect, useMemo, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { use, useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
+import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { ListSection } from "../components/ui/ListSection";
@@ -11,6 +14,7 @@ import { ListToggleRow } from "../components/ui/ListToggleRow";
 import { Notice } from "../components/ui/Notice";
 import { cn } from "../lib/cn";
 import { usePreparedConnection } from "../state/session";
+import { startOpeningEnvironmentThread } from "../state/threads";
 import {
   resolveCustomServerConnectionFromPrepared,
   type CustomServerConnection,
@@ -19,7 +23,10 @@ import {
   DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
   EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   MOBILE_HEAVY_LOAD_MAX_CONCURRENT_OPTIONS,
+  cancelMobileHeavyLoadQueueEntry,
   fetchMobileHeavyLoadQueueStatus,
+  formatMobileQueueElapsed,
+  prioritizeMobileHeavyLoadQueueEntry,
   updateMobileHeavyLoadQueueConfig,
   type MobileHeavyLoadQueueSnapshot,
 } from "./heavyLoadQueue";
@@ -29,6 +36,19 @@ export interface HeavyLoadQueueSettingsCardProps {
   readonly connection?: CustomServerConnection | null | undefined;
   readonly disabled?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly onOpenThread?: ((threadId: string) => void) | undefined;
+}
+
+function formatQueueItemTitle(title: string, threadId: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length > 0) return trimmed;
+  return `会话 ${threadId.slice(0, 8)}`;
+}
+
+function formatQueueItemModelMeta(model: string, effort: string | null): string {
+  const trimmedModel = model.trim();
+  if (!trimmedModel) return effort ? `强度 ${effort}` : "高负载模型";
+  return effort ? `${trimmedModel} · ${effort}` : trimmedModel;
 }
 
 function formatStatusLabel(input: {
@@ -50,6 +70,7 @@ function formatStatusLabel(input: {
 }
 
 export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProps) {
+  const navigation = use(NavigationContext);
   const preparedOption = usePreparedConnection(props.environmentId ?? null);
 
   const resolvedConnection = useMemo<CustomServerConnection | null>(() => {
@@ -69,6 +90,9 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
     snapshot: EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   });
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyQueueId, setBusyQueueId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [errorState, setErrorState] = useState<{
     readonly key: string | null;
     readonly message: string | null;
@@ -80,8 +104,9 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
   const snapshot = loaded ? snapshotState.snapshot : EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT;
   const errorMessage =
     connectionKey !== null && errorState.key === connectionKey ? errorState.message : null;
+  const hasQueueActivity = snapshot.active.length > 0 || snapshot.queued.length > 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted heavy-load queue config from the connected host with abort cleanup on connection change or unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted heavy-load queue config and live entries from the connected host with abort cleanup on connection change or unmount
   useEffect(() => {
     if (!resolvedConnection || connectionKey === null) {
       return;
@@ -114,7 +139,110 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
     };
   }, [connectionKey, props.fetchImpl, resolvedConnection]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes active/queued rows every 4s only while queue entries are live so elapsed times and cancellations stay current
+  useEffect(() => {
+    if (!resolvedConnection || connectionKey === null || !hasQueueActivity) {
+      return;
+    }
+    let active = true;
+    const pollTimer = setInterval(() => {
+      setNowMs(Date.now());
+      void fetchMobileHeavyLoadQueueStatus({
+        connection: resolvedConnection,
+        fetchImpl: props.fetchImpl,
+      }).then((result) => {
+        if (!active || !result.ok) return;
+        setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
+      });
+    }, 4_000);
+    return () => {
+      active = false;
+      clearInterval(pollTimer);
+    };
+  }, [connectionKey, hasQueueActivity, props.fetchImpl, resolvedConnection]);
+
   const controlsDisabled = Boolean(props.disabled) || !isConnected || loading || saving;
+  const canOpenThread =
+    props.onOpenThread !== undefined ||
+    (props.environmentId != null && navigation !== undefined);
+
+  const handleOpenThread = (threadId: string) => {
+    if (!canOpenThread) return;
+    void Haptics.selectionAsync();
+    if (props.onOpenThread) {
+      props.onOpenThread(threadId);
+      return;
+    }
+    if (props.environmentId != null && navigation !== undefined) {
+      startOpeningEnvironmentThread(props.environmentId, ThreadId.make(threadId));
+      navigation.dispatch(
+        StackActions.push("Thread", {
+          environmentId: String(props.environmentId),
+          threadId,
+        }),
+      );
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!resolvedConnection || connectionKey === null || refreshing) return;
+    void Haptics.selectionAsync();
+    setRefreshing(true);
+    setNowMs(Date.now());
+    const result = await fetchMobileHeavyLoadQueueStatus({
+      connection: resolvedConnection,
+      fetchImpl: props.fetchImpl,
+    });
+    setRefreshing(false);
+    if (result.ok) {
+      setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
+      setErrorState({ key: connectionKey, message: null });
+    } else {
+      setErrorState({ key: connectionKey, message: result.error });
+    }
+  };
+
+  const handlePrioritizeEntry = async (queueId: string, threadId: string) => {
+    if (!resolvedConnection || connectionKey === null || props.disabled || busyQueueId !== null) {
+      return;
+    }
+    void Haptics.selectionAsync();
+    setBusyQueueId(queueId);
+    setErrorState({ key: connectionKey, message: null });
+    const result = await prioritizeMobileHeavyLoadQueueEntry({
+      connection: resolvedConnection,
+      queueId,
+      threadId,
+      fetchImpl: props.fetchImpl,
+    });
+    setBusyQueueId(null);
+    if (result.ok) {
+      setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
+      return;
+    }
+    setErrorState({ key: connectionKey, message: result.error });
+  };
+
+  const handleCancelEntry = async (queueId: string, threadId: string) => {
+    if (!resolvedConnection || connectionKey === null || props.disabled || busyQueueId !== null) {
+      return;
+    }
+    void Haptics.selectionAsync();
+    setBusyQueueId(queueId);
+    setErrorState({ key: connectionKey, message: null });
+    const result = await cancelMobileHeavyLoadQueueEntry({
+      connection: resolvedConnection,
+      queueId,
+      threadId,
+      fetchImpl: props.fetchImpl,
+    });
+    setBusyQueueId(null);
+    if (result.ok) {
+      setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
+      return;
+    }
+    setErrorState({ key: connectionKey, message: result.error });
+  };
 
   const handleUpdate = async (patch: {
     readonly enabled?: boolean | undefined;
@@ -167,9 +295,33 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
           <SymbolView name="slider.horizontal.3" size={14} tintColorClassName="accent-icon-muted" />
         }
         trailing={
-          <AppText textRole="micro" className="px-2 tabular-nums text-foreground-muted">
-            {statusLabel}
-          </AppText>
+          <View className="flex-row items-center gap-1.5 px-2">
+            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+              {statusLabel}
+            </AppText>
+            {isConnected ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="刷新高负载队列明细"
+                disabled={refreshing}
+                hitSlop={8}
+                onPress={() => {
+                  void handleRefresh();
+                }}
+                className="p-1 active:opacity-60"
+              >
+                {refreshing ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+                ) : (
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                )}
+              </Pressable>
+            ) : null}
+          </View>
         }
         footer={
           isConnected
@@ -236,6 +388,167 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
             })}
           </View>
         </View>
+
+        {isConnected && loaded ? (
+          <View className="gap-3 border-t border-border-subtle px-4 py-3.5">
+            {snapshot.active.length === 0 && snapshot.queued.length === 0 ? (
+              <AppText textRole="caption" className="text-foreground-muted">
+                当前暂无占槽或排队中的重负载任务
+              </AppText>
+            ) : (
+              <>
+                {snapshot.active.length > 0 ? (
+                  <View className="gap-2">
+                    <AppText textRole="micro" className="font-t3-semibold text-foreground-muted">
+                      {`当前占槽（${snapshot.active.length}）`}
+                    </AppText>
+                    {snapshot.active.map((item) => (
+                      <Pressable
+                        key={`active:${item.queueId}`}
+                        accessibilityRole={canOpenThread ? "button" : undefined}
+                        accessibilityLabel={`打开占槽会话 ${formatQueueItemTitle(item.title, item.threadId)}`}
+                        disabled={!canOpenThread}
+                        onPress={() => handleOpenThread(item.threadId)}
+                        className="flex-row items-center justify-between gap-2.5 rounded-xl bg-subtle px-3 py-2.5 active:opacity-75"
+                      >
+                        <View className="min-w-0 flex-1 gap-0.5">
+                          <View className="flex-row items-center gap-1.5">
+                            <View className="size-2 shrink-0 rounded-full bg-primary" />
+                            <AppText
+                              textRole="caption"
+                              numberOfLines={1}
+                              className="shrink font-t3-medium text-foreground"
+                            >
+                              {formatQueueItemTitle(item.title, item.threadId)}
+                            </AppText>
+                          </View>
+                          <AppText
+                            textRole="micro"
+                            numberOfLines={1}
+                            className="pl-3.5 tabular-nums text-foreground-muted"
+                          >
+                            {`${formatQueueItemModelMeta(item.model, item.effort)} · 已运行 ${formatMobileQueueElapsed(item.startedAtMs, nowMs)}`}
+                          </AppText>
+                        </View>
+                        {canOpenThread ? (
+                          <SymbolView
+                            name="chevron.right"
+                            size={12}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        ) : null}
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+
+                {snapshot.queued.length > 0 ? (
+                  <View className="gap-2">
+                    <AppText textRole="micro" className="font-t3-semibold text-warning-foreground">
+                      {`排队等待（${snapshot.queued.length}）`}
+                    </AppText>
+                    {snapshot.queued.map((item) => {
+                      const entryBusy = busyQueueId === item.queueId;
+                      return (
+                        <View
+                          key={`queued:${item.queueId}`}
+                          className="flex-row items-center justify-between gap-2 rounded-xl border border-warning-border bg-subtle px-3 py-2.5"
+                        >
+                          <Pressable
+                            accessibilityRole={canOpenThread ? "button" : undefined}
+                            accessibilityLabel={`打开排队会话 ${formatQueueItemTitle(item.title, item.threadId)}`}
+                            disabled={!canOpenThread}
+                            onPress={() => handleOpenThread(item.threadId)}
+                            className="min-w-0 flex-1 gap-0.5 active:opacity-75"
+                          >
+                            <View className="flex-row items-center gap-1.5">
+                              <View className="rounded-full bg-warning px-1.5 py-0.5">
+                                <AppText
+                                  textRole="micro"
+                                  className="font-t3-semibold tabular-nums text-warning-foreground"
+                                >
+                                  #{item.position}
+                                </AppText>
+                              </View>
+                              <AppText
+                                textRole="caption"
+                                numberOfLines={1}
+                                className="shrink font-t3-medium text-foreground"
+                              >
+                                {formatQueueItemTitle(item.title, item.threadId)}
+                              </AppText>
+                            </View>
+                            <AppText
+                              textRole="micro"
+                              numberOfLines={1}
+                              className="tabular-nums text-foreground-muted"
+                            >
+                              {`${formatQueueItemModelMeta(item.model, item.effort)} · 已等 ${formatMobileQueueElapsed(item.enqueuedAtMs, nowMs)}`}
+                            </AppText>
+                          </Pressable>
+
+                          <View className="shrink-0 flex-row items-center gap-1.5">
+                            {item.position > 1 && !props.disabled ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`优先执行 ${formatQueueItemTitle(item.title, item.threadId)}`}
+                                disabled={busyQueueId !== null}
+                                hitSlop={6}
+                                onPress={() => {
+                                  void handlePrioritizeEntry(item.queueId, item.threadId);
+                                }}
+                                className={cn(
+                                  "min-h-8 items-center justify-center rounded-lg bg-card px-2.5 py-1 active:opacity-70",
+                                  busyQueueId !== null && "opacity-55",
+                                )}
+                              >
+                                <AppText
+                                  textRole="micro"
+                                  className="font-t3-medium text-primary-text"
+                                >
+                                  优先
+                                </AppText>
+                              </Pressable>
+                            ) : null}
+                            {!props.disabled ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`取消排队 ${formatQueueItemTitle(item.title, item.threadId)}`}
+                                disabled={busyQueueId !== null}
+                                hitSlop={6}
+                                onPress={() => {
+                                  void handleCancelEntry(item.queueId, item.threadId);
+                                }}
+                                className={cn(
+                                  "min-h-8 items-center justify-center rounded-lg bg-danger px-2.5 py-1 active:opacity-70",
+                                  busyQueueId !== null && "opacity-55",
+                                )}
+                              >
+                                {entryBusy ? (
+                                  <AppActivityIndicator
+                                    size="small"
+                                    colorClassName="accent-danger-foreground"
+                                  />
+                                ) : (
+                                  <AppText
+                                    textRole="micro"
+                                    className="font-t3-medium text-danger-foreground"
+                                  >
+                                    取消排队
+                                  </AppText>
+                                )}
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        ) : null}
       </ListSection>
 
       {errorMessage ? (

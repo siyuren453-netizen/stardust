@@ -1042,6 +1042,16 @@ async function resolveAntigravityInvokeRecord(
       children: [{ conversationId: input.childSessionId }],
     };
   }
+  if (input.nativeTaskId.startsWith("swarm:")) {
+    const swarmConvId = input.nativeTaskId.slice("swarm:".length);
+    if (NATIVE_ID.test(swarmConvId)) {
+      return {
+        toolCallId: input.nativeTaskId,
+        launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
+        children: [{ conversationId: swarmConvId }],
+      };
+    }
+  }
   const databasePath = (
     await antigravityManagedPath(
       profileRoot,
@@ -1293,6 +1303,10 @@ const decodeSwarmRoster = Schema.decodeUnknownOption(
             desired_state: Schema.optional(Schema.String),
             phase: Schema.optional(Schema.String),
             wake_mode: Schema.optional(Schema.String),
+            killed: Schema.optional(Schema.Boolean),
+            model: Schema.optional(Schema.String),
+            applied_model: Schema.optional(Schema.String),
+            desired_model: Schema.optional(Schema.String),
           }),
         ),
       ),
@@ -1300,11 +1314,88 @@ const decodeSwarmRoster = Schema.decodeUnknownOption(
   ),
 );
 
+export type AntigravitySwarmLiveStatus =
+  | "running"
+  | "waiting"
+  | "idle"
+  | "failed"
+  | "stopped"
+  | "killed";
+
 interface DiskSwarmMember {
+  readonly conversationId: string;
   readonly name: string;
   readonly role: string;
+  readonly model: string | null;
+  readonly phase: string;
+  readonly desiredState: string;
+  readonly wakeMode: string | null;
   readonly killed: boolean;
   readonly parked: boolean;
+  readonly running: boolean;
+  readonly liveStatus: AntigravitySwarmLiveStatus;
+}
+
+export interface AntigravitySwarmLiveMember extends DiskSwarmMember {
+  readonly nativeTaskIds: ReadonlyArray<string>;
+  readonly primaryTaskId: string;
+  readonly prompt: string;
+}
+
+function classifyDiskSwarmMember(
+  name: string,
+  convId: string,
+  member: {
+    readonly role?: string | undefined;
+    readonly desired_state?: string | undefined;
+    readonly phase?: string | undefined;
+    readonly wake_mode?: string | undefined;
+    readonly killed?: boolean | undefined;
+    readonly model?: string | undefined;
+    readonly applied_model?: string | undefined;
+    readonly desired_model?: string | undefined;
+  },
+): DiskSwarmMember {
+  const role = member.role?.trim() || "worker";
+  const rawPhase = member.phase?.trim().toUpperCase() ?? "";
+  const desiredState = member.desired_state?.trim().toUpperCase() ?? rawPhase;
+  const wakeMode = member.wake_mode?.trim().toLowerCase() || null;
+  const killed = member.killed === true || desiredState === "KILLED" || rawPhase === "KILLED";
+  // Native swarm keeps phase="RUNNING" with wake_mode="mentions"|"all"|"anything" while parked in swarm_wait.
+  const parked = wakeMode === "mentions" || wakeMode === "anything" || wakeMode === "all";
+  const running =
+    !killed &&
+    !parked &&
+    (rawPhase === "RUNNING" ||
+      rawPhase === "WORKING" ||
+      rawPhase === "STARTING" ||
+      (rawPhase === "" && wakeMode === "working"));
+  const liveStatus: AntigravitySwarmLiveStatus = killed
+    ? "killed"
+    : running
+      ? "running"
+      : rawPhase === "FAILED" || rawPhase === "ERROR"
+        ? "failed"
+        : rawPhase === "STOPPED" || desiredState === "STOPPED"
+          ? "stopped"
+          : parked || rawPhase === "WAITING" || rawPhase === "IDLE" || rawPhase === "SLEEPING"
+            ? "waiting"
+            : "idle";
+  const model =
+    member.applied_model?.trim() || member.model?.trim() || member.desired_model?.trim() || null;
+  return {
+    conversationId: convId,
+    name,
+    role,
+    model,
+    phase: rawPhase || (running ? "RUNNING" : liveStatus.toUpperCase()),
+    desiredState: desiredState || rawPhase || liveStatus.toUpperCase(),
+    wakeMode,
+    killed,
+    parked,
+    running,
+    liveStatus,
+  };
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1326,14 +1417,61 @@ async function readDiskSwarmMembersByConversationId(
   for (const [name, member] of Object.entries(members)) {
     const convId = member.conversation_id;
     if (convId === undefined || !NATIVE_ID.test(convId)) continue;
-    const role = member.role ?? "worker";
-    if (role === "coordinator") continue;
-    const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
-    const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
-    byConversation.set(convId, { name, role, killed, parked });
+    const role = member.role?.trim() ?? "worker";
+    if (role.toLowerCase() === "coordinator" || name.trim().toLowerCase() === "coordinator") {
+      continue;
+    }
+    byConversation.set(convId, classifyDiskSwarmMember(name, convId, member));
   }
   return byConversation;
 }
+
+/**
+ * Reads live native Swarm worker states from `members.json` and resolves each member's original
+ * launching `swarm{action:"add"}` tool call id (if recorded in its inbox) so resumed or revived
+ * members can sync back onto their existing subagent projection instead of staying stuck on `failed`.
+ */
+export const readAntigravitySwarmLiveMembers = Effect.fn("readAntigravitySwarmLiveMembers")(
+  function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+    if (!NATIVE_ID.test(input.rootSessionId)) return [];
+    const read = async (): Promise<ReadonlyArray<AntigravitySwarmLiveMember>> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return [];
+      const members = await readDiskSwarmMembersByConversationId(profileRoot, input.rootSessionId);
+      if (members.size === 0) return [];
+      const results: Array<AntigravitySwarmLiveMember> = [];
+      for (const member of members.values()) {
+        const inbox = await readInbox(profileRoot, member.conversationId, true).catch(() => []);
+        const nativeTaskIds = new Set<string>();
+        let primaryTaskId: string | undefined;
+        let prompt = "";
+        for (const message of inbox) {
+          const launch = detachedLaunchCall(message, input.rootSessionId);
+          if (launch !== undefined) {
+            nativeTaskIds.add(launch.id);
+            primaryTaskId ??= launch.id;
+            if (prompt.length === 0 && message.content !== undefined && message.content.trim()) {
+              prompt = message.content.trim();
+            }
+          }
+        }
+        const directTaskId = `swarm:${member.conversationId}`;
+        nativeTaskIds.add(directTaskId);
+        results.push({
+          ...member,
+          nativeTaskIds: [...nativeTaskIds],
+          primaryTaskId: primaryTaskId ?? directTaskId,
+          prompt,
+        });
+      }
+      return results;
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed((): ReadonlyArray<AntigravitySwarmLiveMember> => []));
+  },
+);
 
 async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
   const file = await antigravityManagedPath(
@@ -1566,11 +1704,20 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return [];
+      const rootSwarmMembers = await readDiskSwarmMembersByConversationId(
+        profileRoot,
+        input.rootSessionId,
+      ).catch(() => new Map<string, DiskSwarmMember>());
+      const detachedRootChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
       const childIds =
-        profileRoot === undefined
+        detachedRootChildIds === undefined && rootSwarmMembers.size === 0
           ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
+          : [...new Set([...(detachedRootChildIds ?? []), ...rootSwarmMembers.keys()])].slice(
+              0,
+              MAX_DETACHED_CHILDREN,
+            );
+      if (childIds === undefined || childIds.length === 0) return [];
       const requestedIds = new Set(input.toolCallIds);
       const atWork = new Set<string>();
       const scanned = new Set([input.rootSessionId]);
@@ -1582,19 +1729,36 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         parentInbox: ReadonlyArray<ChildMessage>,
         ancestors: ReadonlyArray<string>,
       ): Promise<void> {
-        const swarmMembers = await readDiskSwarmMembersByConversationId(
-          profileRoot!,
-          parentId,
-        ).catch(() => new Map());
-        for (const childId of children) {
+        const swarmMembers =
+          parentId === input.rootSessionId
+            ? rootSwarmMembers
+            : await readDiskSwarmMembersByConversationId(profileRoot!, parentId).catch(
+                () => new Map<string, DiskSwarmMember>(),
+              );
+        const mergedChildren = [...new Set([...children, ...swarmMembers.keys()])].slice(
+          0,
+          MAX_DETACHED_CHILDREN,
+        );
+        for (const childId of mergedChildren) {
           if (scanned.has(childId) || scanned.size >= MAX_DETACHED_CHILDREN) continue;
           scanned.add(childId);
-          const swarmMember = swarmMembers.get(childId);
-          if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+          const swarmMember = swarmMembers.get(childId) ?? rootSwarmMembers.get(childId);
+          if (
+            swarmMember !== undefined &&
+            (swarmMember.killed ||
+              swarmMember.parked ||
+              swarmMember.liveStatus === "failed" ||
+              swarmMember.liveStatus === "stopped" ||
+              swarmMember.liveStatus === "waiting")
+          ) {
+            continue;
+          }
           const subagent = await readDetachedSubagent(profileRoot!, parentId, childId).catch(
             () => undefined,
           );
-          if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+          if (subagent?.state === "SUBAGENT_STATE_KILLED" && swarmMember?.running !== true) {
+            continue;
+          }
 
           const inbox = await monitorInbox(childId);
           const ownTaskIds = new Set([`swarm:${childId}`]);
@@ -1606,9 +1770,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               ownTaskIds.add(launch.id);
               dispatchedAt = Math.max(dispatchedAt, message.timeMs);
             }
+            const toolName = message.sourceMetadata?.tool?.toolCall?.name;
             if (
-              message.sender === parentId &&
-              message.sourceMetadata?.tool?.toolCall?.name === "send_message"
+              (message.sender === parentId && toolName === "send_message") ||
+              toolName === "post_message"
             ) {
               followUpAt = Math.max(followUpAt, message.timeMs);
             }
@@ -1618,7 +1783,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             -Infinity,
           );
           const taskIds = [...ancestors, ...[...ownTaskIds].filter((id) => requestedIds.has(id))];
-          if (reportAt === -Infinity || Math.max(dispatchedAt, followUpAt) > reportAt) {
+          // `members.json` phase=RUNNING (unparked, not killed) proves a revived swarm worker is live even after an earlier report or disconnect.
+          const isAtWork =
+            swarmMember?.running === true ||
+            reportAt === -Infinity ||
+            Math.max(dispatchedAt, followUpAt) > reportAt;
+          if (isAtWork) {
             for (const id of taskIds) atWork.add(id);
           }
           const descendants = await listDetachedChildIds(profileRoot!, childId);

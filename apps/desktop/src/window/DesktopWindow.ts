@@ -1220,6 +1220,7 @@ export const make = Effect.gen(function* () {
     });
 
   const revealOrCreateMain = Effect.gen(function* () {
+    sharedWindowsTrayKeepAlive.clearStartHiddenPending();
     const window = yield* ensureMain.pipe(Effect.flatMap(requireWindow));
     yield* revealMain(window);
     return window;
@@ -1315,6 +1316,9 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
+    if (reveal) {
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
+    }
     // Only the main renderer loads the app preload that listens on these channels.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
@@ -1347,6 +1351,7 @@ export const make = Effect.gen(function* () {
     }),
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
+      sharedWindowsTrayKeepAlive.clearStartHiddenPending();
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
         yield* revealMain(existingWindow.value);
@@ -1372,7 +1377,9 @@ export const make = Effect.gen(function* () {
       backendHasStarted = true;
       yield* Ref.set(backendReadyRef, true);
       yield* logWindowInfo("backend ready", { source: "http", url: httpBaseUrl.href });
-      if (!mainClosedDuringStartup) yield* createMainIfBackendReady;
+      if (!mainClosedDuringStartup && !sharedWindowsTrayKeepAlive.isStartHiddenPending()) {
+        yield* createMainIfBackendReady;
+      }
     }),
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),

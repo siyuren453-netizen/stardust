@@ -2077,6 +2077,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  /** Side chats and recursive non-deleted child/subagent descendants archived or unarchived with their parent. */
+  const liveArchiveCascadeIds = Effect.fn("Orchestrator.liveArchiveCascadeIds")(function* (
+    threadId: ThreadId,
+  ) {
+    const [sideChatIds, descendantIds] = yield* Effect.all([
+      liveSideChatIds(threadId),
+      projectionStore
+        .listArchiveDescendantThreadIds(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    ]);
+    const seen = new Set<ThreadId>([threadId]);
+    const merged: Array<ThreadId> = [];
+    for (const candidate of [...sideChatIds, ...descendantIds]) {
+      if (seen.has(candidate)) continue;
+      seen.add(candidate);
+      merged.push(candidate);
+    }
+    return merged;
+  });
+
   const getProjectionWithPendingEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (
@@ -4923,6 +4943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    options?: { readonly now?: DateTime.Utc },
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5371,7 +5392,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    const now = yield* DateTime.now;
+    const now = options?.now ?? (yield* DateTime.now);
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -16939,33 +16960,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.archive":
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
-        yield* dispatchThreadMutation(command, events, effects);
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
+        const archiveNow = command.type === "thread.archive" ? yield* DateTime.now : undefined;
+        yield* dispatchThreadMutation(
+          command,
+          events,
+          effects,
+          archiveNow === undefined ? undefined : { now: archiveNow },
+        );
+        // Cascade archive to recursive non-deleted child/subagent/side-chat descendants with the exact same archivedAt;
+        // unarchive restores only the descendants that were archived together with this parent.
         for (const threadId of sideChatIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const child = yield* findThread(threadId);
+          if (child === null || child.deletedAt !== null) continue;
+          if (
+            child.assistantProfile?.kind === "butler" ||
+            child.assistantProfile?.kind === "assistant"
+          ) {
+            continue;
+          }
+          const childArchivedAt = child.archivedAt;
           const follows =
             command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
+              ? childArchivedAt === null
+              : childArchivedAt !== null &&
                 parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
+                (child.lineage.sideChat === true
+                  ? DateTime.toEpochMillis(childArchivedAt) >=
+                    DateTime.toEpochMillis(parentArchivedAt)
+                  : DateTime.toEpochMillis(childArchivedAt) ===
+                    DateTime.toEpochMillis(parentArchivedAt));
           if (!follows) continue;
-          // Archive refuses a side chat still waiting on delegated tasks, so it stays active.
+          // Archive refuses a descendant still waiting on delegated tasks, so it stays active.
           if (command.type === "thread.archive") {
             const { subagents } = yield* projectionStore
               .getThreadRecords(threadId, ["subagents"])
               .pipe(mapDispatchError(command));
             if (hasRunningDelegatedTasks(subagents)) continue;
           }
+          const cascadePrefix = child.lineage.sideChat === true ? "side-chat" : "child";
+          const cascadeCommand =
+            command.type === "thread.archive"
+              ? {
+                  type: "thread.archive" as const,
+                  commandId: CommandId.make(`${command.commandId}:${cascadePrefix}:${threadId}`),
+                  threadId,
+                }
+              : {
+                  type: "thread.unarchive" as const,
+                  commandId: CommandId.make(`${command.commandId}:${cascadePrefix}:${threadId}`),
+                  threadId,
+                };
           yield* dispatchThreadMutation(
-            {
-              ...command,
-              commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
-              threadId,
-            },
+            cascadeCommand,
             events,
             effects,
+            archiveNow === undefined ? undefined : { now: archiveNow },
           );
         }
         break;
@@ -17705,13 +17754,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {
+      const cascadeIdsEffect =
+        command.type === "thread.delete"
+          ? liveSideChatIds(command.threadId)
+          : liveArchiveCascadeIds(command.threadId);
       const cascade = threadDispatch.withLock(
         command.threadId,
-        liveSideChatIds(command.threadId).pipe(
-          Effect.flatMap((sideChatIds) =>
-            sideChatIds.reduce(
-              (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
-              dispatchWithReceiptEffect(command, sideChatIds),
+        cascadeIdsEffect.pipe(
+          Effect.flatMap((cascadeIds) =>
+            cascadeIds.reduce(
+              (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+              dispatchWithReceiptEffect(command, cascadeIds),
             ),
           ),
         ),

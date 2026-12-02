@@ -22,19 +22,28 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   DEFAULT_HOST_FS_LIST_LIMIT,
   HOST_FS_BASE_PATH,
+  HOST_FS_TEXT_PREVIEW_MAX_BYTES,
   HostFsTooLargeError,
   buildHostFsBreadcrumbs,
   buildNonCollidingFileNameCandidate,
   clearWindowsDrivesCache,
+  createHostFsDirectory,
+  decodeUtf8PrefixSafely,
   detectHostFsRoots,
+  isProtectedSystemPath,
   isSafeRasterImageFileName,
   isWindowsReservedDeviceName,
   listHostFsDirectory,
   makeHostFsRoutes,
+  previewHostFsTextFile,
   probeDefaultWindowsDrives,
+  renameHostFsEntry,
+  searchHostFsDirectory,
+  truncateUtf8Text,
   uploadToHostFsDirectory,
   validateAndResolveHostPath,
   validateAndSanitizeUploadFileName,
+  validateHostFsEntryName,
   type HostFsRuntimeOptions,
 } from "./fileTransferHostFs.ts";
 import { makeFileTransferRoutes } from "./fileTransferRoute.ts";
@@ -1277,6 +1286,653 @@ describe("fileTransferHostFs HTTP routes", () => {
         ]).toEqual(["item01.txt", "item1.txt"]);
         expect(tiePage2.data.hasMore).toBe(false);
         expect(tiePage2.data.nextCursor).toBeNull();
+      }),
+  );
+
+  it("blocks protected system paths, invalid single-segment names, and truncates UTF-8 cleanly", () => {
+    // Windows protected paths
+    expect(isProtectedSystemPath("C:\\Windows\\System32", "win32", "read")).toBe(true);
+    expect(isProtectedSystemPath("C:\\Windows\\System32\\cmd.exe", "win32", "write")).toBe(true);
+    expect(isProtectedSystemPath("D:\\System Volume Information\\foo", "win32", "write")).toBe(
+      true,
+    );
+    expect(isProtectedSystemPath("C:\\$Recycle.Bin\\S-1-5", "win32", "read")).toBe(true);
+    expect(isProtectedSystemPath("C:\\Windows", "win32", "write")).toBe(true);
+    expect(isProtectedSystemPath("C:\\Users\\alice\\Downloads", "win32", "write")).toBe(false);
+
+    // POSIX protected paths
+    expect(isProtectedSystemPath("/proc/1/environ", "linux", "read")).toBe(true);
+    expect(isProtectedSystemPath("/sys/kernel", "linux", "read")).toBe(true);
+    expect(isProtectedSystemPath("/dev/null", "linux", "read")).toBe(true);
+    expect(isProtectedSystemPath("/etc/shadow", "linux", "read")).toBe(true);
+    expect(isProtectedSystemPath("/etc", "linux", "write")).toBe(true);
+    expect(isProtectedSystemPath("/tmp/workspace", "linux", "write")).toBe(false);
+
+    // Entry name validation for mkdir / rename
+    for (const invalid of [
+      "",
+      "   ",
+      ".",
+      "..",
+      "../escape",
+      "a/b",
+      "a\\b",
+      "bad\0name",
+      "line\nbreak",
+      "CON",
+      "nul.txt",
+      "COM1",
+      "trailing.",
+      "bad:name",
+      "bad*name",
+      "a".repeat(201),
+    ]) {
+      expect(validateHostFsEntryName(invalid).ok, invalid).toBe(false);
+    }
+    expect(validateHostFsEntryName("  微光项目 v2.7.0  ")).toEqual({
+      ok: true,
+      name: "微光项目 v2.7.0",
+    });
+    expect(validateHostFsEntryName(".env")).toEqual({ ok: true, name: ".env" });
+
+    // Multi-byte UTF-8 boundary truncation never emits replacement characters
+    const cjk = "你好世界🎉测试";
+    const truncated = truncateUtf8Text(cjk, 7);
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.content).toBe("你好");
+    expect(decodeUtf8PrefixSafely(Buffer.from("中文", "utf8").subarray(0, 4))).toBe("中");
+  });
+
+  it.effect(
+    "enforces 401/403 auth scopes across preview, search, mkdir, and rename endpoints",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-auth-v27-"));
+        const textPath = NodePath.join(dir, "readme.txt");
+        yield* Effect.promise(() => NodeFSP.writeFile(textPath, "hello"));
+
+        const anon = buildHostFsTestHandler("none", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => anon.dispose()));
+        const readOnly = buildHostFsTestHandler("read", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => readOnly.dispose()));
+
+        expect(
+          (yield* Effect.promise(() =>
+            anon.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(textPath)}&mode=text`,
+              ),
+            ),
+          )).status,
+        ).toBe(401);
+        expect(
+          (yield* Effect.promise(() =>
+            anon.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(dir)}&q=readme&recursive=1`,
+              ),
+            ),
+          )).status,
+        ).toBe(401);
+        expect(
+          (yield* Effect.promise(() =>
+            anon.handler(
+              new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ parentPath: dir, name: "sub" }),
+              }),
+            ),
+          )).status,
+        ).toBe(401);
+        expect(
+          (yield* Effect.promise(() =>
+            anon.handler(
+              new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ path: textPath, newName: "renamed.txt" }),
+              }),
+            ),
+          )).status,
+        ).toBe(401);
+
+        expect(
+          (yield* Effect.promise(() =>
+            readOnly.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(textPath)}&mode=text`,
+              ),
+            ),
+          )).status,
+        ).toBe(200);
+        expect(
+          (yield* Effect.promise(() =>
+            readOnly.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(dir)}&q=readme&recursive=1`,
+              ),
+            ),
+          )).status,
+        ).toBe(200);
+        expect(
+          (yield* Effect.promise(() =>
+            readOnly.handler(
+              new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ parentPath: dir, name: "sub" }),
+              }),
+            ),
+          )).status,
+        ).toBe(403);
+        expect(
+          (yield* Effect.promise(() =>
+            readOnly.handler(
+              new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ path: textPath, newName: "renamed.txt" }),
+              }),
+            ),
+          )).status,
+        ).toBe(403);
+      }),
+  );
+
+  it.effect(
+    "previews safe raster images and bounded UTF-8 text while rejecting NUL binaries, SVG, symlinks, and protected paths",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-preview-"));
+        const outsideDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-outside-"));
+        const pngPath = NodePath.join(dir, "pic.png");
+        const svgPath = NodePath.join(dir, "icon.svg");
+        const tsPath = NodePath.join(dir, "index.ts");
+        const extlessPath = NodePath.join(dir, "Makefile");
+        const bigTextPath = NodePath.join(dir, "huge.log");
+        const binPath = NodePath.join(dir, "payload.bin");
+        const outsideSecret = NodePath.join(outsideDir, "secret.txt");
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(pngPath, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+          await NodeFSP.writeFile(svgPath, "<svg><script>alert(1)</script></svg>");
+          await NodeFSP.writeFile(tsPath, "export const greeting = '你好微光';\n");
+          await NodeFSP.writeFile(extlessPath, "all:\n\techo ok\n");
+          await NodeFSP.writeFile(bigTextPath, "微光日志行-".repeat(25_000));
+          await NodeFSP.writeFile(binPath, new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]));
+          await NodeFSP.writeFile(outsideSecret, "outside-secret");
+        });
+
+        // Create a directory symlink/junction pointing outside and optionally a file symlink.
+        const dirLink = NodePath.join(dir, "escaped-dir");
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(outsideDir, dirLink, platform === "win32" ? "junction" : "dir"),
+        );
+        const fileLink = NodePath.join(dir, "escaped-file.txt");
+        const createdFileSymlink = yield* Effect.promise(() =>
+          NodeFSP.symlink(outsideSecret, fileLink)
+            .then(() => true)
+            .catch(() => false),
+        );
+
+        const testApp = buildHostFsTestHandler("read", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        // Default image mode serves safe raster with strict security headers.
+        const pngRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(pngPath)}`,
+            ),
+          ),
+        );
+        expect(pngRes.status).toBe(200);
+        expect(pngRes.headers.get("content-type")).toBe("image/png");
+        expect(pngRes.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(pngRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+        expect(pngRes.headers.get("content-disposition")).toMatch(/^inline;/u);
+        expect((yield* Effect.promise(() => pngRes.arrayBuffer())).byteLength).toBe(6);
+
+        // Default image mode rejects SVG and non-image files with 400.
+        const svgImgRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(svgPath)}`,
+            ),
+          ),
+        );
+        expect(svgImgRes.status).toBe(400);
+
+        // Text mode reads code & extensionless text cleanly.
+        const tsRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(tsPath)}&mode=text`,
+            ),
+          ),
+        );
+        expect(tsRes.status).toBe(200);
+        const tsBody = (yield* Effect.promise(() => tsRes.json())) as {
+          ok: boolean;
+          kind: string;
+          content: string;
+          truncated: boolean;
+          sizeBytes: number;
+          mimeType: string;
+        };
+        expect(tsBody).toEqual({
+          ok: true,
+          kind: "text",
+          content: "export const greeting = '你好微光';\n",
+          truncated: false,
+          sizeBytes: Buffer.byteLength("export const greeting = '你好微光';\n", "utf8"),
+          mimeType: "text/typescript",
+        });
+
+        const extlessRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(extlessPath)}&mode=text`,
+            ),
+          ),
+        );
+        expect(extlessRes.status).toBe(200);
+        expect(
+          (yield* Effect.promise(() => extlessRes.json())) as Record<string, unknown>,
+        ).toMatchObject({
+          ok: true,
+          kind: "text",
+          content: "all:\n\techo ok\n",
+          truncated: false,
+          mimeType: "text/plain",
+        });
+
+        // Large UTF-8 text is bounded at 256 KB with clean boundary truncation.
+        const bigRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(bigTextPath)}&mode=text`,
+            ),
+          ),
+        );
+        expect(bigRes.status).toBe(200);
+        const bigBody = (yield* Effect.promise(() => bigRes.json())) as typeof tsBody;
+        expect(bigBody.ok).toBe(true);
+        expect(bigBody.truncated).toBe(true);
+        expect(bigBody.sizeBytes).toBeGreaterThan(HOST_FS_TEXT_PREVIEW_MAX_BYTES);
+        expect(Buffer.byteLength(bigBody.content, "utf8")).toBeLessThanOrEqual(
+          HOST_FS_TEXT_PREVIEW_MAX_BYTES,
+        );
+        expect(bigBody.content).not.toContain("\uFFFD");
+
+        // Binary file with NUL byte returns 400 errorCode: "binary_file".
+        const binRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(binPath)}&mode=text`,
+            ),
+          ),
+        );
+        expect(binRes.status).toBe(400);
+        expect(
+          (yield* Effect.promise(() => binRes.json())) as Record<string, unknown>,
+        ).toMatchObject({
+          ok: false,
+          errorCode: "binary_file",
+        });
+
+        // Traversal via symlinked directory and direct symlink file are blocked with 403.
+        const viaDirLinkRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(NodePath.join(dirLink, "secret.txt"))}&mode=text`,
+            ),
+          ),
+        );
+        expect(viaDirLinkRes.status).toBe(403);
+
+        if (createdFileSymlink) {
+          const viaFileLinkRes = yield* Effect.promise(() =>
+            testApp.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/preview?path=${encodeURIComponent(fileLink)}&mode=text`,
+              ),
+            ),
+          );
+          expect(viaFileLinkRes.status).toBe(403);
+        }
+
+        // Protected system path blocked with 403.
+        const protectedPreview = yield* Effect.promise(() =>
+          previewHostFsTextFile({
+            rawPath:
+              platform === "win32" ? "C:\\Windows\\System32\\drivers\\etc\\hosts" : "/etc/shadow",
+            platform,
+          }),
+        );
+        expect(protectedPreview.ok).toBe(false);
+        if (!protectedPreview.ok) {
+          expect(protectedPreview.error._tag).toBe("HostFsForbiddenError");
+        }
+      }),
+  );
+
+  it.effect(
+    "recursively searches while skipping node_modules, .git, symlinks, and enforcing depth/node/result caps",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        const root = yield* Effect.promise(() => makeTempDir("stardust-host-fs-search-"));
+        const externalDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-ext-"));
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(root, "src", "nested"), { recursive: true });
+          await NodeFSP.mkdir(NodePath.join(root, "node_modules", "pkg"), { recursive: true });
+          await NodeFSP.mkdir(NodePath.join(root, ".git", "refs"), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(root, "target-root.txt"), "root");
+          await NodeFSP.writeFile(NodePath.join(root, "src", "target-a.ts"), "a");
+          await NodeFSP.writeFile(NodePath.join(root, "src", "nested", "TARGET-deep.md"), "deep");
+          await NodeFSP.writeFile(
+            NodePath.join(root, "node_modules", "pkg", "target-ignored.js"),
+            "ignored",
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(root, ".git", "refs", "target-git-ignored"),
+            "ignored",
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(externalDir, "target-escaped.txt"),
+            "must-not-appear",
+          );
+
+          // Deep hierarchy exceeding maxDepth=2
+          const deepPath = NodePath.join(root, "d1", "d2", "d3", "d4");
+          await NodeFSP.mkdir(deepPath, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(deepPath, "target-too-deep.txt"), "too-deep");
+        });
+
+        const linkToExternal = NodePath.join(root, "symlink-external");
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(externalDir, linkToExternal, platform === "win32" ? "junction" : "dir"),
+        );
+
+        const testApp = buildHostFsTestHandler("read", { homeDir: root });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        const res = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(root)}&q=target&recursive=1`,
+            ),
+          ),
+        );
+        expect(res.status).toBe(200);
+        const body = (yield* Effect.promise(() => res.json())) as {
+          ok: boolean;
+          entries: Array<{ name: string; relativePath: string }>;
+          truncated: boolean;
+          scannedCount: number;
+        };
+        expect(body.ok).toBe(true);
+        const rels = body.entries.map((entry) => entry.relativePath);
+        expect(rels).toContain("target-root.txt");
+        expect(rels).toContain("src/target-a.ts");
+        expect(rels).toContain("src/nested/TARGET-deep.md");
+        expect(rels).toContain("d1/d2/d3/d4/target-too-deep.txt");
+        expect(rels.some((rel) => rel.includes("node_modules"))).toBe(false);
+        expect(rels.some((rel) => rel.includes(".git"))).toBe(false);
+        expect(rels.some((rel) => rel.includes("target-escaped"))).toBe(false);
+        expect(body.scannedCount).toBeGreaterThan(0);
+
+        // Non-recursive mode only checks direct children.
+        const shallowRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(root)}&q=target&recursive=0`,
+            ),
+          ),
+        );
+        expect(shallowRes.status).toBe(200);
+        const shallowBody = (yield* Effect.promise(() => shallowRes.json())) as typeof body;
+        expect(shallowBody.entries.map((entry) => entry.relativePath)).toEqual(["target-root.txt"]);
+
+        // Enforce maxDepth cap.
+        const depthCapped = yield* Effect.promise(() =>
+          searchHostFsDirectory({
+            rawRoot: root,
+            query: "target",
+            recursive: true,
+            maxDepth: 2,
+            platform,
+          }),
+        );
+        expect(depthCapped.ok).toBe(true);
+        if (depthCapped.ok) {
+          expect(depthCapped.data.truncated).toBe(true);
+          expect(
+            depthCapped.data.entries.some((entry) => entry.name === "target-too-deep.txt"),
+          ).toBe(false);
+        }
+
+        // Enforce maxScannedNodes cap.
+        const scanCapped = yield* Effect.promise(() =>
+          searchHostFsDirectory({
+            rawRoot: root,
+            query: "target",
+            recursive: true,
+            maxScannedNodes: 3,
+            platform,
+          }),
+        );
+        expect(scanCapped.ok).toBe(true);
+        if (scanCapped.ok) {
+          expect(scanCapped.data.truncated).toBe(true);
+          expect(scanCapped.data.scannedCount).toBeLessThanOrEqual(3);
+        }
+
+        // Empty query returns 400; symlink root returns 403.
+        expect(
+          (yield* Effect.promise(() =>
+            testApp.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(root)}&q=`,
+              ),
+            ),
+          )).status,
+        ).toBe(400);
+        expect(
+          (yield* Effect.promise(() =>
+            testApp.handler(
+              new Request(
+                `http://localhost${HOST_FS_BASE_PATH}/search?root=${encodeURIComponent(linkToExternal)}&q=target`,
+              ),
+            ),
+          )).status,
+        ).toBe(403);
+      }),
+  );
+
+  it.effect(
+    "creates folders via /mkdir and renames entries via /rename while blocking traversal, symlinks, conflicts, and protected paths",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-mutate-v27-"));
+        const outsideDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-out2-"));
+        const fileA = NodePath.join(dir, "alpha.txt");
+        const fileB = NodePath.join(dir, "beta.txt");
+        const dirLink = NodePath.join(dir, "link-dir");
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(fileA, "content-alpha");
+          await NodeFSP.writeFile(fileB, "content-beta");
+          await NodeFSP.symlink(outsideDir, dirLink, platform === "win32" ? "junction" : "dir");
+        });
+
+        const testApp = buildHostFsTestHandler("operate", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        // mkdir success -> 201
+        const mkdirRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ parentPath: dir, name: "新建目录" }),
+            }),
+          ),
+        );
+        expect(mkdirRes.status).toBe(201);
+        const mkdirBody = (yield* Effect.promise(() => mkdirRes.json())) as {
+          ok: boolean;
+          entry: { name: string; path: string; kind: string };
+        };
+        expect(mkdirBody).toMatchObject({
+          ok: true,
+          entry: { name: "新建目录", kind: "directory" },
+        });
+        expect(
+          (yield* Effect.promise(() => NodeFSP.stat(NodePath.join(dir, "新建目录")))).isDirectory(),
+        ).toBe(true);
+
+        // mkdir duplicate -> 409
+        const dupDirRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ parentPath: dir, name: "新建目录" }),
+            }),
+          ),
+        );
+        expect(dupDirRes.status).toBe(409);
+
+        // mkdir invalid names (traversal, separators, reserved) -> 400
+        for (const badName of ["../escape", "sub/dir", "sub\\dir", "..", "CON", "nul.txt"]) {
+          const badRes = yield* Effect.promise(() =>
+            testApp.handler(
+              new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ parentPath: dir, name: badName }),
+              }),
+            ),
+          );
+          expect(badRes.status, badName).toBe(400);
+        }
+
+        // mkdir inside symlink directory -> 403
+        const symlinkMkdirRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/mkdir`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ parentPath: dirLink, name: "nope" }),
+            }),
+          ),
+        );
+        expect(symlinkMkdirRes.status).toBe(403);
+
+        // mkdir in protected system path -> 403
+        const protectedMkdir = yield* Effect.promise(() =>
+          createHostFsDirectory({
+            rawParentPath: platform === "win32" ? "C:\\Windows\\System32" : "/etc",
+            rawName: "forbidden",
+            platform,
+          }),
+        );
+        expect(protectedMkdir.ok).toBe(false);
+        if (!protectedMkdir.ok) {
+          expect(protectedMkdir.error._tag).toBe("HostFsForbiddenError");
+        }
+
+        // rename success -> 200
+        const renameRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: fileA, newName: "alpha-renamed.png" }),
+            }),
+          ),
+        );
+        expect(renameRes.status).toBe(200);
+        const renameBody = (yield* Effect.promise(() => renameRes.json())) as {
+          ok: boolean;
+          entry: { name: string; path: string; kind: string; isImage: boolean };
+        };
+        expect(renameBody).toMatchObject({
+          ok: true,
+          entry: { name: "alpha-renamed.png", kind: "file", isImage: true },
+        });
+        const renamedPath = NodePath.join(dir, "alpha-renamed.png");
+        expect(yield* Effect.promise(() => NodeFSP.readFile(renamedPath, "utf8"))).toBe(
+          "content-alpha",
+        );
+
+        // rename overwriting existing target -> 409 and preserves existing target intact
+        const overwriteRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: renamedPath, newName: "beta.txt" }),
+            }),
+          ),
+        );
+        expect(overwriteRes.status).toBe(409);
+        expect(yield* Effect.promise(() => NodeFSP.readFile(fileB, "utf8"))).toBe("content-beta");
+
+        // rename same name or case-only variant -> 409
+        const sameNameRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: fileB, newName: "BETA.TXT" }),
+            }),
+          ),
+        );
+        expect(sameNameRes.status).toBe(409);
+
+        // rename across directories -> 400
+        const crossDirRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: fileB, newName: "../escaped.txt" }),
+            }),
+          ),
+        );
+        expect(crossDirRes.status).toBe(400);
+
+        // rename symlink itself -> 403
+        const symlinkRenameRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/rename`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: dirLink, newName: "renamed-link" }),
+            }),
+          ),
+        );
+        expect(symlinkRenameRes.status).toBe(403);
+
+        // rename protected system path -> 403
+        const protectedRename = yield* Effect.promise(() =>
+          renameHostFsEntry({
+            rawPath: platform === "win32" ? "C:\\Windows\\System32" : "/etc/shadow",
+            rawNewName: "hacked",
+            platform,
+          }),
+        );
+        expect(protectedRename.ok).toBe(false);
+        if (!protectedRename.ok) {
+          expect(protectedRename.error._tag).toBe("HostFsForbiddenError");
+        }
       }),
   );
 });

@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as BarkPushService from "./barkPushService.ts";
 
 const MAX_IDLE_MS = 25 * 60_000;
 const SUCCESS_VISIBLE_MS = 45_000;
@@ -20,8 +22,11 @@ const FAILURE_VISIBLE_MS = 5 * 60_000;
 const SWEEP_INTERVAL = "2 seconds";
 const CLOCK_GAP_MS = 30_000;
 const MIN_REMAINING_MS = 5_000;
+const MAX_BUILD_PROGRESS_HISTORY = 20;
 
 const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+const optionalPathText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000));
+const optionalErrorText = Schema.String.check(Schema.isMaxLength(2_000));
 const timestamp = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8.64e15 }));
 
 export const BuildProgressReport = Schema.Struct({
@@ -36,21 +41,36 @@ export const BuildProgressReport = Schema.Struct({
   startedAtMs: Schema.optionalKey(timestamp),
   updatedAtMs: Schema.optionalKey(timestamp),
   pid: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 31 - 1 }))),
-  error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_000))),
+  error: Schema.optionalKey(optionalErrorText),
+  sourceThreadId: Schema.optionalKey(nonEmptyText),
+  artifactPath: Schema.optionalKey(optionalPathText),
+  tailError: Schema.optionalKey(optionalErrorText),
 });
 type Report = typeof BuildProgressReport.Type;
-type Job = Report & {
+export type BuildProgressJobRecord = Report & {
   readonly startedAtMs: number;
   readonly updatedAtMs: number;
   readonly finishedAtMs?: number;
 };
-type EstimatedJob = Job & ReturnType<typeof estimateBuildProgress>;
-type Snapshot = {
+type Job = BuildProgressJobRecord;
+export type EstimatedBuildProgressJob = Job & ReturnType<typeof estimateBuildProgress>;
+type EstimatedJob = EstimatedBuildProgressJob;
+export type BuildProgressSnapshot = {
   readonly jobs: ReadonlyArray<EstimatedJob>;
+  readonly builds: ReadonlyArray<EstimatedJob>;
+  readonly history: ReadonlyArray<EstimatedJob>;
   readonly historyAvgDurationMs: Readonly<Record<string, number>>;
   readonly serverNowMs: number;
   readonly updatedAt: string;
 };
+type Snapshot = BuildProgressSnapshot;
+
+const PersistedCompletedJob = Schema.Struct({
+  ...BuildProgressReport.fields,
+  startedAtMs: timestamp,
+  updatedAtMs: timestamp,
+  finishedAtMs: Schema.optionalKey(timestamp),
+});
 
 const decodeReport = Schema.decodeUnknownOption(BuildProgressReport);
 const decodeHistory = Schema.decodeUnknownOption(
@@ -58,6 +78,7 @@ const decodeHistory = Schema.decodeUnknownOption(
     historyAvgDurationMs: Schema.Record(Schema.String, timestamp),
     completedAtMs: Schema.Record(Schema.String, timestamp),
     dismissedAtMs: Schema.Record(Schema.String, timestamp),
+    completedHistory: Schema.optionalKey(Schema.Array(PersistedCompletedJob)),
   }),
 );
 
@@ -96,12 +117,17 @@ export class BuildProgressService extends Context.Service<
   BuildProgressService,
   {
     readonly getStatus: Effect.Effect<Snapshot>;
+    readonly findJob: (jobId: string) => Effect.Effect<EstimatedJob | null>;
     readonly report: (input: Report) => Effect.Effect<Snapshot & { readonly job: EstimatedJob }>;
     readonly dismiss: (jobId: string) => Effect.Effect<Snapshot & { readonly removed: boolean }>;
     readonly removeRunning: (jobId: string) => Effect.Effect<void>;
     readonly subscribe: (listener: (snapshot: Snapshot) => void, nowMs: number) => () => void;
   }
 >()("t3/custom/buildProgressService") {}
+
+export interface MakeBuildProgressOptions {
+  readonly onBuildCompleted?: (job: Job) => Effect.Effect<void>;
+}
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -135,10 +161,28 @@ function processExists(pid: number) {
 
 const historyKey = (job: Pick<Job, "project" | "platform">) => `${job.project}:${job.platform}`;
 
+function recordCompletedHistory(entries: Job[], completedJob: Job): void {
+  if (completedJob.status === "running") return;
+  const existingIndex = entries.findIndex((item) => item.jobId === completedJob.jobId);
+  if (existingIndex !== -1) {
+    entries.splice(existingIndex, 1);
+  }
+  entries.unshift(completedJob);
+  entries.sort(
+    (left, right) =>
+      (right.finishedAtMs ?? right.updatedAtMs) - (left.finishedAtMs ?? left.updatedAtMs) ||
+      right.startedAtMs - left.startedAtMs,
+  );
+  if (entries.length > MAX_BUILD_PROGRESS_HISTORY) {
+    entries.length = MAX_BUILD_PROGRESS_HISTORY;
+  }
+}
+
 export const make = Effect.fn("BuildProgressService.make")(function* (
   stateDir?: string,
   isProcessAlive = processExists,
   wallClock: Effect.Effect<number> = Clock.currentTimeMillis,
+  options?: MakeBuildProgressOptions,
 ) {
   const historyFile = stateDir && NodePath.join(stateDir, "build-progress-history.json");
   const fallbackFile = stateDir && NodePath.join(stateDir, "build-progress.json");
@@ -148,6 +192,13 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   const history = new Map(Object.entries(stored?.historyAvgDurationMs ?? {}));
   const completed = new Map(Object.entries(stored?.completedAtMs ?? {}));
   const dismissed = new Map(Object.entries(stored?.dismissedAtMs ?? {}));
+  const completedHistory: Job[] = [];
+  for (const item of stored?.completedHistory ?? []) {
+    if (item.status !== "running") {
+      recordCompletedHistory(completedHistory, item);
+    }
+  }
+  const notifiedJobs = new Set<string>(completedHistory.map((item) => item.jobId));
   const jobs = new Map<string, Job>();
   const idleSince = new Map<string, number>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
@@ -168,14 +219,19 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     ...job,
     ...estimateBuildProgress(job, nowMs, history.get(historyKey(job))),
   });
-  const snapshot = (nowMs: number): Snapshot => ({
-    jobs: [...jobs.values()]
+  const snapshot = (nowMs: number): Snapshot => {
+    const activeJobs = [...jobs.values()]
       .sort((left, right) => right.startedAtMs - left.startedAtMs)
-      .map((job) => estimate(job, nowMs)),
-    historyAvgDurationMs: Object.fromEntries(history),
-    serverNowMs: nowMs,
-    updatedAt: DateTime.formatIso(DateTime.makeUnsafe(updatedAtMs)),
-  });
+      .map((job) => estimate(job, nowMs));
+    return {
+      jobs: activeJobs,
+      builds: activeJobs,
+      history: completedHistory.map((job) => estimate(job, nowMs)),
+      historyAvgDurationMs: Object.fromEntries(history),
+      serverNowMs: nowMs,
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(updatedAtMs)),
+    };
+  };
   const notify = (nowMs: number) => {
     updatedAtMs = nowMs;
     if (listeners.size === 0) return;
@@ -183,7 +239,33 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     for (const listener of listeners) listener(next);
   };
 
-  const applyReport = (input: Report, nowMs: number): Job => {
+  const emitCompletionNotifications = Effect.fn("BuildProgressService.emitCompletionNotifications")(
+    function* (settledJobs: ReadonlyArray<Job>) {
+      const onBuildCompleted = options?.onBuildCompleted;
+      if (!onBuildCompleted || settledJobs.length === 0) return;
+      for (const job of settledJobs) {
+        if (job.status === "running" || notifiedJobs.has(job.jobId)) continue;
+        notifiedJobs.add(job.jobId);
+        if (notifiedJobs.size > 256) {
+          const oldest = notifiedJobs.values().next().value;
+          if (oldest !== undefined) notifiedJobs.delete(oldest);
+        }
+        yield* onBuildCompleted(job).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Build completion notification handler failed.", {
+              jobId: job.jobId,
+              cause,
+            }),
+          ),
+        );
+      }
+    },
+  );
+
+  const applyReport = (
+    input: Report,
+    nowMs: number,
+  ): { readonly job: Job; readonly newlySettled: boolean } => {
     const previous = jobs.get(input.jobId);
     const timestamp = Math.min(input.updatedAtMs ?? nowMs, nowMs);
     if (
@@ -192,10 +274,13 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
         (timestamp === previous.updatedAtMs &&
           input.status === previous.status &&
           input.percent <= previous.percent &&
-          input.stage === previous.stage) ||
+          input.stage === previous.stage &&
+          input.artifactPath === previous.artifactPath &&
+          input.tailError === previous.tailError &&
+          input.sourceThreadId === previous.sourceThreadId) ||
         (previous.status !== "running" && input.status === "running"))
     ) {
-      return previous;
+      return { job: previous, newlySettled: false };
     }
     const startedAtMs = Math.min(
       previous?.startedAtMs ?? input.startedAtMs ?? timestamp,
@@ -203,21 +288,30 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     );
     const pid = input.pid ?? previous?.pid;
     const label = input.label ?? previous?.label;
+    const sourceThreadId = input.sourceThreadId ?? previous?.sourceThreadId;
+    const artifactPath = input.artifactPath ?? previous?.artifactPath;
+    const tailError = input.tailError ?? previous?.tailError;
     const job: Job = {
       ...input,
       ...(pid === undefined ? {} : { pid }),
       ...(label === undefined ? {} : { label }),
+      ...(sourceThreadId === undefined ? {} : { sourceThreadId }),
+      ...(artifactPath === undefined ? {} : { artifactPath }),
+      ...(tailError === undefined ? {} : { tailError }),
       percent: input.status === "succeeded" ? 100 : Math.max(input.percent, previous?.percent ?? 0),
       startedAtMs,
       updatedAtMs: timestamp,
       ...(input.status === "running" ? {} : { finishedAtMs: previous?.finishedAtMs ?? timestamp }),
     };
-    if (dismissed.has(job.jobId)) return job;
+    if (dismissed.has(job.jobId)) return { job, newlySettled: false };
+    const wasRunning = previous === undefined || previous.status === "running";
     jobs.set(job.jobId, job);
     if (job.status === "running") {
       idleSince.set(job.jobId, previous ? awakeMs : awakeMs - (nowMs - timestamp));
     } else {
       idleSince.delete(job.jobId);
+      recordCompletedHistory(completedHistory, job);
+      historyDirty = true;
     }
     if (job.status === "succeeded" && !completed.has(job.jobId)) {
       const key = historyKey(job);
@@ -230,24 +324,29 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
       completed.set(job.jobId, timestamp);
       historyDirty = true;
     }
-    return job;
+    return { job, newlySettled: wasRunning && job.status !== "running" };
   };
 
-  const sweep = (nowMs: number) => {
+  const sweep = (nowMs: number): { readonly changed: boolean; readonly newlySettled: Job[] } => {
     let changed = false;
+    const newlySettled: Job[] = [];
     for (const [id, job] of jobs) {
       if (job.status === "running") {
         const idle = awakeMs - (idleSince.get(id) ?? awakeMs) >= MAX_IDLE_MS;
         const exited = job.pid !== undefined && !isProcessAlive(job.pid);
         if (!idle && !exited) continue;
         idleSince.delete(id);
-        jobs.set(id, {
+        const failedJob: Job = {
           ...job,
           status: "failed",
           stage: "打包中断",
           error: exited ? "打包进程已退出。" : "打包进度超过 25 分钟未更新。",
           finishedAtMs: nowMs,
-        });
+        };
+        jobs.set(id, failedJob);
+        recordCompletedHistory(completedHistory, failedJob);
+        newlySettled.push(failedJob);
+        historyDirty = true;
       } else {
         const visibleMs = job.status === "succeeded" ? SUCCESS_VISIBLE_MS : FAILURE_VISIBLE_MS;
         if (nowMs - (job.finishedAtMs ?? job.updatedAtMs) < visibleMs) continue;
@@ -261,7 +360,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
         if (nowMs - at >= MAX_IDLE_MS + FAILURE_VISIBLE_MS) entries.delete(id);
       }
     }
-    return changed;
+    return { changed, newlySettled };
   };
 
   const persistHistory = Effect.fn("BuildProgressService.persistHistory")(function* () {
@@ -271,6 +370,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
         historyAvgDurationMs: Object.fromEntries(history),
         completedAtMs: Object.fromEntries(completed),
         dismissedAtMs: Object.fromEntries(dismissed),
+        completedHistory,
       }),
     ));
   });
@@ -280,6 +380,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     const nowMs = yield* wallClock;
     advanceClock(nowMs);
     let changed = false;
+    const newlySettled: Job[] = [];
     const reports = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
     for (const entry of Array.isArray(reports) ? reports : [reports]) {
       const input = Option.getOrUndefined(decodeReport(entry));
@@ -292,10 +393,15 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
             : FAILURE_VISIBLE_MS;
       if (nowMs - input.updatedAtMs >= visibleMs) continue;
       const previous = jobs.get(input.jobId);
-      changed = applyReport(input, nowMs) !== previous || changed;
+      const applied = applyReport(input, nowMs);
+      changed = applied.job !== previous || changed;
+      if (applied.newlySettled) newlySettled.push(applied.job);
     }
-    if (sweep(nowMs) || changed) notify(nowMs);
+    const swept = sweep(nowMs);
+    if (swept.newlySettled.length > 0) newlySettled.push(...swept.newlySettled);
+    if (swept.changed || changed) notify(nowMs);
     yield* persistHistory();
+    yield* emitCompletionNotifications(newlySettled);
     return nowMs;
   });
 
@@ -303,14 +409,27 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     return snapshot(yield* refresh());
   }, gate.withPermit);
 
+  const findJob = Effect.fn("BuildProgressService.findJob")(function* (jobId: string) {
+    const nowMs = yield* refresh();
+    const active = jobs.get(jobId);
+    if (active !== undefined) {
+      return estimate(active, nowMs);
+    }
+    const historical = completedHistory.find((entry) => entry.jobId === jobId);
+    return historical !== undefined ? estimate(historical, nowMs) : null;
+  }, gate.withPermit);
+
   const report = Effect.fn("BuildProgressService.report")(function* (input: Report) {
     const nowMs = yield* wallClock;
     advanceClock(nowMs);
     const previous = jobs.get(input.jobId);
-    const job = applyReport(input, nowMs);
-    if (jobs.get(job.jobId) !== previous) notify(nowMs);
+    const applied = applyReport(input, nowMs);
+    if (jobs.get(applied.job.jobId) !== previous) notify(nowMs);
     yield* persistHistory();
-    return { ...snapshot(nowMs), job: estimate(job, nowMs) };
+    if (applied.newlySettled) {
+      yield* emitCompletionNotifications([applied.job]);
+    }
+    return { ...snapshot(nowMs), job: estimate(applied.job, nowMs) };
   }, gate.withPermit);
 
   const dismiss = Effect.fn("BuildProgressService.dismiss")(function* (jobId: string) {
@@ -344,6 +463,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   ).pipe(Effect.forkScoped);
   return BuildProgressService.of({
     getStatus: getStatus(),
+    findJob,
     report,
     dismiss,
     removeRunning,
@@ -361,6 +481,40 @@ export const layer = Layer.effect(
   BuildProgressService,
   Effect.gen(function* () {
     const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-    return yield* make(Option.getOrUndefined(config)?.stateDir);
+    const barkPushOption = yield* Effect.serviceOption(BarkPushService.BarkPushService);
+    const envOption = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+    const environmentId = Option.isSome(envOption)
+      ? yield* envOption.value.getEnvironmentId.pipe(Effect.orElseSucceed(() => undefined))
+      : undefined;
+
+    const onBuildCompleted = Option.isSome(barkPushOption)
+      ? (job: Job) =>
+          Effect.gen(function* () {
+            if (job.status === "running") return;
+            const barkConfig = yield* barkPushOption.value.getConfig;
+            if (!barkConfig.enabled || !barkConfig.configured) return;
+            const durationMs = Math.max(0, (job.finishedAtMs ?? job.updatedAtMs) - job.startedAtMs);
+            const notification = BarkPushService.formatBuildCompletionBarkNotification({
+              project: job.project,
+              platform: job.platform,
+              version: job.version,
+              label: job.label,
+              status: job.status,
+              durationMs,
+              sourceThreadId: job.sourceThreadId,
+              environmentId,
+              error: job.error,
+            });
+            if (notification === null) return;
+            yield* barkPushOption.value.send(notification);
+          })
+      : undefined;
+
+    return yield* make(
+      Option.getOrUndefined(config)?.stateDir,
+      undefined,
+      undefined,
+      onBuildCompleted === undefined ? undefined : { onBuildCompleted },
+    );
   }),
 );

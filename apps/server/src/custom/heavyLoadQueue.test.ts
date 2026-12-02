@@ -168,6 +168,67 @@ describe("heavy-load classification and config", () => {
         },
       }).isHeavy,
     ).toBe(false);
+
+    // gpt-6.2-sol is exempt at default/low/medium effort, but still protected on high effort or extended thinking.
+    for (const options of [
+      undefined,
+      [{ id: "reasoningEffort", value: "low" }],
+      [{ id: "reasoningEffort", value: "minimal" }],
+      [{ id: "reasoningEffort", value: "medium" }],
+    ]) {
+      expect(
+        classifyHeavyLoadRun({
+          modelSelection: {
+            model: "gpt-6.2-sol",
+            ...(options === undefined ? {} : { options }),
+          },
+        }),
+      ).toMatchObject({ isHeavy: false, reason: null, model: "gpt-6.2-sol" });
+    }
+
+    expect(
+      classifyHeavyLoadRun({
+        modelSelection: {
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      }),
+    ).toMatchObject({ isHeavy: true, reason: "high_effort", effort: "high", model: "gpt-6.2-sol" });
+
+    expect(
+      classifyHeavyLoadRun({
+        modelSelection: {
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "xhigh" }],
+        },
+      }),
+    ).toMatchObject({
+      isHeavy: true,
+      reason: "high_effort",
+      effort: "xhigh",
+      model: "gpt-6.2-sol",
+    });
+
+    expect(
+      classifyHeavyLoadRun({
+        modelSelection: {
+          model: "gpt-6.2-sol",
+          options: [{ id: "extendedThinking", value: true }],
+        },
+      }),
+    ).toMatchObject({ isHeavy: true, reason: "extended_thinking", model: "gpt-6.2-sol" });
+
+    // Other flagship models keep flagship protection at medium/default effort.
+    for (const model of ["claude-opus-4-6", "gpt-6.2-astra"]) {
+      expect(
+        classifyHeavyLoadRun({
+          modelSelection: {
+            model,
+            options: [{ id: "reasoningEffort", value: "medium" }],
+          },
+        }),
+      ).toMatchObject({ isHeavy: true, reason: "flagship_model", effort: "medium", model });
+    }
   });
 
   it("exempts Antigravity (AGY) runs regardless of flagship model or extra thinking effort", () => {
@@ -492,6 +553,93 @@ describe("HeavyLoadQueueService", () => {
         expect(status.queued).toHaveLength(0);
       }),
     ),
+  );
+
+  it.effect(
+    "renews active slot lease via heartbeat beyond initial slotTtlMs without broadcasting and evicts after heartbeats stop",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* makeHeavyLoadQueueService({
+            maxConcurrent: 1,
+            leaseTtlMs: 5_000,
+          });
+          let listenerCalls = 0;
+          const unsubscribe = queue.subscribe(() => {
+            listenerCalls += 1;
+          });
+
+          try {
+            // gpt-6.2-sol medium bypasses even when slots are contended; high acquires a slot.
+            const solMedium = yield* queue.acquire({
+              threadId: ThreadId.make("t-sol-med"),
+              runId: RunId.make("r-sol-med"),
+              title: "Sol Medium",
+              modelSelection: heavySelection("gpt-6.2-sol", "medium"),
+            });
+            expect(solMedium.status).toBe("bypassed");
+
+            const active = yield* queue.acquire({
+              threadId: ThreadId.make("t-hb-1"),
+              runId: RunId.make("r-hb-1"),
+              title: "Long Running Sol High",
+              modelSelection: heavySelection("gpt-6.2-sol", "high"),
+            });
+            expect(active.status).toBe("acquired");
+            const activeTicketId = active.status === "acquired" ? active.ticketId : "";
+
+            const waiterFiber = yield* Effect.forkChild(
+              queue.acquire({
+                threadId: ThreadId.make("t-hb-2"),
+                runId: RunId.make("r-hb-2"),
+                title: "Queued Waiter",
+                modelSelection: heavySelection("gpt-6.2-astra"),
+              }),
+            );
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            const broadcastCountBeforeHeartbeat = listenerCalls;
+
+            // Renew at 3s and 6s -> survives well past initial 5s leaseTtlMs without extra broadcasts.
+            yield* TestClock.adjust(Duration.seconds(3));
+            expect(yield* queue.heartbeat({ runId: RunId.make("r-hb-1") })).toBe(true);
+            expect(listenerCalls).toBe(broadcastCountBeforeHeartbeat);
+
+            yield* TestClock.adjust(Duration.seconds(3));
+            const stillActiveAt6s = yield* queue.getStatus;
+            expect(stillActiveAt6s.active.map((item) => item.runId)).toEqual([
+              RunId.make("r-hb-1"),
+            ]);
+            expect(stillActiveAt6s.queued).toHaveLength(1);
+
+            expect(yield* queue.heartbeat({ ticketId: activeTicketId })).toBe(true);
+            expect(listenerCalls).toBe(broadcastCountBeforeHeartbeat);
+
+            yield* TestClock.adjust(Duration.seconds(3));
+            const stillActiveAt9s = yield* queue.getStatus;
+            expect(stillActiveAt9s.active.map((item) => item.runId)).toEqual([
+              RunId.make("r-hb-1"),
+            ]);
+            expect(stillActiveAt9s.queued).toHaveLength(1);
+
+            // Stop heartbeating -> expires 5s after the 6s heartbeat (at t=11s) and promotes waiter.
+            yield* TestClock.adjust(Duration.seconds(3));
+            const promotedOutcome = yield* Fiber.join(waiterFiber);
+            expect(promotedOutcome.status).toBe("acquired");
+
+            const afterExpiry = yield* queue.getStatus;
+            expect(afterExpiry.active.map((item) => item.runId)).toEqual([RunId.make("r-hb-2")]);
+            expect(afterExpiry.queued).toHaveLength(0);
+            expect(afterExpiry.active[0]!.enqueuedAtMs).toBeLessThan(
+              afterExpiry.active[0]!.startedAtMs,
+            );
+            expect(yield* queue.heartbeat({ runId: RunId.make("r-hb-1") })).toBe(false);
+          } finally {
+            unsubscribe();
+          }
+        }),
+      ),
   );
 
   it.live(
@@ -870,5 +1018,116 @@ describe("HeavyLoadQueueRoute HTTP & SSE", () => {
         }
       }),
     ),
+  );
+
+  it.live(
+    "serves root status alias with complete active/queued item fields and supports cancelling by ticketId",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* makeHeavyLoadQueueService({ maxConcurrent: 1 });
+          const unauth = buildRouteTestHandler(service, "none");
+          const readOnly = buildRouteTestHandler(service, "read");
+          const operator = buildRouteTestHandler(service, "operate");
+
+          try {
+            const unauthRoot = yield* Effect.promise(() =>
+              unauth.handler(new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}`)),
+            );
+            expect(unauthRoot.status).toBe(401);
+
+            const activeAcquire = yield* service.acquire({
+              threadId: ThreadId.make("t-detail-1"),
+              runId: RunId.make("r-detail-1"),
+              title: "Active Detail",
+              modelSelection: heavySelection("gpt-6.2-astra", "high"),
+            });
+            expect(activeAcquire.status).toBe("acquired");
+
+            const queuedFiber = yield* Effect.forkChild(
+              service.acquire({
+                threadId: ThreadId.make("t-detail-2"),
+                runId: RunId.make("r-detail-2"),
+                title: "Queued Detail",
+                modelSelection: heavySelection("claude-opus-4-6", "xhigh"),
+              }),
+            );
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            const rootRes = yield* Effect.promise(() =>
+              readOnly.handler(new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}`)),
+            );
+            expect(rootRes.status).toBe(200);
+            const rootJson = (yield* Effect.promise(() => rootRes.json())) as {
+              ok: boolean;
+              active: Array<Record<string, unknown>>;
+              queued: Array<Record<string, unknown>>;
+            };
+            expect(rootJson.ok).toBe(true);
+            expect(rootJson.active).toHaveLength(1);
+            expect(rootJson.queued).toHaveLength(1);
+
+            const activeItem = rootJson.active[0]!;
+            expect(activeItem.ticketId).toBe(activeItem.queueId);
+            expect(activeItem).toMatchObject({
+              threadId: "t-detail-1",
+              runId: "r-detail-1",
+              title: "Active Detail",
+              model: "gpt-6.2-astra",
+              effort: "high",
+              reason: "high_effort",
+              bypassed: false,
+            });
+            expect(typeof activeItem.enqueuedAt).toBe("string");
+            expect(typeof activeItem.enqueuedAtMs).toBe("number");
+            expect(typeof activeItem.startedAt).toBe("string");
+            expect(typeof activeItem.startedAtMs).toBe("number");
+
+            const queuedItem = rootJson.queued[0]!;
+            expect(queuedItem.ticketId).toBe(queuedItem.queueId);
+            expect(queuedItem).toMatchObject({
+              threadId: "t-detail-2",
+              runId: "r-detail-2",
+              title: "Queued Detail",
+              model: "claude-opus-4-6",
+              effort: "xhigh",
+              reason: "high_effort",
+              position: 1,
+              activeCountAhead: 1,
+            });
+            expect(typeof queuedItem.enqueuedAt).toBe("string");
+            expect(typeof queuedItem.enqueuedAtMs).toBe("number");
+
+            const cancelByTicket = yield* Effect.promise(() =>
+              operator.handler(
+                new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}/cancel`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ ticketId: queuedItem.ticketId }),
+                }),
+              ),
+            );
+            expect(cancelByTicket.status).toBe(200);
+            const cancelJson = (yield* Effect.promise(() => cancelByTicket.json())) as {
+              ok: boolean;
+              cancelled: boolean;
+              cancelledCount: number;
+              queued: unknown[];
+            };
+            expect(cancelJson).toMatchObject({
+              ok: true,
+              cancelled: true,
+              cancelledCount: 1,
+              queued: [],
+            });
+            expect((yield* Fiber.join(queuedFiber)).status).toBe("cancelled");
+          } finally {
+            yield* Effect.promise(() => unauth.dispose());
+            yield* Effect.promise(() => readOnly.dispose());
+            yield* Effect.promise(() => operator.dispose());
+          }
+        }),
+      ),
   );
 });

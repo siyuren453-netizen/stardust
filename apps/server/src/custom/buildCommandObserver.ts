@@ -1,8 +1,21 @@
-import { type OrchestrationV2TurnItem, type ThreadId } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off - Resolving workspace metadata, artifact paths, and bounded background .log tail reads require Node fs/path/url APIs.
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -11,6 +24,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isProtectedSystemPath } from "../storageTidyFs.ts";
 import * as BuildProgressService from "./buildProgressService.ts";
 
 export type BuildPlatform = (typeof BuildProgressService.BuildProgressReport.Type)["platform"];
@@ -25,35 +39,109 @@ export interface BuildCommandClassification {
   readonly version: string;
 }
 
+export interface WorkspaceBuildMetadata {
+  readonly packageVersion?: string | undefined;
+  readonly tauriVersion?: string | undefined;
+  readonly buildScripts?: Readonly<Record<string, string>> | undefined;
+}
+
 export type CommandExecutionTurnItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "command_execution" }
 >;
 
+interface LogFileSnapshot {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly cursor?: OutputCursor | undefined;
+}
+
 export interface TrackedBuildCommand {
   readonly threadId: ThreadId;
+  readonly runId?: RunId | null | undefined;
+  readonly input?: string | undefined;
+  readonly startedAtMs?: number | undefined;
   readonly project: string;
+  readonly workspaceRoot?: string | null | undefined;
+  readonly workspaceMeta?: WorkspaceBuildMetadata | null | undefined;
   readonly classification: BuildCommandClassification;
   readonly terminal: boolean;
   readonly outputCursor?: OutputCursor | undefined;
+  readonly outputTail?: string | undefined;
+  readonly artifactPath?: string | undefined;
+  readonly logPath?: string | undefined;
+  readonly logSnapshot?: LogFileSnapshot | undefined;
 }
 
 export interface ObserveCommandExecutionDeps {
-  readonly buildProgress: Pick<BuildProgressService.BuildProgressService["Service"], "report">;
+  readonly buildProgress: Pick<
+    BuildProgressService.BuildProgressService["Service"],
+    "report" | "removeRunning"
+  >;
   readonly resolveProjectName: (threadId: ThreadId) => Effect.Effect<string>;
+  readonly resolveWorkspaceRoot?:
+    | ((threadId: ThreadId) => Effect.Effect<string | null>)
+    | undefined;
+  readonly resolveWorkspaceMetadata?:
+    | ((workspaceRoot: string) => Effect.Effect<WorkspaceBuildMetadata | null>)
+    | undefined;
   readonly trackedJobs?: Map<string, TrackedBuildCommand>;
   readonly hostPlatform?: NodeJS.Platform;
+  readonly onLogPathDetected?:
+    | ((itemId: string, logPath: string) => Effect.Effect<void>)
+    | undefined;
+  readonly onJobTerminated?: ((itemId: string) => Effect.Effect<void>) | undefined;
 }
 
 const DEFAULT_VERSION = "实时";
 const DEFAULT_PROJECT_NAME = "未命名项目";
 const MAX_TRACKED_JOBS = 256;
 const MAX_PROJECT_CACHE_SIZE = 256;
+const MAX_WORKSPACE_META_CACHE = 128;
+const WORKSPACE_META_TTL_MS = 30_000;
+const WORKSPACE_META_TIMEOUT_MS = 150;
+const MAX_METADATA_JSON_BYTES = 256 * 1024;
+const MAX_BUILD_SCRIPT_ENTRIES = 32;
+const MAX_BUILD_SCRIPT_CHARS = 1_024;
+const MAX_LOG_TAIL_BYTES = 32 * 1024;
+const BACKGROUND_LOG_POLL_INTERVAL_MS = 3_000;
+const MAX_LOG_POLL_ITERATIONS = 2_400;
 const OUTPUT_OVERLAP = 512;
 const MAX_OUTPUT_TAIL = 8192;
+const MAX_TAIL_ERROR_LENGTH = 2_000;
+const MAX_ARTIFACT_PATH_LENGTH = 2_000;
 const MAX_TIMESTAMP_MS = 8.64e15;
+const TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
+const CLEANUP_VERBS = new Set([
+  "remove-item",
+  "rm",
+  "ri",
+  "del",
+  "erase",
+  "rmdir",
+  "rd",
+  "unlink",
+  "stop-process",
+  "taskkill",
+  "kill",
+]);
+const CLEANUP_STATEMENT_RE =
+  /(?:^|[\s;{(&|])(?:remove-item|rm|ri|del|erase|rmdir|rd|unlink)\b|\.running\.exe\b/i;
+const COMMENT_LINE_RE = /^\s*(?:#|\/\/|::|rem(?:\s|$))/i;
 const COMPILING_LINE = /(?:^|\n)\s*Compiling\s+\S+/g;
 const GRADLE_TASK = />\s*Task\s+:/g;
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const INSTALLER_ARTIFACT_EXT_RE =
+  /\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz)$/i;
+const PRIMARY_INSTALLER_EXT_RE = /\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa)$/i;
+const ERROR_SIGNAL_LINE_RE =
+  /(?:^|\b)(?:error(?:\[[^\]]+\]|\s+TS\d+)?|fatal|exception|failed|failure|panic|traceback|cannot find|not found|syntaxerror|typeerror|referenceerror|npm ERR!|ERR_PNPM_|BUILD FAILED|FAILURE:)\b|编译失败|报错|失败/i;
 
 interface OutputCounts {
   readonly compiling: number;
@@ -387,14 +475,179 @@ function stripLeadingFlags(args: string, flagsWithValue: ReadonlySet<string>): s
   return remaining;
 }
 
-function extractVersion(input: string, output?: string): string {
-  const fromInput = input.match(SEMVER_RE)?.[1];
-  if (fromInput) return clampText(fromInput, DEFAULT_VERSION, 48);
-  if (!output) return DEFAULT_VERSION;
-  const fromArtifact = output.match(ARTIFACT_VERSION_RE)?.[1];
-  if (fromArtifact) return clampText(fromArtifact, DEFAULT_VERSION, 48);
-  const fromOutput = output.match(SEMVER_RE)?.[1];
+function stripCommentLines(input: string): string {
+  return input
+    .split(/\r?\n/u)
+    .filter((line) => !COMMENT_LINE_RE.test(line))
+    .join("\n");
+}
+
+function isCleanupStatement(statement: string): boolean {
+  const trimmed = statement.trim();
+  if (trimmed.length === 0 || COMMENT_LINE_RE.test(trimmed)) return true;
+  if (CLEANUP_STATEMENT_RE.test(trimmed)) return true;
+  const normalized = normalizeSegment(trimmed);
+  return normalized !== null && CLEANUP_VERBS.has(normalized.verb);
+}
+
+function filterCleanupOutputLines(output: string): string {
+  return output
+    .split(/\r?\n/u)
+    .filter((line) => !CLEANUP_STATEMENT_RE.test(line))
+    .join("\n");
+}
+
+function extractExplicitInputVersion(input: string): string | undefined {
+  const withoutComments = stripCommentLines(input);
+  for (const statement of expandStatements(withoutComments)) {
+    if (isCleanupStatement(statement)) continue;
+    const match = statement.match(SEMVER_RE)?.[1];
+    if (match) return clampText(match, DEFAULT_VERSION, 48);
+  }
+  return undefined;
+}
+
+function extractVersion(input: string, output?: string, workspaceVersion?: string): string {
+  const fromInput = extractExplicitInputVersion(input);
+  if (fromInput) return fromInput;
+  const cleanedOutput = output ? filterCleanupOutputLines(output) : undefined;
+  if (cleanedOutput) {
+    const fromArtifact = cleanedOutput.match(ARTIFACT_VERSION_RE)?.[1];
+    if (fromArtifact) return clampText(fromArtifact, DEFAULT_VERSION, 48);
+  }
+  if (workspaceVersion) {
+    const normalizedWorkspace = workspaceVersion.match(SEMVER_RE)?.[1];
+    if (normalizedWorkspace) return clampText(normalizedWorkspace, DEFAULT_VERSION, 48);
+  }
+  if (!cleanedOutput) return DEFAULT_VERSION;
+  const fromOutput = cleanedOutput.match(SEMVER_RE)?.[1];
   return fromOutput ? clampText(fromOutput, DEFAULT_VERSION, 48) : DEFAULT_VERSION;
+}
+
+async function readSafeSmallJsonFile(filePath: string): Promise<Record<string, unknown> | null> {
+  if (filePath.includes("\0") || isProtectedSystemPath(filePath)) return null;
+  const lstat = await NodeFSP.lstat(filePath).catch(() => null);
+  if (!lstat || lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > MAX_METADATA_JSON_BYTES) {
+    return null;
+  }
+  const realPath = await NodeFSP.realpath(filePath).catch(() => "");
+  if (!realPath || isProtectedSystemPath(realPath)) return null;
+  let handle: NodeFSP.FileHandle | null = null;
+  try {
+    handle = await NodeFSP.open(
+      realPath,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > MAX_METADATA_JSON_BYTES) return null;
+    const raw = await handle.readFile("utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
+async function readWorkspaceBuildMetadataFromDisk(
+  workspaceRoot: string,
+): Promise<WorkspaceBuildMetadata | null> {
+  const trimmedRoot = workspaceRoot.trim();
+  if (
+    trimmedRoot.length === 0 ||
+    trimmedRoot.includes("\0") ||
+    isProtectedSystemPath(trimmedRoot)
+  ) {
+    return null;
+  }
+  const [pkg, tauriConf] = await Promise.all([
+    readSafeSmallJsonFile(NodePath.join(trimmedRoot, "package.json")),
+    readSafeSmallJsonFile(NodePath.join(trimmedRoot, "src-tauri", "tauri.conf.json")),
+  ]);
+  if (pkg === null && tauriConf === null) return null;
+
+  let packageVersion: string | undefined;
+  if (typeof pkg?.version === "string") {
+    const matched = pkg.version.trim().match(SEMVER_RE)?.[1];
+    if (matched) packageVersion = matched;
+  }
+
+  let buildScripts: Record<string, string> | undefined;
+  if (
+    pkg &&
+    typeof pkg.scripts === "object" &&
+    pkg.scripts !== null &&
+    !Array.isArray(pkg.scripts)
+  ) {
+    const scripts: Record<string, string> = {};
+    let count = 0;
+    for (const [key, value] of Object.entries(pkg.scripts as Record<string, unknown>)) {
+      if (count >= MAX_BUILD_SCRIPT_ENTRIES) break;
+      if (typeof value !== "string") continue;
+      if (!/^build(?::[a-z0-9_-]+)?$/i.test(key)) continue;
+      const body = value.trim();
+      if (body.length === 0 || body.length > MAX_BUILD_SCRIPT_CHARS) continue;
+      scripts[key.toLowerCase()] = body;
+      count += 1;
+    }
+    if (count > 0) buildScripts = scripts;
+  }
+
+  let tauriVersion: string | undefined;
+  if (typeof tauriConf?.version === "string") {
+    const matched = tauriConf.version.trim().match(SEMVER_RE)?.[1];
+    if (matched) tauriVersion = matched;
+  } else if (
+    tauriConf &&
+    typeof tauriConf.package === "object" &&
+    tauriConf.package !== null &&
+    !Array.isArray(tauriConf.package) &&
+    typeof (tauriConf.package as Record<string, unknown>).version === "string"
+  ) {
+    const raw = ((tauriConf.package as Record<string, unknown>).version as string).trim();
+    const matched = raw.match(SEMVER_RE)?.[1];
+    if (matched) tauriVersion = matched;
+  }
+
+  if (!packageVersion && !tauriVersion && !buildScripts) return null;
+  return {
+    ...(packageVersion ? { packageVersion } : {}),
+    ...(tauriVersion ? { tauriVersion } : {}),
+    ...(buildScripts ? { buildScripts } : {}),
+  };
+}
+
+function createWorkspaceBuildMetadataResolver() {
+  const cache = new Map<
+    string,
+    { readonly expiresAtMs: number; readonly value: WorkspaceBuildMetadata | null }
+  >();
+  return Effect.fn("BuildCommandObserver.resolveWorkspaceMetadata")(function* (
+    workspaceRoot: string,
+  ): Effect.fn.Return<WorkspaceBuildMetadata | null> {
+    const key = workspaceRoot.trim();
+    if (key.length === 0) return null;
+    const nowMs = yield* DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
+    const cached = cache.get(key);
+    if (cached !== undefined && cached.expiresAtMs > nowMs) {
+      return cached.value;
+    }
+    const fetched = yield* Effect.promise(() => readWorkspaceBuildMetadataFromDisk(key)).pipe(
+      Effect.timeoutOption(Duration.millis(WORKSPACE_META_TIMEOUT_MS)),
+      Effect.map(Option.getOrNull),
+    );
+    setBounded(
+      cache,
+      key,
+      { expiresAtMs: nowMs + WORKSPACE_META_TTL_MS, value: fetched },
+      MAX_WORKSPACE_META_CACHE,
+    );
+    return fetched;
+  });
 }
 
 function parseLastCargoRatio(output: string): number | null {
@@ -650,6 +903,8 @@ function classifySingleSegment(
   version: string,
   hostPlatform: NodeJS.Platform,
   counts?: OutputCounts,
+  workspaceMeta?: WorkspaceBuildMetadata | null,
+  scriptDepth = 0,
 ): CandidateMatch | null {
   if (SKIP_COMMAND_VERBS.has(seg.verb)) return null;
   if (TEST_CHECK_LINT_RE.test(seg.normalized)) return null;
@@ -1035,6 +1290,43 @@ function classifySingleSegment(
     if (scriptMatch) {
       const suffix = scriptMatch[1] ?? "";
       if (/^(?:check|test|lint)$/i.test(suffix)) return null;
+      const scriptKey = suffix ? `build:${suffix.toLowerCase()}` : "build";
+      const scriptBody = workspaceMeta?.buildScripts?.[scriptKey];
+      if (scriptBody && scriptDepth < 2 && !INSTRUMENTED_SCRIPT_RE.test(scriptBody)) {
+        let bestFromScript: CandidateMatch | null = null;
+        for (const subStatement of expandStatements(stripCommentLines(scriptBody))) {
+          const subNormalized = normalizeSegment(subStatement);
+          if (!subNormalized) continue;
+          const subMatch = classifySingleSegment(
+            subNormalized,
+            output,
+            version,
+            hostPlatform,
+            counts,
+            workspaceMeta,
+            scriptDepth + 1,
+          );
+          if (
+            subMatch !== null &&
+            (bestFromScript === null || subMatch.priority >= bestFromScript.priority)
+          ) {
+            bestFromScript = subMatch;
+          }
+        }
+        if (bestFromScript !== null) {
+          const explicitSuffixPlatform =
+            suffix.length > 0 ? inferWebScriptPlatform(suffix, hostPlatform) : null;
+          return {
+            priority: Math.max(bestFromScript.priority, 2),
+            classification: {
+              ...bestFromScript.classification,
+              ...(explicitSuffixPlatform !== null && explicitSuffixPlatform !== "web"
+                ? { platform: explicitSuffixPlatform }
+                : {}),
+            },
+          };
+        }
+      }
       const platform = inferWebScriptPlatform(suffix, hostPlatform);
       const progress = parseWebBuildProgress(output);
       return {
@@ -1058,23 +1350,43 @@ export function classifyBuildCommand(
   output?: string,
   hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
   counts?: OutputCounts,
+  workspaceMeta?: WorkspaceBuildMetadata | null,
 ): BuildCommandClassification | null {
   if (!input || input.trim().length === 0) return null;
   if (INSTRUMENTED_SCRIPT_RE.test(input)) return null;
 
-  const version = extractVersion(input, output);
+  const initialVersion = extractVersion(
+    input,
+    output,
+    workspaceMeta?.packageVersion ?? workspaceMeta?.tauriVersion,
+  );
   let best: CandidateMatch | null = null;
 
-  for (const statement of expandStatements(input)) {
+  for (const statement of expandStatements(stripCommentLines(input))) {
     const normalized = normalizeSegment(statement);
     if (!normalized) continue;
-    const match = classifySingleSegment(normalized, output, version, hostPlatform, counts);
+    const match = classifySingleSegment(
+      normalized,
+      output,
+      initialVersion,
+      hostPlatform,
+      counts,
+      workspaceMeta,
+      0,
+    );
     if (match !== null && (best === null || match.priority >= best.priority)) {
       best = match;
     }
   }
 
-  return best ? best.classification : null;
+  if (best === null) return null;
+  const preferredWorkspaceVersion = best.classification.label.startsWith("Tauri")
+    ? (workspaceMeta?.tauriVersion ?? workspaceMeta?.packageVersion)
+    : (workspaceMeta?.packageVersion ?? workspaceMeta?.tauriVersion);
+  const resolvedVersion = extractVersion(input, output, preferredWorkspaceVersion);
+  return resolvedVersion === best.classification.version
+    ? best.classification
+    : { ...best.classification, version: resolvedVersion };
 }
 
 function mergeClassification(
@@ -1111,6 +1423,432 @@ function formatFailureReason(item: CommandExecutionTurnItem): string {
   return "编译失败";
 }
 
+function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, "").replace(/\r\n?/gu, "\n");
+}
+
+function extractBuildTailError(
+  output: string | undefined,
+  maxLength = MAX_TAIL_ERROR_LENGTH,
+): string | undefined {
+  if (!output) return undefined;
+  const cleaned = stripAnsi(output);
+  const lines = cleaned
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) return undefined;
+
+  let anchorIndex = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (ERROR_SIGNAL_LINE_RE.test(lines[index]!)) {
+      anchorIndex = index;
+      break;
+    }
+  }
+
+  const sliceStart =
+    anchorIndex >= 0
+      ? Math.max(0, Math.min(anchorIndex - 4, lines.length - 25))
+      : Math.max(0, lines.length - 25);
+  const selected = lines.slice(sliceStart).join("\n").trim();
+  if (selected.length === 0) return undefined;
+  if (selected.length <= maxLength) return selected;
+  const limit = Math.max(1, maxLength);
+  return selected.slice(selected.length - limit).trimStart();
+}
+
+function cleanArtifactCandidate(raw: string): string | null {
+  const trimmed = raw
+    .trim()
+    .replace(/^['"`(<[]+/u, "")
+    .replace(/['"`>)\],;:.]+$/u, "")
+    .trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_ARTIFACT_PATH_LENGTH) return null;
+  if (/^https?:\/\//i.test(trimmed) || /^file:\/\//i.test(trimmed)) return null;
+  if (/[\0\r\n]/u.test(trimmed)) return null;
+  if (!INSTALLER_ARTIFACT_EXT_RE.test(trimmed)) return null;
+  if (/(?:^|[\\/])(?:node_modules|\.git|\.cache|__pycache__)(?:[\\/]|$)/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function resolveArtifactCandidate(
+  candidate: string,
+  workspaceRoot: string | null | undefined,
+  hostPlatform: NodeJS.Platform,
+): string | null {
+  const pathMod = hostPlatform === "win32" ? NodePath.win32 : NodePath.posix;
+  const isWinAbs = /^[A-Za-z]:[\\/]/u.test(candidate);
+  const isPosixAbs = candidate.startsWith("/");
+  if (isWinAbs || isPosixAbs) {
+    return candidate.length <= MAX_ARTIFACT_PATH_LENGTH ? candidate : null;
+  }
+  if (!workspaceRoot || workspaceRoot.trim().length === 0) {
+    return null;
+  }
+  const resolved = pathMod.resolve(workspaceRoot, candidate);
+  return resolved.length <= MAX_ARTIFACT_PATH_LENGTH ? resolved : null;
+}
+
+function extractBuildArtifactPath(
+  output: string | undefined,
+  options?: {
+    readonly workspaceRoot?: string | null | undefined;
+    readonly hostPlatform?: NodeJS.Platform | undefined;
+  },
+): string | undefined {
+  if (!output) return undefined;
+  const hostPlatform = options?.hostPlatform ?? HostProcess.Platform.defaultValue();
+  const workspaceRoot = options?.workspaceRoot;
+  const cleaned = stripAnsi(output);
+  const candidates: Array<{ readonly path: string; readonly priority: number }> = [];
+
+  const pushCandidate = (raw: string, basePriority: number) => {
+    const normalized = cleanArtifactCandidate(raw);
+    if (!normalized) return;
+    const resolved = resolveArtifactCandidate(normalized, workspaceRoot, hostPlatform);
+    if (!resolved) return;
+    const extBonus = PRIMARY_INSTALLER_EXT_RE.test(resolved) ? 2 : 0;
+    candidates.push({ path: resolved, priority: basePriority + extBonus });
+  };
+
+  // Structured patterns from common packagers (electron-builder, flutter, tauri, gradle, scripts).
+  const structuredPatterns: ReadonlyArray<readonly [RegExp, number]> = [
+    [
+      /(?:^|[\s•*-])file=([^\r\n]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))(?=\s|$|\))/gi,
+      5,
+    ],
+    [
+      /(?:^|\n)\s*(?:Built|Output|Artifact|Bundle|Installer|Saved to|Wrote|Created)\s*[:=]?\s+([^\r\n]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))(?=\s*\(|\s|$)/gi,
+      4,
+    ],
+    [
+      /(?:^|\n)\s+([A-Za-z]:\\[^\r\n"'<>|]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))(?=\s|$)/gi,
+      4,
+    ],
+    [
+      /(?:^|\n)\s+(\/(?:[^/\r\n"'<>|\s]+\/)+[^/\r\n"'<>|]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))(?=\s|$)/gi,
+      4,
+    ],
+  ];
+
+  for (const [pattern, priority] of structuredPatterns) {
+    for (let match = pattern.exec(cleaned); match !== null; match = pattern.exec(cleaned)) {
+      if (match[1]) pushCandidate(match[1], priority);
+    }
+  }
+
+  // General absolute path scan across lines.
+  const winAbsRe =
+    /([A-Za-z]:\\[^\r\n"'<>|]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))/gi;
+  for (let match = winAbsRe.exec(cleaned); match !== null; match = winAbsRe.exec(cleaned)) {
+    if (match[1]) pushCandidate(match[1], 2);
+  }
+  const posixAbsRe =
+    /(?:^|[\s"'=(])(\/(?:[^/\s"'<>|]+\/)+[^/\s"'<>|]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))/gi;
+  for (let match = posixAbsRe.exec(cleaned); match !== null; match = posixAbsRe.exec(cleaned)) {
+    if (match[1]) pushCandidate(match[1], 2);
+  }
+  // Common relative output paths when workspaceRoot is known.
+  if (workspaceRoot) {
+    const relRe =
+      /(?:^|[\s"'=(])((?:dist|release|build|target|out|artifacts|output|src-tauri[\\/]target)[\\/][^\s"'<>|]+?\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|apk|aab|ipa|zip|tar\.gz))/gi;
+    for (let match = relRe.exec(cleaned); match !== null; match = relRe.exec(cleaned)) {
+      if (match[1]) pushCandidate(match[1], 3);
+    }
+  }
+
+  if (candidates.length === 0) return undefined;
+  let best = candidates[0]!;
+  for (const candidate of candidates) {
+    if (candidate.priority >= best.priority) {
+      best = candidate;
+    }
+  }
+  return best.path;
+}
+
+function fileUrlToLocalLogPath(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "file:") return null;
+    if (parsed.hostname !== "" && parsed.hostname.toLowerCase() !== "localhost") return null;
+    const localPath = NodeURL.fileURLToPath(parsed);
+    return localPath.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function isValidLocalLogPathCandidate(candidate: string): boolean {
+  const trimmed = candidate.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_ARTIFACT_PATH_LENGTH) return false;
+  if (/[\0\r\n]/u.test(trimmed)) return false;
+  if (!/\.log$/iu.test(trimmed)) return false;
+  // Reject UNC / network share paths; only local readable .log files are permitted.
+  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+  if (!/^(?:[A-Za-z]:[\\/]|\/)/u.test(trimmed)) return false;
+  if (isProtectedSystemPath(trimmed)) return false;
+  return true;
+}
+
+export function extractBackgroundLogPath(output: string | undefined): string | undefined {
+  if (!output) return undefined;
+  const cleaned = stripAnsi(output);
+  let lastValid: string | undefined;
+
+  const fileUrlRe = /file:\/\/[^\s"'<>|)\]]+?\.log(?=$|[\s"'<>|)\],;])/gi;
+  for (let match = fileUrlRe.exec(cleaned); match !== null; match = fileUrlRe.exec(cleaned)) {
+    const local = fileUrlToLocalLogPath(match[0]);
+    if (local !== null && isValidLocalLogPathCandidate(local)) {
+      lastValid = local;
+    }
+  }
+
+  const labeledPathRe =
+    /(?:Task logs are available at|Log(?:s)?(?:\s+file|\s+path)?)\s*:\s*["']?((?:[A-Za-z]:[\\/]|\/)[^\r\n"'<>|]+?\.log)["']?(?=$|[\s)\],;])/gi;
+  for (
+    let match = labeledPathRe.exec(cleaned);
+    match !== null;
+    match = labeledPathRe.exec(cleaned)
+  ) {
+    const candidate = match[1]?.trim();
+    if (candidate && isValidLocalLogPathCandidate(candidate)) {
+      lastValid = candidate;
+    }
+  }
+
+  return lastValid;
+}
+
+type SafeLogTailReadResult =
+  | {
+      readonly ok: true;
+      readonly unchanged: true;
+      readonly size: number;
+      readonly mtimeMs: number;
+    }
+  | {
+      readonly ok: true;
+      readonly unchanged: false;
+      readonly content: string;
+      readonly size: number;
+      readonly mtimeMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly permanent: boolean;
+    };
+
+export async function readSafeLogTail(
+  logPath: string,
+  previous?: Pick<LogFileSnapshot, "size" | "mtimeMs">,
+  maxBytes = MAX_LOG_TAIL_BYTES,
+): Promise<SafeLogTailReadResult> {
+  if (!isValidLocalLogPathCandidate(logPath)) {
+    return { ok: false, permanent: true };
+  }
+  let lstat: NodeFS.Stats;
+  try {
+    lstat = await NodeFSP.lstat(logPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return { ok: false, permanent: code !== "ENOENT" && code !== "EBUSY" && code !== "EAGAIN" };
+  }
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    return { ok: false, permanent: true };
+  }
+  if (
+    previous !== undefined &&
+    lstat.size === previous.size &&
+    lstat.mtimeMs === previous.mtimeMs
+  ) {
+    return { ok: true, unchanged: true, size: lstat.size, mtimeMs: lstat.mtimeMs };
+  }
+  const realPath = await NodeFSP.realpath(logPath).catch(() => "");
+  if (!realPath || !isValidLocalLogPathCandidate(realPath)) {
+    return { ok: false, permanent: true };
+  }
+  let handle: NodeFSP.FileHandle | null = null;
+  try {
+    handle = await NodeFSP.open(
+      realPath,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      return { ok: false, permanent: true };
+    }
+    const capped = Math.max(1, Math.min(maxBytes, MAX_LOG_TAIL_BYTES));
+    const readLength = Math.min(stat.size, capped);
+    const startOffset = Math.max(0, stat.size - readLength);
+    if (readLength === 0) {
+      return { ok: true, unchanged: false, content: "", size: 0, mtimeMs: stat.mtimeMs };
+    }
+    const buffer = Buffer.allocUnsafe(readLength);
+    const { bytesRead } = await handle.read(buffer, 0, readLength, startOffset);
+    let content = buffer.subarray(0, bytesRead).toString("utf8");
+    if (startOffset > 0) {
+      // Drop potentially split leading UTF-8 line when slicing from tail.
+      const firstNewline = content.indexOf("\n");
+      if (firstNewline >= 0) {
+        content = content.slice(firstNewline + 1);
+      }
+    }
+    return {
+      ok: true,
+      unchanged: false,
+      content,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+    };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return { ok: false, permanent: code === "ELOOP" || code === "EACCES" || code === "EPERM" };
+  } finally {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
+function computeIncrementalOutputScan(
+  text: string,
+  previous: OutputCursor | undefined,
+): {
+  readonly unchanged: boolean;
+  readonly cursor: OutputCursor;
+  readonly addedOutput: string;
+  readonly counts: OutputCounts;
+} {
+  const tail = text.slice(-OUTPUT_OVERLAP);
+  const unchanged =
+    previous !== undefined && previous.length === text.length && previous.tail === tail;
+  if (unchanged) {
+    return {
+      unchanged: true,
+      cursor: previous,
+      addedOutput: "",
+      counts: previous.counts,
+    };
+  }
+  const prior =
+    previous !== undefined &&
+    previous.length <= text.length &&
+    text.slice(previous.length - previous.tail.length, previous.length) === previous.tail
+      ? previous
+      : undefined;
+  const start = prior ? prior.length - prior.tail.length : 0;
+  const scanStart = Math.max(start, text.length - MAX_OUTPUT_TAIL);
+  const addedOutput = text.slice(scanStart);
+  const overlap = prior ? text.slice(scanStart, prior.length) : "";
+  const counts: OutputCounts = {
+    compiling:
+      (prior?.counts.compiling ?? 0) +
+      countPattern(addedOutput, COMPILING_LINE) -
+      countPattern(overlap, COMPILING_LINE),
+    gradleTasks:
+      (prior?.counts.gradleTasks ?? 0) +
+      countPattern(addedOutput, GRADLE_TASK) -
+      countPattern(overlap, GRADLE_TASK),
+  };
+  return {
+    unchanged: false,
+    cursor: { length: text.length, tail, counts },
+    addedOutput,
+    counts,
+  };
+}
+
+const pollTrackedBuildLog = Effect.fn("BuildCommandObserver.pollTrackedBuildLog")(function* (
+  itemId: string,
+  deps: Pick<ObserveCommandExecutionDeps, "buildProgress" | "trackedJobs" | "hostPlatform">,
+  options?: { readonly emitReport?: boolean },
+): Effect.fn.Return<{ readonly continuePolling: boolean; readonly reported: boolean }> {
+  const current = deps.trackedJobs?.get(itemId);
+  if (!current || current.terminal || !current.logPath || !current.input) {
+    return { continuePolling: false, reported: false };
+  }
+
+  const readResult = yield* Effect.promise(() =>
+    readSafeLogTail(current.logPath!, current.logSnapshot, MAX_LOG_TAIL_BYTES),
+  );
+  if (!readResult.ok) {
+    return { continuePolling: !readResult.permanent, reported: false };
+  }
+  if (readResult.unchanged) {
+    return { continuePolling: true, reported: false };
+  }
+
+  const latest = deps.trackedJobs?.get(itemId);
+  if (!latest || latest.terminal) {
+    return { continuePolling: false, reported: false };
+  }
+
+  const scan = computeIncrementalOutputScan(readResult.content, latest.logSnapshot?.cursor);
+  const classified = scan.unchanged
+    ? latest.classification
+    : (classifyBuildCommand(
+        latest.input ?? "",
+        scan.addedOutput,
+        deps.hostPlatform,
+        scan.counts,
+        latest.workspaceMeta,
+      ) ?? latest.classification);
+  const next = mergeClassification(latest.classification, classified) ?? latest.classification;
+  const nextOutputTail =
+    readResult.content.length > 0 ? readResult.content.slice(-MAX_OUTPUT_TAIL) : latest.outputTail;
+  const detectedArtifactPath =
+    extractBuildArtifactPath(readResult.content, {
+      workspaceRoot: latest.workspaceRoot,
+      hostPlatform: deps.hostPlatform,
+    }) ?? latest.artifactPath;
+
+  const updated: TrackedBuildCommand = {
+    ...latest,
+    classification: next,
+    outputTail: nextOutputTail,
+    artifactPath: detectedArtifactPath,
+    logSnapshot: {
+      size: readResult.size,
+      mtimeMs: readResult.mtimeMs,
+      cursor: scan.cursor,
+    },
+  };
+  deps.trackedJobs?.set(itemId, updated);
+
+  const changed =
+    next.stage !== latest.classification.stage ||
+    next.percent !== latest.classification.percent ||
+    next.version !== latest.classification.version ||
+    next.label !== latest.classification.label ||
+    next.platform !== latest.classification.platform ||
+    detectedArtifactPath !== latest.artifactPath;
+
+  if (changed && options?.emitReport !== false) {
+    const jobId = clampText(`cmd:${itemId}`, "cmd:unknown", 200);
+    const sourceThreadId = clampText(String(latest.threadId), "unknown", 200);
+    yield* deps.buildProgress.report({
+      jobId,
+      project: latest.project,
+      platform: next.platform,
+      version: next.version,
+      label: next.label,
+      stage: next.stage,
+      percent: clampInt(next.percent, 0, 100),
+      status: "running",
+      startedAtMs: latest.startedAtMs ?? 0,
+      sourceThreadId,
+      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
+    });
+    return { continuePolling: true, reported: true };
+  }
+
+  return { continuePolling: true, reported: false };
+});
+
 export const observeCommandExecutionItem = Effect.fn(
   "BuildCommandObserver.observeCommandExecutionItem",
 )(function* (
@@ -1122,57 +1860,92 @@ export const observeCommandExecutionItem = Effect.fn(
   const existing = deps.trackedJobs?.get(item.id);
   if (existing?.terminal) return false;
 
-  // Match the command before touching its output. Normal tests and log readers never scan it.
-  const matched =
+  // Match the command before touching its output or workspace metadata. Normal tests and log readers never scan it.
+  const quickMatch =
     existing?.classification ?? classifyBuildCommand(item.input, undefined, deps.hostPlatform);
-  if (!matched) return false;
+  if (!quickMatch) return false;
+
+  const project =
+    existing?.project ??
+    clampText(yield* deps.resolveProjectName(item.threadId), DEFAULT_PROJECT_NAME, 200);
+  const workspaceRoot =
+    existing?.workspaceRoot !== undefined
+      ? existing.workspaceRoot
+      : deps.resolveWorkspaceRoot
+        ? yield* deps.resolveWorkspaceRoot(item.threadId)
+        : null;
+  const workspaceMeta =
+    existing?.workspaceMeta !== undefined
+      ? existing.workspaceMeta
+      : workspaceRoot && deps.resolveWorkspaceMetadata
+        ? yield* deps.resolveWorkspaceMetadata(workspaceRoot)
+        : workspaceRoot
+          ? yield* Effect.promise(() => readWorkspaceBuildMetadataFromDisk(workspaceRoot)).pipe(
+              Effect.timeoutOption(Duration.millis(WORKSPACE_META_TIMEOUT_MS)),
+              Effect.map(Option.getOrNull),
+            )
+          : null;
+
+  const matched =
+    existing?.classification ??
+    classifyBuildCommand(item.input, undefined, deps.hostPlatform, undefined, workspaceMeta) ??
+    quickMatch;
   const output = item.output;
   const previous = existing?.outputCursor;
   let outputCursor = previous;
   let classified = matched;
+  let outputTail = existing?.outputTail;
   if (output !== undefined) {
-    const tail = output.slice(-OUTPUT_OVERLAP);
-    const unchanged = previous?.length === output.length && previous.tail === tail;
-    if (!unchanged) {
-      const prior =
-        previous !== undefined &&
-        output.slice(previous.length - previous.tail.length, previous.length) === previous.tail
-          ? previous
-          : undefined;
-      const start = prior ? prior.length - prior.tail.length : 0;
-      const scanStart = Math.max(start, output.length - MAX_OUTPUT_TAIL);
-      const addedOutput = output.slice(scanStart);
-      const overlap = prior ? output.slice(scanStart, prior.length) : "";
-      const counts = {
-        compiling:
-          (prior?.counts.compiling ?? 0) +
-          countPattern(addedOutput, COMPILING_LINE) -
-          countPattern(overlap, COMPILING_LINE),
-        gradleTasks:
-          (prior?.counts.gradleTasks ?? 0) +
-          countPattern(addedOutput, GRADLE_TASK) -
-          countPattern(overlap, GRADLE_TASK),
-      };
-      outputCursor = { length: output.length, tail, counts };
+    if (output.length > 0) {
+      outputTail = output.slice(-MAX_OUTPUT_TAIL);
+    }
+    const scan = computeIncrementalOutputScan(output, previous);
+    if (!scan.unchanged) {
+      outputCursor = scan.cursor;
       classified =
-        classifyBuildCommand(item.input, addedOutput, deps.hostPlatform, counts) ?? matched;
+        classifyBuildCommand(
+          item.input,
+          scan.addedOutput,
+          deps.hostPlatform,
+          scan.counts,
+          workspaceMeta,
+        ) ?? matched;
     }
   }
   const next = mergeClassification(existing?.classification, classified);
   if (next === null) return false;
 
-  const project =
-    existing?.project ??
-    clampText(yield* deps.resolveProjectName(item.threadId), DEFAULT_PROJECT_NAME, 200);
+  const detectedArtifactPath =
+    extractBuildArtifactPath(output ?? outputTail, {
+      workspaceRoot,
+      hostPlatform: deps.hostPlatform,
+    }) ?? existing?.artifactPath;
+  const detectedLogPath = extractBackgroundLogPath(output ?? outputTail) ?? existing?.logPath;
   const jobId = clampText(`cmd:${item.id}`, "cmd:unknown", 200);
-  const startedAtMs = resolveStartedAtMs(item);
+  const startedAtMs = existing?.startedAtMs ?? resolveStartedAtMs(item);
+  const sourceThreadId = clampText(String(item.threadId), "unknown", 200);
 
   if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
     if (deps.trackedJobs) {
       setBounded(
         deps.trackedJobs,
         item.id,
-        { threadId: item.threadId, project, classification: next, terminal: false, outputCursor },
+        {
+          threadId: item.threadId,
+          runId: item.runId ?? existing?.runId ?? null,
+          input: item.input,
+          startedAtMs,
+          project,
+          workspaceRoot,
+          workspaceMeta,
+          classification: next,
+          terminal: false,
+          outputCursor,
+          outputTail,
+          artifactPath: detectedArtifactPath,
+          logPath: detectedLogPath,
+          logSnapshot: existing?.logSnapshot,
+        },
         MAX_TRACKED_JOBS,
       );
     }
@@ -1186,15 +1959,37 @@ export const observeCommandExecutionItem = Effect.fn(
       percent: clampInt(next.percent, 0, 100),
       status: "running",
       startedAtMs,
+      sourceThreadId,
+      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
     });
+    if (detectedLogPath && deps.onLogPathDetected) {
+      yield* deps.onLogPathDetected(item.id, detectedLogPath);
+    }
     return true;
+  }
+
+  if (deps.onJobTerminated) {
+    yield* deps.onJobTerminated(item.id);
   }
 
   if (deps.trackedJobs) {
     setBounded(
       deps.trackedJobs,
       item.id,
-      { threadId: item.threadId, project, classification: next, terminal: true },
+      {
+        threadId: item.threadId,
+        runId: item.runId ?? existing?.runId ?? null,
+        input: item.input,
+        startedAtMs,
+        project,
+        workspaceRoot,
+        workspaceMeta,
+        classification: next,
+        terminal: true,
+        outputTail,
+        artifactPath: detectedArtifactPath,
+        logPath: detectedLogPath,
+      },
       MAX_TRACKED_JOBS,
     );
   }
@@ -1215,10 +2010,13 @@ export const observeCommandExecutionItem = Effect.fn(
       percent: 100,
       status: "succeeded",
       startedAtMs,
+      sourceThreadId,
+      ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
     });
     return true;
   }
 
+  const tailError = extractBuildTailError(output ?? outputTail, MAX_TAIL_ERROR_LENGTH);
   yield* deps.buildProgress.report({
     jobId,
     project,
@@ -1229,62 +2027,259 @@ export const observeCommandExecutionItem = Effect.fn(
     percent: clampInt(next.percent, 0, 100),
     status: "failed",
     startedAtMs,
+    sourceThreadId,
     error: formatFailureReason(item),
+    ...(tailError ? { tailError } : {}),
+    ...(detectedArtifactPath ? { artifactPath: detectedArtifactPath } : {}),
   });
   return true;
 });
 
-const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(function* () {
+function formatRunTerminalError(status: OrchestrationV2Run["status"]): string {
+  switch (status) {
+    case "cancelled":
+      return "构建已取消";
+    case "interrupted":
+      return "构建已中断";
+    case "failed":
+      return "编译失败（回合异常结束）";
+    default:
+      return "构建已结束";
+  }
+}
+
+const settleTrackedJobsForRunTerminal = Effect.fn(
+  "BuildCommandObserver.settleTrackedJobsForRunTerminal",
+)(function* (
+  input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly status: OrchestrationV2Run["status"];
+  },
+  deps: Pick<
+    ObserveCommandExecutionDeps,
+    "buildProgress" | "trackedJobs" | "hostPlatform" | "onJobTerminated"
+  >,
+): Effect.fn.Return<number> {
+  if (!TERMINAL_RUN_STATUSES.has(input.status) || !deps.trackedJobs) return 0;
+
+  const matchingIds: Array<string> = [];
+  for (const [itemId, job] of deps.trackedJobs) {
+    if (!job.terminal && job.threadId === input.threadId && job.runId === input.runId) {
+      matchingIds.push(itemId);
+    }
+  }
+  if (matchingIds.length === 0) return 0;
+
+  let settled = 0;
+  for (const itemId of matchingIds) {
+    if (deps.onJobTerminated) {
+      yield* deps.onJobTerminated(itemId);
+    }
+    const existing = deps.trackedJobs.get(itemId);
+    if (!existing || existing.terminal) continue;
+
+    if (existing.logPath && input.status !== "rolled_back") {
+      yield* pollTrackedBuildLog(itemId, deps, { emitReport: false }).pipe(Effect.ignore);
+    }
+    const latest = deps.trackedJobs.get(itemId) ?? existing;
+    deps.trackedJobs.set(itemId, { ...latest, terminal: true, outputCursor: undefined });
+
+    const jobId = clampText(`cmd:${itemId}`, "cmd:unknown", 200);
+    const sourceThreadId = clampText(String(latest.threadId), "unknown", 200);
+    const startedAtMs = latest.startedAtMs ?? 0;
+
+    if (input.status === "rolled_back") {
+      yield* deps.buildProgress.removeRunning(jobId);
+      settled += 1;
+      continue;
+    }
+
+    if (input.status === "completed") {
+      yield* deps.buildProgress.report({
+        jobId,
+        project: latest.project,
+        platform: latest.classification.platform,
+        version: latest.classification.version,
+        label: latest.classification.label,
+        stage: "finalizing",
+        percent: 100,
+        status: "succeeded",
+        startedAtMs,
+        sourceThreadId,
+        ...(latest.artifactPath ? { artifactPath: latest.artifactPath } : {}),
+      });
+      settled += 1;
+      continue;
+    }
+
+    const tailError = extractBuildTailError(latest.outputTail, MAX_TAIL_ERROR_LENGTH);
+    yield* deps.buildProgress.report({
+      jobId,
+      project: latest.project,
+      platform: latest.classification.platform,
+      version: latest.classification.version,
+      label: latest.classification.label,
+      stage: latest.classification.stage,
+      percent: clampInt(latest.classification.percent, 0, 100),
+      status: "failed",
+      startedAtMs,
+      sourceThreadId,
+      error: formatRunTerminalError(input.status),
+      ...(tailError ? { tailError } : {}),
+      ...(latest.artifactPath ? { artifactPath: latest.artifactPath } : {}),
+    });
+    settled += 1;
+  }
+
+  return settled;
+});
+
+const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(function* (options?: {
+  readonly logPollIntervalMs?: number;
+}) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const buildProgress = yield* BuildProgressService.BuildProgressService;
   const hostPlatform = yield* HostProcess.Platform;
+  const observerScope = yield* Effect.scope;
+  const pollIntervalMs = Math.max(
+    200,
+    options?.logPollIntervalMs ?? BACKGROUND_LOG_POLL_INTERVAL_MS,
+  );
 
-  const projectNameCache = new Map<ThreadId, string>();
+  const projectMetaCache = new Map<
+    ThreadId,
+    { readonly projectName: string; readonly workspaceRoot: string | null }
+  >();
+  const resolveWorkspaceMetadata = createWorkspaceBuildMetadataResolver();
   const trackedJobs = new Map<string, TrackedBuildCommand>();
+  const logPollFibers = new Map<string, Fiber.Fiber<void, never>>();
 
-  const resolveProjectName = Effect.fn("BuildCommandObserver.resolveProjectName")(function* (
+  const stopLogPoller = (itemId: string): Effect.Effect<void> => {
+    const fiber = logPollFibers.get(itemId);
+    if (fiber === undefined) return Effect.void;
+    logPollFibers.delete(itemId);
+    return Fiber.interrupt(fiber).pipe(Effect.asVoid);
+  };
+
+  const resolveProjectMeta = Effect.fn("BuildCommandObserver.resolveProjectMeta")(function* (
     threadId: ThreadId,
   ) {
-    const cached = projectNameCache.get(threadId);
+    const cached = projectMetaCache.get(threadId);
     if (cached !== undefined) return cached;
 
     const thread = yield* projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null));
-    if (thread === null) return DEFAULT_PROJECT_NAME;
+    if (thread === null) return { projectName: DEFAULT_PROJECT_NAME, workspaceRoot: null };
 
     const project = yield* projects.get(thread.projectId, { includeDeleted: true }).pipe(
       Effect.map(Option.getOrNull),
       Effect.orElseSucceed(() => null),
     );
     const projectTitle = project?.title.trim();
+    const workspaceRoot = thread.worktreePath?.trim() || project?.workspaceRoot?.trim() || null;
     if (projectTitle) {
-      setBounded(projectNameCache, threadId, projectTitle, MAX_PROJECT_CACHE_SIZE);
-      return projectTitle;
+      const meta = { projectName: projectTitle, workspaceRoot };
+      setBounded(projectMetaCache, threadId, meta, MAX_PROJECT_CACHE_SIZE);
+      return meta;
     }
 
-    return thread.title.trim() || DEFAULT_PROJECT_NAME;
+    return {
+      projectName: thread.title.trim() || DEFAULT_PROJECT_NAME,
+      workspaceRoot,
+    };
+  });
+
+  const startLogPoller = Effect.fn("BuildCommandObserver.startLogPoller")(function* (
+    itemId: string,
+  ) {
+    if (logPollFibers.has(itemId)) return;
+    const job = trackedJobs.get(itemId);
+    if (!job || job.terminal || !job.logPath) return;
+
+    // Perform an immediate poll first so progress advances without waiting for the first tick.
+    const initial = yield* pollTrackedBuildLog(itemId, deps).pipe(
+      Effect.orElseSucceed(() => ({ continuePolling: true, reported: false })),
+    );
+    if (!initial.continuePolling) return;
+
+    const poller = yield* Effect.gen(function* () {
+      for (let iteration = 0; iteration < MAX_LOG_POLL_ITERATIONS; iteration += 1) {
+        yield* Effect.sleep(Duration.millis(pollIntervalMs));
+        const current = trackedJobs.get(itemId);
+        if (!current || current.terminal || !current.logPath) break;
+        const step = yield* pollTrackedBuildLog(itemId, deps).pipe(
+          Effect.orElseSucceed(() => ({ continuePolling: false, reported: false })),
+        );
+        if (!step.continuePolling) break;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          logPollFibers.delete(itemId);
+        }),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Background build log poller failed.", { itemId, cause }),
+      ),
+      Effect.forkIn(observerScope),
+    );
+    logPollFibers.set(itemId, poller);
   });
 
   const deps: ObserveCommandExecutionDeps = {
     buildProgress,
-    resolveProjectName,
+    resolveProjectName: (threadId) =>
+      resolveProjectMeta(threadId).pipe(Effect.map((meta) => meta.projectName)),
+    resolveWorkspaceRoot: (threadId) =>
+      resolveProjectMeta(threadId).pipe(Effect.map((meta) => meta.workspaceRoot)),
+    resolveWorkspaceMetadata,
     trackedJobs,
     hostPlatform,
+    onJobTerminated: stopLogPoller,
+    onLogPathDetected: (itemId) => startLogPoller(itemId),
   };
 
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
       if (event.type === "thread.deleted" || event.type === "thread.archived") {
-        projectNameCache.delete(event.threadId);
+        projectMetaCache.delete(event.threadId);
         return Effect.forEach(
           trackedJobs,
           ([itemId, job]) => {
             if (job.threadId !== event.threadId || job.terminal) return Effect.void;
             trackedJobs.set(itemId, { ...job, terminal: true, outputCursor: undefined });
-            return buildProgress.removeRunning(clampText(`cmd:${itemId}`, "cmd:unknown", 200));
+            return stopLogPoller(itemId).pipe(
+              Effect.andThen(
+                buildProgress.removeRunning(clampText(`cmd:${itemId}`, "cmd:unknown", 200)),
+              ),
+            );
           },
           { discard: true },
+        );
+      }
+      if (event.type === "run.updated" && TERMINAL_RUN_STATUSES.has(event.payload.status)) {
+        return settleTrackedJobsForRunTerminal(
+          {
+            threadId: event.threadId,
+            runId: event.payload.id,
+            status: event.payload.status,
+          },
+          deps,
+        ).pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Failed to settle tracked build jobs on run completion.", {
+                  runId: event.payload.id,
+                  threadId: event.threadId,
+                  cause,
+                }),
+          ),
         );
       }
       if (event.type !== "turn-item.updated" || event.payload.type !== "command_execution") {
@@ -1312,4 +2307,8 @@ const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(functi
   );
 });
 
-export const layer = Layer.effectDiscard(startBuildCommandObserver());
+export function createBuildCommandObserverLayer(options?: { readonly logPollIntervalMs?: number }) {
+  return Layer.effectDiscard(startBuildCommandObserver(options));
+}
+
+export const layer = createBuildCommandObserverLayer();

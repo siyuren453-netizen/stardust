@@ -44,16 +44,28 @@ export const downloadUpdate = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const InstallUpdatePayload = Schema.Union([
+  Schema.Undefined,
+  Schema.String,
+  Schema.Struct({
+    expectedVersion: Schema.optional(Schema.String),
+    force: Schema.optional(Schema.Boolean),
+  }),
+]);
+
 export const installUpdate = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.UPDATE_INSTALL_CHANNEL,
   /** A version installs only that downloaded build, never one that replaced it. */
-  payload: Schema.UndefinedOr(Schema.String),
+  payload: InstallUpdatePayload,
   result: DesktopUpdateActionResultSchema,
-  handler: Effect.fn("desktop.ipc.updates.install")(function* (expectedVersion) {
+  handler: Effect.fn("desktop.ipc.updates.install")(function* (input) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
-    if (expectedVersion === undefined) return yield* updates.install;
-    const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
-    return { accepted, completed, state };
+    if (input === undefined) return yield* updates.install;
+    if (typeof input === "string") {
+      const { accepted, completed, state, warning } = yield* updates.installPrepared(input);
+      return { accepted, completed, state, ...(warning === undefined ? {} : { warning }) };
+    }
+    return yield* updates.installWithOptions(input);
   }),
 });
 

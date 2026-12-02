@@ -16,6 +16,10 @@ import {
   OrchestratorMcpDeleteScheduledTaskInput,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFileTransferListInput,
+  OrchestratorMcpFileTransferListResult,
+  OrchestratorMcpFileTransferReadInput,
+  OrchestratorMcpFileTransferReadResult,
   OrchestratorMcpRequestSecretInput,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
@@ -85,6 +89,34 @@ const UsageLimitsTool = Tool.make("usage_limits", {
   dependencies: [...dependencies, UsageLimitSources.UsageLimitSources],
 })
   .annotate(Tool.Title, "Read provider usage limits")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const FileTransferListTool = Tool.make("file_transfer_list", {
+  description:
+    "Read-only list of recent items in the server file transfer box (uploaded files and text snippets) with metadata and text previews.",
+  parameters: OrchestratorMcpFileTransferListInput,
+  success: OrchestratorMcpFileTransferListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List file transfer box items")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const FileTransferReadTool = Tool.make("file_transfer_read", {
+  description:
+    "Read one file transfer box item by UUID. Returns bounded UTF-8 text for text snippets or readable text files, plus localPath and metadata for files (binary/image files return metadata only).",
+  parameters: OrchestratorMcpFileTransferReadInput,
+  success: OrchestratorMcpFileTransferReadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read file transfer box item")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
@@ -300,7 +332,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. Default sends without registering a cross-thread wait; set `awaitReply:true` only to track a wait and receive a `[跨会话协作回执]` reply when the target turn finishes. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
@@ -382,6 +414,8 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   UsageLimitsTool,
+  FileTransferListTool,
+  FileTransferReadTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,

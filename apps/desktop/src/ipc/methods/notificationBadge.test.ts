@@ -49,6 +49,10 @@ vi.mock("electron", () => ({
 }));
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
+import {
+  formatWindowsTrayTooltip,
+  sharedWindowsTrayStatus,
+} from "../../window/WindowsDesktopPolish.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import { installNotificationBadge } from "./notificationBadge.ts";
 
@@ -63,6 +67,7 @@ beforeEach(() => {
   native.setBadgeCount.mockImplementation(() => true);
   native.listeners.clear();
   native.activeBlockers.clear();
+  sharedWindowsTrayStatus.reset();
 });
 
 it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
@@ -316,5 +321,74 @@ it.effect(
         ]),
       );
       expect(native.activeBlockers.size).toBe(0);
+    }),
+);
+
+it.effect(
+  "syncs build-only taskbar progress (activeTasks === 0) and live Windows tray tooltip via setNotificationBadge",
+  () =>
+    Effect.gen(function* () {
+      const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+      const tooltips: string[] = [];
+      const unsubscribe = sharedWindowsTrayStatus.subscribe((snapshot) => {
+        tooltips.push(formatWindowsTrayTooltip("微光", snapshot));
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installNotificationBadge();
+          const handler = handlers.get("desktop:set-notification-badge")!;
+          const event = { sender: { id: 1 } };
+
+          // Build progress with zero agent activeTasks still renders normal taskbar progress and updates tray tooltip.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, { count: 0, image: null, activeTasks: 0, progress: 0.68 }),
+            ),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(0.68, { mode: "normal" });
+          expect(native.activeBlockers.size).toBe(0);
+          expect(tooltips.at(-1)).toBe("微光 · 构建 68%");
+
+          // Adding activeTasks and unfocused attention updates both taskbar and tray tooltip.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, { count: 1, image: badge.image, activeTasks: 2, progress: 0.68 }),
+            ),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(1, { mode: "paused" });
+          expect(tooltips.at(-1)).toBe("微光 · 运行中 2 · 待处理 1 · 构建 68%");
+
+          // Focusing window clears attention but keeps active tasks and build progress on tooltip and taskbar.
+          native.getFocusedWindow.mockReturnValue({});
+          native.listeners.get("browser-window-focus")!();
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(0.68, { mode: "normal" });
+          expect(tooltips.at(-1)).toBe("微光 · 运行中 2 · 构建 68%");
+
+          // Clearing activeTasks and progress restores -1 taskbar progress and base tooltip.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, { count: 0, image: null, activeTasks: 0, progress: null }),
+            ),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+          expect(tooltips.at(-1)).toBe("微光");
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide([
+          ElectronApp.layer,
+          DesktopIpc.layerTest({
+            handle: (channel, handler) => {
+              handlers.set(channel, handler);
+            },
+            removeHandler: (channel) => {
+              handlers.delete(channel);
+            },
+            on: vi.fn(),
+            removeAllListeners: vi.fn(),
+          }),
+        ]),
+        Effect.ensuring(Effect.sync(unsubscribe)),
+      );
     }),
 );

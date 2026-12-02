@@ -702,6 +702,9 @@ export interface RunExecutionServiceV2Shape {
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
 }
 
+const HEAVY_LOAD_HEARTBEAT_INTERVAL = Duration.minutes(2);
+const HEAVY_LOAD_EVENT_HEARTBEAT_THROTTLE_MS = 30_000;
+
 export class RunExecutionServiceV2 extends Context.Service<
   RunExecutionServiceV2,
   RunExecutionServiceV2Shape
@@ -1131,6 +1134,13 @@ export const layer: Layer.Layer<
           heavyLoadQueue === undefined
             ? Effect.void
             : heavyLoadQueue.release({ runId: input.run.id }).pipe(Effect.asVoid);
+        const heartbeatHeavyLoadSlot =
+          heavyLoadQueue === undefined
+            ? Effect.succeed(false)
+            : heavyLoadQueue
+                .heartbeat({ runId: input.run.id })
+                .pipe(Effect.catchCause(() => Effect.succeed(false)));
+        let lastHeavyLoadHeartbeatMs = DateTime.toEpochMillis(yield* DateTime.now);
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
           finalizationObserver.refreshAfterTurn(input.appThread.projectId).pipe(
@@ -1971,10 +1981,17 @@ export const layer: Layer.Layer<
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
           }
           let storedEventCount = 0;
-          const deliveredEvent = assistantStreaming.filter(
-            event,
-            DateTime.toEpochMillis(yield* DateTime.now),
-          );
+          const eventNowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const deliveredEvent = assistantStreaming.filter(event, eventNowMs);
+          if (
+            heavyLoadQueue !== undefined &&
+            event.type !== "turn.terminal" &&
+            !(yield* Ref.get(rootTerminalSeen)) &&
+            eventNowMs - lastHeavyLoadHeartbeatMs >= HEAVY_LOAD_EVENT_HEARTBEAT_THROTTLE_MS
+          ) {
+            lastHeavyLoadHeartbeatMs = eventNowMs;
+            yield* heartbeatHeavyLoadSlot;
+          }
           const startedRootTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -2387,14 +2404,40 @@ export const layer: Layer.Layer<
                   }),
                 ))
               : input.session.startTurn(turnInput);
+        const heavyLoadHeartbeatLoop =
+          heavyLoadQueue === undefined
+            ? Effect.never
+            : Effect.gen(function* () {
+                while (true) {
+                  yield* Effect.sleep(HEAVY_LOAD_HEARTBEAT_INTERVAL);
+                  if (yield* Ref.get(rootTerminalSeen)) {
+                    return;
+                  }
+                  lastHeavyLoadHeartbeatMs = DateTime.toEpochMillis(yield* DateTime.now);
+                  const renewed = yield* heartbeatHeavyLoadSlot;
+                  if (!renewed) {
+                    return;
+                  }
+                }
+              });
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
-            Fiber.await(providerEventFiber).pipe(
-              Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
-              Effect.forkDetach,
-            ),
+            Effect.all([
+              Fiber.await(providerEventFiber).pipe(
+                Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
+                Effect.forkDetach,
+              ),
+              heavyLoadQueue === undefined
+                ? Effect.void
+                : Fiber.await(providerEventFiber).pipe(
+                    Effect.raceFirst(heavyLoadHeartbeatLoop),
+                    Effect.asVoid,
+                    Effect.forkDetach,
+                    Effect.asVoid,
+                  ),
+            ]),
           ),
           Effect.catchCause((cause) =>
             Effect.gen(function* () {

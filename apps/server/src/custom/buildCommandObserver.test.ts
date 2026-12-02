@@ -1,7 +1,14 @@
+// @effect-diagnostics nodeBuiltinImport:off - Temporary workspace and .log fixtures in build observer tests use Node fs/os/path/url APIs.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
 import { assert, describe, it } from "@effect/vitest";
 import {
   EventId,
   ProjectId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -36,7 +43,7 @@ function makeCommandItem(
   return {
     id: TurnItemId.make(overrides.id ?? "cmd-item-1"),
     threadId: ThreadId.make(overrides.threadId ?? "thread-1"),
-    runId: null,
+    runId: overrides.runId ?? null,
     nodeId: null,
     providerThreadId: null,
     providerTurnId: null,
@@ -374,6 +381,57 @@ describe("buildCommandObserver", () => {
         );
       }
     });
+
+    it("ignores versions on comment and cleanup statements and corrects platform/label/version from workspace metadata", () => {
+      const cleanupScript = [
+        "# Clean old running binary v2.6.2 before rebuilding",
+        'Remove-Item "D:\\release\\surge-verge.v2.6.2.running.exe" -Force -ErrorAction SilentlyContinue',
+        "rm -f dist/old-v1.9.0.running.exe",
+        "del /f old-v1.8.0.exe",
+        "pnpm build",
+      ].join("\n");
+
+      const withoutMeta = BuildCommandObserver.classifyBuildCommand(
+        cleanupScript,
+        undefined,
+        "win32",
+      );
+      assert.isNotNull(withoutMeta);
+      assert.equal(withoutMeta?.version, "实时");
+
+      const withTauriMeta = BuildCommandObserver.classifyBuildCommand(
+        cleanupScript,
+        "vite v6.1.0 building for production...\n   Compiling surge-verge v2.7.1",
+        "win32",
+        undefined,
+        {
+          packageVersion: "2.7.0",
+          tauriVersion: "2.7.1",
+          buildScripts: { build: "vite build && tauri build" },
+        },
+      );
+      assert.deepEqual(withTauriMeta, {
+        platform: "windows",
+        label: "Tauri 构建",
+        stage: "building",
+        percent: 29,
+        version: "2.7.1",
+      });
+
+      const withElectronMeta = BuildCommandObserver.classifyBuildCommand(
+        "pnpm run build",
+        undefined,
+        "win32",
+        undefined,
+        {
+          packageVersion: "3.1.4",
+          buildScripts: { build: "electron-builder --win" },
+        },
+      );
+      assert.equal(withElectronMeta?.platform, "windows");
+      assert.equal(withElectronMeta?.label, "Electron 打包");
+      assert.equal(withElectronMeta?.version, "3.1.4");
+    });
   });
 
   describe("observeCommandExecutionItem & layer", () => {
@@ -535,6 +593,94 @@ describe("buildCommandObserver", () => {
           );
         }),
       ),
+    );
+
+    it.effect(
+      "captures bounded tailError on failure and detects artifactPath & sourceThreadId",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(BASE_TIME_MS + 10_000);
+            const buildProgress = yield* BuildProgressService.make(undefined, () => true);
+            const trackedJobs = new Map<string, BuildCommandObserver.TrackedBuildCommand>();
+            const deps: BuildCommandObserver.ObserveCommandExecutionDeps = {
+              buildProgress,
+              resolveProjectName: () => Effect.succeed("Glimmer"),
+              resolveWorkspaceRoot: () => Effect.succeed("D:\\workspace\\glimmer"),
+              trackedJobs,
+              hostPlatform: "win32",
+            };
+
+            // Tauri Windows bundle outputs an absolute installer path.
+            yield* BuildCommandObserver.observeCommandExecutionItem(
+              makeCommandItem({
+                id: "tauri-bundle",
+                threadId: "thread-pack",
+                input: "pnpm tauri build",
+                status: "completed",
+                exitCode: 0,
+                output: [
+                  "    Finished `release` profile [optimized] target(s)",
+                  "    Finished 1 bundle at:",
+                  "        D:\\workspace\\glimmer\\src-tauri\\target\\release\\bundle\\nsis\\Glimmer_2.7.0_x64-setup.exe",
+                ].join("\n"),
+              }),
+              deps,
+            );
+            const tauriJob = (yield* buildProgress.getStatus).jobs.find(
+              (job) => job.jobId === "cmd:tauri-bundle",
+            );
+            assert.equal(tauriJob?.status, "succeeded");
+            assert.equal(tauriJob?.sourceThreadId, "thread-pack");
+            assert.equal(
+              tauriJob?.artifactPath,
+              "D:\\workspace\\glimmer\\src-tauri\\target\\release\\bundle\\nsis\\Glimmer_2.7.0_x64-setup.exe",
+            );
+
+            // Relative artifact path resolves against workspaceRoot.
+            yield* BuildCommandObserver.observeCommandExecutionItem(
+              makeCommandItem({
+                id: "electron-pack",
+                threadId: "thread-pack",
+                input: "pnpm exec electron-builder --win",
+                status: "completed",
+                exitCode: 0,
+                output:
+                  "  • building        target=nsis arch=x64 file=dist\\Glimmer-Setup-2.7.0.exe",
+              }),
+              deps,
+            );
+            const electronJob = (yield* buildProgress.getStatus).jobs.find(
+              (job) => job.jobId === "cmd:electron-pack",
+            );
+            assert.equal(
+              electronJob?.artifactPath,
+              "D:\\workspace\\glimmer\\dist\\Glimmer-Setup-2.7.0.exe",
+            );
+
+            // Failed build captures ANSI-stripped tailError bounded to 2000 characters.
+            const longNoise = `${"info: compiling module\n".repeat(150)}\u001b[31merror[E0425]: cannot find value \`missing\` in this scope\u001b[0m\n${"x".repeat(2500)}`;
+            yield* BuildCommandObserver.observeCommandExecutionItem(
+              makeCommandItem({
+                id: "cargo-boom",
+                threadId: "thread-fail",
+                input: "cargo build --release",
+                status: "completed",
+                exitCode: 101,
+                output: longNoise,
+              }),
+              deps,
+            );
+            const failedJob = (yield* buildProgress.getStatus).jobs.find(
+              (job) => job.jobId === "cmd:cargo-boom",
+            );
+            assert.equal(failedJob?.status, "failed");
+            assert.equal(failedJob?.sourceThreadId, "thread-fail");
+            assert.isDefined(failedJob?.tailError);
+            assert.isTrue((failedJob?.tailError?.length ?? 0) <= 2_000);
+            assert.notInclude(failedJob?.tailError ?? "", "\u001b[");
+          }),
+        ),
     );
 
     it.effect(
@@ -767,6 +913,289 @@ describe("buildCommandObserver", () => {
                 afterDelete.jobs.find((job) => job.jobId === "cmd:stream-fallback")?.status,
                 "running",
               );
+            }).pipe(Effect.provide(testLayer));
+          }),
+        ),
+    );
+
+    it.effect(
+      "reads package.json/tauri.conf.json from workspaceRoot, safely polls background .log tail (<=32KB), and settles zombie jobs on run.updated terminal",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(BASE_TIME_MS + 1_000);
+            const tmpDir = yield* Effect.promise(() =>
+              NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-build-observer-")),
+            );
+            yield* Effect.addFinalizer(() =>
+              Effect.promise(() => NodeFSP.rm(tmpDir, { recursive: true, force: true })).pipe(
+                Effect.ignore,
+              ),
+            );
+
+            // Seed a Tauri workspace where `pnpm build` delegates to `tauri build`.
+            yield* Effect.promise(() =>
+              NodeFSP.mkdir(NodePath.join(tmpDir, "src-tauri"), { recursive: true }),
+            );
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(tmpDir, "package.json"),
+                JSON.stringify({
+                  name: "surge-verge",
+                  version: "2.7.0",
+                  scripts: { build: "vite build && tauri build" },
+                }),
+              ),
+            );
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(tmpDir, "src-tauri", "tauri.conf.json"),
+                JSON.stringify({ version: "2.7.2" }),
+              ),
+            );
+
+            // Security checks on extractBackgroundLogPath & readSafeLogTail.
+            assert.isUndefined(
+              BuildCommandObserver.extractBackgroundLogPath(
+                "Task logs are available at: file://evil-host/share/task.log",
+              ),
+            );
+            assert.isUndefined(
+              BuildCommandObserver.extractBackgroundLogPath(
+                "Task logs are available at: \\\\server\\share\\task.log",
+              ),
+            );
+            assert.isUndefined(
+              BuildCommandObserver.extractBackgroundLogPath(
+                "Task logs are available at: file:///C:/Users/HP/secret.txt",
+              ),
+            );
+
+            // Verify readSafeLogTail bounds reads to 32 KB and rejects directories / non-.log paths.
+            const fakeDirLog = NodePath.join(tmpDir, "dir-not-file.log");
+            yield* Effect.promise(() => NodeFSP.mkdir(fakeDirLog, { recursive: true }));
+            const dirResult = yield* Effect.promise(() =>
+              BuildCommandObserver.readSafeLogTail(fakeDirLog),
+            );
+            assert.deepEqual(dirResult, { ok: false, permanent: true });
+            const nonLogResult = yield* Effect.promise(() =>
+              BuildCommandObserver.readSafeLogTail(NodePath.join(tmpDir, "package.json")),
+            );
+            assert.deepEqual(nonLogResult, { ok: false, permanent: true });
+
+            const bigLogPath = NodePath.join(tmpDir, "big-task.log");
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                bigLogPath,
+                `${"noise-line-0123456789\n".repeat(3_000)}   Building [=====>    ] 120/200\n`,
+              ),
+            );
+            const bigTail = yield* Effect.promise(() =>
+              BuildCommandObserver.readSafeLogTail(bigLogPath),
+            );
+            assert.isTrue(bigTail.ok && !bigTail.unchanged);
+            if (bigTail.ok && !bigTail.unchanged) {
+              assert.isTrue(Buffer.byteLength(bigTail.content, "utf8") <= 32 * 1024);
+              assert.include(bigTail.content, "120/200");
+            }
+
+            // Streaming observer test: workspace metadata + live .log polling + run.updated cleanup.
+            const taskLogPath = NodePath.join(tmpDir, "task-bg.log");
+            yield* Effect.promise(() => NodeFSP.writeFile(taskLogPath, "Starting build...\n"));
+            const taskLogUrl = NodeURL.pathToFileURL(taskLogPath).href;
+
+            const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+            const buildProgress = yield* BuildProgressService.make(undefined, () => true);
+            const reported = yield* Queue.unbounded<{
+              readonly jobId: string;
+              readonly status: string;
+              readonly stage: string;
+              readonly percent: number;
+              readonly platform: string;
+              readonly version: string;
+            }>();
+            const removed = yield* Queue.unbounded<string>();
+            const spyBuildProgress: BuildProgressService.BuildProgressService["Service"] = {
+              ...buildProgress,
+              report: (input) =>
+                buildProgress.report(input).pipe(
+                  Effect.tap(() =>
+                    Queue.offer(reported, {
+                      jobId: input.jobId,
+                      status: input.status,
+                      stage: input.stage,
+                      percent: input.percent,
+                      platform: input.platform,
+                      version: input.version,
+                    }),
+                  ),
+                ),
+              removeRunning: (jobId) =>
+                buildProgress
+                  .removeRunning(jobId)
+                  .pipe(Effect.tap(() => Queue.offer(removed, jobId))),
+            };
+
+            const threadId = ThreadId.make("thread-tauri-bg");
+            const projectId = ProjectId.make("proj-tauri-bg");
+            const runCompletedId = RunId.make("run-bg-completed");
+            const runFailedId = RunId.make("run-bg-failed");
+            const runRollbackId = RunId.make("run-bg-rollback");
+
+            const testLayer = BuildCommandObserver.createBuildCommandObserverLayer({
+              logPollIntervalMs: 3_000,
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(HostProcess.Platform, "win32"),
+                  Layer.succeed(BuildProgressService.BuildProgressService, spyBuildProgress),
+                  Layer.mock(Orchestrator.OrchestratorV2)({
+                    streamDomainEvents: Stream.fromQueue(events),
+                  }),
+                  Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                    findThread: () =>
+                      Effect.succeed({
+                        id: threadId,
+                        projectId,
+                        title: "打包发布",
+                        worktreePath: tmpDir,
+                      } as never),
+                  }),
+                  Layer.mock(ProjectStore.ProjectStoreV2)({
+                    get: () =>
+                      Effect.succeedSome({
+                        projectId,
+                        title: "Surge Verge",
+                        workspaceRoot: tmpDir,
+                      } as never),
+                  }),
+                ),
+              ),
+            );
+
+            yield* Effect.gen(function* () {
+              // 1) Command with cleanup line + pnpm build goes background with a file:// .log link.
+              yield* Queue.offer(
+                events,
+                makeTurnItemEvent(
+                  makeCommandItem({
+                    id: "bg-tauri",
+                    threadId,
+                    runId: runCompletedId,
+                    input: 'Remove-Item "D:\\surge-verge.v2.6.2.running.exe" -Force; pnpm build',
+                    status: "running",
+                    output: `Tool is running as a background task.\nTask logs are available at: ${taskLogUrl}\n`,
+                  }),
+                  10,
+                ),
+              );
+              const firstReport = yield* Queue.take(reported);
+              assert.deepEqual(firstReport, {
+                jobId: "cmd:bg-tauri",
+                status: "running",
+                stage: "preparing",
+                percent: 8,
+                platform: "windows",
+                version: "2.7.2",
+              });
+
+              // 2) Background task appends Cargo progress to the .log file; poller advances stage & percent.
+              yield* Effect.promise(() =>
+                NodeFSP.appendFile(
+                  taskLogPath,
+                  "   Compiling surge-verge v2.7.2\n   Building [=====>    ] 100/200: surge-verge\n",
+                ),
+              );
+              yield* TestClock.adjust("3 seconds");
+              const buildingReport = yield* Queue.take(reported);
+              assert.equal(buildingReport.jobId, "cmd:bg-tauri");
+              assert.equal(buildingReport.stage, "building");
+              assert.equal(buildingReport.percent, 56);
+              assert.equal(buildingReport.version, "2.7.2");
+
+              // 3) Run completes without a terminal turn-item update -> observer settles the job cleanly (no zombie).
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-run-complete"),
+                type: "run.updated",
+                threadId,
+                runId: runCompletedId,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 10_000),
+                payload: { id: runCompletedId, status: "completed" },
+              } as never);
+              const settledComplete = yield* Queue.take(reported);
+              assert.equal(settledComplete.jobId, "cmd:bg-tauri");
+              assert.equal(settledComplete.status, "succeeded");
+              assert.equal(settledComplete.percent, 100);
+
+              // Verify poller stopped after run completion: appending more log lines produces no further reports.
+              yield* Effect.promise(() =>
+                NodeFSP.appendFile(taskLogPath, "    Bundling Late_2.7.2_x64-setup.exe\n"),
+              );
+              yield* TestClock.adjust("6 seconds");
+              assert.isTrue(Option.isNone(yield* Queue.poll(reported)));
+
+              // 4) Run fails with dangling command -> settles to failed; rolled_back removes running job.
+              yield* Queue.offer(
+                events,
+                makeTurnItemEvent(
+                  makeCommandItem({
+                    id: "bg-fail",
+                    threadId,
+                    runId: runFailedId,
+                    input: "cargo build --release",
+                    status: "running",
+                    output: "error[E0425]: missing symbol\n",
+                  }),
+                  11,
+                ),
+              );
+              assert.equal((yield* Queue.take(reported)).jobId, "cmd:bg-fail");
+
+              yield* Queue.offer(
+                events,
+                makeTurnItemEvent(
+                  makeCommandItem({
+                    id: "bg-rollback",
+                    threadId,
+                    runId: runRollbackId,
+                    input: "cargo build --release",
+                    status: "running",
+                  }),
+                  12,
+                ),
+              );
+              assert.equal((yield* Queue.take(reported)).jobId, "cmd:bg-rollback");
+
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-run-fail"),
+                type: "run.updated",
+                threadId,
+                runId: runFailedId,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 20_000),
+                payload: { id: runFailedId, status: "failed" },
+              } as never);
+              const settledFail = yield* Queue.take(reported);
+              assert.equal(settledFail.jobId, "cmd:bg-fail");
+              assert.equal(settledFail.status, "failed");
+
+              // Rollback job is still running (different runId) until its own run.updated fires.
+              const midStatus = yield* buildProgress.getStatus;
+              assert.equal(
+                midStatus.jobs.find((j) => j.jobId === "cmd:bg-rollback")?.status,
+                "running",
+              );
+
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-run-rollback"),
+                type: "run.updated",
+                threadId,
+                runId: runRollbackId,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 25_000),
+                payload: { id: runRollbackId, status: "rolled_back" },
+              } as never);
+              assert.equal(yield* Queue.take(removed), "cmd:bg-rollback");
+              const finalStatus = yield* buildProgress.getStatus;
+              assert.isFalse(finalStatus.jobs.some((j) => j.jobId === "cmd:bg-rollback"));
             }).pipe(Effect.provide(testLayer));
           }),
         ),

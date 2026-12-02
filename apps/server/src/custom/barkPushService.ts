@@ -244,6 +244,83 @@ export function maskBarkServerUrl(serverUrl: string): string {
   }
 }
 
+const BUILD_COMPLETION_BARK_MIN_DURATION_MS = 30_000;
+
+export interface BuildCompletionBarkInput {
+  readonly project: string;
+  readonly platform: string;
+  readonly version: string;
+  readonly label?: string | undefined;
+  readonly status: "succeeded" | "failed";
+  readonly durationMs: number;
+  readonly sourceThreadId?: string | undefined;
+  readonly environmentId?: string | undefined;
+  readonly error?: string | undefined;
+}
+
+function formatBuildDurationZh(durationMs: number): string {
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1_000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) return `${seconds} 秒`;
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) {
+    return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
+  }
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours} 小时 ${remMinutes} 分` : `${hours} 小时`;
+}
+
+function formatBuildPlatformZh(platform: string): string {
+  switch (platform.toLowerCase()) {
+    case "windows":
+      return "Windows";
+    case "macos":
+      return "macOS";
+    case "linux":
+      return "Linux";
+    case "ios":
+      return "iOS";
+    case "android":
+      return "Android";
+    case "web":
+      return "网页";
+    default:
+      return platform;
+  }
+}
+
+export function formatBuildCompletionBarkNotification(
+  input: BuildCompletionBarkInput,
+): BarkNotification | null {
+  if (
+    !Number.isFinite(input.durationMs) ||
+    input.durationMs <= BUILD_COMPLETION_BARK_MIN_DURATION_MS
+  ) {
+    return null;
+  }
+  const project = truncateText(input.project || "项目", 40);
+  const target = input.label?.trim() || `${formatBuildPlatformZh(input.platform)} 构建`;
+  const durationText = formatBuildDurationZh(input.durationMs);
+  const title = input.status === "succeeded" ? `编译完成 · ${project}` : `编译失败 · ${project}`;
+  const errorHint =
+    input.status === "failed" && input.error?.trim() ? truncateText(input.error, 80) : "";
+  const body =
+    input.status === "succeeded"
+      ? truncateText(`${target}已完成，耗时 ${durationText}。`, 140)
+      : truncateText(
+          errorHint
+            ? `${target}失败（耗时 ${durationText}）：${errorHint}`
+            : `${target}失败，耗时 ${durationText}。`,
+          140,
+        );
+  const url =
+    input.environmentId && input.sourceThreadId
+      ? `glimmer://thread/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.sourceThreadId)}`
+      : "glimmer://";
+  return { title, body, url };
+}
+
 export function mapMilestoneToBarkNotification(
   event: MilestoneEvent,
   input: {

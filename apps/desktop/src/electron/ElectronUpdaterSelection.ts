@@ -12,6 +12,7 @@ import {
   STARDUST_LATEST_RELEASE_API,
   appBundleOfResourcesPath,
 } from "../updates/stardustUpdate.ts";
+import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 import * as StardustMacUpdater from "./StardustMacUpdater.ts";
 import * as StardustWindowsUpdater from "./StardustWindowsUpdater.ts";
@@ -118,6 +119,10 @@ export const layer = Layer.unwrap(
         });
       },
       quitApp: () => Electron.app.quit(),
+      checkActiveWork: async () => ({
+        activeTaskCount: sharedWindowsPowerSaveBlocker.getActiveTaskCount(),
+        activeBuildCount: 0,
+      }),
       onWillQuit: (listener) => {
         Electron.app.on("will-quit", listener);
         return () => {

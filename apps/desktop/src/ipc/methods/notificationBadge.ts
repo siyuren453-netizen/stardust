@@ -8,6 +8,7 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import {
   createWindowsTaskbarController,
   sharedWindowsPowerSaveBlocker,
+  sharedWindowsTrayStatus,
   type WindowsTaskbarController,
 } from "../../window/WindowsDesktopPolish.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -50,6 +51,11 @@ function applyNotificationBadge(
         isWindowFocused: isFocused,
       });
       sharedWindowsPowerSaveBlocker.setActiveTaskCount(activeTaskCount);
+      sharedWindowsTrayStatus.update({
+        activeTaskCount,
+        attentionCount: count,
+        progress: badge.progress,
+      });
     } else if (platform === "darwin" || platform === "linux") {
       Electron.app.setBadgeCount(count);
     }
@@ -90,6 +96,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
           runSync(Effect.logWarning("Could not clear Windows taskbar state", error));
         } finally {
           sharedWindowsPowerSaveBlocker.setActiveTaskCount(0);
+          sharedWindowsTrayStatus.clear();
         }
       }
       try {

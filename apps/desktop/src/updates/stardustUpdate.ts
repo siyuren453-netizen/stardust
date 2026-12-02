@@ -25,6 +25,7 @@ export type StardustUpdateErrorCode =
   | "not-writable"
   | "translocated"
   | "no-download"
+  | "active-work"
   | "install-failed";
 
 /**
@@ -48,8 +49,78 @@ const STARDUST_UPDATE_ERROR_MESSAGES: Readonly<Record<StardustUpdateErrorCode, s
   translocated:
     "macOS is running Stardust from a temporary location. Move it to the Applications folder, open it from there, then try again.",
   "no-download": "No downloaded update is ready to install.",
+  "active-work":
+    "Active tasks or builds are still running. Wait for them to finish or force restart to install the update.",
   "install-failed": "Couldn’t start the update installer. Your current version is unchanged.",
 };
+
+export interface ActiveWorkSummary {
+  readonly activeTaskCount: number;
+  readonly activeBuildCount: number;
+  readonly activeBuildLabels?: ReadonlyArray<string>;
+}
+
+export function hasActiveWork(summary: ActiveWorkSummary): boolean {
+  return summary.activeTaskCount > 0 || summary.activeBuildCount > 0;
+}
+
+export function formatActiveWorkWarning(summary: ActiveWorkSummary): string {
+  const tasks = Math.max(0, Math.trunc(summary.activeTaskCount));
+  const builds = Math.max(0, Math.trunc(summary.activeBuildCount));
+  const labels = (summary.activeBuildLabels ?? [])
+    .map((label) => label.trim())
+    .filter((label) => label.length > 0);
+  const parts: string[] = [];
+  if (tasks > 0) {
+    parts.push(`${tasks} 个活跃任务`);
+  }
+  if (builds > 0) {
+    const labelSuffix = labels.length > 0 ? `（${labels.slice(0, 3).join("、")}）` : "";
+    parts.push(`${builds} 个进行中编译${labelSuffix}`);
+  }
+  if (parts.length === 0) {
+    return STARDUST_UPDATE_ERROR_MESSAGES["active-work"];
+  }
+  return `检测到当前仍有 ${parts.join("和")} 正在运行，已暂停重启安装。请等待完成后重试，或选择强制重启安装。`;
+}
+
+export function parseActiveBuildsFromStatus(payload: unknown): {
+  readonly activeBuildCount: number;
+  readonly activeBuildLabels: ReadonlyArray<string>;
+} {
+  if (!payload || typeof payload !== "object") {
+    return { activeBuildCount: 0, activeBuildLabels: [] };
+  }
+  const jobs = (payload as { readonly jobs?: unknown }).jobs;
+  if (!Array.isArray(jobs)) {
+    return { activeBuildCount: 0, activeBuildLabels: [] };
+  }
+  const labels: string[] = [];
+  let activeBuildCount = 0;
+  for (const entry of jobs) {
+    if (!entry || typeof entry !== "object") continue;
+    const job = entry as {
+      readonly status?: unknown;
+      readonly label?: unknown;
+      readonly project?: unknown;
+      readonly platform?: unknown;
+    };
+    if (job.status !== "running") continue;
+    activeBuildCount += 1;
+    const label =
+      typeof job.label === "string" && job.label.trim().length > 0
+        ? job.label.trim()
+        : typeof job.project === "string" && job.project.trim().length > 0
+          ? typeof job.platform === "string" && job.platform.trim().length > 0
+            ? `${job.project.trim()} (${job.platform.trim()})`
+            : job.project.trim()
+          : "";
+    if (label.length > 0) {
+      labels.push(label);
+    }
+  }
+  return { activeBuildCount, activeBuildLabels: labels };
+}
 
 // Thrown inside the updater's promises and carried as ElectronUpdater error causes.
 // @effect-diagnostics-next-line extendsNativeError:off

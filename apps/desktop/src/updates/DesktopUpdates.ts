@@ -3,6 +3,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DesktopUpdateChannelSchema,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
@@ -18,6 +19,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -30,6 +33,7 @@ import * as Stream from "effect/Stream";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -39,6 +43,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -46,7 +51,14 @@ import {
 } from "./releaseNotes.ts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { stardustUpdateUserMessage } from "./stardustUpdate.ts";
+import {
+  StardustUpdateError,
+  formatActiveWorkWarning,
+  hasActiveWork,
+  parseActiveBuildsFromStatus,
+  stardustUpdateUserMessage,
+  type ActiveWorkSummary,
+} from "./stardustUpdate.ts";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -222,8 +234,13 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    readonly installWithOptions: (options?: {
+      readonly expectedVersion?: string | undefined;
+      readonly force?: boolean | undefined;
+    }) => Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
+      options?: { readonly force?: boolean | undefined },
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
     /** Downloads offered updates in the background and installs a finished one on quit. */
     readonly setAutoInstall: (enabled: boolean) => Effect.Effect<DesktopUpdateState>;
@@ -403,6 +420,17 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
 
+function findStardustUpdateError(cause: unknown): StardustUpdateError | null {
+  let current: unknown = cause;
+  for (let depth = 0; depth < 5 && current !== null && current !== undefined; depth += 1) {
+    if (current instanceof StardustUpdateError) return current;
+    current = typeof current === "object" ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return null;
+}
+
+const ACTIVE_BUILD_STATUS_TIMEOUT = Duration.seconds(2);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
@@ -415,6 +443,10 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const localEnvironmentAuth = yield* Effect.serviceOption(
+    DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth,
+  );
+  const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
   // T3 Stardust's macOS updater reads the fork's releases and compares community versions
@@ -934,7 +966,63 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const probeLocalActiveBuilds: Effect.Effect<{
+    readonly activeBuildCount: number;
+    readonly activeBuildLabels: ReadonlyArray<string>;
+  }> = Effect.gen(function* () {
+    if (Option.isNone(localEnvironmentAuth) || Option.isNone(httpClientOption)) {
+      return { activeBuildCount: 0, activeBuildLabels: [] };
+    }
+    const instances = yield* pool.list;
+    const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+    if (primary === undefined) {
+      return { activeBuildCount: 0, activeBuildLabels: [] };
+    }
+    const snapshot = yield* primary.snapshot;
+    if (!snapshot.ready) {
+      return { activeBuildCount: 0, activeBuildLabels: [] };
+    }
+    const currentConfig = yield* primary.currentConfig;
+    if (Option.isNone(currentConfig)) {
+      return { activeBuildCount: 0, activeBuildLabels: [] };
+    }
+    const token = yield* localEnvironmentAuth.value.getBearerToken;
+    const statusUrl = new URL("/api/custom/build-progress/status", currentConfig.value.httpBaseUrl)
+      .href;
+    const request = HttpClientRequest.get(statusUrl).pipe(HttpClientRequest.bearerToken(token));
+    const response = yield* httpClientOption.value.execute(request);
+    if (response.status < 200 || response.status >= 300) {
+      return { activeBuildCount: 0, activeBuildLabels: [] };
+    }
+    const body = yield* response.json;
+    return parseActiveBuildsFromStatus(body);
+  }).pipe(
+    Effect.timeout(ACTIVE_BUILD_STATUS_TIMEOUT),
+    Effect.catchCause(() => Effect.succeed({ activeBuildCount: 0, activeBuildLabels: [] })),
+  );
+
+  const detectActiveWork: Effect.Effect<ActiveWorkSummary> = Effect.gen(function* () {
+    const updaterSummary: ActiveWorkSummary = electronUpdater.checkActiveWork
+      ? yield* electronUpdater.checkActiveWork.pipe(
+          Effect.catchCause(() => Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0 })),
+        )
+      : { activeTaskCount: 0, activeBuildCount: 0 };
+    const blockerTaskCount = sharedWindowsPowerSaveBlocker.getActiveTaskCount();
+    const localBuilds = yield* probeLocalActiveBuilds;
+    const labels = [
+      ...new Set([...(updaterSummary.activeBuildLabels ?? []), ...localBuilds.activeBuildLabels]),
+    ];
+    return {
+      activeTaskCount: Math.max(updaterSummary.activeTaskCount, blockerTaskCount),
+      activeBuildCount: Math.max(updaterSummary.activeBuildCount, localBuilds.activeBuildCount),
+      ...(labels.length > 0 ? { activeBuildLabels: labels } : {}),
+    };
+  });
+
+  const installDownloadedUpdate = (
+    expectedVersion?: string,
+    options?: { readonly force?: boolean },
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -967,7 +1055,23 @@ export const make = Effect.gen(function* () {
           }),
         );
         if (admission === "refused") {
-          return { accepted: false, completed: false, failed: false };
+          return { accepted: false, completed: false, failed: false, warning: undefined };
+        }
+
+        if (options?.force !== true) {
+          const activeWork = yield* detectActiveWork;
+          if (hasActiveWork(activeWork)) {
+            const warning = formatActiveWorkWarning(activeWork);
+            yield* logUpdaterWarning("blocking desktop update install due to active work", {
+              activeTaskCount: activeWork.activeTaskCount,
+              activeBuildCount: activeWork.activeBuildCount,
+            });
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnInstallFailure(current, warning),
+            );
+            yield* finishUpdateAction("install");
+            return { accepted: false, completed: false, failed: true, warning };
+          }
         }
 
         yield* Ref.set(desktopState.quitting, true);
@@ -1000,15 +1104,16 @@ export const make = Effect.gen(function* () {
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
+            ...(options?.force === true ? { force: true } : {}),
           });
-          return { accepted: true, completed: false, failed: false };
+          return { accepted: true, completed: false, failed: false, warning: undefined };
         }).pipe(
           Effect.catchTags({
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
-                yield* recoverFailedInstall(
-                  stardustUpdateUserMessage(error.cause) ?? error.message,
-                );
+                const stardustError = findStardustUpdateError(error.cause);
+                const message = stardustUpdateUserMessage(error.cause) ?? error.message;
+                yield* recoverFailedInstall(message);
                 yield* logUpdaterError(error.message, {
                   errorTag: error._tag,
                   cause: describeUpdateErrorCause(error.cause),
@@ -1016,7 +1121,15 @@ export const make = Effect.gen(function* () {
                   isSilent: error.isSilent,
                   isForceRunAfter: error.isForceRunAfter,
                 });
-                return { accepted: true, completed: false, failed: true };
+                if (stardustError?.code === "active-work") {
+                  return {
+                    accepted: false,
+                    completed: false,
+                    failed: true,
+                    warning: stardustError.message,
+                  };
+                }
+                return { accepted: true, completed: false, failed: true, warning: undefined };
               },
             ),
           }),
@@ -1033,7 +1146,7 @@ export const make = Effect.gen(function* () {
                 cause: describeUpdateErrorCause(error.cause),
                 action: error.action,
               });
-              return { accepted: true, completed: false, failed: true };
+              return { accepted: true, completed: false, failed: true, warning: undefined };
             }),
           ),
         );
@@ -1055,6 +1168,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    options?: { readonly force?: boolean },
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1120,11 +1234,12 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const result = yield* installDownloadedUpdate(installVersion);
+    const result = yield* installDownloadedUpdate(installVersion, options);
     return {
       accepted: result.accepted,
       completed: result.completed,
       failed: result.failed,
+      ...(result.warning === undefined ? {} : { warning: result.warning }),
       state: yield* Ref.get(updateStateRef),
     };
   });
@@ -1555,11 +1670,34 @@ export const make = Effect.gen(function* () {
       };
     }).pipe(Effect.withSpan("desktop.updates.download")),
     install: installWithExpectedVersion().pipe(
-      Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
+      Effect.map(({ accepted, completed, state, warning }) => ({
+        accepted,
+        completed,
+        state,
+        ...(warning === undefined ? {} : { warning }),
+      })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
+    installWithOptions: Effect.fn("DesktopUpdates.installWithOptions")(function (options) {
+      return installWithExpectedVersion(
+        options?.expectedVersion,
+        options?.force === undefined ? undefined : { force: options.force },
+      ).pipe(
+        Effect.map(({ accepted, completed, state, warning }) => ({
+          accepted,
+          completed,
+          state,
+          ...(warning === undefined ? {} : { warning }),
+        })),
+      );
     }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, options) {
+        return installWithExpectedVersion(
+          expectedVersion,
+          options?.force === undefined ? undefined : { force: options.force },
+        );
+      },
+    ),
     setAutoInstall: Effect.fn("desktop.updates.setAutoInstall")(function* (enabled: boolean) {
       yield* Effect.annotateCurrentSpan({ enabled });
       yield* Ref.set(autoInstallRef, enabled);

@@ -36,6 +36,7 @@ import {
   readAntigravityChildrenAtWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
+  readAntigravitySwarmLiveMembers,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
@@ -49,6 +50,7 @@ import {
   classifyAntigravitySubagentToolCall,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
+  identifyAntigravitySwarmToolCall,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -172,6 +174,84 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const announcedSwarmTaskIds = new Set<string>();
+      let promptActive = false;
+      let turnSwarmSynced = false;
+
+      const syncLiveSwarmMembers = (sessionId: string) => {
+        if (profileDirectory === undefined || projectUpdate === undefined) {
+          return Effect.void;
+        }
+        const emit = projectUpdate;
+        return readAntigravitySwarmLiveMembers({
+          profileDirectory,
+          rootSessionId: sessionId,
+        }).pipe(
+          Effect.flatMap((members) => {
+            const toAnnounce = members.filter(
+              (member) => member.running && !announcedSwarmTaskIds.has(member.primaryTaskId),
+            );
+            if (toAnnounce.length === 0) return Effect.void;
+            return Effect.forEach(
+              toAnnounce,
+              (member) => {
+                announcedSwarmTaskIds.add(member.primaryTaskId);
+                return updates.withPermit(
+                  emit({
+                    sessionId,
+                    update: {
+                      sessionUpdate: "tool_call",
+                      toolCallId: member.primaryTaskId,
+                      title: "Run swarm",
+                      kind: "other",
+                      status: "in_progress",
+                      rawInput: {
+                        action: "add",
+                        name: member.name,
+                        role: member.role,
+                        brief: member.prompt || `Swarm worker @${member.name}`,
+                        ...(member.model === null ? {} : { model: member.model }),
+                      },
+                      rawOutput: {
+                        conversation_id: member.conversationId,
+                        ...(member.model === null ? {} : { model: member.model }),
+                      },
+                    },
+                  }),
+                );
+              },
+              { concurrency: 1, discard: true },
+            );
+          }),
+          Effect.ignore,
+        );
+      };
+
+      const classifySwarmNotification = (
+        notification: Parameters<Parameters<typeof runtime.handleSessionUpdate>[0]>[0],
+      ): "add" | "board" | undefined => {
+        const update = notification.update;
+        if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+          return undefined;
+        }
+        const toolCall = {
+          toolCallId: update.toolCallId,
+          ...(typeof update.title === "string" ? { title: update.title } : {}),
+          ...(typeof update.kind === "string" ? { kind: update.kind } : {}),
+          data: {
+            ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
+            ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
+            ...("_meta" in update && update._meta !== undefined ? { _meta: update._meta } : {}),
+          },
+        };
+        const swarm = identifyAntigravitySwarmToolCall(toolCall, notification);
+        if (swarm === undefined || swarm.mcp) return undefined;
+        if (swarm.tool === "swarm" && swarm.action?.toLowerCase() === "add") {
+          return "add";
+        }
+        return "board";
+      };
+
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -196,13 +276,40 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           ),
         prompt: (payload, promptOptions) =>
-          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
+          Effect.sync(() => {
+            reads.reset();
+            announcedSwarmTaskIds.clear();
+            turnSwarmSynced = false;
+            promptActive = true;
+          }).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
-          return runtime.handleSessionUpdate((notification) => {
-            const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
-          });
+          return runtime.handleSessionUpdate((notification) =>
+            Effect.gen(function* () {
+              const swarmKind =
+                profileDirectory === undefined
+                  ? undefined
+                  : classifySwarmNotification(notification);
+              if (
+                swarmKind === "add" &&
+                (notification.update.sessionUpdate === "tool_call" ||
+                  notification.update.sessionUpdate === "tool_call_update")
+              ) {
+                announcedSwarmTaskIds.add(notification.update.toolCallId);
+              }
+              const update = plans(reads.repair(notification));
+              if (update !== undefined) {
+                yield* updates.withPermit(handler(update));
+              }
+              if (profileDirectory !== undefined && promptActive) {
+                const shouldSync = swarmKind === "board" || !turnSwarmSynced;
+                if (shouldSync) {
+                  turnSwarmSynced = true;
+                  yield* syncLiveSwarmMembers(notification.sessionId);
+                }
+              }
+            }),
+          );
         },
         start: () =>
           runtime.start().pipe(

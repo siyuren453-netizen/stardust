@@ -6,13 +6,19 @@ import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  computeWindowsTaskbarFeedback,
   createPowerSaveBlockerController,
   createWindowsTaskbarController,
   createWindowsTrayController,
   createWindowsTrayKeepAliveController,
+  createWindowsTrayStatusController,
+  formatWindowsTrayTooltip,
   resolveWindowsTitleBarOverlay,
+  shouldStartHiddenToTray,
+  syncWindowsLoginItemSettings,
   type PowerSaveBlockerApi,
   type TrayLike,
+  type WindowsLoginItemSettingsPayload,
   type WindowsTaskbarWindowLike,
 } from "./WindowsDesktopPolish.ts";
 import {
@@ -104,6 +110,48 @@ describe("WindowsDesktopPolish", () => {
       progressMode: "none",
       flashFrame: false,
     });
+
+    // Determinate build progress renders even when activeTaskCount === 0, unless unfocused attention takes precedence.
+    expect(
+      computeWindowsTaskbarFeedback({
+        activeTaskCount: 0,
+        attentionCount: 0,
+        progress: 0.68,
+        isWindowFocused: true,
+        previousAttentionCount: 0,
+      }),
+    ).toEqual({
+      progressValue: 0.68,
+      progressMode: "normal",
+      flashFrame: false,
+    });
+
+    controller.update(windows, {
+      activeTaskCount: 0,
+      attentionCount: 0,
+      progress: 0.68,
+      isWindowFocused: false,
+    });
+    expect(setProgressBar).toHaveBeenLastCalledWith(0.68, { mode: "normal" });
+    expect(flashFrame).toHaveBeenLastCalledWith(false);
+
+    // Unfocused attention still takes precedence over build-only progress.
+    controller.update(windows, {
+      activeTaskCount: 0,
+      attentionCount: 1,
+      progress: 0.68,
+      isWindowFocused: false,
+    });
+    expect(setProgressBar).toHaveBeenLastCalledWith(1, { mode: "paused" });
+
+    // Clearing progress back to null with activeTaskCount === 0 resets taskbar progress bar to -1.
+    controller.update(windows, {
+      activeTaskCount: 0,
+      attentionCount: 0,
+      progress: null,
+      isWindowFocused: true,
+    });
+    expect(setProgressBar).toHaveBeenLastCalledWith(-1);
   });
 
   it("acquires powerSaveBlocker only for active tasks and always releases cleanly on idle or dispose", () => {
@@ -197,17 +245,32 @@ describe("WindowsDesktopPolish", () => {
     };
     const templates: Electron.MenuItemConstructorOptions[][] = [];
     const onShowMainWindow = vi.fn();
+    const onNewThread = vi.fn();
+    const onOpenAssistant = vi.fn();
+    const onOpenFileTransfer = vi.fn();
+    const onCopyPairingUrl = vi.fn();
     const onQuit = vi.fn();
+    const loginItemCalls: WindowsLoginItemSettingsPayload[] = [];
 
     const keepAlive = createWindowsTrayKeepAliveController();
+    const statusController = createWindowsTrayStatusController();
     const controller = createWindowsTrayController({
       platform: "win32",
-      tooltip: "Stardust",
+      tooltip: "微光",
       iconPath: "C:\\app\\icon.ico",
       powerSaveController: powerSave,
       keepAliveController: keepAlive,
+      statusController,
+      isPackaged: true,
       onShowMainWindow,
+      onNewThread,
+      onOpenAssistant,
+      onOpenFileTransfer,
+      onCopyPairingUrl,
       onQuit,
+      setLoginItemSettings: (settings) => {
+        loginItemCalls.push(settings);
+      },
       createTray: () => trayMock,
       buildMenu: (template) => {
         templates.push(template);
@@ -215,49 +278,125 @@ describe("WindowsDesktopPolish", () => {
       },
     });
 
+    const itemByLabel = (template: Electron.MenuItemConstructorOptions[], label: string) =>
+      template.find((item) => item.label === label);
+
     expect(controller.isCreated).toBe(true);
     expect(keepAlive.isTrayCreated()).toBe(true);
     expect(keepAlive.isCloseToTrayEnabled()).toBe(true);
-    expect(trayMock.setToolTip).toHaveBeenCalledWith("Stardust");
+    expect(keepAlive.isLaunchHiddenToTrayEnabled()).toBe(false);
+    expect(trayMock.setToolTip).toHaveBeenCalledWith("微光");
     expect(templates).toHaveLength(1);
     const initialTemplate = templates[0]!;
     expect(initialTemplate.map((item) => item.label ?? item.type)).toEqual([
       "显示主窗口",
+      "新建会话",
+      "打开助手",
+      "打开文件互传",
+      "复制配对地址",
+      "separator",
       "长任务防休眠",
       "关闭按钮最小化到托盘",
+      "开机静默启动到托盘",
       "separator",
       "退出",
     ]);
-    expect(initialTemplate[1]?.checked).toBe(true);
-    expect(initialTemplate[2]?.checked).toBe(true);
+    expect(itemByLabel(initialTemplate, "长任务防休眠")?.checked).toBe(true);
+    expect(itemByLabel(initialTemplate, "关闭按钮最小化到托盘")?.checked).toBe(true);
+    expect(itemByLabel(initialTemplate, "开机静默启动到托盘")?.checked).toBe(false);
 
-    // Click show window menu item, tray left-click, and tray double-click.
-    initialTemplate[0]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    // Dynamic tray tooltip updates live when status changes.
+    statusController.update({ activeTaskCount: 2, attentionCount: 1, progress: 0.68 });
+    expect(trayMock.setToolTip).toHaveBeenLastCalledWith("微光 · 运行中 2 · 待处理 1 · 构建 68%");
+    statusController.clear();
+    expect(trayMock.setToolTip).toHaveBeenLastCalledWith("微光");
+
+    // Click show window, quick actions, tray left-click, and tray double-click.
+    itemByLabel(initialTemplate, "显示主窗口")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
     listeners.get("click")?.();
     listeners.get("double-click")?.();
     expect(onShowMainWindow).toHaveBeenCalledTimes(3);
 
+    itemByLabel(initialTemplate, "新建会话")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    itemByLabel(initialTemplate, "打开助手")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    itemByLabel(initialTemplate, "打开文件互传")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    itemByLabel(initialTemplate, "复制配对地址")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    expect(onNewThread).toHaveBeenCalledTimes(1);
+    expect(onOpenAssistant).toHaveBeenCalledTimes(1);
+    expect(onOpenFileTransfer).toHaveBeenCalledTimes(1);
+    expect(onCopyPairingUrl).toHaveBeenCalledTimes(1);
+
     // Toggle prevent-sleep checkbox updates controller and rebuilds menu.
-    initialTemplate[1]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    itemByLabel(initialTemplate, "长任务防休眠")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
     expect(powerSave.isEnabled()).toBe(false);
     expect(templates).toHaveLength(2);
-    expect(templates[1]?.[1]?.checked).toBe(false);
+    expect(itemByLabel(templates[1]!, "长任务防休眠")?.checked).toBe(false);
 
     // Toggle close-to-tray checkbox updates keepAlive state and rebuilds menu.
-    templates[1]?.[2]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    itemByLabel(templates[1]!, "关闭按钮最小化到托盘")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
     expect(keepAlive.isCloseToTrayEnabled()).toBe(false);
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "win32", isQuitting: false })).toBe(false);
     expect(templates).toHaveLength(3);
-    expect(templates[2]?.[2]?.checked).toBe(false);
+    expect(itemByLabel(templates[2]!, "关闭按钮最小化到托盘")?.checked).toBe(false);
+
+    // Toggle launch-hidden-to-tray checkbox updates preference and syncs login item settings.
+    itemByLabel(templates[2]!, "开机静默启动到托盘")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    expect(keepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
+    expect(itemByLabel(templates[3]!, "开机静默启动到托盘")?.checked).toBe(true);
+    expect(loginItemCalls).toEqual([{ openAtLogin: true, openAsHidden: true, args: ["--hidden"] }]);
+
+    itemByLabel(templates[3]!, "开机静默启动到托盘")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
+    expect(keepAlive.isLaunchHiddenToTrayEnabled()).toBe(false);
+    expect(loginItemCalls.at(-1)).toEqual({ openAtLogin: false, openAsHidden: false, args: [] });
 
     // Re-enable close-to-tray, then click quit menu item -> marks quit requested so close is allowed.
-    templates[2]?.[2]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    itemByLabel(templates[4]!, "关闭按钮最小化到托盘")?.click?.(
+      {} as Electron.MenuItem,
+      undefined,
+      {} as Electron.KeyboardEvent,
+    );
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "win32", isQuitting: false })).toBe(true);
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "darwin", isQuitting: false })).toBe(false);
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "linux", isQuitting: false })).toBe(false);
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "win32", isQuitting: true })).toBe(false);
 
-    const quitItem = templates[3]?.find((item) => item.label === "退出");
+    const quitItem = itemByLabel(templates[5]!, "退出");
     quitItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     expect(onQuit).toHaveBeenCalledTimes(1);
     expect(keepAlive.isQuitRequested()).toBe(true);
@@ -271,12 +410,83 @@ describe("WindowsDesktopPolish", () => {
     expect(keepAlive.isQuitRequested()).toBe(false);
   });
 
-  it("persists closeToTray preference in userData and degrades safely on read/write failures", () => {
+  it("detects hidden-to-tray launches and formats dynamic tray tooltips accurately", () => {
+    expect(shouldStartHiddenToTray({ argv: ["Stardust.exe", "--hidden"], platform: "win32" })).toBe(
+      true,
+    );
+    expect(
+      shouldStartHiddenToTray({
+        argv: ["Stardust.exe"],
+        wasOpenedAsHidden: true,
+        platform: "win32",
+      }),
+    ).toBe(true);
+    expect(
+      shouldStartHiddenToTray({ argv: ["Stardust.exe", "--hidden"], platform: "darwin" }),
+    ).toBe(false);
+    expect(
+      shouldStartHiddenToTray({
+        argv: ["Stardust.exe", "--hidden"],
+        platform: "win32",
+        trayCreated: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldStartHiddenToTray({
+        argv: ["Stardust.exe"],
+        wasOpenedAsHidden: false,
+        platform: "win32",
+      }),
+    ).toBe(false);
+
+    expect(formatWindowsTrayTooltip("微光")).toBe("微光");
+    expect(
+      formatWindowsTrayTooltip("微光", {
+        activeTaskCount: 0,
+        attentionCount: 0,
+        progress: null,
+      }),
+    ).toBe("微光");
+    expect(
+      formatWindowsTrayTooltip("微光", {
+        activeTaskCount: 2,
+        attentionCount: 1,
+        progress: 0.684,
+      }),
+    ).toBe("微光 · 运行中 2 · 待处理 1 · 构建 68%");
+    expect(
+      formatWindowsTrayTooltip("微光", {
+        activeTaskCount: 0,
+        attentionCount: 0,
+        progress: 0.5,
+      }),
+    ).toBe("微光 · 构建 50%");
+
+    // Unpackaged mode skips login item changes safely unless custom setter is provided.
+    expect(syncWindowsLoginItemSettings({ enabled: true, isPackaged: false })).toBe(false);
+    expect(
+      syncWindowsLoginItemSettings({
+        enabled: true,
+        isPackaged: true,
+        setLoginItemSettings: () => {
+          throw new Error("registry denied");
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("persists closeToTray and launchHiddenToTray preferences in userData and handles legacy files safely", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "stardust-tray-prefs-"));
     try {
       const store = createFileWindowsTrayPreferencesStore({ userDataPath: tempDir });
-      // Missing file defaults to closeToTray: true.
-      expect(store.load()).toEqual({ closeToTray: true });
+      // Missing file defaults to closeToTray: true, launchHiddenToTray: false.
+      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+
+      // Legacy JSON with only closeToTray remains compatible and defaults launchHiddenToTray to false.
+      const savedPath = NodePath.join(tempDir, WINDOWS_TRAY_PREFERENCES_FILE_NAME);
+      NodeFS.writeFileSync(savedPath, JSON.stringify({ closeToTray: false }), "utf8");
+      expect(store.load()).toEqual({ closeToTray: false, launchHiddenToTray: false });
+      NodeFS.unlinkSync(savedPath);
 
       const makeTray = (): TrayLike => ({
         setToolTip: vi.fn(),
@@ -308,16 +518,24 @@ describe("WindowsDesktopPolish", () => {
           return { template } as unknown as Electron.Menu;
         },
       });
-      expect(templates[0]?.[2]?.checked).toBe(true);
+      const closeItem = templates[0]!.find((item) => item.label === "关闭按钮最小化到托盘")!;
+      expect(closeItem.checked).toBe(true);
 
-      // Toggle off via menu and confirm persistence on disk.
-      templates[0]?.[2]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      // Toggle closeToTray off and launchHiddenToTray on via menu and confirm persistence on disk.
+      closeItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      const launchHiddenItem = templates
+        .at(-1)!
+        .find((item) => item.label === "开机静默启动到托盘")!;
+      launchHiddenItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       expect(firstKeepAlive.isCloseToTrayEnabled()).toBe(false);
-      const savedPath = NodePath.join(tempDir, WINDOWS_TRAY_PREFERENCES_FILE_NAME);
-      expect(JSON.parse(NodeFS.readFileSync(savedPath, "utf8"))).toEqual({ closeToTray: false });
+      expect(firstKeepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
+      expect(JSON.parse(NodeFS.readFileSync(savedPath, "utf8"))).toEqual({
+        closeToTray: false,
+        launchHiddenToTray: true,
+      });
       firstTray.dispose();
 
-      // A new controller initialized from the same userData directory restores closeToTray: false.
+      // A new controller initialized from the same userData directory restores both flags.
       const secondKeepAlive = createWindowsTrayKeepAliveController();
       const secondTray = createWindowsTrayController({
         platform: "win32",
@@ -335,20 +553,30 @@ describe("WindowsDesktopPolish", () => {
         },
       });
       expect(secondKeepAlive.isCloseToTrayEnabled()).toBe(false);
-      expect(templates.at(-1)?.[2]?.checked).toBe(false);
+      expect(secondKeepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
+      expect(templates.at(-1)!.find((item) => item.label === "关闭按钮最小化到托盘")?.checked).toBe(
+        false,
+      );
+      expect(templates.at(-1)!.find((item) => item.label === "开机静默启动到托盘")?.checked).toBe(
+        true,
+      );
       secondTray.dispose();
 
-      // Corrupt JSON falls back safely to default true.
+      // Corrupt JSON falls back safely to defaults.
       NodeFS.writeFileSync(savedPath, "{not-json", "utf8");
-      expect(store.load()).toEqual({ closeToTray: true });
-      NodeFS.writeFileSync(savedPath, JSON.stringify({ closeToTray: "invalid" }), "utf8");
-      expect(store.load()).toEqual({ closeToTray: true });
+      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+      NodeFS.writeFileSync(
+        savedPath,
+        JSON.stringify({ closeToTray: "invalid", launchHiddenToTray: 123 }),
+        "utf8",
+      );
+      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
 
       // Unwritable userData path (a regular file instead of directory) degrades cleanly without throwing.
       const blockerFile = NodePath.join(tempDir, "not-a-dir");
       NodeFS.writeFileSync(blockerFile, "file", "utf8");
       const unwritableStore = createFileWindowsTrayPreferencesStore({ userDataPath: blockerFile });
-      expect(unwritableStore.load()).toEqual({ closeToTray: true });
+      expect(unwritableStore.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
       expect(unwritableStore.save({ closeToTray: false })).toBe(false);
 
       // Throwing store still toggles in-memory state cleanly.
@@ -364,6 +592,8 @@ describe("WindowsDesktopPolish", () => {
       expect(degradedKeepAlive.loadPreferences(throwingStore)).toBe(true);
       expect(degradedKeepAlive.toggleCloseToTray()).toBe(false);
       expect(degradedKeepAlive.isCloseToTrayEnabled()).toBe(false);
+      expect(degradedKeepAlive.toggleLaunchHiddenToTray()).toBe(true);
+      expect(degradedKeepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
     } finally {
       NodeFS.rmSync(tempDir, { recursive: true, force: true });
     }

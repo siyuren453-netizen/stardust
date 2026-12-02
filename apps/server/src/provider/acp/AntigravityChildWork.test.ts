@@ -15,6 +15,7 @@ import {
   readAntigravityChildWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
+  readAntigravitySwarmLiveMembers,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
@@ -1183,6 +1184,150 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "tool",
           "assistant_message",
         ]);
+      }),
+  );
+
+  it.effect(
+    "syncs live RUNNING swarm members from members.json after an earlier report or post_message wake and excludes parked/failed/stopped members",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-revive-" });
+        const revivedId = "44444444-4444-4000-8000-444444444444";
+        const directOnlyId = "55555555-5555-4000-8000-555555555555";
+        const parkedAllId = "66666666-6666-4000-8000-666666666666";
+        const failedId = "77777777-7777-4000-8000-777777777777";
+        const writeFile = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        // Worker launched earlier at T=1000, reported back to parent at T=2000 (simulating prior turn / disconnect),
+        // then revived via swarm post_message with members.json phase="RUNNING" and no wake_mode parking.
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${revivedId}.json`],
+          JSON.stringify({
+            conversationId: revivedId,
+            subagentDescriptor: { typeName: "self", role: "Swarm Worker (backend)" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeFile(
+          [revivedId, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            timestamp: "2026-12-02T01:00:00.000Z",
+            content: "Implement live sync",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: {
+                  id: "call_swarm_backend",
+                  name: "swarm",
+                  argumentsJson: JSON.stringify({
+                    action: "add",
+                    name: "backend",
+                    brief: "Implement live sync",
+                  }),
+                },
+              },
+            },
+          }),
+        );
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "earlier-report.json"],
+          JSON.stringify({
+            sender: revivedId,
+            timestamp: "2026-12-02T01:05:00.000Z",
+            content: "Disconnected before finishing",
+          }),
+        );
+
+        // directOnlyId exists ONLY in members.json (no subagents/*.json file) and is actively RUNNING.
+        yield* writeFile(
+          [ROOT, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({
+            title: "Swarm recovery",
+            members: {
+              coordinator: {
+                conversation_id: ROOT,
+                role: "coordinator",
+                phase: "RUNNING",
+                wake_mode: "mentions",
+              },
+              backend: {
+                conversation_id: revivedId,
+                role: "worker",
+                phase: "RUNNING",
+                desired_state: "RUNNING",
+                applied_model: "gemini-pro",
+              },
+              helper: {
+                conversation_id: directOnlyId,
+                role: "worker",
+                phase: "RUNNING",
+                desired_state: "RUNNING",
+              },
+              waiter: {
+                conversation_id: parkedAllId,
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: "all",
+              },
+              broken: {
+                conversation_id: failedId,
+                role: "worker",
+                phase: "FAILED",
+                desired_state: "STOPPED",
+              },
+            },
+          }),
+        );
+
+        const liveMembers = yield* readAntigravitySwarmLiveMembers({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        });
+        const byName = new Map(liveMembers.map((member) => [member.name, member]));
+        expect(byName.get("backend")).toMatchObject({
+          conversationId: revivedId,
+          running: true,
+          liveStatus: "running",
+          primaryTaskId: "call_swarm_backend",
+          model: "gemini-pro",
+        });
+        expect(byName.get("helper")).toMatchObject({
+          conversationId: directOnlyId,
+          running: true,
+          liveStatus: "running",
+          primaryTaskId: `swarm:${directOnlyId}`,
+        });
+        expect(byName.get("waiter")).toMatchObject({
+          running: false,
+          parked: true,
+          liveStatus: "waiting",
+        });
+        expect(byName.get("broken")).toMatchObject({
+          running: false,
+          liveStatus: "failed",
+        });
+
+        const atWork = yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: [
+            "call_swarm_backend",
+            `swarm:${directOnlyId}`,
+            `swarm:${parkedAllId}`,
+            `swarm:${failedId}`,
+          ],
+        });
+        expect(atWork.toSorted()).toEqual(
+          ["call_swarm_backend", `swarm:${directOnlyId}`].toSorted(),
+        );
       }),
   );
 });

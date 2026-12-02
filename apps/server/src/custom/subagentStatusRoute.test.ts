@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - temporary profile directory fixture setup in test.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import {
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -15,6 +20,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   SUBAGENT_STATUSES_PATH,
   createSubagentStatusRouteLayer,
+  type SubagentStatusRouteOptions,
   type SubagentStatusesResponse,
 } from "./subagentStatusRoute.ts";
 
@@ -43,11 +49,12 @@ async function runWithDb(
   auth: "unauthenticated" | "no-scope" | "read",
   seed: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError>,
   query = "",
+  options?: SubagentStatusRouteOptions,
 ): Promise<Response> {
   const seedLayer = Layer.effectDiscard(
     Effect.flatMap(SqlClient.SqlClient, (sql) => seed(sql).pipe(Effect.orDie)),
   );
-  const routeLayer = createSubagentStatusRouteLayer();
+  const routeLayer = createSubagentStatusRouteLayer(options);
   const appLayer = Layer.merge(routeLayer, seedLayer).pipe(
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(makeAuthLayer(auth)),
@@ -206,5 +213,152 @@ describe("subagentStatusRoute", () => {
       role: null,
       providerInstanceId: "codex-main",
     });
+  });
+
+  it("reconciles Antigravity native Swarm subagents stuck in failed back to running when members.json shows phase RUNNING", async () => {
+    const profileDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-subagent-swarm-"));
+    const rootSessionId = "aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa";
+    const revivedConvId = "bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb";
+    const parkedConvId = "cccccccc-cccc-4000-8000-cccccccccccc";
+    try {
+      const swarmDir = NodePath.join(
+        profileDir,
+        "antigravity-acp",
+        "brain",
+        rootSessionId,
+        ".system_generated",
+        "swarm",
+      );
+      await NodeFSP.mkdir(swarmDir, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(swarmDir, "members.json"),
+        JSON.stringify({
+          title: "Swarm Live Sync",
+          members: {
+            coordinator: {
+              conversation_id: rootSessionId,
+              role: "coordinator",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+            "backend-native": {
+              conversation_id: revivedConvId,
+              role: "worker",
+              phase: "RUNNING",
+              desired_state: "RUNNING",
+            },
+            "idle-worker": {
+              conversation_id: parkedConvId,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+          },
+        }),
+      );
+
+      const response = await runWithDb(
+        "read",
+        (sql) =>
+          Effect.all([
+            sql`
+              INSERT INTO orchestration_v2_projection_provider_threads (
+                provider_thread_id,
+                thread_id,
+                provider,
+                driver,
+                provider_instance_id,
+                status,
+                updated_at,
+                payload_json
+              ) VALUES (
+                'pt-root',
+                'parent-swarm',
+                'antigravity',
+                'antigravity',
+                'antigravity',
+                'active',
+                '2026-12-02T01:00:00.000Z',
+                ${JSON.stringify({ nativeThreadId: rootSessionId })}
+              )
+            `,
+            sql`
+              INSERT INTO orchestration_v2_projection_subagents (
+                subagent_id,
+                thread_id,
+                run_id,
+                parent_node_id,
+                provider,
+                child_thread_id,
+                origin,
+                status,
+                started_at,
+                completed_at,
+                updated_at,
+                payload_json,
+                driver,
+                provider_instance_id
+              ) VALUES
+              (
+                'sub-revived',
+                'parent-swarm',
+                'run-1',
+                'node-1',
+                'antigravity',
+                'thread:subagent:revived',
+                'provider_native',
+                'failed',
+                '2026-12-02T01:00:00.000Z',
+                '2026-12-02T01:01:00.000Z',
+                '2026-12-02T01:01:00.000Z',
+                ${JSON.stringify({
+                  title: "@backend-native",
+                  role: "worker",
+                  nativeTaskRef: { driver: "antigravity", nativeId: `swarm:${revivedConvId}` },
+                })},
+                'antigravity',
+                'antigravity'
+              ),
+              (
+                'sub-parked',
+                'parent-swarm',
+                'run-1',
+                'node-1',
+                'antigravity',
+                'thread:subagent:parked',
+                'provider_native',
+                'failed',
+                '2026-12-02T01:00:00.000Z',
+                '2026-12-02T01:02:00.000Z',
+                '2026-12-02T01:02:00.000Z',
+                ${JSON.stringify({
+                  title: "@idle-worker",
+                  role: "worker",
+                  nativeTaskRef: { driver: "antigravity", nativeId: `swarm:${parkedConvId}` },
+                })},
+                'antigravity',
+                'antigravity'
+              )
+            `,
+          ]).pipe(Effect.asVoid),
+        "?rootThreadId=parent-swarm",
+        { antigravityProfileDirectories: [profileDir] },
+      );
+
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as SubagentStatusesResponse;
+      expect(body.subagents).toHaveLength(2);
+      expect(body.subagents[0]).toMatchObject({
+        subagentId: "sub-revived",
+        status: "running",
+        completedAt: null,
+      });
+      expect(body.subagents[1]).toMatchObject({
+        subagentId: "sub-parked",
+        status: "failed",
+      });
+    } finally {
+      await NodeFSP.rm(profileDir, { recursive: true, force: true });
+    }
   });
 });

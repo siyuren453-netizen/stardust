@@ -771,7 +771,7 @@ function isSwarmToolName(value: unknown): value is AntigravitySwarmToolName {
   );
 }
 
-function identifyAntigravitySwarmToolCall(
+export function identifyAntigravitySwarmToolCall(
   toolCall: AcpToolCallState,
   rawPayload?: unknown,
 ):

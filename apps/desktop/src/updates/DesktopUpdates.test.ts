@@ -26,6 +26,10 @@ import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { STARDUST_REPOSITORY } from "./stardustUpdate.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Stream_ from "effect/Stream";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
@@ -1728,4 +1732,110 @@ describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
       assert.include(blocked.message ?? "", "Check GitHub Releases");
     });
   });
+
+  it.effect(
+    "blocks install with a clear warning when active tasks or local builds are running and allows force override",
+    () => {
+      const stopCalls: string[] = [];
+      let buildStatusPayload: unknown = {
+        ok: true,
+        jobs: [
+          {
+            jobId: "win-1",
+            project: "微光",
+            platform: "windows",
+            version: "2.7.0",
+            stage: "打包中",
+            percent: 68,
+            status: "running",
+          },
+        ],
+      };
+      const primaryBackend: DesktopBackendPool.DesktopBackendInstance = {
+        id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
+        label: Effect.succeed("Windows"),
+        start: Effect.void,
+        stop: () =>
+          Effect.sync(() => {
+            stopCalls.push("stop");
+          }),
+        currentConfig: Effect.succeedSome({
+          httpBaseUrl: new URL("http://127.0.0.1:3773"),
+        }) as DesktopBackendPool.DesktopBackendInstance["currentConfig"],
+        snapshot: Effect.succeed({
+          desiredRunning: true,
+          ready: true,
+          activePid: Option.some(1000),
+          restartAttempt: 0,
+          restartScheduled: false,
+        }),
+        bootstrapChanges: Stream_.empty,
+        waitForReady: () => Effect.succeed(true),
+      };
+      const harness = makeHarness({
+        stardustFeed,
+        backendInstances: [primaryBackend],
+        checkActiveWork: Effect.succeed({ activeTaskCount: 2, activeBuildCount: 0 }),
+      });
+      const testLayer = Layer.mergeAll(
+        TestClock.layer(),
+        harness.layer.pipe(
+          Layer.provide(
+            Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+              getBearerToken: Effect.succeed("test-token"),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(JSON.stringify(buildStatusPayload), {
+                      status: 200,
+                      headers: { "content-type": "application/json" },
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-downloaded", { version: "1.2.2" });
+          yield* flushCallbacks;
+
+          const blocked = yield* updates.install;
+          assert.isFalse(blocked.accepted);
+          assert.isFalse(blocked.completed);
+          assert.include(blocked.warning ?? "", "2 个活跃任务");
+          assert.include(blocked.warning ?? "", "1 个进行中编译");
+          assert.equal(blocked.state.status, "downloaded");
+          assert.equal(blocked.state.message, blocked.warning);
+          assert.equal(stopCalls.length, 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+
+          // Force override bypasses active-work checks and proceeds with shutdown + quitAndInstall(force: true).
+          buildStatusPayload = { ok: true, jobs: [] };
+          const forced = yield* updates.installWithOptions({ force: true });
+          assert.isTrue(forced.accepted);
+          assert.isUndefined(forced.warning);
+          assert.equal(stopCalls.length, 1);
+          assert.equal(harness.quitAndInstalls(), 1);
+          assert.deepEqual(harness.quitAndInstallOptions.at(-1), {
+            isSilent: true,
+            isForceRunAfter: true,
+            force: true,
+          });
+        }),
+      ).pipe(Effect.provide(testLayer));
+    },
+  );
 });

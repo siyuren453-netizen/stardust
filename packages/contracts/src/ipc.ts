@@ -362,12 +362,14 @@ export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
   state: DesktopUpdateState;
+  warning?: string;
 }
 
 export const DesktopUpdateActionResultSchema = Schema.Struct({
   accepted: Schema.Boolean,
   completed: Schema.Boolean,
   state: DesktopUpdateStateSchema,
+  warning: Schema.optionalKey(Schema.String),
 });
 
 export interface DesktopUpdateCheckResult {
@@ -1275,8 +1277,11 @@ export interface DesktopBridge {
   ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
-  /** With a version, installs only that downloaded build. */
-  installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
+  /** With a version, installs only that downloaded build. Pass `{ force: true }` to bypass active-work guards. */
+  installUpdate: (
+    expectedVersion?: string,
+    options?: { readonly force?: boolean },
+  ) => Promise<DesktopUpdateActionResult>;
   /**
    * T3 Stardust: download offered updates in the background and install them when the app quits.
    * Optional so older desktop shells keep satisfying the bridge.

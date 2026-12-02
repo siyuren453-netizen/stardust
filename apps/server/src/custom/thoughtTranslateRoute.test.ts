@@ -6,7 +6,13 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +23,7 @@ import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { describe, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
   PersonalSyncService,
@@ -25,6 +32,7 @@ import {
 import {
   makeThoughtTranslateRoutes,
   normalizeLlmEndpointUrl,
+  splitTextForTranslate,
   validateUpstreamTargetUrl,
   type DnsLookupFn,
   type ThoughtTranslateRouteOptions,
@@ -843,5 +851,751 @@ describe("thoughtTranslateRoute PersonalSync encrypted API key fallback", () => 
       "Bearer sk-diagnose-stored-key",
       null,
     ]);
+  });
+});
+
+describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom relay channels", () => {
+  function buildHandlerWithRelayServices(input: {
+    readonly credential?: "operate" | "read" | "none";
+    readonly personalSync?: PersonalSyncThoughtTranslatorCredentials | null;
+    readonly settings?: ServerSettings;
+    readonly secrets?: Readonly<Record<string, string | undefined>>;
+    readonly options?: ThoughtTranslateRouteOptions;
+  }) {
+    const baseServices = buildServicesLayer(input.credential ?? "operate");
+    const personalSyncLayer =
+      input.personalSync !== undefined && input.personalSync !== null
+        ? Layer.mock(PersonalSyncService)({
+            getThoughtTranslatorCredentials: Effect.succeed(input.personalSync),
+          })
+        : Layer.empty;
+    const settingsLayer =
+      input.settings !== undefined
+        ? Layer.succeed(ServerSettingsService.ServerSettingsService, {
+            getSettings: Effect.succeed(input.settings),
+          } as unknown as ServerSettingsService.ServerSettingsService["Service"])
+        : Layer.empty;
+    const secretTable = input.secrets;
+    const secretsLayer =
+      secretTable !== undefined
+        ? Layer.succeed(SecretResolver.SecretResolver, {
+            read: (
+              refs: ReadonlyArray<{ readonly provider: string; readonly reference: string }>,
+            ) => Effect.succeed(refs.map((ref) => secretTable[ref.reference])),
+            label: (provider: string) => Effect.succeed(provider),
+          } as unknown as SecretResolver.SecretResolver["Service"])
+        : Layer.empty;
+    const services = Layer.mergeAll(baseServices, personalSyncLayer, settingsLayer, secretsLayer);
+    return HttpRouter.toWebHandler(
+      makeThoughtTranslateRoutes(input.options).pipe(HttpRouter.provideRequest(services)),
+      { disableLogger: true },
+    );
+  }
+
+  it("splits long text along paragraph, line, sentence, and surrogate-safe boundaries losslessly", () => {
+    const paragraphs = `${"First paragraph sentence. ".repeat(350)}\n\n${"Second paragraph line.\n".repeat(350)}\n\n${"Third paragraph content. ".repeat(350)}`;
+    expect(paragraphs.length).toBeGreaterThan(16_000);
+    const chunks = splitTextForTranslate(paragraphs, 12_000);
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(chunks.join("")).toBe(paragraphs);
+    for (const chunk of chunks) {
+      if (chunk.trim().length > 0) {
+        expect(chunk.length).toBeLessThanOrEqual(12_000);
+      }
+    }
+
+    // Surrogate pairs (emoji) are never split across chunk boundaries.
+    const emojiWall = "😀".repeat(25);
+    const emojiChunks = splitTextForTranslate(emojiWall, 11);
+    expect(emojiChunks.join("")).toBe(emojiWall);
+    for (const chunk of emojiChunks) {
+      expect(chunk.length % 2).toBe(0);
+    }
+  });
+
+  it("translates >16,000-char thoughts via chunking and stitching in both LLM and machine modes, while rejecting >200,000 chars", async () => {
+    const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+    const llmChunkInputs: string[] = [];
+    const machineChunkInputs: string[] = [];
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("translate.googleapis.com")) {
+        const parsed = new URL(url);
+        const query = parsed.searchParams.get("q") ?? "";
+        machineChunkInputs.push(query);
+        return new Response(JSON.stringify([[[`[M:${machineChunkInputs.length}]`, query]]]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      const userText = parsedBody.messages?.find((m) => m.role === "user")?.content ?? "";
+      llmChunkInputs.push(userText);
+      const tag = userText.startsWith("PARA-1")
+        ? "第一段译文"
+        : userText.startsWith("PARA-2")
+          ? "第二段译文"
+          : "第三段译文";
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: tag } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const { handler, dispose } = buildHandler("operate", {
+      fetchImpl: fetchSpy,
+      dnsLookup: publicDns,
+    });
+    try {
+      const longLlmText = [
+        `PARA-1 ${"a".repeat(8_500)}`,
+        `PARA-2 ${"b".repeat(8_500)}`,
+        `PARA-3 ${"c".repeat(8_500)}`,
+      ].join("\n\n");
+      expect(longLlmText.length).toBeGreaterThan(25_000);
+
+      const llmRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: longLlmText,
+          baseUrl: "https://api.example.com/v1",
+          model: "gpt-4o-mini",
+          apiKey: "sk-test",
+        }),
+      );
+      expect(llmRes.status).toBe(200);
+      const llmJson = (await llmRes.json()) as { ok: boolean; translatedText: string };
+      expect(llmJson.ok).toBe(true);
+      expect(llmChunkInputs).toHaveLength(3);
+      for (const chunk of llmChunkInputs) {
+        expect(chunk.length).toBeLessThanOrEqual(12_000);
+      }
+      expect(llmJson.translatedText).toBe("第一段译文\n\n第二段译文\n\n第三段译文");
+
+      const longMachineText = Array.from(
+        { length: 14 },
+        (_, idx) => `Segment-${idx} ${"x".repeat(1_200)}`,
+      ).join("\n\n");
+      expect(longMachineText.length).toBeGreaterThan(16_000);
+
+      const machineRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "machine",
+          text: longMachineText,
+        }),
+      );
+      expect(machineRes.status).toBe(200);
+      const machineJson = (await machineRes.json()) as { ok: boolean; translatedText: string };
+      expect(machineJson.ok).toBe(true);
+      expect(machineChunkInputs.length).toBeGreaterThan(10);
+      for (const chunk of machineChunkInputs) {
+        expect(chunk.length).toBeLessThanOrEqual(1_400);
+      }
+      expect(machineJson.translatedText).toContain("[M:1]\n\n[M:2]");
+
+      // Hard anti-DoS cap (>200,000 chars) returns 400 immediately without invoking upstream.
+      const fetchCountBeforeCap = fetchSpy.mock.calls.length;
+      const hugeRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "z".repeat(200_001),
+          baseUrl: "https://api.example.com/v1",
+          model: "gpt-4o-mini",
+          apiKey: "sk-test",
+        }),
+      );
+      expect(hugeRes.status).toBe(400);
+      const hugeJson = (await hugeRes.json()) as { ok: boolean; errorCode: string };
+      expect(hugeJson).toMatchObject({ ok: false, errorCode: "invalid_request" });
+      expect(fetchSpy).toHaveBeenCalledTimes(fetchCountBeforeCap);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("deduplicates concurrent identical translation requests into a single upstream call", async () => {
+    let releaseUpstream!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => {
+      releaseUpstream = resolve;
+    });
+    let resolveResponse!: () => void;
+    const responseGate = new Promise<void>((resolve) => {
+      resolveResponse = resolve;
+    });
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {
+      releaseUpstream();
+      await responseGate;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "去重后的译文" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const { handler, dispose } = buildHandler("operate", {
+      fetchImpl: fetchSpy,
+      maxConcurrency: 1,
+      maxQueue: 0,
+    });
+    try {
+      const payload = {
+        mode: "llm" as const,
+        text: "Same thought arriving from three tabs simultaneously",
+        baseUrl: "http://127.0.0.1:11434",
+        model: "qwen2.5:7b",
+      };
+      const pending = [
+        handler(postJson("/api/custom/translate", payload)),
+        handler(postJson("/api/custom/translate", payload)),
+        handler(postJson("/api/custom/translate", payload)),
+      ];
+      await upstreamStarted;
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      resolveResponse();
+      const responses = await Promise.all(pending);
+      expect(responses.map((res) => res.status)).toEqual([200, 200, 200]);
+      const bodies = (await Promise.all(responses.map((res) => res.json()))) as Array<{
+        ok: boolean;
+        translatedText: string;
+      }>;
+      expect(bodies.map((b) => b.translatedText)).toEqual([
+        "去重后的译文",
+        "去重后的译文",
+        "去重后的译文",
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it.live(
+    "keeps shared in-flight upstream alive when one deduplicated caller cancels, and aborts only when all callers cancel",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const capturedSignals: AbortSignal[] = [];
+          const fetchStarted1 = yield* Deferred.make<void>();
+          let releaseFetch1!: () => void;
+          const fetch1Gate = new Promise<void>((resolve) => {
+            releaseFetch1 = resolve;
+          });
+          const fetchStarted2 = yield* Deferred.make<void>();
+          const upstreamAborted2 = yield* Deferred.make<void>();
+          const interruptedA = yield* Deferred.make<void>();
+          let interruptCount = 0;
+
+          const fetchSpy = vi.fn<typeof fetch>().mockImplementation((_input, init) => {
+            const callIndex = capturedSignals.length + 1;
+            const signal = init?.signal;
+            if (signal) capturedSignals.push(signal);
+            if (callIndex === 1) {
+              Deferred.doneUnsafe(fetchStarted1, Effect.void);
+              return fetch1Gate.then(
+                () =>
+                  new Response(
+                    JSON.stringify({
+                      choices: [{ message: { content: "共享调用未被单方取消中断" } }],
+                    }),
+                    { status: 200, headers: { "content-type": "application/json" } },
+                  ),
+              );
+            }
+            Deferred.doneUnsafe(fetchStarted2, Effect.void);
+            return new Promise<Response>((_resolve, reject) => {
+              signal?.addEventListener(
+                "abort",
+                () => {
+                  Deferred.doneUnsafe(upstreamAborted2, Effect.void);
+                  reject(new DOMException("Aborted", "AbortError"));
+                },
+                { once: true },
+              );
+            });
+          });
+
+          const post = yield* buildServerClient(
+            "operate",
+            {
+              fetchImpl: fetchSpy,
+              maxConcurrency: 2,
+              timeoutMs: 30_000,
+            },
+            {
+              onServerInterrupt: () => {
+                interruptCount += 1;
+                if (interruptCount === 1) {
+                  Deferred.doneUnsafe(interruptedA, Effect.void);
+                }
+              },
+            },
+          );
+
+          // Case 1: Caller A cancels while Caller B is still waiting -> upstream must NOT abort.
+          const body1 = {
+            mode: "llm",
+            text: "Shared dedup survival test",
+            baseUrl: "http://127.0.0.1:11434",
+            model: "qwen2.5:7b",
+          };
+          const fiberA = yield* post("/api/custom/translate", body1).pipe(Effect.forkChild);
+          yield* Deferred.await(fetchStarted1);
+          const fiberB = yield* post("/api/custom/translate", body1).pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          yield* Fiber.interrupt(fiberA);
+          yield* Deferred.await(interruptedA);
+          expect(capturedSignals[0]?.aborted).toBe(false);
+
+          releaseFetch1();
+          const responseB = yield* Fiber.join(fiberB);
+          expect(responseB.status).toBe(200);
+          const jsonB = (yield* responseB.json) as { ok: boolean; translatedText: string };
+          expect(jsonB).toMatchObject({ ok: true, translatedText: "共享调用未被单方取消中断" });
+          expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+          // Case 2: Both callers cancel -> upstream aborts immediately.
+          const body2 = {
+            mode: "llm",
+            text: "Shared dedup full cancellation test",
+            baseUrl: "http://127.0.0.1:11434",
+            model: "qwen2.5:7b",
+          };
+          const fiberC = yield* post("/api/custom/translate", body2).pipe(Effect.forkChild);
+          yield* Deferred.await(fetchStarted2);
+          const fiberD = yield* post("/api/custom/translate", body2).pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          yield* Fiber.interrupt(fiberC);
+          expect(capturedSignals[1]?.aborted).toBe(false);
+          yield* Fiber.interrupt(fiberD);
+          yield* Deferred.await(upstreamAborted2);
+          expect(capturedSignals[1]?.aborted).toBe(true);
+        }),
+      ),
+  );
+
+  it("caches successful translations by SHA-256 content hash with LRU eviction, TTL expiry, no error caching, and auth enforcement", async () => {
+    let nowMs = 10_000;
+    let shouldFail = false;
+    let upstreamCount = 0;
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      upstreamCount += 1;
+      if (shouldFail) {
+        return new Response("upstream failure", { status: 500 });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      const text = body.messages?.find((m) => m.role === "user")?.content ?? "";
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `译:${text.trim()}#${upstreamCount}` } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const routeOptions: ThoughtTranslateRouteOptions = {
+      fetchImpl: fetchSpy,
+      cacheMaxEntries: 2,
+      cacheTtlMs: 5_000,
+      now: () => nowMs,
+    };
+    const operateServices = buildServicesLayer("operate");
+    const unauthServices = buildServicesLayer("none");
+    const sharedRoutes = makeThoughtTranslateRoutes(routeOptions);
+    const authed = HttpRouter.toWebHandler(
+      sharedRoutes.pipe(HttpRouter.provideRequest(operateServices)),
+      { disableLogger: true },
+    );
+    const unauth = HttpRouter.toWebHandler(
+      sharedRoutes.pipe(HttpRouter.provideRequest(unauthServices)),
+      { disableLogger: true },
+    );
+
+    try {
+      // 1. Miss -> populates cache.
+      const resA1 = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought A\r\nLine 2",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(resA1.status).toBe(200);
+      expect(await resA1.json()).toMatchObject({
+        ok: true,
+        cached: false,
+        translatedText: "译:Thought A\r\nLine 2#1",
+      });
+
+      // 2. Hit with normalized newline/trim -> returns cached: true without calling upstream.
+      const resA2 = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "  Thought A\nLine 2  ",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(resA2.status).toBe(200);
+      expect(await resA2.json()).toMatchObject({
+        ok: true,
+        cached: true,
+        translatedText: "译:Thought A\r\nLine 2#1",
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Unauthenticated request for the exact same cached text MUST still fail with 401.
+      const resUnauth = await unauth.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought A\nLine 2",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(resUnauth.status).toBe(401);
+
+      // 4. LRU order check (capacity 2): insert B, touch A, insert C -> B is evicted, A stays cached.
+      await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought B",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      // Touch A so B becomes least-recently-used.
+      const touchA = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought A\nLine 2",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect((await touchA.json()) as Record<string, unknown>).toMatchObject({ cached: true });
+
+      await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought C",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+      // A must still hit cache; B must miss (evicted).
+      const checkA = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought A\nLine 2",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect((await checkA.json()) as Record<string, unknown>).toMatchObject({ cached: true });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+      const checkB = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought B",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect((await checkB.json()) as Record<string, unknown>).toMatchObject({ cached: false });
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+
+      // 5. Failed upstream responses are never cached.
+      shouldFail = true;
+      const failedRes = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought Fail",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(failedRes.status).toBe(502);
+      shouldFail = false;
+      const recoveredRes = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought Fail",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(recoveredRes.status).toBe(200);
+      expect((await recoveredRes.json()) as Record<string, unknown>).toMatchObject({
+        cached: false,
+      });
+
+      // 6. TTL expiration causes a fresh upstream call.
+      nowMs += 6_000;
+      const afterTtl = await authed.handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Thought Fail",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+        }),
+      );
+      expect(afterTtl.status).toBe(200);
+      expect((await afterTtl.json()) as Record<string, unknown>).toMatchObject({ cached: false });
+    } finally {
+      await authed.dispose();
+      await unauth.dispose();
+    }
+  });
+
+  it("reuses explicit and auto-discovered custom relay provider instances via ServerSettings + SecretResolver with SSRF checks", async () => {
+    const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+    const seenRequests: Array<{
+      url: string;
+      auth: string | null;
+      xApiKey: string | null;
+      model: string;
+    }> = [];
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      seenRequests.push({
+        url,
+        auth: headers.get("Authorization"),
+        xApiKey: headers.get("x-api-key"),
+        model: parsedBody.model ?? "",
+      });
+      if (url.endsWith("/v1/messages")) {
+        return new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "Anthropic 中转站翻译结果" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "OpenAI 中转站翻译结果" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const relayDisabledId = ProviderInstanceId.make("relay-disabled");
+    const relayOpenAiId = ProviderInstanceId.make("relay-openai");
+    const relayClaudeId = ProviderInstanceId.make("relay-claude");
+    const relayCodexId = ProviderInstanceId.make("relay-codex");
+    const relaySsrfId = ProviderInstanceId.make("relay-ssrf");
+    const relayNoKeyId = ProviderInstanceId.make("relay-no-key");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [relayDisabledId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          displayName: "Disabled Relay",
+          enabled: false,
+          config: {
+            enabled: false,
+            protocol: "openai-compatible",
+            baseUrl: "https://disabled.example.com/v1",
+            apiKey: "sk-disabled",
+            customModels: ["disabled-model"],
+          },
+        },
+        [relayOpenAiId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          displayName: "My OpenAI Relay",
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://relay.example.com/v1",
+            apiKey: {
+              $t3Secret: 1,
+              provider: SecretProviderId.make("env"),
+              reference: "RELAY_OPENAI_KEY",
+            },
+            customModels: [{ slug: "deepseek-chat" }],
+          },
+        },
+        [relayClaudeId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Claude Relay",
+          enabled: true,
+          config: {
+            enabled: true,
+            customApiBaseUrl: "https://claude-relay.example.com",
+            customApiKey: {
+              $t3Secret: 1,
+              provider: SecretProviderId.make("env"),
+              reference: "RELAY_CLAUDE_KEY",
+            },
+            customApiAuthMode: "api-key",
+            customModels: ["claude-3-5-haiku"],
+          },
+        },
+        [relayCodexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex Relay",
+          enabled: true,
+          config: {
+            enabled: true,
+            setupMode: "existing",
+            customApiBaseUrl: "https://codex-relay.example.com/v1",
+            customApiKey: "sk-codex-relay",
+            customModels: ["gpt-4.1-mini"],
+          },
+        },
+        [relaySsrfId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          displayName: "SSRF Relay",
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "http://169.254.169.254/v1",
+            apiKey: "sk-ssrf",
+            customModels: ["gpt-4o-mini"],
+          },
+        },
+        [relayNoKeyId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          displayName: "No Key Relay",
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://nokey.example.com/v1",
+            apiKey: "",
+            customModels: ["gpt-4o-mini"],
+          },
+        },
+      },
+    };
+
+    const { handler, dispose } = buildHandlerWithRelayServices({
+      settings,
+      secrets: {
+        RELAY_OPENAI_KEY: "sk-secret-openai-relay",
+        RELAY_CLAUDE_KEY: "sk-secret-claude-relay",
+      },
+      options: { fetchImpl: fetchSpy, dnsLookup: publicDns },
+    });
+
+    try {
+      // 1. Auto-fallback picks enabled customApi (skipping disabled one) and resolves SecretReference.
+      const autoRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Auto relay fallback thought",
+        }),
+      );
+      expect(autoRes.status).toBe(200);
+      expect(await autoRes.json()).toMatchObject({
+        ok: true,
+        translatedText: "OpenAI 中转站翻译结果",
+      });
+
+      // 2. Explicit providerInstanceId for claudeAgent custom relay uses Anthropic /v1/messages & x-api-key.
+      const claudeRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Anthropic relay thought",
+          providerInstanceId: "relay-claude",
+        }),
+      );
+      expect(claudeRes.status).toBe(200);
+      expect(await claudeRes.json()).toMatchObject({
+        ok: true,
+        translatedText: "Anthropic 中转站翻译结果",
+      });
+
+      // 3. Explicit instanceId alias for codex custom relay works on /diagnose as well.
+      const codexDiagRes = await handler(
+        postJson("/api/custom/translate/diagnose", {
+          mode: "llm",
+          instanceId: "relay-codex",
+        }),
+      );
+      expect(codexDiagRes.status).toBe(200);
+      expect(await codexDiagRes.json()).toMatchObject({
+        ok: true,
+        target: "https://codex-relay.example.com/v1/chat/completions",
+      });
+
+      expect(seenRequests).toEqual([
+        {
+          url: "https://relay.example.com/v1/chat/completions",
+          auth: "Bearer sk-secret-openai-relay",
+          xApiKey: null,
+          model: "deepseek-chat",
+        },
+        {
+          url: "https://claude-relay.example.com/v1/messages",
+          auth: null,
+          xApiKey: "sk-secret-claude-relay",
+          model: "claude-3-5-haiku",
+        },
+        {
+          url: "https://codex-relay.example.com/v1/chat/completions",
+          auth: "Bearer sk-codex-relay",
+          xApiKey: null,
+          model: "gpt-4.1-mini",
+        },
+      ]);
+
+      // 4. Explicit unknown, disabled, missing-key, or baseUrl-override instances return clear 400 errors.
+      for (const badBody of [
+        { mode: "llm", text: "Hello", providerInstanceId: "does-not-exist" },
+        { mode: "llm", text: "Hello", providerInstanceId: "relay-disabled" },
+        { mode: "llm", text: "Hello", providerInstanceId: "relay-no-key" },
+        {
+          mode: "llm",
+          text: "Hello",
+          providerInstanceId: "relay-openai",
+          baseUrl: "https://evil.example.com/v1",
+        },
+      ]) {
+        const badRes = await handler(postJson("/api/custom/translate", badBody));
+        expect(badRes.status).toBe(400);
+        expect(await badRes.json()).toMatchObject({ ok: false, errorCode: "invalid_request" });
+      }
+
+      // 5. Saved custom relay targeting metadata IP is blocked by validateUpstreamTargetUrl (SSRF).
+      const ssrfRes = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "SSRF probe",
+          providerInstanceId: "relay-ssrf",
+        }),
+      );
+      expect(ssrfRes.status).toBe(400);
+      expect(await ssrfRes.json()).toMatchObject({ ok: false, errorCode: "ssrf_blocked" });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      await dispose();
+    }
   });
 });

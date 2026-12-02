@@ -69,6 +69,9 @@ const electronMock = vi.hoisted(() => {
       activeBlockers.delete(id);
     }),
     powerSaveIsStarted: vi.fn((id: number) => activeBlockers.has(id)),
+    clipboardWriteText: vi.fn(),
+    getLoginItemSettings: vi.fn(() => ({ wasOpenedAsHidden: false })),
+    setLoginItemSettings: vi.fn(),
     reset() {
       trays.length = 0;
       menuTemplates.length = 0;
@@ -78,11 +81,22 @@ const electronMock = vi.hoisted(() => {
       this.powerSaveStart.mockClear();
       this.powerSaveStop.mockClear();
       this.powerSaveIsStarted.mockClear();
+      this.clipboardWriteText.mockClear();
+      this.getLoginItemSettings.mockReset();
+      this.getLoginItemSettings.mockReturnValue({ wasOpenedAsHidden: false });
+      this.setLoginItemSettings.mockClear();
     },
   };
 });
 
 vi.mock("electron", () => ({
+  app: {
+    getLoginItemSettings: electronMock.getLoginItemSettings,
+    setLoginItemSettings: electronMock.setLoginItemSettings,
+  },
+  clipboard: {
+    writeText: electronMock.clipboardWriteText,
+  },
   Tray: electronMock.MockTray,
   Menu: { buildFromTemplate: electronMock.buildFromTemplate },
   nativeImage: { createFromPath: electronMock.createFromPath },
@@ -130,7 +144,11 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
-import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
+import {
+  sharedWindowsPowerSaveBlocker,
+  sharedWindowsTrayKeepAlive,
+} from "../window/WindowsDesktopPolish.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
@@ -174,6 +192,13 @@ interface StubbedDesktop {
   readonly lifecycle?: DesktopLifecycle.DesktopLifecycle["Service"];
   readonly prepareForShutdown?: Effect.Effect<boolean>;
   readonly revealOrCreateMain?: Effect.Effect<void>;
+  readonly showConnectingSplash?: Effect.Effect<void>;
+  readonly dispatchMenuAction?: (
+    action: string,
+    options?: { readonly reveal?: boolean },
+  ) => Effect.Effect<void>;
+  readonly serverExposureState?: { readonly endpointUrl: string | null };
+  readonly args?: ReadonlyArray<string>;
 }
 
 function createAppEventHub() {
@@ -315,7 +340,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           revealOrCreateMain: stub.revealOrCreateMain ?? Effect.void,
           prepareForShutdown: stub.prepareForShutdown ?? Effect.succeed(true),
           flushMainWindowBounds: Effect.void,
-          showConnectingSplash: Effect.void,
+          showConnectingSplash: stub.showConnectingSplash ?? Effect.void,
+          dispatchMenuAction: stub.dispatchMenuAction ?? (() => Effect.void),
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
           primary: Effect.succeed({
@@ -325,6 +351,13 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           list: Effect.succeed(stub.backends ?? []),
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
+          getState: Effect.succeed({
+            mode: stub.serverExposureState?.endpointUrl ? "network-accessible" : "local-only",
+            endpointUrl: stub.serverExposureState?.endpointUrl ?? null,
+            advertisedHost: null,
+            tailscaleServeEnabled: false,
+            tailscaleServePort: 443,
+          }),
           configureFromSettings: () => Effect.succeed({ mode: "local-only" }),
           backendConfig: Effect.succeed({ httpBaseUrl: new URL("http://127.0.0.1:3773") }),
         } as unknown as DesktopServerExposure.DesktopServerExposure["Service"]),
@@ -347,7 +380,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           } as DesktopAssets.DesktopAssets["Service"]),
         )
       : baseApp;
-    return yield* runApp.pipe(
+    const withArgs = stub.args
+      ? runApp.pipe(Effect.provideService(HostProcess.Arguments, stub.args))
+      : runApp;
+    return yield* withArgs.pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(BrowserImport.BrowserImport, {}),
@@ -694,10 +730,12 @@ it.effect(
       assert.isFalse(tray.isDestroyed());
       assert.equal(electronMock.activeBlockers.size, 1);
 
-      const togglePowerSave = electronMock.menuTemplates[0]![1]!;
+      const togglePowerSave = electronMock.menuTemplates[0]!.find(
+        (item) => item.label === "长任务防休眠",
+      )!;
       togglePowerSave.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       assert.equal(electronMock.activeBlockers.size, 0);
-      electronMock.menuTemplates[1]![1]!.click?.(
+      electronMock.menuTemplates[1]!.find((item) => item.label === "长任务防休眠")!.click?.(
         {} as Electron.MenuItem,
         undefined,
         {} as Electron.KeyboardEvent,
@@ -718,5 +756,93 @@ it.effect(
       assert.equal(tray.destroy.mock.calls.length, 1);
       assert.equal(electronMock.activeBlockers.size, 0);
       assert.isUndefined(hub.listeners.get("will-quit"));
+    }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect(
+  "starts hidden in Windows system tray on --hidden without showing splash or main window, and wires quick tray actions",
+  () =>
+    Effect.gen(function* () {
+      electronMock.reset();
+      sharedWindowsTrayKeepAlive.reset();
+      const hub = createAppEventHub();
+      const windowStarted = yield* Deferred.make<void>();
+      const activationStarted = yield* Deferred.make<void>();
+      const revealCalled = yield* Deferred.make<void>();
+      const allMenuActionsDispatched = yield* Deferred.make<void>();
+      const clipboardWritten = yield* Deferred.make<string>();
+      const splashShown: string[] = [];
+      const menuActions: Array<{ readonly action: string; readonly reveal?: boolean }> = [];
+      electronMock.clipboardWriteText.mockImplementation((text: string) => {
+        Deferred.doneUnsafe(clipboardWritten, Exit.succeed(text));
+      });
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        environment: { platform: "win32", displayName: "微光", isPackaged: true },
+        fileSystem: FileSystem.layerNoop({}),
+        record: () => Effect.void,
+        windowStarted,
+        activationStarted,
+        registerLinuxUrlHandler: Effect.void,
+        args: ["Stardust.exe", "--hidden"],
+        iconPaths: {
+          ico: Option.some("C:\\app\\icon.ico"),
+          icns: Option.none(),
+          png: Option.none(),
+        },
+        onAppEvent: hub.on,
+        serverExposureState: { endpointUrl: "http://192.168.1.50:3773" },
+        showConnectingSplash: Effect.sync(() => {
+          splashShown.push("splash");
+        }),
+        revealOrCreateMain: Deferred.succeed(revealCalled, undefined).pipe(Effect.asVoid),
+        dispatchMenuAction: (action, options) =>
+          Effect.gen(function* () {
+            menuActions.push({
+              action,
+              ...(options?.reveal === undefined ? {} : { reveal: options.reveal }),
+            });
+            if (menuActions.length >= 3) {
+              yield* Deferred.succeed(allMenuActionsDispatched, undefined);
+            }
+          }),
+      });
+
+      yield* Deferred.await(activationStarted);
+      assert.equal(electronMock.trays.length, 1);
+      assert.equal(splashShown.length, 0);
+      assert.isFalse(yield* Deferred.isDone(windowStarted));
+      assert.isTrue(sharedWindowsTrayKeepAlive.isStartHiddenPending());
+
+      const template = electronMock.menuTemplates[0]!;
+      template
+        .find((item) => item.label === "新建会话")
+        ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      template
+        .find((item) => item.label === "打开助手")
+        ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      template
+        .find((item) => item.label === "打开文件互传")
+        ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      yield* Deferred.await(allMenuActionsDispatched);
+      assert.deepEqual(menuActions, [
+        { action: "new-thread", reveal: true },
+        { action: "open-assistant", reveal: true },
+        { action: "open-file-transfer", reveal: true },
+      ]);
+      assert.isFalse(sharedWindowsTrayKeepAlive.isStartHiddenPending());
+
+      template
+        .find((item) => item.label === "复制配对地址")
+        ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      assert.equal(yield* Deferred.await(clipboardWritten), "http://192.168.1.50:3773");
+
+      electronMock.trays[0]!.listeners.get("click")?.();
+      yield* Deferred.await(revealCalled);
+
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+      sharedWindowsTrayKeepAlive.reset();
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

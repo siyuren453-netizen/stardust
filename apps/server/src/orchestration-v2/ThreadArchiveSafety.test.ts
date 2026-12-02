@@ -3,6 +3,7 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   TurnItemId,
   ProjectId,
   ProviderDriverKind,
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -35,14 +37,16 @@ const adapter = {
   openSession: () => Effect.die("Archive tests must never start a provider"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const database = SqlitePersistence.layerMemory;
+const peerDispatchLayer = PeerThreadDispatchService.layer.pipe(Layer.provide(database));
 const layer = Layer.mergeAll(
   database,
+  peerDispatchLayer,
   ProjectionStore.layer.pipe(Layer.provide(database)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "archive-safety" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: database, runEffectWorker: false },
-  ),
+  ).pipe(Layer.provideMerge(peerDispatchLayer)),
 );
 const root = ThreadId.make("archive:original");
 const create = Effect.gen(function* () {
@@ -158,7 +162,7 @@ it.effect("checks enabled bound schedules without decoding prompts or pausing or
 );
 
 it.effect(
-  "blocks active direct child agents, then archives only the original leaving child and fork intact",
+  "blocks active direct child agents, then cascades archive to child subagent while leaving standalone fork intact and restores symmetrically",
   () =>
     Effect.gen(function* () {
       yield* create;
@@ -196,8 +200,14 @@ it.effect(
         threadId: root,
         requireIdle: true,
       });
-      assert.isNotNull((yield* projections.getThread(root)).archivedAt);
-      assert.isNull((yield* projections.getThread(ThreadId.make("subagent"))).archivedAt);
+      const archivedRoot = yield* projections.getThread(root);
+      const archivedSubagent = yield* projections.getThread(ThreadId.make("subagent"));
+      assert.isNotNull(archivedRoot.archivedAt);
+      assert.isNotNull(archivedSubagent.archivedAt);
+      assert.equal(
+        DateTime.toEpochMillis(archivedSubagent.archivedAt!),
+        DateTime.toEpochMillis(archivedRoot.archivedAt!),
+      );
       assert.isNull((yield* projections.getThread(ThreadId.make("fork"))).archivedAt);
       yield* orchestrator.dispatch({
         type: "thread.unarchive",
@@ -205,6 +215,7 @@ it.effect(
         threadId: root,
       });
       assert.isNull((yield* projections.getThread(root)).archivedAt);
+      assert.isNull((yield* projections.getThread(ThreadId.make("subagent"))).archivedAt);
     }).pipe(Effect.provide(layer)),
 );
 
@@ -283,5 +294,199 @@ it.effect(
       assert.equal(new Set(ids).size, 90);
       assert.isNotNull((yield* projections.getThread(root)).archivedAt);
       assert.deepEqual(yield* sql`SELECT COUNT(*) AS count FROM orchestration_events`, before);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "cascades 2-level and 3-level archive via lineage and subagents table, skips deleted/earlier-archived/protected assistants, cancels peer waits, and unarchives symmetrically",
+  () =>
+    Effect.gen(function* () {
+      yield* create;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const peerDispatch = yield* PeerThreadDispatchService.PeerThreadDispatchService;
+      const original = yield* projections.getThread(root);
+      const baseTime = yield* DateTime.now;
+      const earlierArchivedAt = DateTime.subtract(baseTime, { minutes: 10 });
+
+      const childLineage = ThreadId.make("archive:child-lineage");
+      const grandChildViaSubagents = ThreadId.make("archive:grandchild-subagents");
+      const childEarlierArchived = ThreadId.make("archive:child-earlier-archived");
+      const grandChildUnderEarlier = ThreadId.make("archive:grandchild-under-earlier");
+      const childDeleted = ThreadId.make("archive:child-deleted");
+      const childProtectedButler = ThreadId.make("archive:child-butler");
+      const childProtectedAssistant = ThreadId.make("archive:child-assistant");
+      const externalPeer = ThreadId.make("archive:external-peer");
+
+      const seedThread = (id: ThreadId, overrides: Partial<typeof original>) =>
+        projections.apply({
+          id: EventId.make(`seed:${id}`),
+          type: "thread.created",
+          threadId: id,
+          occurredAt: baseTime,
+          payload: {
+            ...original,
+            ...overrides,
+            id,
+          },
+        });
+
+      // Level 2 via lineage.parentThreadId
+      yield* seedThread(childLineage, {
+        lineage: {
+          parentThreadId: root,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+      // Level 3 linked ONLY via orchestration_v2_projection_subagents (no parentThreadId in lineage)
+      yield* seedThread(grandChildViaSubagents, {
+        lineage: {
+          parentThreadId: null,
+          rootThreadId: grandChildViaSubagents,
+          relationshipToParent: null,
+        },
+      });
+      const seedSubagentLink = (id: string, parentId: ThreadId, childId: ThreadId) =>
+        projections.apply({
+          id: EventId.make(`subagent:${id}`),
+          type: "subagent.updated",
+          threadId: parentId,
+          occurredAt: baseTime,
+          payload: {
+            id: NodeId.make(id),
+            threadId: parentId,
+            runId: null,
+            parentNodeId: NodeId.make(`parent-node:${id}`),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Delegated task",
+            title: "Delegated child",
+            model: "gpt-6",
+            status: "completed",
+            result: "done",
+            startedAt: baseTime,
+            completedAt: baseTime,
+            updatedAt: baseTime,
+          },
+        });
+      yield* seedSubagentLink("sub:l3", childLineage, grandChildViaSubagents);
+      // Deliberate cycle edge back to root to verify cycle protection
+      yield* seedSubagentLink("sub:cycle", grandChildViaSubagents, root);
+
+      // Earlier manually-archived child + active grandchild beneath it
+      yield* seedThread(childEarlierArchived, {
+        archivedAt: earlierArchivedAt,
+        lineage: {
+          parentThreadId: root,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+      yield* seedThread(grandChildUnderEarlier, {
+        lineage: {
+          parentThreadId: childEarlierArchived,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+
+      // Deleted child
+      yield* seedThread(childDeleted, {
+        deletedAt: earlierArchivedAt,
+        lineage: {
+          parentThreadId: root,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+
+      // Protected butler & assistant profiles must never be cascaded
+      yield* seedThread(childProtectedButler, {
+        assistantProfile: { kind: "butler", role: "Butler", instructions: "Assist user" },
+        lineage: {
+          parentThreadId: root,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+      yield* seedThread(childProtectedAssistant, {
+        assistantProfile: { kind: "assistant", role: "Reviewer", instructions: "Review code" },
+        lineage: {
+          parentThreadId: root,
+          rootThreadId: root,
+          relationshipToParent: "subagent",
+        },
+      });
+
+      // External peer thread waiting on grandchild via PeerThreadDispatchService
+      yield* seedThread(externalPeer, {
+        lineage: {
+          parentThreadId: null,
+          rootThreadId: externalPeer,
+          relationshipToParent: null,
+        },
+      });
+      yield* peerDispatch.dispatch({
+        sourceThreadId: externalPeer,
+        targetThreadId: grandChildViaSubagents,
+        prompt: "Check grandchild result",
+      });
+      assert.isTrue(yield* peerDispatch.hasActiveWait(grandChildViaSubagents));
+
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive:cascade-all"),
+        threadId: root,
+      });
+
+      const parentAfter = yield* projections.getThread(root);
+      const childLineageAfter = yield* projections.getThread(childLineage);
+      const grandChildSubAfter = yield* projections.getThread(grandChildViaSubagents);
+      const childEarlierAfter = yield* projections.getThread(childEarlierArchived);
+      const grandChildUnderEarlierAfter = yield* projections.getThread(grandChildUnderEarlier);
+      const childDeletedAfter = yield* projections.getThread(childDeleted);
+      const butlerAfter = yield* projections.getThread(childProtectedButler);
+      const assistantAfter = yield* projections.getThread(childProtectedAssistant);
+
+      assert.isNotNull(parentAfter.archivedAt);
+      const sharedMs = DateTime.toEpochMillis(parentAfter.archivedAt!);
+      assert.equal(DateTime.toEpochMillis(childLineageAfter.archivedAt!), sharedMs);
+      assert.equal(DateTime.toEpochMillis(grandChildSubAfter.archivedAt!), sharedMs);
+      assert.equal(DateTime.toEpochMillis(grandChildUnderEarlierAfter.archivedAt!), sharedMs);
+
+      // Earlier manually-archived child keeps its original timestamp; deleted & protected assistants untouched.
+      assert.equal(
+        DateTime.toEpochMillis(childEarlierAfter.archivedAt!),
+        DateTime.toEpochMillis(earlierArchivedAt),
+      );
+      assert.isNull(childDeletedAfter.archivedAt);
+      assert.isNull(butlerAfter.archivedAt);
+      assert.isNull(assistantAfter.archivedAt);
+
+      // Cross-thread wait on cascaded grandchild was cancelled automatically.
+      assert.isFalse(yield* peerDispatch.hasActiveWait(grandChildViaSubagents));
+
+      // Symmetric unarchive restores ONLY descendants archived together with parent.
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("unarchive:cascade-all"),
+        threadId: root,
+      });
+
+      assert.isNull((yield* projections.getThread(root)).archivedAt);
+      assert.isNull((yield* projections.getThread(childLineage)).archivedAt);
+      assert.isNull((yield* projections.getThread(grandChildViaSubagents)).archivedAt);
+      assert.isNull((yield* projections.getThread(grandChildUnderEarlier)).archivedAt);
+      // Earlier manually-archived child stays archived!
+      assert.equal(
+        DateTime.toEpochMillis((yield* projections.getThread(childEarlierArchived)).archivedAt!),
+        DateTime.toEpochMillis(earlierArchivedAt),
+      );
     }).pipe(Effect.provide(layer)),
 );

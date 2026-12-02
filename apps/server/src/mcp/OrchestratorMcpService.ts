@@ -16,6 +16,11 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
+  type OrchestratorMcpFileTransferItem,
+  type OrchestratorMcpFileTransferListInput,
+  type OrchestratorMcpFileTransferListResult,
+  type OrchestratorMcpFileTransferReadInput,
+  type OrchestratorMcpFileTransferReadResult,
   type OrchestratorMcpUsageLimitsInput,
   type OrchestratorMcpUsageLimitsResult,
   type OrchestratorMcpCapabilitiesInput,
@@ -115,6 +120,12 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import {
+  isKnownBinaryMimeOrExtension,
+  readBoundedSafeTextFile,
+  truncateUtf8Text,
+} from "../custom/fileTransferHostFs.ts";
+import * as FileTransferService from "../custom/fileTransferService.ts";
 import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -174,6 +185,10 @@ const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 10;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
+const DEFAULT_FILE_TRANSFER_LIST_LIMIT = 20;
+const MAX_FILE_TRANSFER_LIST_LIMIT = 100;
+const DEFAULT_FILE_TRANSFER_READ_MAX_BYTES = 64 * 1024;
+const MAX_FILE_TRANSFER_READ_MAX_BYTES = 256 * 1024;
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
@@ -198,6 +213,14 @@ export interface OrchestratorMcpServiceShape {
     OrchestratorMcpFailure,
     UsageLimitSources.UsageLimitSources
   >;
+  readonly fileTransferList: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpFileTransferListInput,
+  ) => Effect.Effect<OrchestratorMcpFileTransferListResult, OrchestratorMcpFailure>;
+  readonly fileTransferRead: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpFileTransferReadInput,
+  ) => Effect.Effect<OrchestratorMcpFileTransferReadResult, OrchestratorMcpFailure>;
   readonly capabilities: (
     scope: McpInvocationScope,
     input?: OrchestratorMcpCapabilitiesInput,
@@ -1382,6 +1405,16 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const peerDispatch = yield* Effect.serviceOption(
     PeerThreadDispatchService.PeerThreadDispatchService,
+  );
+  const capturedFileTransfer = yield* Effect.serviceOption(FileTransferService.FileTransferService);
+  const requireFileTransfer = Effect.flatMap(
+    Effect.serviceOption(FileTransferService.FileTransferService),
+    (runtimeOption) =>
+      Effect.fromOption(Option.orElse(runtimeOption, () => capturedFileTransfer)).pipe(
+        Effect.mapError(() =>
+          failure("orchestration_error", "File transfer service is not available on this server."),
+        ),
+      ),
   );
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -2947,6 +2980,156 @@ const make = Effect.gen(function* () {
       return { checkedAt, accounts };
     }),
 
+    fileTransferList: Effect.fn("OrchestratorMcpService.fileTransferList")(
+      function* (scope, input) {
+        yield* loadCaller(scope, []);
+        const fileTransfer = yield* requireFileTransfer;
+        const listed = yield* fileTransfer.listItems;
+        const filtered =
+          input.kind === undefined
+            ? listed.items
+            : listed.items.filter((item) => item.kind === input.kind);
+        const limit = Math.max(
+          1,
+          Math.min(
+            MAX_FILE_TRANSFER_LIST_LIMIT,
+            Math.trunc(input.limit ?? DEFAULT_FILE_TRANSFER_LIST_LIMIT),
+          ),
+        );
+        const items: ReadonlyArray<OrchestratorMcpFileTransferItem> = filtered
+          .slice(0, limit)
+          .map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            name: item.name,
+            mimeType: item.mimeType,
+            sizeBytes: item.sizeBytes,
+            isImage: item.isImage,
+            sourceClient: item.sourceClient,
+            sourceLabel: item.sourceLabel,
+            createdAt: item.createdAt,
+            expiresAt: item.expiresAt,
+            ...(item.kind === "text" && item.textPreview !== undefined
+              ? { textPreview: item.textPreview }
+              : {}),
+          }));
+        return {
+          items,
+          total: filtered.length,
+          version: listed.version,
+        } satisfies OrchestratorMcpFileTransferListResult;
+      },
+    ),
+
+    fileTransferRead: Effect.fn("OrchestratorMcpService.fileTransferRead")(
+      function* (scope, input) {
+        yield* loadCaller(scope, []);
+        const fileTransfer = yield* requireFileTransfer;
+        const itemId = input.id.trim();
+        if (!FileTransferService.isValidFileTransferId(itemId)) {
+          return yield* failure(
+            "invalid_request",
+            "Invalid file transfer item ID (expected UUID).",
+          );
+        }
+        const maxBytes = Math.max(
+          1,
+          Math.min(
+            MAX_FILE_TRANSFER_READ_MAX_BYTES,
+            Math.trunc(input.maxBytes ?? DEFAULT_FILE_TRANSFER_READ_MAX_BYTES),
+          ),
+        );
+        const listed = yield* fileTransfer.listItems;
+        const item = listed.items.find((candidate) => candidate.id === itemId);
+        if (item === undefined) {
+          return yield* failure(
+            "invalid_request",
+            `File transfer item ${itemId} was not found or has expired.`,
+          );
+        }
+
+        if (item.kind === "text") {
+          const textContent = yield* fileTransfer
+            .getTextContent(itemId)
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "FileTransferStorageError"
+                  ? failure("orchestration_error", error.message)
+                  : failure("invalid_request", error.message),
+              ),
+            );
+          const bounded = truncateUtf8Text(textContent.textContent, maxBytes);
+          return {
+            id: item.id,
+            kind: "text",
+            name: item.name,
+            mimeType: item.mimeType,
+            sizeBytes: textContent.textSizeBytes,
+            isImage: false,
+            sourceClient: item.sourceClient,
+            sourceLabel: item.sourceLabel,
+            createdAt: item.createdAt,
+            expiresAt: item.expiresAt,
+            content: bounded.content,
+            truncated: bounded.truncated,
+          } satisfies OrchestratorMcpFileTransferReadResult;
+        }
+
+        const resolved = yield* fileTransfer
+          .resolveDownloadFile(itemId)
+          .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+
+        const baseMetadata = {
+          id: resolved.item.id,
+          kind: "file" as const,
+          localPath: resolved.filePath,
+          name: resolved.item.name,
+          mimeType: resolved.item.mimeType,
+          sizeBytes: resolved.sizeBytes,
+          isImage: resolved.item.isImage,
+          sourceClient: resolved.item.sourceClient,
+          sourceLabel: resolved.item.sourceLabel,
+          createdAt: resolved.item.createdAt,
+          expiresAt: resolved.item.expiresAt,
+        };
+
+        if (
+          resolved.item.isImage ||
+          isKnownBinaryMimeOrExtension(resolved.item.name, resolved.item.mimeType)
+        ) {
+          return {
+            ...baseMetadata,
+            binary: true,
+          } satisfies OrchestratorMcpFileTransferReadResult;
+        }
+
+        const read = yield* Effect.promise(() =>
+          readBoundedSafeTextFile({
+            filePath: resolved.filePath,
+            maxBytes,
+          }),
+        );
+        if (!read.ok) {
+          return yield* failure(
+            read.error._tag === "HostFsNotFoundError" ? "invalid_request" : "orchestration_error",
+            read.error.message,
+          );
+        }
+        if (read.binary) {
+          return {
+            ...baseMetadata,
+            binary: true,
+          } satisfies OrchestratorMcpFileTransferReadResult;
+        }
+        return {
+          ...baseMetadata,
+          binary: false,
+          content: read.content,
+          truncated: read.truncated,
+        } satisfies OrchestratorMcpFileTransferReadResult;
+      },
+    ),
+
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
@@ -3933,6 +4116,7 @@ const make = Effect.gen(function* () {
           ),
         );
       if (
+        input.awaitReply === true &&
         Option.isSome(peerDispatch) &&
         parent !== undefined &&
         parent.thread.id !== target.thread.id &&
