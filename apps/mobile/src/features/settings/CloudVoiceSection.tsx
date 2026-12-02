@@ -553,7 +553,7 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+        contentContainerClassName="gap-5 px-4 pt-2 pb-8"
       >
         {content}
       </ScrollView>

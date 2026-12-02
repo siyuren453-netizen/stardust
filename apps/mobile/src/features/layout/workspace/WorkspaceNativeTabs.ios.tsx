@@ -258,14 +258,29 @@ export function WorkspaceNativeTabs(props: {
                             renderingMode: "template",
                           }
                         : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
-                  selectedIcon:
-                    !settings && tab === "threads"
+                  selectedIcon: settings
+                    ? { type: "sfSymbol", name: "gearshape.fill" }
+                    : tab === "threads"
                       ? { type: "sfSymbol", name: "text.bubble.fill" }
-                      : !settings && tab === "assistants"
+                      : tab === "assistants"
                         ? { type: "sfSymbol", name: "star.fill" }
-                        : !settings && tab === "board"
+                        : tab === "board"
                           ? { type: "sfSymbol", name: "square.grid.2x2.fill" }
-                          : undefined,
+                          : tab === "usage"
+                            ? { type: "sfSymbol", name: "chart.bar.fill" }
+                            : tab === "fileTransfer"
+                              ? {
+                                  type: "sfSymbol",
+                                  name: "arrow.left.arrow.right.circle.fill",
+                                }
+                              : tab === "systemMetrics"
+                                ? { type: "sfSymbol", name: "cpu.fill" }
+                                : tab === "workflows"
+                                  ? {
+                                      type: "sfSymbol",
+                                      name: "point.3.filled.connected.trianglepath.dotted",
+                                    }
+                                  : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

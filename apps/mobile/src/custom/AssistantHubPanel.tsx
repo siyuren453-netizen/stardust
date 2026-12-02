@@ -2,13 +2,14 @@
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { memo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
+import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import {
   formatGlimmerClockDuration,
   getGlimmerDepthTokens,
@@ -166,7 +167,7 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
     : mood === "working"
       ? tokens.lamp
       : mood === "waiting"
-        ? tokens.inv
+        ? tokens.statusWarnColor
         : mood === "error"
           ? tokens.bad
           : null;
@@ -440,6 +441,10 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly localVisitsByKey?: Readonly<Record<string, string>> | undefined;
   /** 当前外观主题（浅色/深色） */
   readonly appearance?: MobileThemeAppearance | undefined;
+  /** 是否处于微光主题；非微光主题遵循宿主主题主色以避免钴蓝泄漏 */
+  readonly isRainyWindow?: boolean | undefined;
+  /** 非微光主题下用于运行态点与计时的主色调 */
+  readonly accentColor?: string | undefined;
   /** 可选实时时钟时间戳（毫秒），驱动进行中交办每秒计时 */
   readonly nowMs?: number | undefined;
   /** 是否展开搜索输入框（默认 false，由顶栏搜索按钮控制） */
@@ -486,9 +491,9 @@ function SectionHeading(props: {
   return (
     <View
       style={{
-        marginTop: 24,
+        marginTop: 22,
         height: 34,
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
@@ -527,9 +532,28 @@ function DelegatedTaskStatusMark(props: {
   readonly status: DelegatedAssistantTaskItem["status"];
   readonly appearance: MobileThemeAppearance;
   readonly tokens: GlimmerDepthTokens;
+  readonly runningAccentColor?: string | undefined;
 }) {
   if (props.status === "running") {
-    return <GlimmerLampDot appearance={props.appearance} size="md" />;
+    return (
+      <GlimmerLampDot
+        appearance={props.appearance}
+        size="md"
+        style={props.runningAccentColor ? { backgroundColor: props.runningAccentColor } : undefined}
+      />
+    );
+  }
+  if (props.status === "waiting") {
+    return (
+      <View
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: 4,
+          backgroundColor: props.tokens.statusWarnColor,
+        }}
+      />
+    );
   }
   if (props.status === "error") {
     return (
@@ -562,6 +586,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance: MobileThemeAppearance = props.appearance ?? systemScheme;
   const depthTokens = getGlimmerDepthTokens(resolvedAppearance);
+  const customRunningAccentColor =
+    props.isRainyWindow === false && props.accentColor ? props.accentColor : undefined;
+  const runningAccentColor = customRunningAccentColor ?? depthTokens.lampText;
   const [fallbackNowMs] = useState(() => Date.now());
   const effectiveNowMs = props.nowMs ?? fallbackNowMs;
 
@@ -637,8 +664,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   }
 
   return (
-    <ScrollView
+    <NativeScrollView
       className="flex-1"
+      contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
@@ -647,7 +675,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {props.titleHeader}
 
       {showSearch ? (
-        <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
+        <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
           <View
             style={[
               searchSurfaceStyle,
@@ -730,7 +758,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     alignItems: "flex-start",
                     gap: 10,
                     paddingVertical: 12,
-                    paddingHorizontal: 20,
+                    paddingHorizontal: 16,
                     opacity: pressed ? 0.6 : 1,
                   })}
                 >
@@ -747,6 +775,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       status={task.status}
                       appearance={resolvedAppearance}
                       tokens={depthTokens}
+                      runningAccentColor={customRunningAccentColor}
                     />
                   </View>
 
@@ -780,7 +809,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                             height: 22,
                             paddingHorizontal: 9,
                             borderRadius: 11,
-                            backgroundColor: depthTokens.inv,
+                            backgroundColor: depthTokens.statusWarnBg,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: depthTokens.statusWarnColor,
                             alignItems: "center",
                             justifyContent: "center",
                             flexShrink: 0,
@@ -791,7 +822,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                               fontSize: 12,
                               lineHeight: 16,
                               fontWeight: "600",
-                              color: depthTokens.invInk,
+                              color: depthTokens.statusWarnColor,
                               includeFontPadding: false,
                             }}
                           >
@@ -806,7 +837,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                               fontSize: 15,
                               lineHeight: 22,
                               fontWeight: "500",
-                              color: depthTokens.lampText,
+                              color: runningAccentColor,
                               flexShrink: 0,
                             },
                           ]}
@@ -891,7 +922,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     alignItems: "center",
                     gap: 14,
                     paddingVertical: 11,
-                    paddingHorizontal: 20,
+                    paddingHorizontal: 16,
                     backgroundColor: isSelected ? depthTokens.seg : undefined,
                     opacity: pressed ? 0.6 : 1,
                   })}
@@ -977,7 +1008,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           height: 22,
                           paddingHorizontal: 9,
                           borderRadius: 11,
-                          backgroundColor: depthTokens.inv,
+                          backgroundColor: depthTokens.statusWarnBg,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: depthTokens.statusWarnColor,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
@@ -987,7 +1020,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                             fontSize: 12,
                             lineHeight: 16,
                             fontWeight: "600",
-                            color: depthTokens.invInk,
+                            color: depthTokens.statusWarnColor,
                             includeFontPadding: false,
                           }}
                         >
@@ -997,7 +1030,15 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     ) : (
                       <>
                         {card.runningCount > 0 ? (
-                          <GlimmerLampDot appearance={resolvedAppearance} size="sm" />
+                          <GlimmerLampDot
+                            appearance={resolvedAppearance}
+                            size="sm"
+                            style={
+                              customRunningAccentColor
+                                ? { backgroundColor: customRunningAccentColor }
+                                : undefined
+                            }
+                          />
                         ) : card.errorCount > 0 ? (
                           <View
                             accessibilityLabel="报错"
@@ -1055,8 +1096,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                                 fontSize: 13,
                                 lineHeight: 18,
                                 fontWeight: "400",
-                                color:
-                                  card.runningCount > 0 ? depthTokens.lampText : depthTokens.t3,
+                                color: card.runningCount > 0 ? runningAccentColor : depthTokens.t3,
                               },
                             ]}
                           >
@@ -1095,7 +1135,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                   alignItems: "center",
                   gap: 14,
                   paddingVertical: 12,
-                  paddingHorizontal: 20,
+                  paddingHorizontal: 16,
                   opacity: pressed ? 0.6 : 1,
                 })}
               >
@@ -1159,7 +1199,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         alignItems: "center",
                         gap: 14,
                         paddingVertical: 11,
-                        paddingHorizontal: 20,
+                        paddingHorizontal: 16,
                         opacity:
                           props.creatingPreset != null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
                       })}
@@ -1234,9 +1274,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               setDelegatedExpanded((current) => !current);
             }}
             style={({ pressed }) => ({
-              marginTop: 24,
+              marginTop: 22,
               height: 34,
-              paddingHorizontal: 20,
+              paddingHorizontal: 16,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
@@ -1320,7 +1360,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         alignItems: "flex-start",
                         gap: 10,
                         paddingVertical: 11,
-                        paddingHorizontal: 20,
+                        paddingHorizontal: 16,
                         opacity: pressed ? 0.6 : 1,
                       })}
                     >
@@ -1422,6 +1462,6 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           </AppText>
         </View>
       ) : null}
-    </ScrollView>
+    </NativeScrollView>
   );
 }

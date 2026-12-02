@@ -52,8 +52,8 @@ export function createWorkspaceListHeaderItems(input: {
           withNativeGlassHeaderItem({
             type: "button",
             axisBehavior: "horizontalOnly",
-            label: resolve(msg("文件互传")),
-            accessibilityLabel: resolve(msg("文件互传")),
+            label: resolve(msg("File Transfer")),
+            accessibilityLabel: resolve(msg("File Transfer")),
             icon: sfSymbolIcon("arrow.left.arrow.right"),
             onPress: input.onOpenFileTransfer,
           }),

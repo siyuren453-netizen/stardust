@@ -1,10 +1,12 @@
 import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import * as Haptics from "expo-haptics";
 import type React from "react";
-import { useMemo, useRef } from "react";
-import { ScrollView, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -26,6 +28,7 @@ export function ThreadCommandOutput(props: {
   readonly themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
+  const [wrapped, setWrapped] = useState(false);
   const { data, error } = useEnvironmentQuery(
     orchestrationEnvironment.v2.commandOutput({
       environmentId: props.environmentId,
@@ -48,19 +51,72 @@ export function ThreadCommandOutput(props: {
           ? null
           : gt("No output.");
     return message === null ? null : (
-      <Text className="pt-1.5 font-mono text-2xs leading-normal text-foreground-muted">
+      <Text className="pt-1.5 font-mono text-xs leading-[18px] text-foreground-secondary">
         {message}
       </Text>
     );
   }
+
+  const outputText = (
+    <Text
+      selectable
+      className="font-mono text-xs leading-[18px] text-foreground-secondary"
+      style={!wrapped ? { flexShrink: 0 } : undefined}
+    >
+      {spans.map((span, index) =>
+        span.style === null ? (
+          span.text
+        ) : (
+          // Spans are rebuilt from scratch on every update and never reorder.
+          // oxlint-disable-next-line react/no-array-index-key
+          <Text key={index} style={span.style}>
+            {span.text}
+          </Text>
+        ),
+      )}
+    </Text>
+  );
+
   return (
     <View className="pt-1.5">
+      <View className="mb-1 flex-row items-center justify-between gap-2">
+        {data?.output.truncated ? (
+          <Text className="text-2xs text-foreground-muted">
+            <T>Earlier output not shown</T>
+          </Text>
+        ) : (
+          <View />
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
+          accessibilityState={{ selected: wrapped }}
+          hitSlop={6}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setWrapped((current) => !current);
+          }}
+          className="flex-row items-center gap-1 rounded-md px-2 py-0.5 active:opacity-65"
+        >
+          <SymbolView
+            name="text.alignleft"
+            size={11}
+            tintColorClassName={wrapped ? "accent-primary" : "accent-icon-muted"}
+          />
+          <Text
+            textRole="micro"
+            className={wrapped ? "font-t3-medium text-primary-text" : "text-foreground-muted"}
+          >
+            {wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
+          </Text>
+        </Pressable>
+      </View>
       <ScrollView
         ref={scrollRef}
         nestedScrollEnabled
         directionalLockEnabled
         showsVerticalScrollIndicator
-        className="max-h-60"
+        className="max-h-64"
         contentContainerStyle={{ paddingRight: 8 }}
         scrollEventThrottle={100}
         onScroll={(event) => {
@@ -72,24 +128,18 @@ export function ThreadCommandOutput(props: {
           if (followRef.current) scrollRef.current?.scrollToEnd({ animated: false });
         }}
       >
-        {data?.output.truncated ? (
-          <Text className="pb-0.5 text-3xs text-foreground-muted">
-            <T>Earlier output not shown</T>
-          </Text>
-        ) : null}
-        <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
-          {spans.map((span, index) =>
-            span.style === null ? (
-              span.text
-            ) : (
-              // Spans are rebuilt from scratch on every update and never reorder.
-              // oxlint-disable-next-line react/no-array-index-key
-              <Text key={index} style={span.style}>
-                {span.text}
-              </Text>
-            ),
-          )}
-        </Text>
+        {wrapped ? (
+          outputText
+        ) : (
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator
+            contentContainerStyle={{ flexGrow: 1, paddingBottom: 4 }}
+          >
+            {outputText}
+          </ScrollView>
+        )}
       </ScrollView>
     </View>
   );

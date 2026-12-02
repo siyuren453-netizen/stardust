@@ -151,19 +151,19 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
   if (isRainyWindow) {
     const readout = currentSnapshot ? extractHomeGlimmerMetricsReadout(currentSnapshot) : null;
     const onlineAccessibilityLabel = currentSnapshot
-      ? `${gt("电脑在线")}，${formatHomeGlimmerMetricsSummary(currentSnapshot)}`
-      : gt("电脑在线");
+      ? `${gt("Host online")}, ${formatHomeGlimmerMetricsSummary(currentSnapshot)}`
+      : gt("Host online");
     const metricsLine = readout
-      ? `${gt("电脑在线")} · ${METRIC_LABEL_CPU} ${readout.cpuValue} · ${readout.secondaryKind === "gpu" ? METRIC_LABEL_GPU : gt("内存")} ${readout.secondaryValue}`
-      : gt("电脑在线");
+      ? `${gt("Host online")} · ${METRIC_LABEL_CPU} ${readout.cpuValue} · ${readout.secondaryKind === "gpu" ? METRIC_LABEL_GPU : gt("RAM")} ${readout.secondaryValue}`
+      : gt("Host online");
 
     return (
-      <View style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 2 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 2, paddingBottom: 2 }}>
         {activeEnvironment !== null ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={onlineAccessibilityLabel}
-            accessibilityHint={gt("查看电脑实时性能")}
+            accessibilityHint={gt("View host performance")}
             disabled={props.onOpenSystemMetrics === undefined}
             hitSlop={6}
             onPress={() => {
@@ -200,8 +200,8 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
         ) : (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("电脑离线")}
-            accessibilityHint={gt("管理电脑连接")}
+            accessibilityLabel={gt("Host offline")}
+            accessibilityHint={gt("Manage host connections")}
             disabled={props.onOpenEnvironments === undefined}
             hitSlop={6}
             onPress={() => {
@@ -236,7 +236,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               }}
               numberOfLines={1}
             >
-              {gt("电脑离线")}
+              {gt("Host offline")}
             </RNText>
             {props.onOpenEnvironments ? (
               <SymbolView
@@ -259,15 +259,15 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
 
   const metricsSummary = currentSnapshot
     ? formatHomeGlimmerMetricsSummary(currentSnapshot)
-    : gt("电脑性能");
+    : gt("System Metrics");
 
   const hasWorking = props.workingCount > 0;
   const hostLabel = activeEnvironment.label.trim();
   const leadingLabel = hasWorking
-    ? gt("{count} 个任务运行中", { count: props.workingCount })
+    ? gt("{count} tasks running", { count: props.workingCount })
     : hostLabel.length > 0
       ? hostLabel
-      : gt("随时待命");
+      : gt("Ready", { $context: "host idle status" });
 
   const surfaceStyle = {
     borderWidth: 1,
@@ -278,8 +278,8 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${leadingLabel}，${metricsSummary}`}
-      accessibilityHint={gt("查看电脑实时性能")}
+      accessibilityLabel={`${leadingLabel}, ${metricsSummary}`}
+      accessibilityHint={gt("View host performance")}
       disabled={props.onOpenSystemMetrics === undefined}
       onPress={() => {
         if (!props.onOpenSystemMetrics) return;

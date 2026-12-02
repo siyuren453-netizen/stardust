@@ -1044,10 +1044,10 @@ export function NewTaskDraftScreen(props: {
       {quickPromptsAction ? (
         <View className={flow.canChooseWorkspace ? "ml-auto shrink-0" : "shrink-0"}>
           <ComposerInlineControl
-            accessibilityLabel={gt("打开快捷提示词")}
+            accessibilityLabel={gt("Open quick prompts")}
             disabled={isComposerInteractionLocked}
             icon="bolt.circle"
-            label={gt("快捷词")}
+            label={gt("Prompts", { $context: "short label for quick prompts" })}
             onPress={quickPromptsAction.onPress}
             showChevron={false}
           />

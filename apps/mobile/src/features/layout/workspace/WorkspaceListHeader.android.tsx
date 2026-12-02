@@ -75,10 +75,10 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         : "···";
   const fileTransferLabel =
     activeFileTransfer === null
-      ? gt("文件互传")
+      ? gt("File Transfer")
       : activeFileTransfer.percent !== null
-        ? gt("文件互传，进行中 {percent}%", { percent: activeFileTransfer.percent })
-        : gt("文件互传，传输中");
+        ? gt("File Transfer, {percent}% complete", { percent: activeFileTransfer.percent })
+        : gt("File Transfer, transferring");
 
   const actions = props.onOpenFileTransfer
     ? [
@@ -95,14 +95,20 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
 
   return (
     <AppBar
-      title={gt("微光")}
+      title={gt("Glimmer", { $context: "app brand name" })}
       hideBottomBorder={isRainyWindow && (!sidebar || themeAppearance === "dark")}
       titleContent={
         isRainyWindow && !sidebar ? (
           <WorkspaceConnectionTitle
             grow
             onPress={props.onOpenEnvironments}
-            brand={<GlimmerHeaderTitle title={gt("微光")} appearance={themeAppearance} fit />}
+            brand={
+              <GlimmerHeaderTitle
+                title={gt("Glimmer", { $context: "app brand name" })}
+                appearance={themeAppearance}
+                fit
+              />
+            }
           />
         ) : (
           <WorkspaceBrandTitle

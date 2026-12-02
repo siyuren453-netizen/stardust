@@ -219,6 +219,8 @@ const PROVIDER_LEVEL_FAILURE_PATTERN =
   /usage[_ -]?limit|rate[ _-]?limit|too many requests|\b429\b|\b402\b|\b401\b|\b403\b|\b502\b|\b503\b|\b504\b|\b529\b|\bquota\b|insufficient[_ ]quota|insufficient[_ ]balance|credit balance is too low|out of credits|payment required|billing|spend(?:ing)? limit|plan limit|reached your .*limit|chatgpt_(?:workspace_)?usage_limit|\bunauthorized\b|\bforbidden\b|invalid[_ ]api[_ ]key|invalid[_ ]credential|authentication failed|auth(?:entication)? (?:failed|expired|required)|not logged in|session expired|token.*expired|sign in again|requires oauth|account.*suspended|organization.*disabled|service unavailable|bad gateway|gateway timeout|provider unavailable|upstream.*(?:unavailable|down|error)|\u9650\u6d41|\u989d\u5ea6|\u6b20\u8d39|\u4f59\u989d\u4e0d\u8db3|\u9274\u6743|\u8ba4\u8bc1\u5931\u8d25|\u5bc6\u94a5\u65e0\u6548|\u5b95\u673a|\u670d\u52a1\u4e0d\u53ef\u7528/i;
 
 const CATEGORY_SYMBOLS: Readonly<Record<ThreadFailureCategory, AppSymbolName>> = {
+  context_overflow: "arrow.down.right.and.arrow.up.left",
+  auth_expired: "person.fill.xmark",
   model_capacity: "bolt.circle",
   network_proxy: "wifi.slash",
   permission_blocked: "exclamationmark.shield",

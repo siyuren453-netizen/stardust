@@ -7,6 +7,7 @@ import {
   boardParentKey,
   boardProjectKey,
   boardShortModelName,
+  boardShortTitle,
   boardStatus,
   buildPanoramicBoard,
   classifyBoardStatus,
@@ -15,6 +16,8 @@ import {
   fetchSwarmBoardsSnapshot,
   formatBoardRelativeTime,
   formatSwarmMemberSummary,
+  matchSwarmThreadTarget,
+  mergeMultiHostSwarmBoards,
   parseSwarmBoardsResponse,
   partitionSwarmBoards,
   projectDisplayName,
@@ -676,5 +679,288 @@ describe("panoramic board", () => {
     expect(formatSwarmMemberSummary(zombie!)).toBe("已结束 3");
 
     expect(formatSwarmMemberSummary(partitioned.active[0]!)).toBe("运行中 1 · 待命 1 · 已结束 1");
+  });
+
+  it("traverses multi-level delegation trees in strict DFS pre-order with depth and parentShortTitle", () => {
+    const now = Date.parse("2026-11-29T15:00:00Z");
+    const envId = EnvironmentId.make("env-dfs");
+    const rootA = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("A"),
+      title: "父任务 A：移动端架构重构",
+      updatedAt: "2026-11-29T14:00:00Z",
+    });
+    const childB = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("B"),
+      title: "子任务 B：任务看板卡片指挥台重做",
+      updatedAt: "2026-11-29T14:20:00Z",
+      lineage: {
+        rootThreadId: rootA.id,
+        parentThreadId: rootA.id,
+        relationshipToParent: "subagent",
+      },
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: rootA.providerInstanceId,
+        providerName: "Gemini",
+        lastError: null,
+        updatedAt: "2026-11-29T14:20:00Z",
+      },
+    });
+    const childC = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("C"),
+      title: "子任务 C：设置子页打磨",
+      updatedAt: "2026-11-29T14:10:00Z",
+      lineage: {
+        rootThreadId: rootA.id,
+        parentThreadId: rootA.id,
+        relationshipToParent: "subagent",
+      },
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: rootA.providerInstanceId,
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-11-29T14:10:00Z",
+      },
+    });
+    const grandChildB1 = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("B1"),
+      title: "孙任务 B1：委派树缩进与导轨",
+      updatedAt: "2026-11-29T14:05:00Z",
+      lineage: {
+        rootThreadId: rootA.id,
+        parentThreadId: childB.id,
+        relationshipToParent: "subagent",
+      },
+      settledOverride: "settled",
+    });
+    const greatGrandChildB1a = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("B1a"),
+      title: "曾孙任务 B1a：L3 微徽章对齐",
+      updatedAt: "2026-11-29T14:06:00Z",
+      delegatedFrom: {
+        environmentId: envId,
+        threadId: grandChildB1.id,
+        title: grandChildB1.title,
+      },
+      hasPendingApprovals: true,
+    });
+    const grandChildC1 = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("C1"),
+      title: "孙任务 C1：间距收敛",
+      updatedAt: "2026-11-29T14:12:00Z",
+      lineage: {
+        rootThreadId: rootA.id,
+        parentThreadId: childC.id,
+        relationshipToParent: "subagent",
+      },
+    });
+
+    // Basic [B, B1, C] proof (never BFS [B, C, B1]).
+    const simpleTree = buildPanoramicBoard({
+      threads: [rootA, childC, grandChildB1, childB],
+      projects: [],
+      range: "all",
+      bucket: "all",
+      now,
+    });
+    const simpleRoot = simpleTree.items.find((item) => item.thread.id === rootA.id)!;
+    expect(simpleRoot.childItems.map((child) => child.thread.id)).toEqual([
+      childB.id,
+      grandChildB1.id,
+      childC.id,
+    ]);
+    expect(
+      simpleRoot.childItems.map((child) => ({
+        id: child.thread.id,
+        depth: child.depth,
+        parentShortTitle: child.parentShortTitle,
+      })),
+    ).toEqual([
+      {
+        id: childB.id,
+        depth: 1,
+        parentShortTitle: boardShortTitle(rootA.title),
+      },
+      {
+        id: grandChildB1.id,
+        depth: 2,
+        parentShortTitle: boardShortTitle(childB.title),
+      },
+      {
+        id: childC.id,
+        depth: 1,
+        parentShortTitle: boardShortTitle(rootA.title),
+      },
+    ]);
+
+    // Deep 3+ level DFS pre-order [B, B1, B1a, C, C1] with sibling status/recency sorting.
+    const deepTree = buildPanoramicBoard({
+      threads: [rootA, grandChildC1, greatGrandChildB1a, childC, grandChildB1, childB],
+      projects: [],
+      range: "all",
+      bucket: "all",
+      now,
+    });
+    const deepRoot = deepTree.items.find((item) => item.thread.id === rootA.id)!;
+    expect(
+      deepRoot.childItems.map((child) => ({
+        id: child.thread.id,
+        depth: child.depth,
+        parentKey: child.parentKey,
+      })),
+    ).toEqual([
+      { id: childB.id, depth: 1, parentKey: deepRoot.threadKey },
+      { id: grandChildB1.id, depth: 2, parentKey: deepRoot.childItems[0]!.threadKey },
+      { id: greatGrandChildB1a.id, depth: 3, parentKey: deepRoot.childItems[1]!.threadKey },
+      { id: childC.id, depth: 1, parentKey: deepRoot.threadKey },
+      { id: grandChildC1.id, depth: 2, parentKey: deepRoot.childItems[3]!.threadKey },
+    ]);
+  });
+
+  it("disambiguates duplicate project names across hosts and filters by environmentId", () => {
+    const envMac = EnvironmentId.make("env-mac");
+    const envWin = EnvironmentId.make("env-win");
+    const projMac = ProjectId.make("p-1");
+    const projWin = ProjectId.make("p-1");
+    const macThread = makeThreadShellFixture({
+      environmentId: envMac,
+      projectId: projMac,
+      id: ThreadId.make("t-mac"),
+      title: "Mac 构建",
+    });
+    const winThread = makeThreadShellFixture({
+      environmentId: envWin,
+      projectId: projWin,
+      id: ThreadId.make("t-win"),
+      title: "Win 构建",
+    });
+    const envLabels = new Map<string, string>([
+      [envMac, "Mac Studio"],
+      [envWin, "Windows 台式机"],
+    ]);
+
+    const combined = buildPanoramicBoard({
+      threads: [macThread, winThread],
+      projects: [
+        { environmentId: envMac, id: projMac, title: "stardust" },
+        { environmentId: envWin, id: projWin, title: "stardust" },
+      ],
+      range: "all",
+      bucket: "all",
+      environmentLabels: envLabels,
+    });
+    expect(combined.projectOptions.map((option) => option.name)).toEqual([
+      "stardust · Mac Studio",
+      "stardust · Windows 台式机",
+    ]);
+
+    const onlyWin = buildPanoramicBoard({
+      threads: [macThread, winThread],
+      projects: [
+        { environmentId: envMac, id: projMac, title: "stardust" },
+        { environmentId: envWin, id: projWin, title: "stardust" },
+      ],
+      range: "all",
+      bucket: "all",
+      environmentId: envWin,
+      environmentLabels: envLabels,
+    });
+    expect(onlyWin.counts.total).toBe(1);
+    expect(onlyWin.items.map((item) => item.thread.id)).toEqual([winThread.id]);
+    expect(onlyWin.projectOptions.map((option) => option.name)).toEqual(["stardust"]);
+  });
+
+  it("parses full swarm tasks/threads/messages, aggregates multi-host boards, and matches exact T3 thread targets", () => {
+    const nowMs = Date.parse("2026-11-29T16:00:00Z");
+    const hostABoards = parseSwarmBoardsResponse(
+      {
+        boards: [
+          {
+            swarmId: "swarm-a",
+            conversationId: "brain-conv-1",
+            title: "主机 A 协作",
+            status: "active",
+            updatedAt: "2026-11-29T15:58:00Z",
+            goal: { title: "上线 v2.7.0", line: "双端重构" },
+            tasks: [
+              { id: "t1", description: "重做看板" },
+              { id: "t2", description: "核验测试" },
+            ],
+            threads: [{ id: "g1", title: "移动端", goal: "卡片指挥台", tasks: ["t1", "t2"] }],
+            members: [
+              {
+                name: "mobile-board",
+                conversationId: "provider-thread-xyz",
+                role: "worker",
+                phase: "RUNNING",
+                killed: false,
+              },
+            ],
+            messages: [
+              { seq: 1, agent: "coordinator", text: "开工", time: "15:50", kind: "brief" },
+              { seq: 2, agent: "mobile-board", text: "推进中", time: "15:58", kind: null },
+            ],
+          },
+        ],
+      },
+      nowMs,
+    );
+    expect(hostABoards[0]?.tasks).toEqual([
+      { id: "t1", description: "重做看板" },
+      { id: "t2", description: "核验测试" },
+    ]);
+    expect(hostABoards[0]?.threads).toEqual([
+      { id: "g1", title: "移动端", goal: "卡片指挥台", tasks: ["t1", "t2"] },
+    ]);
+    expect(hostABoards[0]?.messages).toHaveLength(2);
+
+    const hostBBoards = parseSwarmBoardsResponse(
+      {
+        boards: [
+          {
+            swarmId: "swarm-b",
+            conversationId: "brain-conv-2",
+            title: "主机 B 协作",
+            status: "active",
+            updatedAt: "2026-11-29T15:59:00Z",
+            members: [{ name: "verifier", role: "worker", phase: "RUNNING", killed: false }],
+            messages: [],
+          },
+        ],
+      },
+      nowMs,
+    );
+
+    const merged = mergeMultiHostSwarmBoards([
+      { environmentId: "env-a", environmentLabel: "MacBook", boards: hostABoards },
+      { environmentId: "env-b", environmentLabel: "Workstation", boards: hostBBoards },
+    ]);
+    expect(merged.map((b) => `${b.environmentLabel}:${b.swarmId}`)).toEqual([
+      "Workstation:swarm-b",
+      "MacBook:swarm-a",
+    ]);
+
+    const t1 = makeThreadShellFixture({
+      environmentId: EnvironmentId.make("env-a"),
+      id: ThreadId.make("t3-thread-1"),
+      activeProviderThreadId: "provider-thread-xyz" as never,
+    });
+    const t2 = makeThreadShellFixture({
+      environmentId: EnvironmentId.make("env-a"),
+      id: ThreadId.make("direct-thread-id"),
+      activeProviderThreadId: null,
+    });
+    expect(matchSwarmThreadTarget("provider-thread-xyz", [t1, t2], "env-a")?.id).toBe(t1.id);
+    expect(matchSwarmThreadTarget("direct-thread-id", [t1, t2], "env-a")?.id).toBe(t2.id);
+    expect(matchSwarmThreadTarget("brain-conv-unmatched", [t1, t2], "env-a")).toBeNull();
   });
 });

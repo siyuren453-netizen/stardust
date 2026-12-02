@@ -54,14 +54,14 @@ export function navigationCustomizationAvailable(
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
-  assistants: msg("助手"),
-  board: msg("看板"),
+  assistants: msg("Assistants", { $context: "navigation tab, AI assistants" }),
+  board: msg("Board", { $context: "navigation tab, panoramic task board" }),
   pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
   usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
-  fileTransfer: msg("文件互传"),
-  systemMetrics: msg("电脑性能"),
+  fileTransfer: msg("File Transfer"),
+  systemMetrics: msg("System Metrics"),
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {

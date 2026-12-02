@@ -45,7 +45,7 @@ export function SettingsNavigationRouteScreen() {
     <SettingsScreen title={gt("Navigation tabs")}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 px-5 pt-4"
+        contentContainerClassName="gap-5 px-4 pt-4"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
         <Text className="px-2 text-sm text-foreground-muted">

@@ -41,6 +41,7 @@ import {
 } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
+import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
 import type { CustomServerConnection } from "./customHttp";
 import {
@@ -215,7 +216,7 @@ function resolveSurfacePalette(
       borderColor: tokens.isDark ? tokens.activeCardSubtleBorder : "rgba(14, 20, 32, 0.08)",
     },
     invertedButtonStyle: {
-      backgroundColor: tokens.inv,
+      backgroundColor: tokens.accent,
     },
     trackBg: tokens.line,
   };
@@ -2068,10 +2069,13 @@ function TransferListPaginationFooter(props: {
   );
 }
 
+let lastSelectedFileTransferTab: ActiveTab = "dropbox";
+
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const gt = useGT();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const workspace = useWorkspaceTabs();
   const screenBottomInset = use(ScreenScrollViewBottomInset);
   const isRainyWindow = props.isRainyWindow === true;
   const surface = resolveSurfacePalette(isRainyWindow, props.appearance);
@@ -2087,7 +2091,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     ? `${connection.httpBaseUrl}\0${connection.authorizationHeader ?? connection.bearerToken ?? ""}`
     : null;
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(() => lastSelectedFileTransferTab);
+  const setActiveTab = (nextTab: ActiveTab) => {
+    lastSelectedFileTransferTab = nextTab;
+    setActiveTabState(nextTab);
+  };
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const [syncStateByHost, setSyncStateByHost] = useState<ScopedDropboxStateMap>({});
   const [hostState, setHostState] = useState<HostFsState | null>(null);
@@ -3518,10 +3526,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setDownloadsVisibleLimit((prev) => prev + FILE_TRANSFER_LIST_PAGE_SIZE);
   };
 
+  const effectiveBottomClearance = Math.max(screenBottomInset, workspace?.bottomClearance ?? 0);
+  const effectiveBottomPadding = Math.max(insets.bottom + 28, effectiveBottomClearance + 24, 36);
+
   const listContentContainerStyle: ViewStyle = {
     paddingHorizontal: isRainyWindow ? 0 : 16,
     paddingTop: isRainyWindow ? 2 : 10,
-    paddingBottom: Math.max(insets.bottom + 28, 36),
+    paddingBottom: effectiveBottomPadding,
     ...(Platform.OS === "android"
       ? {
           width: "100%",
@@ -3531,8 +3542,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       : {}),
   };
 
-  const iosBottomContentInset =
-    Platform.OS === "ios" && screenBottomInset > 0 ? { bottom: screenBottomInset } : undefined;
+  const iosBottomContentInset = undefined;
 
   const listRefreshControl = (
     <RefreshControl
@@ -5151,7 +5161,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           contentContainerStyle={{
             paddingHorizontal: isRainyWindow ? 0 : 16,
             paddingTop: isRainyWindow ? 2 : 10,
-            paddingBottom: Math.max(insets.bottom + 28, 36),
+            paddingBottom: Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36),
             gap: 12,
           }}
         >

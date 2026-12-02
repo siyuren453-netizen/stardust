@@ -22,6 +22,9 @@ import {
 } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
+import { shouldCollapseHomeQuotaCard } from "./homeThreadList";
+
+export { shouldCollapseHomeQuotaCard };
 
 const RING_SIZE = 24;
 const RING_STROKE = 3;
@@ -163,6 +166,7 @@ export interface HomeGlimmerQuotaCardProps {
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly compact?: boolean | undefined;
   readonly onOpenUsage?: (() => void) | undefined;
 }
 
@@ -239,12 +243,156 @@ export const HomeGlimmerQuotaCard = memo(function HomeGlimmerQuotaCard(
   }
 
   const { label: trailingLabel, hasBalance: hasBalanceAmount } =
-    resolveHomeQuotaBalanceTrailingLabel(balanceSummary, gt("查看明细"));
+    resolveHomeQuotaBalanceTrailingLabel(
+      balanceSummary,
+      gt("Details", { $context: "link to open usage details" }),
+    );
+
+  if (props.compact) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${gt("Remaining quota")}, ${trailingLabel}`}
+        disabled={props.onOpenUsage === undefined}
+        onPress={() => {
+          if (!props.onOpenUsage) return;
+          void Haptics.selectionAsync();
+          props.onOpenUsage();
+        }}
+        style={({ pressed }) => ({
+          marginHorizontal: 16,
+          marginTop: 10,
+          minHeight: 40,
+          borderRadius: 12,
+          paddingHorizontal: 12,
+          paddingVertical: 9,
+          backgroundColor: tokens.sheet,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tokens.line,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          ...(tokens.isDark
+            ? null
+            : {
+                shadowColor: "#0F1724",
+                shadowOpacity: 0.035,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 1 },
+                elevation: 1,
+              }),
+          opacity: pressed ? 0.78 : 1,
+        })}
+      >
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+          }}
+        >
+          {rings.length > 0 ? (
+            rings.map((item) => (
+              <View
+                key={item.id}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  flexShrink: 1,
+                  minWidth: 0,
+                }}
+              >
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: resolveRingStrokeColor(item, tokens),
+                    flexShrink: 0,
+                  }}
+                />
+                <RNText
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 11.5,
+                    lineHeight: 15,
+                    fontWeight: "500",
+                    color: tokens.t2,
+                    includeFontPadding: false,
+                    flexShrink: 1,
+                  }}
+                >
+                  {item.label}
+                </RNText>
+                <RNText
+                  numberOfLines={1}
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 12,
+                      lineHeight: 15,
+                      fontWeight: "700",
+                      color: resolveRingValueColor(item, tokens),
+                      flexShrink: 0,
+                    },
+                  ]}
+                >
+                  {item.percent !== null ? `${item.percent}%` : "–"}
+                </RNText>
+              </View>
+            ))
+          ) : (
+            <RNText
+              numberOfLines={1}
+              style={{
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: "500",
+                color: tokens.t2,
+                includeFontPadding: false,
+              }}
+            >
+              {gt("Remaining quota")}
+            </RNText>
+          )}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+          {hasBalanceAmount || rings.length === 0 ? (
+            <RNText
+              numberOfLines={1}
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                {
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: hasBalanceAmount ? "600" : "500",
+                  color: hasBalanceAmount ? tokens.t1 : tokens.t3,
+                },
+              ]}
+            >
+              {trailingLabel}
+            </RNText>
+          ) : null}
+          <SymbolView
+            name="chevron.right"
+            size={10}
+            tintColor={tokens.t3}
+            type="monochrome"
+            weight="semibold"
+          />
+        </View>
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${gt("实时剩余额度")}，${trailingLabel}`}
+      accessibilityLabel={`${gt("Remaining quota")}, ${trailingLabel}`}
       disabled={props.onOpenUsage === undefined}
       onPress={() => {
         if (!props.onOpenUsage) return;
@@ -290,7 +438,7 @@ export const HomeGlimmerQuotaCard = memo(function HomeGlimmerQuotaCard(
             includeFontPadding: false,
           }}
         >
-          {gt("实时剩余额度")}
+          {gt("Remaining quota")}
         </RNText>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1 }}>
           <RNText

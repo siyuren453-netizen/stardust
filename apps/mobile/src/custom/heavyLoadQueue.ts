@@ -8,6 +8,7 @@ export const MOBILE_HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8]
 export type MobileHeavyLoadReason = "high_effort" | "flagship_model" | "extended_thinking";
 
 export interface MobileHeavyLoadActiveItem {
+  readonly ticketId?: string | undefined;
   readonly queueId: string;
   readonly threadId: string;
   readonly runId: string;
@@ -15,12 +16,15 @@ export interface MobileHeavyLoadActiveItem {
   readonly model: string;
   readonly effort: string | null;
   readonly reason: MobileHeavyLoadReason;
+  readonly enqueuedAt?: string | undefined;
+  readonly enqueuedAtMs?: number | undefined;
   readonly startedAt: string;
   readonly startedAtMs: number;
   readonly bypassed: boolean;
 }
 
 export interface MobileHeavyLoadWaitingItem {
+  readonly ticketId?: string | undefined;
   readonly queueId: string;
   readonly threadId: string;
   readonly runId: string;
@@ -101,12 +105,16 @@ function normalizeReason(value: unknown): MobileHeavyLoadReason {
 
 function parseActiveItem(raw: unknown): MobileHeavyLoadActiveItem | null {
   if (!isRecord(raw)) return null;
-  const queueId = readString(raw.queueId).trim();
+  const ticketId = readString(raw.ticketId).trim();
+  const queueId = readString(raw.queueId).trim() || ticketId;
   const threadId = readString(raw.threadId).trim();
   if (!queueId || !threadId) return null;
   const startedAt = readString(raw.startedAt);
   const parsedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const enqueuedAt = readString(raw.enqueuedAt);
+  const parsedEnqueuedMs = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN;
   return {
+    ...(ticketId ? { ticketId } : {}),
     queueId,
     threadId,
     runId: readString(raw.runId),
@@ -114,6 +122,15 @@ function parseActiveItem(raw: unknown): MobileHeavyLoadActiveItem | null {
     model: readString(raw.model),
     effort: typeof raw.effort === "string" && raw.effort.trim().length > 0 ? raw.effort : null,
     reason: normalizeReason(raw.reason),
+    ...(enqueuedAt ? { enqueuedAt } : {}),
+    ...(Number.isFinite(parsedEnqueuedMs) || typeof raw.enqueuedAtMs === "number"
+      ? {
+          enqueuedAtMs: readNumber(
+            raw.enqueuedAtMs,
+            Number.isFinite(parsedEnqueuedMs) ? parsedEnqueuedMs : 0,
+          ),
+        }
+      : {}),
     startedAt,
     startedAtMs: readNumber(raw.startedAtMs, Number.isFinite(parsedMs) ? parsedMs : 0),
     bypassed: raw.bypassed === true,
@@ -122,12 +139,14 @@ function parseActiveItem(raw: unknown): MobileHeavyLoadActiveItem | null {
 
 function parseWaitingItem(raw: unknown, fallbackPos: number): MobileHeavyLoadWaitingItem | null {
   if (!isRecord(raw)) return null;
-  const queueId = readString(raw.queueId).trim();
+  const ticketId = readString(raw.ticketId).trim();
+  const queueId = readString(raw.queueId).trim() || ticketId;
   const threadId = readString(raw.threadId).trim();
   if (!queueId || !threadId) return null;
   const enqueuedAt = readString(raw.enqueuedAt);
   const parsedMs = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN;
   return {
+    ...(ticketId ? { ticketId } : {}),
     queueId,
     threadId,
     runId: readString(raw.runId),

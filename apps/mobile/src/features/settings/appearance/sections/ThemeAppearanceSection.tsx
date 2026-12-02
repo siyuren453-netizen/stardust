@@ -290,10 +290,8 @@ function ModeCard(props: {
       accessibilityRole="radio"
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       className={cn(
-        "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected
-          ? "border-2 border-primary bg-subtle"
-          : "border border-border bg-grouped-card",
+        "min-w-0 flex-1 gap-2 rounded-[20px] border-2 p-2 active:scale-[0.97]",
+        props.selected ? "border-primary bg-subtle" : "border-border bg-grouped-card",
       )}
       disabled={props.disabled}
       onPress={props.onPress}

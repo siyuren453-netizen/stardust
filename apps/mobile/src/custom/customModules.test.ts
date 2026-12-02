@@ -25,6 +25,7 @@ import {
   saveBarkPushConfig,
   sendBarkPushTest,
 } from "./barkPush";
+import { shouldHighlightCompactAction } from "./contextLiquid";
 import {
   buildCustomApiUrl,
   buildCustomAuthHeaders,
@@ -996,5 +997,12 @@ describe("mobile assistant hub profiles & mapping", () => {
       "t-delegated-child",
       "t-swarm-worker",
     ]);
+  });
+
+  it("highlights one-tap /compact action when context usage reaches warning or danger thresholds", () => {
+    expect(shouldHighlightCompactAction({ hasData: false, level: "danger" })).toBe(false);
+    expect(shouldHighlightCompactAction({ hasData: true, level: "normal" })).toBe(false);
+    expect(shouldHighlightCompactAction({ hasData: true, level: "warning" })).toBe(true);
+    expect(shouldHighlightCompactAction({ hasData: true, level: "danger" })).toBe(true);
   });
 });

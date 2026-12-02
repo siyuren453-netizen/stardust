@@ -38,15 +38,15 @@ import {
 import type { CustomServerConnection } from "./customHttp";
 
 const STANDARD_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-emerald-500",
-  warning: "bg-amber-500",
-  critical: "bg-red-500",
+  healthy: "bg-primary",
+  warning: "bg-warning-foreground",
+  critical: "bg-danger-foreground",
   unavailable: "bg-foreground-muted/35",
 };
 
 const STANDARD_TEXT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "text-emerald-500",
-  warning: "text-amber-500",
+  healthy: "text-primary-text",
+  warning: "text-warning-foreground",
   critical: "text-danger-foreground",
   unavailable: "text-foreground-muted",
 };
@@ -642,7 +642,9 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
                         ? undefined
                         : expiryExpired
                           ? "accent-danger-foreground"
-                          : "accent-icon-muted"
+                          : expirySoon
+                            ? "accent-warning-foreground"
+                            : "accent-icon-muted"
                     }
                     type="monochrome"
                   />
@@ -654,7 +656,7 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
                         (expiryExpired
                           ? "font-t3-medium text-danger-foreground"
                           : expirySoon
-                            ? "font-t3-medium text-amber-500"
+                            ? "font-t3-medium text-warning-foreground"
                             : "text-foreground-muted"),
                     )}
                     style={

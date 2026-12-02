@@ -1082,9 +1082,9 @@ function ThreadRouteContent(
   const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
   const contextSubtitleSegment = contextLiquidState.hasData
     ? contextLiquidState.displayPercent !== null
-      ? gt("上下文 {percent}%", { percent: contextLiquidState.displayPercent })
+      ? gt("Context {percent}%", { percent: contextLiquidState.displayPercent })
       : contextLiquidState.compactLabel
-        ? gt("上下文 {label}", { label: contextLiquidState.compactLabel })
+        ? gt("Context {label}", { label: contextLiquidState.compactLabel })
         : null
     : null;
   const liveMetricsSubtitle = [quotaSubtitleSegment, contextSubtitleSegment]

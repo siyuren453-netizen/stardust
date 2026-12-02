@@ -1,5 +1,5 @@
 import { Children, createContext, Fragment, isValidElement, use, type ComponentProps } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListSection } from "../../../components/ui/ListSection";
@@ -49,6 +49,9 @@ export function SettingsSection(
     );
   }
 
+  const dividedItems = props.showDividers ? Children.toArray(props.children) : null;
+  const insetLeft = props.dividerInsetLeft ?? 53;
+
   if (themeId !== "rainy-window") {
     return (
       <ListSection
@@ -57,15 +60,31 @@ export function SettingsSection(
         trailing={props.trailing}
         footer={props.footer}
       >
-        {props.children}
+        {dividedItems
+          ? dividedItems.map((child, index) => {
+              const key = isValidElement(child) && child.key !== null ? child.key : index;
+              return (
+                <Fragment key={key}>
+                  {index > 0 ? (
+                    <View
+                      className="bg-border-subtle"
+                      style={{
+                        height: StyleSheet.hairlineWidth,
+                        marginLeft: insetLeft,
+                      }}
+                    />
+                  ) : null}
+                  {child}
+                </Fragment>
+              );
+            })
+          : props.children}
       </ListSection>
     );
   }
 
   const tokens = getGlimmerDepthTokens(themeAppearance);
   const cardStyle = getGlimmerDepthCardStyle(themeAppearance, "group", 24);
-  const dividedItems = props.showDividers ? Children.toArray(props.children) : null;
-  const insetLeft = props.dividerInsetLeft ?? 53;
   const edgeToEdge = props.edgeToEdge === true;
 
   return (

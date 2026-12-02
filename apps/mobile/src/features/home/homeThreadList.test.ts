@@ -17,6 +17,7 @@ import {
   isAssistantOwnedThread,
   resolveHomeAssistantChatTarget,
   resolveHomeGlimmerStatusEnvironment,
+  shouldCollapseHomeQuotaCard,
 } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
@@ -458,5 +459,20 @@ describe("home project scopes", () => {
       onlineHost,
     );
     expect(resolveHomeGlimmerStatusEnvironment(environments, null)?.environmentId).toBe(onlineHost);
+  });
+
+  it("collapses the home quota card into a compact strip whenever hero or active assistant cards coexist", () => {
+    expect(
+      shouldCollapseHomeQuotaCard({ hasHeroCard: false, hasActiveAssistantsCard: false }),
+    ).toBe(false);
+    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: true, hasActiveAssistantsCard: false })).toBe(
+      true,
+    );
+    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: false, hasActiveAssistantsCard: true })).toBe(
+      true,
+    );
+    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: true, hasActiveAssistantsCard: true })).toBe(
+      true,
+    );
   });
 });

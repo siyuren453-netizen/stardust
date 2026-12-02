@@ -1,30 +1,35 @@
 import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
+import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { Button } from "../components/ui/Button";
 import { Sheet } from "../components/ui/Sheet";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
   formatCompactTokenCount,
   getMobileContextPalette,
+  shouldHighlightCompactAction,
   type MobileContextLiquidLevel,
   type MobileContextLiquidState,
 } from "./contextLiquid";
 
+export { shouldHighlightCompactAction };
+
 export interface ContextUsagePillProps {
   readonly state: MobileContextLiquidState;
   readonly appearance: MobileThemeAppearance;
+  readonly canCompact?: boolean | undefined;
+  readonly isCompacting?: boolean | undefined;
+  readonly onCompact?: (() => void | Promise<unknown>) | undefined;
 }
 
-const LEVEL_STATUS_LABEL: Readonly<Record<MobileContextLiquidLevel, string>> = {
-  normal: "充裕",
-  warning: "偏高，建议留意",
-  danger: "接近上限，建议压缩",
-};
-
 export function ContextUsagePill(props: ContextUsagePillProps) {
+  const gt = useGT();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [submittingCompact, setSubmittingCompact] = useState(false);
 
   if (!props.state.hasData || props.state.compactLabel.length === 0) {
     return null;
@@ -32,53 +37,104 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
 
   const palette = getMobileContextPalette(props.state.level, props.appearance);
   const fillWidthPercent = `${props.state.visualFillPercent}%` as const;
+  const compactAlert = shouldHighlightCompactAction(props.state);
+  const compactBusy = Boolean(props.isCompacting) || submittingCompact;
+  const compactAvailable = Boolean(props.onCompact) && props.canCompact !== false && !compactBusy;
+
+  const levelStatusLabel: Readonly<Record<MobileContextLiquidLevel, string>> = {
+    normal: gt("Plenty of room"),
+    warning: gt("High, keep an eye on it"),
+    danger: gt("Near limit, compact recommended"),
+  };
+
+  const triggerCompact = async () => {
+    if (!props.onCompact || !compactAvailable) return;
+    void Haptics.selectionAsync();
+    setSubmittingCompact(true);
+    try {
+      await props.onCompact();
+      setSheetOpen(false);
+    } finally {
+      setSubmittingCompact(false);
+    }
+  };
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`上下文占用 ${props.state.compactLabel}，点击查看详情`}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setSheetOpen(true);
-        }}
-        hitSlop={4}
-        className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
-        style={{
-          backgroundColor: palette.background,
-          borderColor: palette.border,
-          borderWidth: StyleSheet.hairlineWidth,
-        }}
-      >
-        <View
+      <View className="shrink-0 flex-row items-center gap-1.5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Context usage {label}, tap for details", {
+            label: props.state.compactLabel,
+          })}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setSheetOpen(true);
+          }}
+          hitSlop={4}
+          className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
           style={{
-            width: 18,
-            height: 5,
-            borderRadius: 999,
-            backgroundColor: palette.track,
-            overflow: "hidden",
+            backgroundColor: palette.background,
+            borderColor: palette.border,
+            borderWidth: StyleSheet.hairlineWidth,
           }}
         >
           <View
             style={{
-              width: fillWidthPercent,
-              height: "100%",
+              width: 18,
+              height: 5,
               borderRadius: 999,
-              backgroundColor: palette.accent,
+              backgroundColor: palette.track,
+              overflow: "hidden",
             }}
-          />
-        </View>
-        <AppText
-          textRole="micro"
-          className="font-t3-semibold tabular-nums"
-          style={{ color: palette.text }}
-        >
-          {props.state.compactLabel}
-        </AppText>
-      </Pressable>
+          >
+            <View
+              style={{
+                width: fillWidthPercent,
+                height: "100%",
+                borderRadius: 999,
+                backgroundColor: palette.accent,
+              }}
+            />
+          </View>
+          <AppText
+            textRole="micro"
+            className="font-t3-semibold tabular-nums"
+            style={{ color: palette.text }}
+          >
+            {props.state.compactLabel}
+          </AppText>
+        </Pressable>
+
+        {compactAlert && compactAvailable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Send /compact to compact context")}
+            onPress={() => {
+              void triggerCompact();
+            }}
+            hitSlop={4}
+            className="h-[30px] shrink-0 flex-row items-center gap-1 rounded-full px-2.5 active:opacity-75"
+            style={{
+              backgroundColor: palette.background,
+              borderColor: palette.border,
+              borderWidth: StyleSheet.hairlineWidth,
+            }}
+          >
+            <SymbolView
+              name="arrow.down.right.and.arrow.up.left"
+              size={11}
+              tintColor={palette.text}
+            />
+            <AppText textRole="micro" className="font-t3-semibold" style={{ color: palette.text }}>
+              /compact
+            </AppText>
+          </Pressable>
+        ) : null}
+      </View>
 
       {sheetOpen ? (
-        <Sheet title="上下文占用" onClose={() => setSheetOpen(false)}>
+        <Sheet title={gt("Context usage")} onClose={() => setSheetOpen(false)}>
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{
@@ -113,7 +169,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                     className="font-t3-medium"
                     style={{ color: palette.text }}
                   >
-                    {LEVEL_STATUS_LABEL[props.state.level]}
+                    {levelStatusLabel[props.state.level]}
                   </AppText>
                 </View>
               </View>
@@ -139,7 +195,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
               <View className="gap-1.5 pt-1">
                 <View className="flex-row items-center justify-between">
                   <AppText textRole="caption" className="text-foreground-muted">
-                    当前已用
+                    {gt("Used")}
                   </AppText>
                   <AppText
                     textRole="caption"
@@ -154,7 +210,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                 {props.state.remainingTokens !== null ? (
                   <View className="flex-row items-center justify-between">
                     <AppText textRole="caption" className="text-foreground-muted">
-                      剩余可用
+                      {gt("Remaining")}
                     </AppText>
                     <AppText
                       textRole="caption"
@@ -167,7 +223,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                 {props.state.cacheHitPercent !== null ? (
                   <View className="flex-row items-center justify-between">
                     <AppText textRole="caption" className="text-foreground-muted">
-                      缓存命中率
+                      {gt("Cache hit rate")}
                     </AppText>
                     <AppText
                       textRole="caption"
@@ -180,7 +236,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                 {props.state.autoCompactThreshold !== null ? (
                   <View className="flex-row items-center justify-between">
                     <AppText textRole="caption" className="text-foreground-muted">
-                      自动压缩阈值
+                      {gt("Auto-compact threshold")}
                     </AppText>
                     <AppText
                       textRole="caption"
@@ -192,6 +248,34 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                 ) : null}
               </View>
             </View>
+
+            {props.onCompact ? (
+              <View
+                className="gap-2.5 rounded-2xl border border-border-subtle bg-card p-4"
+                style={{ borderWidth: StyleSheet.hairlineWidth }}
+              >
+                <AppText textRole="caption" className="leading-5 text-foreground-muted">
+                  {compactAlert
+                    ? gt(
+                        "Context is close to the window limit. Sending /compact summarizes earlier turns and frees up space immediately.",
+                      )
+                    : gt(
+                        "Send /compact anytime to summarize earlier turns, keep key decisions, and reduce response latency.",
+                      )}
+                </AppText>
+                <Button
+                  label={compactBusy ? gt("Compacting context…") : gt("Compact context (/compact)")}
+                  icon="arrow.down.right.and.arrow.up.left"
+                  tone={compactAlert ? "primary" : "secondary"}
+                  fullWidth
+                  loading={compactBusy}
+                  disabled={!compactAvailable}
+                  onPress={() => {
+                    void triggerCompact();
+                  }}
+                />
+              </View>
+            ) : null}
           </ScrollView>
         </Sheet>
       ) : null}

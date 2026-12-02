@@ -51,6 +51,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -75,7 +76,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { Toolbar } from "../../components/ui/Toolbar";
-import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
   AssistantAvatarSvg,
   AssistantHubPanel,
@@ -2319,7 +2319,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const selectDetail = useSelectWorkspaceDetail();
   const workspace = useWorkspaceTabs();
   const insets = useSafeAreaInsets();
-  const barOverlap = useBarOverlap();
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const { environments } = useEnvironments();
   const serverConfigs = useServerConfigs();
@@ -2344,10 +2343,21 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
   const depthTokens = getGlimmerDepthTokens(themeAppearance);
+  const activeAccentColor = isRainyWindow
+    ? depthTokens.lampText
+    : (themeVariables?.["--color-primary"] ?? depthTokens.lampText);
+  const activePrimaryBg = isRainyWindow
+    ? depthTokens.accent
+    : (themeVariables?.["--color-primary"] ?? depthTokens.accent);
+  const activePrimaryInk = isRainyWindow
+    ? "#FFFFFF"
+    : (themeVariables?.["--color-primary-foreground"] ?? "#FFFFFF");
   const presetSheetStyle: ViewStyle = {
-    backgroundColor: depthTokens.sheet,
-    borderTopLeftRadius: 34,
-    borderTopRightRadius: 34,
+    backgroundColor: isRainyWindow
+      ? depthTokens.sheet
+      : (themeVariables?.["--color-card"] ?? depthTokens.sheet),
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
   };
   const presetScrimColor = isDark ? "rgba(4, 9, 18, 0.58)" : "rgba(14, 26, 32, 0.28)";
 
@@ -2713,8 +2723,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   };
 
   const bottomPadding =
-    props.mode === "workspace"
-      ? Math.max(insets.bottom + 36, (workspace?.bottomClearance ?? 96) + 20)
+    props.mode === "workspace" || workspace !== null
+      ? Math.max(insets.bottom + 24, (workspace?.bottomClearance ?? 0) + 24, 96)
       : Math.max(insets.bottom + 28, 36);
 
   const butlerDraft = butlerPreset ?? createAssistantPresetDraft("butler");
@@ -2769,11 +2779,57 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     },
   ];
 
+  const butlerCardBorderColor =
+    butlerPresentation?.statusTone === "waiting"
+      ? isDark
+        ? "rgba(251, 191, 36, 0.32)"
+        : "rgba(154, 67, 6, 0.24)"
+      : butlerPresentation?.statusTone === "error"
+        ? isDark
+          ? "rgba(249, 112, 102, 0.32)"
+          : "rgba(185, 28, 28, 0.22)"
+        : butlerPresentation?.statusTone === "running" && isRainyWindow
+          ? isDark
+            ? "rgba(59, 158, 255, 0.24)"
+            : "rgba(0, 113, 227, 0.18)"
+          : depthTokens.line;
+
+  const butlerCardSurfaceStyle: ViewStyle = isRainyWindow
+    ? {
+        marginHorizontal: 16,
+        marginTop: 10,
+        marginBottom: 4,
+        borderRadius: 16,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        backgroundColor: depthTokens.sheet,
+        borderWidth: 1,
+        borderColor: butlerCardBorderColor,
+        ...(isDark
+          ? null
+          : {
+              shadowColor: "#0F1724",
+              shadowOpacity: 0.045,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 1,
+            }),
+      }
+    : {
+        marginHorizontal: 16,
+        marginTop: 10,
+        marginBottom: 4,
+        borderRadius: 16,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+      };
+
   const butlerHero =
     existingButler && butlerPresentation ? (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`打开常驻管家 ${existingButler.name}`}
+        className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
         onPress={() => {
           void Haptics.selectionAsync();
           const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
@@ -2797,21 +2853,23 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             latestConversationId: targetConversationId,
           });
         }}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 16,
-          paddingVertical: 16,
-          paddingHorizontal: 20,
-          opacity: pressed ? 0.6 : 1,
-        })}
+        style={({ pressed }) => [
+          butlerCardSurfaceStyle,
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 14,
+            opacity: pressed ? 0.72 : 1,
+          },
+        ]}
       >
         <AssistantAvatarSvg
           preset="butler"
           seed={existingButler.thread.id}
           mood={existingButler.mood}
           appearance={themeAppearance}
-          size={64}
+          eyeColor={isRainyWindow ? depthTokens.sheet : undefined}
+          size={58}
           hideStatusDot
         />
 
@@ -2878,7 +2936,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                   height: 22,
                   paddingHorizontal: 9,
                   borderRadius: 11,
-                  backgroundColor: depthTokens.inv,
+                  backgroundColor: depthTokens.statusWarnBg,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: depthTokens.statusWarnColor,
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
@@ -2889,7 +2949,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     fontSize: 12,
                     lineHeight: 16,
                     fontWeight: "600",
-                    color: depthTokens.invInk,
+                    color: depthTokens.statusWarnColor,
                     includeFontPadding: false,
                   }}
                 >
@@ -2905,7 +2965,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                   flexShrink: 0,
                 }}
               >
-                <GlimmerLampDot appearance={themeAppearance} size="sm" />
+                <GlimmerLampDot
+                  appearance={themeAppearance}
+                  size="sm"
+                  style={!isRainyWindow ? { backgroundColor: activeAccentColor } : undefined}
+                />
                 <AppText
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
@@ -2913,7 +2977,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                       fontSize: 14,
                       lineHeight: 20,
                       fontWeight: "500",
-                      color: depthTokens.lampText,
+                      color: activeAccentColor,
                     },
                   ]}
                 >
@@ -2995,6 +3059,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="启用常驻管家"
+        className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
         disabled={creatingPreset !== null}
         onPress={() => {
           void Haptics.selectionAsync();
@@ -3004,16 +3069,23 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             profile: butlerDraft.profile,
           });
         }}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 16,
-          paddingVertical: 16,
-          paddingHorizontal: 20,
-          opacity: creatingPreset !== null && !butlerCreating ? 0.55 : pressed ? 0.6 : 1,
-        })}
+        style={({ pressed }) => [
+          butlerCardSurfaceStyle,
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 14,
+            opacity: creatingPreset !== null && !butlerCreating ? 0.55 : pressed ? 0.72 : 1,
+          },
+        ]}
       >
-        <AssistantAvatarSvg preset="butler" appearance={themeAppearance} size={64} hideStatusDot />
+        <AssistantAvatarSvg
+          preset="butler"
+          appearance={themeAppearance}
+          eyeColor={isRainyWindow ? depthTokens.sheet : undefined}
+          size={58}
+          hideStatusDot
+        />
 
         <View style={{ flex: 1, minWidth: 0 }}>
           <View
@@ -3077,21 +3149,21 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 height: 28,
                 paddingHorizontal: 13,
                 borderRadius: 14,
-                backgroundColor: depthTokens.inv,
+                backgroundColor: activePrimaryBg,
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
               }}
             >
               {butlerCreating ? (
-                <AppActivityIndicator color={depthTokens.invInk} />
+                <AppActivityIndicator color={activePrimaryInk} />
               ) : (
                 <AppText
                   style={{
                     fontSize: 13,
                     lineHeight: 16,
                     fontWeight: "600",
-                    color: depthTokens.invInk,
+                    color: activePrimaryInk,
                     includeFontPadding: false,
                   }}
                 >
@@ -3178,50 +3250,48 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         />
       ) : null}
 
-      <View
-        className="flex-1"
-        style={{
-          paddingTop: showIosWorkspaceBar ? barOverlap : 0,
-        }}
-      >
-        {environments.length > 1 ? (
-          <View className="pb-1 pt-1">
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                paddingHorizontal: 20,
-                paddingVertical: 4,
-              }}
-            >
-              {environments.map((entry) => (
-                <Chip
-                  key={entry.environmentId}
-                  label={entry.label}
-                  selected={entry.environmentId === activeEnvironmentId}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setSelectedEnvironmentId(entry.environmentId);
-                  }}
-                />
-              ))}
-            </ScrollView>
-          </View>
-        ) : null}
-
+      <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
           appearance={themeAppearance}
+          isRainyWindow={isRainyWindow}
+          accentColor={activeAccentColor}
           nowMs={nowMs}
           showSearch={searchOpen}
           query={searchQuery}
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
+          titleHeader={
+            environments.length > 1 ? (
+              <View className="pb-1 pt-1">
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 16,
+                    paddingVertical: 4,
+                  }}
+                >
+                  {environments.map((entry) => (
+                    <Chip
+                      key={entry.environmentId}
+                      label={entry.label}
+                      selected={entry.environmentId === activeEnvironmentId}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setSelectedEnvironmentId(entry.environmentId);
+                      }}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            ) : undefined
+          }
           header={butlerHero}
           excludeButler
           bottomPadding={bottomPadding}

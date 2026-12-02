@@ -35,6 +35,7 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
+  StyleSheet: { hairlineWidth: 0.5 },
   TextInput: () => null,
   useColorScheme: () => "light",
   View: () => null,
@@ -123,6 +124,9 @@ vi.mock("../../lib/uuid", () => ({
 vi.mock("../../lib/threadActivity", () => ({
   buildThreadFeed: () => [],
   createThreadFeedCache: () => ({}),
+}));
+vi.mock("../../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: () => null,
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: () => null,

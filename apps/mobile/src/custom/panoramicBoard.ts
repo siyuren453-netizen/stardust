@@ -29,6 +29,7 @@ export interface BoardStatusInfo {
 export interface BoardChildItem {
   readonly threadKey: string;
   readonly parentKey: string;
+  readonly parentShortTitle: string;
   readonly depth: number;
   readonly relation: BoardRelationKind;
   readonly thread: EnvironmentThreadShell;
@@ -98,9 +99,22 @@ export interface BuildPanoramicBoardInput {
   >[];
   readonly range: BoardRange;
   readonly bucket: BoardBucket;
+  readonly environmentId?: string | null | undefined;
+  readonly environmentLabels?:
+    | ReadonlyMap<string, string>
+    | Readonly<Record<string, string>>
+    | undefined;
   readonly projectKey?: string | null | undefined;
   readonly query?: string | undefined;
   readonly now?: number | undefined;
+}
+
+export function boardShortTitle(raw: string | null | undefined, maxChars = 22): string {
+  const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (cleaned.length === 0) return "上级任务";
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxChars) return cleaned;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
 }
 
 export function boardThreadKey(environmentId: string, threadId: string): string {
@@ -366,18 +380,36 @@ function deriveEffectiveStatus(
 function matchesQuery(
   thread: EnvironmentThreadShell,
   projectName: string,
+  environmentLabel: string | null,
   normalizedQuery: string,
 ): boolean {
   if (normalizedQuery.length === 0) return true;
   const haystacks = [
     thread.title,
     projectName,
+    environmentLabel ?? "",
     thread.branch ?? "",
     thread.modelSelection?.model ?? "",
     thread.runtime?.providerName ?? "",
     thread.runtime?.lastError ?? "",
+    thread.goal?.objective ?? "",
+    thread.assistantReply?.text ?? "",
+    thread.assistantProfile?.role ?? "",
   ];
   return haystacks.some((field) => field.toLocaleLowerCase().includes(normalizedQuery));
+}
+
+function readEnvironmentLabel(
+  labels: ReadonlyMap<string, string> | Readonly<Record<string, string>> | undefined,
+  environmentId: string,
+): string | null {
+  if (!labels) return null;
+  const raw =
+    labels instanceof Map
+      ? labels.get(environmentId)
+      : (labels as Readonly<Record<string, string>>)[environmentId];
+  const trimmed = raw?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 function matchesBucket(status: BoardStatus, bucket: BoardBucket): boolean {
@@ -467,53 +499,54 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     else directChildrenByParent.set(entry.parentKey, [entry]);
   }
 
+  const compareChildEntries = (left: IndexedEntry, right: IndexedEntry): number => {
+    const rankDiff = statusPriority(left.ownStatus.status) - statusPriority(right.ownStatus.status);
+    if (rankDiff !== 0) return rankDiff;
+    if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+    return left.thread.id.localeCompare(right.thread.id);
+  };
+
+  // DFS pre-order keeps each subtree contiguous beneath its parent while ordering siblings by urgency and recency.
   const collectChildItems = (rootKey: string): BoardChildItem[] => {
     const collected: BoardChildItem[] = [];
-    const queue: {
-      readonly entry: IndexedEntry;
-      readonly parentKey: string;
-      readonly depth: number;
-    }[] = (directChildrenByParent.get(rootKey) ?? []).map((entry) => ({
-      entry,
-      parentKey: rootKey,
-      depth: 1,
-    }));
-    for (let index = 0; index < queue.length; index += 1) {
-      const current = queue[index];
-      if (!current) continue;
-      const { entry, parentKey, depth } = current;
-      collected.push({
-        threadKey: entry.threadKey,
-        parentKey,
-        depth,
-        relation: boardRelationKind(entry.thread),
-        thread: entry.thread,
-        status: entry.ownStatus.status,
-        statusLabel: entry.ownStatus.label,
-        projectKey: entry.projectKey,
-        projectName: entry.projectName,
-        modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
-        updatedAtMs: entry.updatedAtMs,
-      });
-      const nested = directChildrenByParent.get(entry.threadKey);
-      if (nested && nested.length > 0) {
-        for (const nextEntry of nested) {
-          queue.push({ entry: nextEntry, parentKey: entry.threadKey, depth: depth + 1 });
-        }
+    const visited = new Set<string>([rootKey]);
+
+    const visitChildren = (parentKey: string, depth: number) => {
+      const directChildren = directChildrenByParent.get(parentKey);
+      if (!directChildren || directChildren.length === 0) return;
+      const parentShortTitle = boardShortTitle(entriesByKey.get(parentKey)?.thread.title);
+      const sortedSiblings = [...directChildren].sort(compareChildEntries);
+      for (const entry of sortedSiblings) {
+        if (visited.has(entry.threadKey)) continue;
+        visited.add(entry.threadKey);
+        collected.push({
+          threadKey: entry.threadKey,
+          parentKey,
+          parentShortTitle,
+          depth,
+          relation: boardRelationKind(entry.thread),
+          thread: entry.thread,
+          status: entry.ownStatus.status,
+          statusLabel: entry.ownStatus.label,
+          projectKey: entry.projectKey,
+          projectName: entry.projectName,
+          modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
+          updatedAtMs: entry.updatedAtMs,
+        });
+        visitChildren(entry.threadKey, depth + 1);
       }
-    }
-    return [...collected].sort((left, right) => {
-      if (left.depth !== right.depth) return left.depth - right.depth;
-      const rankDiff = statusPriority(left.status) - statusPriority(right.status);
-      if (rankDiff !== 0) return rankDiff;
-      if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
-      return left.thread.id.localeCompare(right.thread.id);
-    });
+    };
+
+    visitChildren(rootKey, 1);
+    return collected;
   };
 
   const rangeAndQueryMatched: BoardItem[] = [];
   for (const entry of entriesByKey.values()) {
     if (attachedChildKeys.has(entry.threadKey)) continue;
+    if (input.environmentId && entry.thread.environmentId !== input.environmentId) {
+      continue;
+    }
     const allChildItems = collectChildItems(entry.threadKey);
     if (allChildItems.length === 0 && isUnusedAssistantPlaceholder(entry.thread)) {
       continue;
@@ -529,12 +562,23 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       continue;
     }
 
-    const rootMatchesQuery = matchesQuery(entry.thread, entry.projectName, normalizedQuery);
+    const rootEnvLabel = readEnvironmentLabel(input.environmentLabels, entry.thread.environmentId);
+    const rootMatchesQuery = matchesQuery(
+      entry.thread,
+      entry.projectName,
+      rootEnvLabel,
+      normalizedQuery,
+    );
     const matchingChildren =
       normalizedQuery.length === 0 || rootMatchesQuery
         ? allChildItems
         : allChildItems.filter((child) =>
-            matchesQuery(child.thread, child.projectName, normalizedQuery),
+            matchesQuery(
+              child.thread,
+              child.projectName,
+              readEnvironmentLabel(input.environmentLabels, child.thread.environmentId),
+              normalizedQuery,
+            ),
           );
     if (normalizedQuery.length > 0 && !rootMatchesQuery && matchingChildren.length === 0) {
       continue;
@@ -560,18 +604,41 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     });
   }
 
-  const projectCountMap = new Map<string, { readonly name: string; count: number }>();
+  const projectCountMap = new Map<
+    string,
+    { readonly name: string; readonly environmentId: string; count: number }
+  >();
   for (const item of rangeAndQueryMatched) {
     const optionKey = item.projectName === "无项目" ? BOARD_NO_PROJECT_KEY : item.projectKey;
     const existing = projectCountMap.get(optionKey);
     if (existing) {
       existing.count += 1;
     } else {
-      projectCountMap.set(optionKey, { name: item.projectName, count: 1 });
+      projectCountMap.set(optionKey, {
+        name: item.projectName,
+        environmentId: item.thread.environmentId,
+        count: 1,
+      });
     }
   }
+  const projectNameFrequency = new Map<string, number>();
+  for (const [optionKey, info] of projectCountMap.entries()) {
+    if (optionKey === BOARD_NO_PROJECT_KEY) continue;
+    projectNameFrequency.set(info.name, (projectNameFrequency.get(info.name) ?? 0) + 1);
+  }
   const projectOptions: BoardProjectOption[] = [...projectCountMap.entries()]
-    .map(([projectKey, info]) => ({ projectKey, name: info.name, count: info.count }))
+    .map(([projectKey, info]) => {
+      const hasDuplicateName =
+        projectKey !== BOARD_NO_PROJECT_KEY && (projectNameFrequency.get(info.name) ?? 0) > 1;
+      const envLabel = hasDuplicateName
+        ? readEnvironmentLabel(input.environmentLabels, info.environmentId)
+        : null;
+      return {
+        projectKey,
+        name: envLabel ? `${info.name} · ${envLabel}` : info.name,
+        count: info.count,
+      };
+    })
     .sort((left, right) => {
       if (left.projectKey === BOARD_NO_PROJECT_KEY) return 1;
       if (right.projectKey === BOARD_NO_PROJECT_KEY) return -1;
@@ -674,6 +741,18 @@ export interface BoardSwarmMember {
   readonly killed: boolean;
 }
 
+export interface BoardSwarmTask {
+  readonly id: string;
+  readonly description: string;
+}
+
+export interface BoardSwarmThreadGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly tasks: readonly string[];
+}
+
 export interface BoardSwarmMessage {
   readonly seq: number;
   readonly agent: string;
@@ -685,13 +764,18 @@ export interface BoardSwarmMessage {
 export interface BoardSwarmSummary {
   readonly swarmId: string;
   readonly conversationId: string;
+  readonly environmentId?: string | undefined;
+  readonly environmentLabel?: string | undefined;
   readonly title: string;
   readonly status: BoardSwarmStatus;
   readonly updatedAt: string;
   readonly updatedAtMs: number;
   readonly goalTitle: string | null;
   readonly goalLine: string | null;
+  readonly tasks: readonly BoardSwarmTask[];
+  readonly threads: readonly BoardSwarmThreadGroup[];
   readonly members: readonly BoardSwarmMember[];
+  readonly messages: readonly BoardSwarmMessage[];
   readonly latestMessage: BoardSwarmMessage | null;
   readonly recentMessages: readonly BoardSwarmMessage[];
   readonly runningMembers: number;
@@ -896,6 +980,49 @@ export function parseSwarmBoardsResponse(
       optionalNonNegativeInt(rawCounts?.totalMembers) ?? initialSortedMembers.length;
     const messageCount = optionalNonNegativeInt(rawCounts?.messageCount) ?? messages.length;
 
+    const rawTasks = rawBoard.tasks;
+    const tasks: BoardSwarmTask[] = [];
+    if (Array.isArray(rawTasks)) {
+      for (const rawTask of rawTasks) {
+        if (!isPlainRecord(rawTask)) continue;
+        const id = nonEmptyString(rawTask.id) ?? nonEmptyString(rawTask.name);
+        if (!id) continue;
+        const description =
+          nonEmptyString(rawTask.description) ?? nonEmptyString(rawTask.title) ?? "";
+        tasks.push({ id, description });
+      }
+    } else if (isPlainRecord(rawTasks)) {
+      for (const [id, value] of Object.entries(rawTasks)) {
+        if (typeof value === "string") {
+          tasks.push({ id, description: value.trim() });
+        } else if (isPlainRecord(value)) {
+          tasks.push({
+            id,
+            description:
+              nonEmptyString(value.description) ??
+              nonEmptyString(value.title) ??
+              nonEmptyString(value.summary) ??
+              "",
+          });
+        }
+      }
+    }
+
+    const rawThreadGroups = Array.isArray(rawBoard.threads) ? rawBoard.threads : [];
+    const threadGroups: BoardSwarmThreadGroup[] = [];
+    for (const rawGroup of rawThreadGroups) {
+      if (!isPlainRecord(rawGroup)) continue;
+      const id = nonEmptyString(rawGroup.id) ?? `group-${threadGroups.length + 1}`;
+      const title = nonEmptyString(rawGroup.title) ?? id;
+      const goal = nonEmptyString(rawGroup.goal) ?? "";
+      const groupTasks = Array.isArray(rawGroup.tasks)
+        ? rawGroup.tasks.filter(
+            (taskId): taskId is string => typeof taskId === "string" && taskId.trim().length > 0,
+          )
+        : [];
+      threadGroups.push({ id, title, goal, tasks: groupTasks });
+    }
+
     const rawGoal = isPlainRecord(rawBoard.goal) ? rawBoard.goal : null;
     const updatedAt = nonEmptyString(rawBoard.updatedAt) ?? "";
     const updatedAtMs = parseTimestampMs(updatedAt);
@@ -940,7 +1067,10 @@ export function parseSwarmBoardsResponse(
       updatedAtMs,
       goalTitle: rawGoal ? nonEmptyString(rawGoal.title) : null,
       goalLine: rawGoal ? nonEmptyString(rawGoal.line) : null,
+      tasks,
+      threads: threadGroups,
       members: sortedMembers,
+      messages,
       latestMessage,
       recentMessages,
       runningMembers,
@@ -956,7 +1086,11 @@ export function parseSwarmBoardsResponse(
     });
   }
 
-  return [...parsed].sort((left, right) => {
+  return sortSwarmBoards(parsed);
+}
+
+function sortSwarmBoards(boards: readonly BoardSwarmSummary[]): readonly BoardSwarmSummary[] {
+  return [...boards].sort((left, right) => {
     const leftActive = left.status === "active" ? 1 : 0;
     const rightActive = right.status === "active" ? 1 : 0;
     if (rightActive !== leftActive) return rightActive - leftActive;
@@ -964,8 +1098,52 @@ export function parseSwarmBoardsResponse(
     const rightRunning = right.runningMembers > 0 ? 1 : 0;
     if (rightRunning !== leftRunning) return rightRunning - leftRunning;
     if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
-    return left.swarmId.localeCompare(right.swarmId);
+    const idDiff = left.swarmId.localeCompare(right.swarmId);
+    if (idDiff !== 0) return idDiff;
+    return (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
   });
+}
+
+export function mergeMultiHostSwarmBoards(
+  entries: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly environmentLabel: string;
+    readonly boards: readonly BoardSwarmSummary[];
+  }>,
+): readonly BoardSwarmSummary[] {
+  const deduped = new Map<string, BoardSwarmSummary>();
+  for (const entry of entries) {
+    for (const board of entry.boards) {
+      const key = `${entry.environmentId}:${board.swarmId}`;
+      const existing = deduped.get(key);
+      if (!existing || board.updatedAtMs >= existing.updatedAtMs) {
+        deduped.set(key, {
+          ...board,
+          environmentId: entry.environmentId,
+          environmentLabel: entry.environmentLabel,
+        });
+      }
+    }
+  }
+  return sortSwarmBoards([...deduped.values()]);
+}
+
+export function matchSwarmThreadTarget(
+  conversationId: string | null | undefined,
+  threads: readonly EnvironmentThreadShell[],
+  environmentId?: string | null | undefined,
+): EnvironmentThreadShell | null {
+  const target = conversationId?.trim() ?? "";
+  if (target.length === 0) return null;
+  const matches = (thread: EnvironmentThreadShell) =>
+    thread.deletedAt == null && (thread.activeProviderThreadId === target || thread.id === target);
+  if (environmentId) {
+    const sameEnv = threads.find(
+      (thread) => thread.environmentId === environmentId && matches(thread),
+    );
+    if (sameEnv) return sameEnv;
+  }
+  return threads.find(matches) ?? null;
 }
 
 export async function fetchSwarmBoardsSnapshot(input: {

@@ -241,8 +241,10 @@ export function WorkspaceToolbar(props: {
                 accessibilityRole="button"
                 accessibilityLabel={
                   activeFileTransfer.percent !== null
-                    ? gt("文件互传，进行中 {percent}%", { percent: activeFileTransfer.percent })
-                    : gt("文件互传，传输中")
+                    ? gt("File Transfer, {percent}% complete", {
+                        percent: activeFileTransfer.percent,
+                      })
+                    : gt("File Transfer, transferring")
                 }
                 onPress={() => navigation.navigate("FileTransfer")}
                 style={({ pressed }) => ({
@@ -295,7 +297,7 @@ export function WorkspaceToolbar(props: {
           ) : (
             <Toolbar.Button
               identifier="workspace-file-transfer"
-              accessibilityLabel={gt("文件互传")}
+              accessibilityLabel={gt("File Transfer")}
               icon="arrow.left.arrow.right"
               tintColor={rainyTokens?.accent}
               separateBackground

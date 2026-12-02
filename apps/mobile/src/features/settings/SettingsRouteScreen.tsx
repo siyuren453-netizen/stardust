@@ -189,8 +189,8 @@ function ConfiguredSettingsRouteScreen() {
           onPress: () => navigation.navigate("SettingsAuth"),
         },
         environments,
-        fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
-        systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
+        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
+        systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -210,8 +210,8 @@ function LocalSettingsRouteScreen() {
     <SettingsList
       connections={[
         environments,
-        fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
-        systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
+        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
+        systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -303,7 +303,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             </SettingsSection>
           ))
         ) : (
-          <View style={isRainyWindow ? { paddingHorizontal: 20, paddingTop: 24 } : undefined}>
+          <View style={isRainyWindow ? { paddingHorizontal: 16, paddingTop: 24 } : undefined}>
             <EmptyState
               variant="plain"
               title={gt("No results")}
@@ -376,7 +376,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt("Agents"),
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
-        serverPage("SettingsQuotaPool", "bolt.horizontal.circle", gt("智能额度池与回退")),
+        serverPage(
+          "SettingsQuotaPool",
+          "bolt.horizontal.circle",
+          gt("Smart Quota Pool & Fallback"),
+        ),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
       ],

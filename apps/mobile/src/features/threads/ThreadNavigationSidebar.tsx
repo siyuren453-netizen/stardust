@@ -601,7 +601,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           {props.onOpenAssistants ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("助手")}
+              accessibilityLabel={gt("Assistants", { $context: "navigation tab, AI assistants" })}
               onPress={props.onOpenAssistants}
               className={
                 darkRainySidebar
@@ -637,7 +637,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   }
                   style={darkRainySidebar ? { color: glimmerTokens.t1 } : undefined}
                 >
-                  {gt("助手")}
+                  {gt("Assistants", { $context: "navigation tab, AI assistants" })}
                 </Text>
               </View>
               <View className="shrink-0 flex-row items-center gap-1.5">
@@ -648,12 +648,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                     <View
                       accessibilityLabel={
                         assistantHubStatus.badgeKind === "waiting"
-                          ? gt("助手待确认")
+                          ? gt("Assistant needs attention")
                           : assistantHubStatus.badgeKind === "error"
-                            ? gt("助手有异常")
+                            ? gt("Assistant error")
                             : assistantHubStatus.badgeKind === "working"
-                              ? gt("助手运行中")
-                              : gt("助手有未读回复")
+                              ? gt("Assistant running")
+                              : gt("Assistant has unread replies")
                       }
                       className={
                         darkRainySidebar
@@ -694,7 +694,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           {props.onOpenFileTransfer ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("文件互传")}
+              accessibilityLabel={gt("File Transfer")}
               onPress={props.onOpenFileTransfer}
               className={
                 darkRainySidebar
@@ -730,7 +730,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   }
                   style={darkRainySidebar ? { color: glimmerTokens.t1 } : undefined}
                 >
-                  {gt("文件互传")}
+                  {gt("File Transfer")}
                 </Text>
               </View>
               <View className="shrink-0">
@@ -747,7 +747,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           {props.onOpenSystemMetrics ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("电脑性能")}
+              accessibilityLabel={gt("System Metrics")}
               onPress={props.onOpenSystemMetrics}
               className={
                 darkRainySidebar

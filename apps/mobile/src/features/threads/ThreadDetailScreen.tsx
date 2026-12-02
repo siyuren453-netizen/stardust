@@ -2421,7 +2421,7 @@ function ThreadDetailBody(
                             >
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={gt("快速切换模型：{model}", {
+                                accessibilityLabel={gt("Quick switch model: {model}", {
                                   model: activeModelCompactPillLabel,
                                 })}
                                 disabled={!props.canOperateThread}
@@ -2463,10 +2463,10 @@ function ThreadDetailBody(
                                 accessibilityRole="button"
                                 accessibilityLabel={
                                   outlineItems.length > 0
-                                    ? gt("打开对话大纲，共 {count} 轮提问", {
+                                    ? gt("Open conversation outline ({count} turns)", {
                                         count: outlineItems.length,
                                       })
-                                    : gt("打开对话大纲")
+                                    : gt("Open conversation outline")
                                 }
                                 onPress={() => {
                                   void Haptics.selectionAsync();
@@ -2487,13 +2487,15 @@ function ThreadDetailBody(
                                   className="font-t3-medium tabular-nums text-foreground-muted"
                                 >
                                   {outlineItems.length > 0
-                                    ? gt("大纲 · {count}", { count: outlineItems.length })
-                                    : gt("大纲")}
+                                    ? gt("Outline · {count}", { count: outlineItems.length })
+                                    : gt("Outline", {
+                                        $context: "short label for conversation outline",
+                                      })}
                                 </AppText>
                               </Pressable>
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={gt("打开快捷提示词")}
+                                accessibilityLabel={gt("Open quick prompts")}
                                 onPress={handleOpenQuickPrompts}
                                 hitSlop={4}
                                 className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
@@ -2508,12 +2510,21 @@ function ThreadDetailBody(
                                   textRole="micro"
                                   className="font-t3-medium text-foreground-muted"
                                 >
-                                  {gt("快捷词")}
+                                  {gt("Prompts", { $context: "short label for quick prompts" })}
                                 </AppText>
                               </Pressable>
                               <ContextUsagePill
                                 state={contextLiquidState}
                                 appearance={themeAppearance}
+                                canCompact={
+                                  props.canOperateThread &&
+                                  !props.draftMode &&
+                                  hasCompactableConversation &&
+                                  !props.isCompacting &&
+                                  !props.activeThreadBusy
+                                }
+                                isCompacting={props.isCompacting}
+                                onCompact={() => props.onSendCommand("/compact")}
                               />
                               <ThreadSwarmPill
                                 environmentId={props.environmentId}

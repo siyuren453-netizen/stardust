@@ -1,6 +1,11 @@
 import { useGT } from "gt-react-native";
-import { Box, Icon, IconButton, RNHostView } from "@expo/ui/jetpack-compose";
-import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
+import { Box, Icon, IconButton, RNHostView, TopAppBar } from "@expo/ui/jetpack-compose";
+import {
+  fillMaxWidth,
+  height as composeHeight,
+  semantics,
+  size,
+} from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -21,6 +26,7 @@ import type { AppBarAction } from "./AppBar.types";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
+import { NativeThemeHost } from "./NativeThemeHost.android";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
@@ -108,7 +114,7 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
+  return <WorkspaceAppBarView {...(content ?? { title: "" })} hosted />;
 }
 
 export function useHasWorkspaceAppBar() {
@@ -134,7 +140,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  * and the title host keeps one height: React Native content hosted in Compose lags Compose's layout
  * by a frame whenever its size changes, which showed as the filter jumping between tabs.
  */
-function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
+function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: boolean }) {
   const gt = useGT();
   const { search, filter } = props;
   const searching = search?.active === true;
@@ -143,6 +149,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const isRainyWindow = themeId === "rainy-window";
   const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
   const tint = colors["--color-header-foreground"];
+  const filterTint = filter
+    ? filter.customized && rainyTokens
+      ? rainyTokens.lampText
+      : tint
+    : "transparent";
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const trailingActions =
     !searching && props.actions?.length
@@ -181,8 +192,66 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       }
     </AndroidAnchoredMenu>
   ) : null;
+  const barTitle = (
+    <RNHostView matchContents={{ vertical: true }}>
+      <View
+        collapsable={false}
+        className="justify-center"
+        style={{ height: ACTION_SIZE, paddingRight: trailingActionReservedWidth }}
+      >
+        {props.titleContent ?? (
+          <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+            {props.title}
+          </AppText>
+        )}
+      </View>
+    </RNHostView>
+  );
+  // Both slots always exist: Expo UI applies a child insert or removal a frame before the
+  // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
+  const nativeActions = (
+    <>
+      <IconButton
+        enabled={search !== undefined}
+        onClick={search?.onOpen}
+        modifiers={[
+          size(ACTION_SIZE, ACTION_SIZE),
+          ...(search ? [semantics({ contentDescription: search.accessibilityLabel })] : []),
+        ]}
+      >
+        <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
+      </IconButton>
+      <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
+        <Icon
+          source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
+          size={24}
+          tint={filterTint}
+        />
+      </Box>
+    </>
+  );
   return (
-    <View className="bg-header" style={{ paddingTop, paddingBottom }}>
+    <View
+      className={isRainyWindow ? "bg-transparent" : "bg-header"}
+      style={{
+        paddingTop,
+        paddingBottom,
+        ...(isRainyWindow ? { backgroundColor: "transparent" } : undefined),
+      }}
+    >
+      {rainyTokens && props.hosted ? (
+        // Matches the top edge of RainyWindowBackground so the hosted bar blends into the sky glow.
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: rainyTokens.bg,
+              experimental_backgroundImage: `linear-gradient(180deg, ${rainyTokens.skyStops[0]} 0%, ${rainyTokens.skyStops[1]} 100%)`,
+            },
+          ]}
+        />
+      ) : null}
       {searching ? (
         <View
           className="flex-row items-center gap-1"
@@ -198,48 +267,25 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
         </View>
       ) : (
         <View>
-          <NativeAppBar
-            title={
-              <RNHostView matchContents={{ vertical: true }}>
-                <View
-                  collapsable={false}
-                  className="justify-center"
-                  style={{ height: ACTION_SIZE, paddingRight: trailingActionReservedWidth }}
-                >
-                  {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-                      {props.title}
-                    </AppText>
-                  )}
-                </View>
-              </RNHostView>
-            }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
-            nativeActions={
-              <>
-                <IconButton
-                  enabled={search !== undefined}
-                  onClick={search?.onOpen}
-                  modifiers={[
-                    size(ACTION_SIZE, ACTION_SIZE),
-                    ...(search
-                      ? [semantics({ contentDescription: search.accessibilityLabel })]
-                      : []),
-                  ]}
-                >
-                  <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
-                </IconButton>
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                  <Icon
-                    source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
-                    size={24}
-                    tint={filter ? tint : "transparent"}
-                  />
-                </Box>
-              </>
-            }
-          />
+          {isRainyWindow ? (
+            <NativeThemeHost style={{ width: "100%", height }}>
+              <TopAppBar
+                windowInsets={{}}
+                modifiers={[fillMaxWidth(), composeHeight(height)]}
+                colors={{
+                  containerColor: "transparent",
+                  titleContentColor: tint,
+                  navigationIconContentColor: tint,
+                  actionIconContentColor: tint,
+                }}
+              >
+                <TopAppBar.Title>{barTitle}</TopAppBar.Title>
+                <TopAppBar.Actions>{nativeActions}</TopAppBar.Actions>
+              </TopAppBar>
+            </NativeThemeHost>
+          ) : (
+            <NativeAppBar title={barTitle} nativeActions={nativeActions} />
+          )}
           {filter ? (
             <View
               className="absolute"
@@ -256,8 +302,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 top: (height - ACTION_SIZE) / 2,
               }}
             >
-              {trailingActions.map((action) =>
-                action.loading ? (
+              {trailingActions.map((action) => {
+                const highlighted = Boolean(action.selected || action.badgeText);
+                return action.loading ? (
                   <View
                     key={action.accessibilityLabel}
                     accessibilityLabel={action.accessibilityLabel}
@@ -294,16 +341,16 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                         alignItems: "center",
                         justifyContent: "center",
                         gap: 5,
-                        backgroundColor: action.badgeText
+                        backgroundColor: highlighted
                           ? rainyTokens.statusAccentBg
                           : rainyTokens.isDark
                             ? "rgba(255, 255, 255, 0.08)"
                             : "rgba(255, 255, 255, 0.88)",
                         borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: action.badgeText
+                        borderColor: highlighted
                           ? rainyTokens.isDark
                             ? "rgba(59, 158, 255, 0.34)"
-                            : "rgba(0, 113, 227, 0.24)"
+                            : "rgba(0, 102, 204, 0.28)"
                           : rainyTokens.line,
                       }}
                     >
@@ -313,7 +360,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                         tintColor={
                           typeof action.tintColor === "string"
                             ? action.tintColor
-                            : rainyTokens.accent
+                            : highlighted
+                              ? rainyTokens.lampText
+                              : rainyTokens.t1
                         }
                         type="monochrome"
                         weight="semibold"
@@ -328,7 +377,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                               fontSize: 12,
                               lineHeight: 16,
                               fontWeight: "600",
-                              color: rainyTokens.accent,
+                              color: rainyTokens.lampText,
                             },
                           ]}
                         >
@@ -347,8 +396,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                     iconScale={action.iconScale}
                     onPress={action.onPress}
                   />
-                ),
-              )}
+                );
+              })}
             </View>
           ) : null}
         </View>

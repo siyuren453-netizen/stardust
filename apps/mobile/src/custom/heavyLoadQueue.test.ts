@@ -246,5 +246,50 @@ describe("mobile heavy-load queue client", () => {
     expect(parseMobileHeavyLoadQueueSnapshot(null)).toBeNull();
     expect(formatMobileQueueElapsed(10_000, 22_500)).toBe("12s");
     expect(formatMobileQueueElapsed(10_000, 75_000)).toBe("1m 05s");
+
+    const ticketOnlySnapshot = parseMobileHeavyLoadQueueSnapshot({
+      version: 3,
+      enabled: true,
+      maxConcurrent: 2,
+      active: [
+        {
+          ticketId: "tkt_active_1",
+          threadId: "t-ticket-a",
+          runId: "r-ticket-a",
+          title: "Ticket Active",
+          model: "gpt-6.2-astra",
+          effort: "high",
+          reason: "flagship_model",
+          startedAt: "2026-12-02T00:00:00.000Z",
+          startedAtMs: 1_764_633_600_000,
+          bypassed: false,
+        },
+      ],
+      queued: [
+        {
+          ticketId: "tkt_wait_1",
+          threadId: "t-ticket-b",
+          runId: "r-ticket-b",
+          title: "Ticket Waiting",
+          model: "claude-opus-4-6",
+          effort: "high",
+          reason: "high_effort",
+          position: 1,
+          enqueuedAt: "2026-12-02T00:00:10.000Z",
+          enqueuedAtMs: 1_764_633_610_000,
+          activeCountAhead: 1,
+        },
+      ],
+    });
+    expect(ticketOnlySnapshot?.active[0]).toMatchObject({
+      ticketId: "tkt_active_1",
+      queueId: "tkt_active_1",
+      threadId: "t-ticket-a",
+    });
+    expect(ticketOnlySnapshot?.queued[0]).toMatchObject({
+      ticketId: "tkt_wait_1",
+      queueId: "tkt_wait_1",
+      threadId: "t-ticket-b",
+    });
   });
 });

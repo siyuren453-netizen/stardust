@@ -475,6 +475,13 @@ export function findHomeProjectScope(
   );
 }
 
+export function shouldCollapseHomeQuotaCard(input: {
+  readonly hasHeroCard: boolean;
+  readonly hasActiveAssistantsCard: boolean;
+}): boolean {
+  return input.hasHeroCard || input.hasActiveAssistantsCard;
+}
+
 export function sortHomeProjectScopes(input: {
   readonly scopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;

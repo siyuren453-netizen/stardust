@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { AppState, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Line, Path } from "react-native-svg";
 
@@ -16,6 +16,7 @@ import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
+import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
 import { cn } from "../lib/cn";
 import {
@@ -151,17 +152,17 @@ function resolveChartColors(
     const tokens = getGlimmerDepthTokens(appearance);
     return {
       grid: tokens.line,
-      cpu: tokens.t1,
-      cpuFill: tokens.t1,
-      mem: tokens.lampText,
-      memFill: tokens.lampRing,
-      gpu: tokens.t2,
-      gpuFill: tokens.line,
-      netRx: tokens.t1,
-      netRxFill: tokens.t1,
-      netTx: tokens.lampText,
-      netTxFill: tokens.lampRing,
-      warn: tokens.t2,
+      cpu: tokens.accent,
+      cpuFill: tokens.statusAccentBg,
+      mem: tokens.avatarPalette.violet,
+      memFill: tokens.isDark ? "rgba(169, 156, 245, 0.16)" : "rgba(134, 118, 226, 0.12)",
+      gpu: tokens.warn,
+      gpuFill: tokens.statusWarnBg,
+      netRx: tokens.ok,
+      netRxFill: tokens.statusLiveBg,
+      netTx: tokens.accent,
+      netTxFill: tokens.statusAccentBg,
+      warn: tokens.warn,
       crit: tokens.bad,
       trackBg: tokens.line,
     };
@@ -208,6 +209,7 @@ function RainyVitalCell({
   unit,
   caption,
   secondaryCaption,
+  severity = "normal",
   critical = false,
   tokens,
 }: {
@@ -216,9 +218,24 @@ function RainyVitalCell({
   readonly unit?: string | undefined;
   readonly caption: string;
   readonly secondaryCaption?: string | undefined;
+  readonly severity?: "normal" | "warning" | "critical" | undefined;
   readonly critical?: boolean | undefined;
   readonly tokens: GlimmerDepthTokens;
 }) {
+  const effectiveSeverity = critical ? "critical" : severity;
+  const valueColor =
+    effectiveSeverity === "critical"
+      ? tokens.bad
+      : effectiveSeverity === "warning"
+        ? tokens.warn
+        : tokens.t1;
+  const unitColor =
+    effectiveSeverity === "critical"
+      ? tokens.bad
+      : effectiveSeverity === "warning"
+        ? tokens.warn
+        : tokens.t2;
+
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
       <AppText style={{ fontSize: 13, lineHeight: 18, fontWeight: "400", color: tokens.t2 }}>
@@ -239,7 +256,7 @@ function RainyVitalCell({
               fontSize: 30,
               lineHeight: 36,
               fontWeight: "600",
-              color: critical ? tokens.bad : tokens.t1,
+              color: valueColor,
             },
           ]}
         >
@@ -253,7 +270,7 @@ function RainyVitalCell({
                 fontSize: 15,
                 lineHeight: 20,
                 fontWeight: "500",
-                color: critical ? tokens.bad : tokens.t2,
+                color: unitColor,
                 marginLeft: 3,
               },
             ]}
@@ -301,6 +318,8 @@ function RainyTrendChartSection({
   subTrailing,
   primaryValues,
   secondaryValues,
+  primaryColor,
+  secondaryColor,
   maxValue,
   tokens,
 }: {
@@ -309,6 +328,8 @@ function RainyTrendChartSection({
   readonly subTrailing?: string | undefined;
   readonly primaryValues: ReadonlyArray<number | null>;
   readonly secondaryValues?: ReadonlyArray<number | null> | undefined;
+  readonly primaryColor: string;
+  readonly secondaryColor: string;
   readonly maxValue: number;
   readonly tokens: GlimmerDepthTokens;
 }) {
@@ -334,7 +355,7 @@ function RainyTrendChartSection({
   return (
     <View
       style={{
-        marginHorizontal: 20,
+        marginHorizontal: 16,
         marginTop: 22,
         paddingTop: 16,
         borderTopWidth: 1,
@@ -355,25 +376,45 @@ function RainyTrendChartSection({
         >
           {title}
         </AppText>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           {subTrailing ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: secondaryColor,
+                }}
+              />
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 12, lineHeight: 18, color: tokens.t2 },
+                ]}
+              >
+                {subTrailing}
+              </AppText>
+            </View>
+          ) : null}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: primaryColor,
+              }}
+            />
             <AppText
               style={[
                 GLIMMER_TABULAR_NUM_STYLE,
-                { fontSize: 12, lineHeight: 18, color: tokens.t3 },
+                { fontSize: 13, lineHeight: 18, fontWeight: "600", color: tokens.t1 },
               ]}
             >
-              {subTrailing}
+              {trailing}
             </AppText>
-          ) : null}
-          <AppText
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              { fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t1 },
-            ]}
-          >
-            {trailing}
-          </AppText>
+          </View>
         </View>
       </View>
 
@@ -409,15 +450,15 @@ function RainyTrendChartSection({
               strokeDasharray="2 5"
             />
             {primary.areaPath ? (
-              <Path d={primary.areaPath} fill={tokens.t1} fillOpacity={0.06} />
+              <Path d={primary.areaPath} fill={primaryColor} fillOpacity={0.12} />
             ) : null}
             {secondary?.linePath ? (
               <Path
                 d={secondary.linePath}
                 fill="none"
-                stroke={tokens.lampText}
-                strokeOpacity={0.45}
-                strokeWidth={1.2}
+                stroke={secondaryColor}
+                strokeOpacity={0.85}
+                strokeWidth={1.4}
                 strokeDasharray="3 3"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -427,9 +468,9 @@ function RainyTrendChartSection({
               <Path
                 d={primary.linePath}
                 fill="none"
-                stroke={tokens.t1}
-                strokeOpacity={0.8}
-                strokeWidth={1.6}
+                stroke={primaryColor}
+                strokeOpacity={0.95}
+                strokeWidth={1.8}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -439,14 +480,15 @@ function RainyTrendChartSection({
                 <Circle
                   cx={primary.lastPoint.x}
                   cy={primary.lastPoint.y}
-                  r={7}
-                  fill={tokens.lampRing}
+                  r={6}
+                  fill={primaryColor}
+                  fillOpacity={0.2}
                 />
                 <Circle
                   cx={primary.lastPoint.x}
                   cy={primary.lastPoint.y}
                   r={3.2}
-                  fill={tokens.lamp}
+                  fill={primaryColor}
                 />
               </>
             ) : null}
@@ -1134,10 +1176,12 @@ function ProcessItemRow({
 
 export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const insets = useSafeAreaInsets();
+  const workspace = useWorkspaceTabs();
   const isFocused = useIsFocused();
   const isRainyWindow = props.isRainyWindow === true;
   const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(props.appearance) : null;
   const colors = resolveChartColors(props.appearance, isRainyWindow);
+  const bottomPadding = Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36);
 
   const [paused, setPaused] = useState(false);
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
@@ -1288,8 +1332,8 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
         ? `${snapshot.cpu.physicalCores} 核 ${snapshot.cpu.logicalCores} 线程`
         : `${snapshot.cpu.logicalCores} 线程`
       : "";
-    const gpuTempCritical =
-      resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu") === "critical";
+    const gpuTempSeverity = resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu");
+    const cpuTempSeverity = resolveTemperatureSeverity(snapshot?.cpu.temperatureC ?? null, "cpu");
 
     const rainyHeaderTitleNode =
       props.onBack === undefined ? (
@@ -1341,70 +1385,37 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
           }
           contentContainerStyle={{
             paddingTop: 2,
-            paddingBottom: Math.max(insets.bottom + 28, 36),
+            paddingBottom: bottomPadding,
           }}
         >
-          {/* Live Status Subtitle (title sits in top navigation bar) */}
-          <View style={{ paddingHorizontal: 20 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <View
-                style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                {isLiveOnline ? (
-                  <GlimmerLampDot appearance={props.appearance} size="sm" />
-                ) : (
-                  <View
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 3.5,
-                      backgroundColor: errorMessage ? rainyTokens.bad : rainyTokens.t3,
-                    }}
-                  />
-                )}
-                <AppText
-                  numberOfLines={1}
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    { flex: 1, fontSize: 14, lineHeight: 20, color: rainyTokens.t2 },
-                  ]}
-                >
-                  {statusSubtitle}
-                </AppText>
-              </View>
-              {isConnected ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={paused ? "继续监控" : "暂停监控"}
-                  onPress={handleTogglePause}
-                  hitSlop={8}
-                  className="active:opacity-60"
+          {/* Live Status Subtitle (title and pause/refresh actions sit in top AppBar) */}
+          <View style={{ paddingHorizontal: 16 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {isLiveOnline ? (
+                <GlimmerLampDot appearance={props.appearance} size="sm" />
+              ) : (
+                <View
                   style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 12,
-                    backgroundColor: rainyTokens.seg,
+                    width: 7,
+                    height: 7,
+                    borderRadius: 3.5,
+                    backgroundColor: errorMessage
+                      ? rainyTokens.bad
+                      : paused
+                        ? rainyTokens.warn
+                        : rainyTokens.t3,
                   }}
-                >
-                  <AppText
-                    style={{
-                      fontSize: 12,
-                      lineHeight: 16,
-                      fontWeight: "500",
-                      color: rainyTokens.t1,
-                    }}
-                  >
-                    {paused ? "继续" : "暂停"}
-                  </AppText>
-                </Pressable>
-              ) : null}
+                />
+              )}
+              <AppText
+                numberOfLines={1}
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { flex: 1, fontSize: 14, lineHeight: 20, color: rainyTokens.t2 },
+                ]}
+              >
+                {statusSubtitle}
+              </AppText>
             </View>
             {snapshot ? (
               <AppText
@@ -1425,7 +1436,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{
-                paddingHorizontal: 20,
+                paddingHorizontal: 16,
                 paddingTop: 14,
                 gap: 8,
                 flexDirection: "row",
@@ -1444,7 +1455,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
           ) : null}
 
           {!isConnected ? (
-            <View style={{ paddingHorizontal: 20, paddingTop: 40, alignItems: "center", gap: 8 }}>
+            <View style={{ paddingHorizontal: 16, paddingTop: 40, alignItems: "center", gap: 8 }}>
               <SymbolView name="wifi.slash" size={26} tintColor={rainyTokens.t3} />
               <AppText
                 style={{ fontSize: 16, lineHeight: 22, fontWeight: "600", color: rainyTokens.t1 }}
@@ -1465,7 +1476,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
           ) : (
             <>
               {errorMessage ? (
-                <View style={{ paddingHorizontal: 20, marginTop: 14 }}>
+                <View style={{ paddingHorizontal: 16, marginTop: 14 }}>
                   <Notice message={errorMessage} tone="danger" icon="exclamationmark.triangle" />
                 </View>
               ) : null}
@@ -1473,7 +1484,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
               {initialLoading ? (
                 <View
                   style={{
-                    paddingHorizontal: 20,
+                    paddingHorizontal: 16,
                     paddingVertical: 44,
                     alignItems: "center",
                     gap: 10,
@@ -1487,7 +1498,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
               ) : snapshot ? (
                 <>
                   {/* 2x2 Frameless Big-Number Vitals Grid */}
-                  <View style={{ paddingHorizontal: 20, marginTop: 22, gap: 18 }}>
+                  <View style={{ paddingHorizontal: 16, marginTop: 22, gap: 18 }}>
                     <View style={{ flexDirection: "row", gap: 16 }}>
                       <RainyVitalCell
                         label="处理器"
@@ -1499,7 +1510,13 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                             : describeCpuLoad(snapshot.cpu.usagePercent)
                         }
                         secondaryCaption={cpuCoresLabel}
-                        critical={snapshot.cpu.usagePercent >= 90}
+                        severity={
+                          snapshot.cpu.usagePercent >= 90 || cpuTempSeverity === "critical"
+                            ? "critical"
+                            : snapshot.cpu.usagePercent >= 75 || cpuTempSeverity === "warning"
+                              ? "warning"
+                              : "normal"
+                        }
                         tokens={rainyTokens}
                       />
                       <RainyVitalCell
@@ -1508,7 +1525,13 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                         unit="%"
                         caption={`${formatMetricBytes(snapshot.memory.usedBytes)} / ${formatMetricBytes(snapshot.memory.totalBytes)}`}
                         secondaryCaption={`微光 ${formatMetricBytes(snapshot.memory.glimmerBytes)} · ${snapshot.memory.glimmerProcessCount} 进程`}
-                        critical={snapshot.memory.usagePercent >= 90}
+                        severity={
+                          snapshot.memory.usagePercent >= 90
+                            ? "critical"
+                            : snapshot.memory.usagePercent >= 80
+                              ? "warning"
+                              : "normal"
+                        }
                         tokens={rainyTokens}
                       />
                     </View>
@@ -1522,7 +1545,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                             unit="°C"
                             caption={`占用 ${formatPercent(snapshot.gpu.utilizationPercent)}`}
                             secondaryCaption={snapshot.gpu.name}
-                            critical={gpuTempCritical}
+                            severity={gpuTempSeverity}
                             tokens={rainyTokens}
                           />
                         ) : (
@@ -1552,7 +1575,13 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                           unit={vramSplit.unit}
                           caption={`共 ${formatMetricBytes(snapshot.gpu.memoryTotalBytes)}`}
                           secondaryCaption={`已用 ${formatPercent(snapshot.gpu.memoryUsagePercent)}`}
-                          critical={snapshot.gpu.memoryUsagePercent >= 92}
+                          severity={
+                            snapshot.gpu.memoryUsagePercent >= 92
+                              ? "critical"
+                              : snapshot.gpu.memoryUsagePercent >= 82
+                                ? "warning"
+                                : "normal"
+                          }
                           tokens={rainyTokens}
                         />
                       ) : (
@@ -1566,7 +1595,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                     </View>
                   </View>
 
-                  {/* Minimalist 60s CPU Trend Sparkline */}
+                  {/* Distinct-color 60s CPU & Memory Trend Sparkline */}
                   <RainyTrendChartSection
                     title="最近 60 秒处理器占用"
                     trailing={
@@ -1583,17 +1612,21 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                     }
                     primaryValues={history.map((point) => point.cpuPercent)}
                     secondaryValues={history.map((point) => point.memoryPercent)}
+                    primaryColor={colors.cpu}
+                    secondaryColor={colors.mem}
                     maxValue={100}
                     tokens={rainyTokens}
                   />
 
-                  {/* Minimalist Network Strip + 60s Network Sparkline */}
+                  {/* Distinct-color 60s Network Rx / Tx Sparkline */}
                   <RainyTrendChartSection
                     title="最近 60 秒网络吞吐"
                     trailing={`↓ ${formatNetworkSpeed(snapshot.network.rxBytesPerSec)}`}
                     subTrailing={`↑ ${formatNetworkSpeed(snapshot.network.txBytesPerSec)} · 峰值 ${formatNetworkSpeed(netScaleMax)}`}
                     primaryValues={history.map((point) => point.rxBytesPerSec)}
                     secondaryValues={history.map((point) => point.txBytesPerSec)}
+                    primaryColor={colors.netRx}
+                    secondaryColor={colors.netTx}
                     maxValue={netScaleMax}
                     tokens={rainyTokens}
                   />
@@ -1619,6 +1652,16 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                           ? history.map((point) => point.cpuTempC)
                           : undefined
                       }
+                      primaryColor={
+                        hasGpuTemp
+                          ? gpuTempSeverity === "critical"
+                            ? colors.crit
+                            : colors.warn
+                          : cpuTempSeverity === "critical"
+                            ? colors.crit
+                            : colors.warn
+                      }
+                      secondaryColor={colors.cpu}
                       maxValue={tempScaleMax}
                       tokens={rainyTokens}
                     />
@@ -1626,13 +1669,16 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
 
                   {/* Heavy-Load Concurrency Control */}
                   <View style={{ paddingHorizontal: 16, marginTop: 22 }}>
-                    <HeavyLoadQueueSettingsCard connection={connection} />
+                    <HeavyLoadQueueSettingsCard
+                      environmentId={props.selectedEnvironmentId ?? null}
+                      connection={connection}
+                    />
                   </View>
 
                   {/* Hairline-Separated Local Disks */}
                   <View
                     style={{
-                      marginHorizontal: 20,
+                      marginHorizontal: 16,
                       marginTop: 22,
                       paddingTop: 16,
                       borderTopWidth: 1,
@@ -1687,7 +1733,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   {/* Hairline-Separated Top 8 Processes */}
                   <View
                     style={{
-                      marginHorizontal: 20,
+                      marginHorizontal: 16,
                       marginTop: 20,
                       paddingTop: 16,
                       borderTopWidth: 1,
@@ -1790,7 +1836,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 12,
-          paddingBottom: Math.max(insets.bottom + 28, 36),
+          paddingBottom: bottomPadding,
           gap: 14,
         }}
       >
@@ -1828,69 +1874,25 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
           </View>
         ) : (
           <>
-            {/* Status & Quick Controls Row */}
-            <View className="flex-row items-center justify-between gap-2">
-              <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                <View
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: paused
-                      ? colors.warn
-                      : errorMessage
-                        ? colors.crit
-                        : colors.netRx,
-                  }}
-                />
-                <AppText
-                  textRole="micro"
-                  numberOfLines={1}
-                  className="flex-1 tabular-nums text-foreground-muted"
-                >
-                  {paused
-                    ? "已暂停采样（服务端零负载）"
-                    : snapshot
-                      ? `实时监控中 · ${formatSampleClockTime(snapshot.sampledAt)}`
-                      : "正在连接主机..."}
-                </AppText>
-              </View>
-              <View className="flex-row items-center gap-2">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={paused ? "继续监控" : "暂停监控"}
-                  onPress={handleTogglePause}
-                  className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-3 py-1 active:opacity-70"
-                  style={{ borderWidth: StyleSheet.hairlineWidth }}
-                >
-                  <SymbolView
-                    name={paused ? "play" : "pause"}
-                    size={11}
-                    tintColorClassName="accent-primary"
-                  />
-                  <AppText textRole="micro" className="font-t3-medium text-foreground">
-                    {paused ? "继续" : "暂停"}
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="手动刷新"
-                  disabled={manualRefreshing}
-                  onPress={() => void handleManualRefresh()}
-                  className={cn(
-                    "flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-3 py-1 active:opacity-70",
-                    manualRefreshing && "opacity-55",
-                  )}
-                  style={{ borderWidth: StyleSheet.hairlineWidth }}
-                >
-                  <SymbolView
-                    name="arrow.clockwise"
-                    size={11}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                  <AppText textRole="micro" className="font-t3-medium text-foreground">
-                    刷新
-                  </AppText>
-                </Pressable>
-              </View>
+            {/* Live status readout (pause and refresh actions live in the AppBar) */}
+            <View className="flex-row items-center gap-2">
+              <View
+                className="h-2 w-2 rounded-full"
+                style={{
+                  backgroundColor: paused ? colors.warn : errorMessage ? colors.crit : colors.netRx,
+                }}
+              />
+              <AppText
+                textRole="micro"
+                numberOfLines={1}
+                className="flex-1 tabular-nums text-foreground-muted"
+              >
+                {paused
+                  ? "已暂停采样（服务端零负载）"
+                  : snapshot
+                    ? `实时监控中 · ${formatSampleClockTime(snapshot.sampledAt)}`
+                    : "正在连接主机..."}
+              </AppText>
             </View>
 
             {errorMessage ? (
@@ -2146,7 +2148,10 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                 </View>
 
                 {/* 60s Trend Charts */}
-                <HeavyLoadQueueSettingsCard connection={connection} />
+                <HeavyLoadQueueSettingsCard
+                  environmentId={props.selectedEnvironmentId ?? null}
+                  connection={connection}
+                />
 
                 <ComputeTrendCard history={history} hasGpu={hasGpuHistory} colors={colors} />
                 <NetworkTrendCard history={history} colors={colors} />

@@ -44,6 +44,8 @@ import {
 } from "../../custom/codexQuotaPool";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -57,19 +59,19 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 
 export const SETTINGS_QUOTA_POOL_ROUTE_NAME = "SettingsQuotaPool";
 
-const TONE_BAR_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-emerald-500",
-  warning: "bg-amber-500",
-  critical: "bg-red-500",
-  unavailable: "bg-foreground-muted/35",
-};
-
-const TONE_DOT_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-emerald-500",
-  warning: "bg-amber-500",
-  critical: "bg-red-500",
-  unavailable: "bg-foreground-muted/40",
-};
+function resolveQuotaToneColor(tone: QuotaRemainingTone, appearance: "light" | "dark"): string {
+  const tokens = getGlimmerDepthTokens(appearance);
+  switch (tone) {
+    case "healthy":
+      return tokens.ok;
+    case "warning":
+      return tokens.warn;
+    case "critical":
+      return tokens.bad;
+    default:
+      return tokens.t3;
+  }
+}
 
 function QuotaProgressBar(props: {
   readonly label: string;
@@ -77,7 +79,9 @@ function QuotaProgressBar(props: {
   readonly resetsInMs: number | null;
 }) {
   const t = useCodexQuotaPoolText();
+  const { themeAppearance } = useAppearancePreferences();
   const tone = quotaRemainingTone(props.percent);
+  const toneColor = resolveQuotaToneColor(tone, themeAppearance);
   const clamped = Math.max(0, Math.min(100, props.percent));
   return (
     <View className="flex-row items-center gap-2">
@@ -86,8 +90,8 @@ function QuotaProgressBar(props: {
       </Text>
       <View className="h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-subtle">
         <View
-          className={cn("h-full rounded-full", TONE_BAR_CLASS[tone])}
-          style={{ flex: clamped }}
+          className="h-full rounded-full"
+          style={{ flex: clamped, backgroundColor: toneColor }}
         />
         <View style={{ flex: 100 - clamped }} />
       </View>
@@ -111,9 +115,11 @@ function CodexPoolPreviewAccountRow(props: {
   readonly isFirst: boolean;
 }) {
   const t = useCodexQuotaPoolText();
+  const { themeAppearance } = useAppearancePreferences();
   const { account } = props;
   const unusable = !account.usable;
   const dotTone = unusable ? "unavailable" : quotaRemainingTone(account.bottleneckRemainingPercent);
+  const dotColor = resolveQuotaToneColor(dotTone, themeAppearance);
   const statusLabel = account.authIssue
     ? t(account.authIssue)
     : account.blocked
@@ -136,7 +142,7 @@ function CodexPoolPreviewAccountRow(props: {
       )}
     >
       <View className="flex-row items-center gap-2">
-        <View className={cn("size-2 shrink-0 rounded-full", TONE_DOT_CLASS[dotTone])} />
+        <View className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
         <Text numberOfLines={1} className="min-w-0 shrink text-sm font-t3-medium text-foreground">
           {account.identity.name}
         </Text>
@@ -154,7 +160,7 @@ function CodexPoolPreviewAccountRow(props: {
             isError
               ? "text-danger-foreground"
               : account.usable && !account.usingCredits
-                ? "text-emerald-500"
+                ? "text-primary-text"
                 : "text-foreground-muted",
           )}
         >
@@ -946,7 +952,7 @@ export function SettingsQuotaPoolRouteScreen() {
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerClassName="gap-5 px-4 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"

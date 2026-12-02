@@ -111,7 +111,7 @@ import {
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import { HomeGlimmerActiveAssistantsCard, HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
-import { HomeGlimmerQuotaCard } from "./HomeGlimmerQuotaCard";
+import { HomeGlimmerQuotaCard, shouldCollapseHomeQuotaCard } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import type {
   HomeListFilterMenuEnvironment,
@@ -400,8 +400,8 @@ function HomeScopeSegmentedSwitch(props: {
   const gt = useGT();
   const tokens = getGlimmerDepthTokens(props.appearance);
   const options: ReadonlyArray<{ readonly value: HomeThreadListScope; readonly label: string }> = [
-    { value: "sessions", label: gt("会话") },
-    { value: "assistants", label: gt("助手") },
+    { value: "sessions", label: gt("Sessions", { $context: "home list scope tab" }) },
+    { value: "assistants", label: gt("Assistants", { $context: "navigation tab, AI assistants" }) },
   ];
 
   return (
@@ -506,7 +506,7 @@ function HomeGlimmerThreadsSectionHeader(
       ? activeParts.join(" · ")
       : isAssistantsScope
         ? gt("All environments")
-        : gt("全部项目");
+        : gt("All projects");
 
   return (
     <View
@@ -548,7 +548,7 @@ function HomeGlimmerThreadsSectionHeader(
                   includeFontPadding: false,
                 }}
               >
-                {gt("清除")}
+                {gt("Clear", { $context: "verb, clear active filters" })}
               </RNText>
             </Pressable>
           ) : null}
@@ -637,7 +637,7 @@ function HomeActiveFilterNotice(props: {
           numberOfLines={1}
           className="shrink text-xs text-foreground-muted"
         >
-          {gt("已筛选：{summary}", { summary: parts.join(" · ") })}
+          {gt("Filtered: {summary}", { summary: parts.join(" · ") })}
         </AppText>
       </View>
       <Pressable
@@ -655,7 +655,7 @@ function HomeActiveFilterNotice(props: {
           className="text-xs font-t3-medium"
           style={{ color: tokens.statusAccentColor }}
         >
-          {gt("清除")}
+          {gt("Clear", { $context: "verb, clear active filters" })}
         </AppText>
       </Pressable>
     </View>
@@ -1506,6 +1506,10 @@ export function HomeScreen(props: HomeScreenProps) {
             visible={props.visible}
             appearance={themeAppearance}
             selectedEnvironmentId={props.selectedEnvironmentId}
+            compact={shouldCollapseHomeQuotaCard({
+              hasHeroCard: hasHeroThreads,
+              hasActiveAssistantsCard: hasActiveAssistants,
+            })}
             onOpenUsage={props.onOpenUsage}
           />
         </>
@@ -1588,9 +1592,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : activeListScope === "assistants" ? (
       <EmptyState
-        title={gt("暂无助手对话")}
-        detail={gt("可前往底部「助手」页新建或管理常驻管家与专业助手。")}
-        actionLabel={props.onOpenAssistants ? gt("前往助手") : undefined}
+        title={gt("No assistant chats yet")}
+        detail={gt(
+          "Open the Assistants tab below to create or manage your butler and specialist assistants.",
+        )}
+        actionLabel={props.onOpenAssistants ? gt("Open Assistants") : undefined}
         onAction={
           props.onOpenAssistants
             ? () => {
@@ -1615,11 +1621,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : assistantThreadCount > 0 ? (
       <EmptyState
-        title={gt("暂无普通会话")}
-        detail={gt("当前有 {count} 个助手对话，已与普通会话分开展示。", {
+        title={gt("No regular sessions yet")}
+        detail={gt("You have {count} assistant chats, shown separately from regular sessions.", {
           count: assistantThreadCount,
         })}
-        actionLabel={gt("查看助手")}
+        actionLabel={gt("View Assistants")}
         onAction={() => {
           void Haptics.selectionAsync();
           setActiveListScope("assistants");

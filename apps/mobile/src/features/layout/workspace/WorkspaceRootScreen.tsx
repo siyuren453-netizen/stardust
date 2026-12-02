@@ -73,10 +73,11 @@ function WorkspaceRootTitle(props: {
       : gt("Navigation", { $context: "screen title when every navigation tab is hidden" });
   const isSharedSlot = !settingsOpen && isSharedSlotTab(state.selectedTab);
   const useRainyHeaderTitle = themeId === "rainy-window" && !props.sidebar && !isSharedSlot;
+  const brandName = gt("Glimmer", { $context: "app brand name" });
   const rainyHeaderTitle = settingsOpen
     ? gt("Settings")
     : state.selectedTab === "threads"
-      ? gt("微光")
+      ? brandName
       : tabTitle;
   return (
     <View
@@ -94,7 +95,7 @@ function WorkspaceRootTitle(props: {
             <GlimmerHeaderTitle title={rainyHeaderTitle} appearance={themeAppearance} fit />
           ) : (
             <CompactBrandTitle
-              accessibilityLabel={gt("{product}, {title}", { product: "微光", title: tabTitle })}
+              accessibilityLabel={gt("{product}, {title}", { product: brandName, title: tabTitle })}
               fit
             />
           )

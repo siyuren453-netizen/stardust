@@ -80,8 +80,9 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   line: "rgba(255, 255, 255, 0.075)",
   t1: "#F3F5F8",
   t2: "#A0A7B4",
-  t3: "#6E7685",
-  t4: "#4A515E",
+  t3: "#858E9E",
+  // Non-text guide lines and borders only (3.01:1); never use for readable text.
+  t4: "#555E6E",
   numColor: "#F3F5F8",
   numGlowColor: null,
   accent: "#3B9EFF",
@@ -144,21 +145,22 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   line: "rgba(15, 23, 36, 0.075)",
   t1: "#111317",
   t2: "#4E5562",
-  t3: "#838B99",
-  t4: "#AEB5C0",
+  t3: "#5E6674",
+  // Non-text guide lines and borders only (3.04:1); never use for readable text.
+  t4: "#8891A0",
   numColor: "#111317",
   numGlowColor: null,
   accent: "#0071E3",
   ok: "#12945B",
-  warn: "#D97706",
+  warn: "#9A4306",
   lamp: "#0071E3",
   lampRing: "rgba(0, 113, 227, 0.16)",
   lampGlow: "rgba(0, 113, 227, 0.28)",
-  lampText: "#0071E3",
+  lampText: "#0066CC",
   inv: "#111317",
   invInk: "#FFFFFF",
   invInk2: "rgba(255, 255, 255, 0.72)",
-  bad: "#D9383A",
+  bad: "#B91C1C",
   heroGradient: ["#0A78E8", "#245BD6"],
   skyStops: ["#EEF2F7", "#F2F4F8", "#F4F5F8", "#F5F6F8"],
   avatarPalette: {
@@ -183,12 +185,12 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   pulseBarBorder: "transparent",
   statusLiveColor: "#12945B",
   statusLiveBg: "rgba(18, 148, 91, 0.085)",
-  statusWarnColor: "#D97706",
-  statusWarnBg: "rgba(217, 119, 6, 0.1)",
-  statusErrorColor: "#D9383A",
-  statusErrorBg: "rgba(217, 56, 58, 0.08)",
-  statusAccentColor: "#0071E3",
-  statusAccentBg: "rgba(0, 113, 227, 0.09)",
+  statusWarnColor: "#9A4306",
+  statusWarnBg: "rgba(154, 67, 6, 0.1)",
+  statusErrorColor: "#B91C1C",
+  statusErrorBg: "rgba(185, 28, 28, 0.085)",
+  statusAccentColor: "#0066CC",
+  statusAccentBg: "rgba(0, 102, 204, 0.09)",
   iconButtonBg: "rgba(15, 23, 36, 0.055)",
   iconButtonTopHighlight: "rgba(255, 255, 255, 0.9)",
   sectionTitleColor: "#4E5562",
@@ -201,8 +203,8 @@ export function getGlimmerDepthTokens(appearance: MobileThemeAppearance): Glimme
 }
 
 /**
- * Grouped surface style used solely where Fable 5.2 specifies grouped panels (e.g. Settings groups, sheets).
- * Lists on Home, Assistants, Board, and Quota sit directly on the background with hairline dividers.
+ * Apple Cobalt B surface style used for grouped panels (Settings groups, sheets) and Scheme A
+ * card-based command consoles such as the Task Board (2x2 KPI tiles and 16px rounded task cards).
  */
 export function getGlimmerDepthCardStyle(
   appearance: MobileThemeAppearance,

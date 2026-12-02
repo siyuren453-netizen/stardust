@@ -231,3 +231,9 @@ export function deriveMobileContextLiquidState(
 ): MobileContextLiquidState {
   return computeMobileContextLiquidState(deriveMobileContextWindowSnapshot(projection));
 }
+
+export function shouldHighlightCompactAction(
+  state: Pick<MobileContextLiquidState, "hasData" | "level">,
+): boolean {
+  return state.hasData && (state.level === "warning" || state.level === "danger");
+}

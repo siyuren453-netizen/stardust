@@ -84,7 +84,11 @@ describe("mobile FailureDiagnosticCard logic", () => {
     });
   });
 
-  it("maps all 7 failure categories and 5 action kinds to valid mobile SF/Tabler symbols", () => {
+  it("maps all 9 failure categories and 5 action kinds to valid mobile SF/Tabler symbols", () => {
+    expect(resolveMobileFailureSymbol("context_overflow")).toBe(
+      "arrow.down.right.and.arrow.up.left",
+    );
+    expect(resolveMobileFailureSymbol("auth_expired")).toBe("person.fill.xmark");
     expect(resolveMobileFailureSymbol("model_capacity")).toBe("bolt.circle");
     expect(resolveMobileFailureSymbol("network_proxy")).toBe("wifi.slash");
     expect(resolveMobileFailureSymbol("permission_blocked")).toBe("exclamationmark.shield");

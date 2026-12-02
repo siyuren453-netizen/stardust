@@ -90,7 +90,7 @@ const GlimmerHeroLiveClock = memo(function GlimmerHeroLiveClock(props: {
           includeFontPadding: false,
         }}
       >
-        {gt("进行中")}
+        {gt("Running", { $context: "thread status" })}
       </RNText>
     );
   }
@@ -267,9 +267,9 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
   if (primaryAttention !== null) {
     const attentionPillLabel =
       props.attentionThreads.length > 1
-        ? gt("{count} 项待确认", { count: props.attentionThreads.length })
+        ? gt("{count} pending", { count: props.attentionThreads.length })
         : props.runningThreads.length > 0
-          ? gt("{count} 个运行中", { count: props.runningThreads.length })
+          ? gt("{count} running", { count: props.runningThreads.length })
           : null;
 
     return (
@@ -285,7 +285,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${gt("等你确认")}，${primaryAttention.title}`}
+                accessibilityLabel={`${gt("Needs attention")}, ${primaryAttention.title}`}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   props.onSelectThread(primaryAttention);
@@ -309,7 +309,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                       gap: 6,
                     }}
                   >
-                    <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                    <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero-warn" />
                     <RNText
                       numberOfLines={1}
                       style={{
@@ -317,11 +317,11 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                         fontSize: 12,
                         lineHeight: 16,
                         fontWeight: "500",
-                        color: "rgba(255, 255, 255, 0.86)",
+                        color: "rgba(255, 255, 255, 0.88)",
                         includeFontPadding: false,
                       }}
                     >
-                      {gt("{project} · 等你确认", {
+                      {gt("{project} · Needs attention", {
                         project: resolveProjectText(primaryAttention),
                       })}
                     </RNText>
@@ -332,7 +332,15 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                         paddingHorizontal: 10,
                         paddingVertical: 3,
                         borderRadius: 999,
-                        backgroundColor: "rgba(255, 255, 255, 0.2)",
+                        backgroundColor:
+                          props.attentionThreads.length > 1
+                            ? "rgba(251, 191, 36, 0.24)"
+                            : "rgba(255, 255, 255, 0.2)",
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor:
+                          props.attentionThreads.length > 1
+                            ? "rgba(251, 191, 36, 0.48)"
+                            : "transparent",
                         flexShrink: 0,
                       }}
                     >
@@ -399,7 +407,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                         includeFontPadding: false,
                       }}
                     >
-                      {gt("去处理")}
+                      {gt("Review", { $context: "verb, handle pending action" })}
                     </RNText>
                   </View>
                 </View>
@@ -415,7 +423,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
               >
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${gt("等你确认")}，${thread.title}`}
+                  accessibilityLabel={`${gt("Needs attention")}, ${thread.title}`}
                   onPress={() => {
                     void Haptics.selectionAsync();
                     props.onSelectThread(thread);
@@ -432,32 +440,43 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                     opacity: pressed ? 0.78 : 1,
                   })}
                 >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <RNText
-                      numberOfLines={1}
-                      style={{
-                        fontSize: 14,
-                        lineHeight: 19,
-                        fontWeight: "500",
-                        color: "#FFFFFF",
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {thread.title}
-                    </RNText>
-                    <RNText
-                      numberOfLines={1}
-                      style={{
-                        marginTop: 1,
-                        fontSize: 11.5,
-                        lineHeight: 15,
-                        fontWeight: "500",
-                        color: "rgba(255, 255, 255, 0.78)",
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {gt("{project} · 等你确认", { project: resolveProjectText(thread) })}
-                    </RNText>
+                  <View
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero-warn" />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <RNText
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 14,
+                          lineHeight: 19,
+                          fontWeight: "500",
+                          color: "#FFFFFF",
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {thread.title}
+                      </RNText>
+                      <RNText
+                        numberOfLines={1}
+                        style={{
+                          marginTop: 1,
+                          fontSize: 11.5,
+                          lineHeight: 15,
+                          fontWeight: "500",
+                          color: "rgba(255, 255, 255, 0.78)",
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {gt("{project} · Needs attention", { project: resolveProjectText(thread) })}
+                      </RNText>
+                    </View>
                   </View>
                   <View
                     style={{
@@ -481,7 +500,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                         includeFontPadding: false,
                       }}
                     >
-                      {gt("去处理")}
+                      {gt("Review", { $context: "verb, handle pending action" })}
                     </RNText>
                   </View>
                 </Pressable>
@@ -499,7 +518,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                   >
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${gt("进行中")}，${resolveProjectText(thread)}，${thread.title}`}
+                      accessibilityLabel={`${gt("Running", { $context: "thread status" })}, ${resolveProjectText(thread)}, ${thread.title}`}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         props.onSelectThread(thread);
@@ -530,7 +549,11 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                             gap: 6,
                           }}
                         >
-                          <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                          <GlimmerLampDot
+                            appearance={props.appearance}
+                            size="sm"
+                            tone="hero-running"
+                          />
                           <View
                             style={{
                               flexShrink: 1,
@@ -593,9 +616,9 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
   const subagentCount = resolveSubagentCount(primaryRunning);
   const isMultiRunning = props.runningThreads.length > 1;
   const pillLabel = isMultiRunning
-    ? gt("{count} 个会话", { count: props.runningThreads.length })
+    ? gt("{count} threads", { count: props.runningThreads.length })
     : subagentCount > 0
-      ? gt("{count} 个子任务", { count: subagentCount })
+      ? gt("{count} subagents", { count: subagentCount })
       : null;
 
   if (isMultiRunning) {
@@ -613,7 +636,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-                <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero-running" />
                 <RNText
                   numberOfLines={1}
                   style={{
@@ -624,7 +647,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                     includeFontPadding: false,
                   }}
                 >
-                  {gt("进行中")}
+                  {gt("Running", { $context: "thread status" })}
                 </RNText>
               </View>
               {pillLabel !== null ? (
@@ -665,7 +688,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                 >
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`${gt("进行中")}，${resolveProjectText(thread)}，${thread.title}`}
+                    accessibilityLabel={`${gt("Running", { $context: "thread status" })}, ${resolveProjectText(thread)}, ${thread.title}`}
                     onPress={() => {
                       void Haptics.selectionAsync();
                       props.onSelectThread(thread);
@@ -752,7 +775,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${gt("进行中")}，${primaryRunning.title}`}
+              accessibilityLabel={`${gt("Running", { $context: "thread status" })}, ${primaryRunning.title}`}
               onPress={() => {
                 void Haptics.selectionAsync();
                 props.onSelectThread(primaryRunning);
@@ -776,7 +799,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                     gap: 6,
                   }}
                 >
-                  <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                  <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero-running" />
                   <RNText
                     numberOfLines={1}
                     style={{
@@ -788,7 +811,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                       includeFontPadding: false,
                     }}
                   >
-                    {gt("{project} · 进行中", { project: resolveProjectText(primaryRunning) })}
+                    {gt("{project} · Running", { project: resolveProjectText(primaryRunning) })}
                   </RNText>
                 </View>
                 {pillLabel !== null ? (
@@ -880,18 +903,21 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
   }
 
   const headerTitle =
-    props.attentionAssistants.length > 0 ? gt("助手 · 等你确认") : gt("助手 · 进行中");
-  const actionLabel = totalCount > 1 ? gt("{count} 个助手", { count: totalCount }) : gt("全部助手");
+    props.attentionAssistants.length > 0
+      ? gt("Assistants · Needs attention")
+      : gt("Assistants · Running");
+  const actionLabel =
+    totalCount > 1 ? gt("{count} assistants", { count: totalCount }) : gt("All assistants");
 
   const resolveAssistantSubtitle = (thread: EnvironmentThreadShell): string => {
     const target = resolveHomeAssistantChatTarget(thread, props.allThreads);
     if (target.isButler) {
-      return target.role ? gt("常驻管家 · {role}", { role: target.role }) : gt("常驻管家");
+      return target.role ? gt("Butler · {role}", { role: target.role }) : gt("Butler");
     }
     if (target.parentTitle && target.parentTitle !== thread.title) {
-      return gt("{name} · 助手", { name: target.parentTitle });
+      return gt("{name} · Assistant", { name: target.parentTitle });
     }
-    return target.role ? gt("助手 · {role}", { role: target.role }) : gt("助手");
+    return target.role ? gt("Assistant · {role}", { role: target.role }) : gt("Assistant");
   };
 
   const orderedRows = [
@@ -899,15 +925,23 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
     ...props.runningAssistants.map((thread) => ({ kind: "running" as const, thread })),
   ];
 
+  const hasAttentionAssistants = props.attentionAssistants.length > 0;
+
   return (
     <View
       style={{
         marginHorizontal: 16,
         marginTop: 10,
-        borderRadius: 18,
+        borderRadius: 16,
         backgroundColor: tokens.sheet,
         borderWidth: 1,
-        borderColor: tokens.isDark ? "rgba(59, 158, 255, 0.22)" : "rgba(0, 113, 227, 0.16)",
+        borderColor: hasAttentionAssistants
+          ? tokens.isDark
+            ? "rgba(251, 191, 36, 0.28)"
+            : "rgba(154, 67, 6, 0.2)"
+          : tokens.isDark
+            ? "rgba(59, 158, 255, 0.22)"
+            : "rgba(0, 113, 227, 0.16)",
         paddingHorizontal: 15,
         paddingTop: 11,
         paddingBottom: 11,
@@ -932,7 +966,12 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-          <SymbolView name="robot" size={14} tintColor={tokens.lampText} type="monochrome" />
+          <SymbolView
+            name="robot"
+            size={14}
+            tintColor={hasAttentionAssistants ? tokens.warn : tokens.lampText}
+            type="monochrome"
+          />
           <RNText
             numberOfLines={1}
             style={{
@@ -1027,7 +1066,7 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
           <Pressable
             key={`assistant-active:${kind}:${thread.environmentId}:${thread.id}`}
             accessibilityRole="button"
-            accessibilityLabel={`${kind === "running" ? gt("进行中") : gt("等你确认")}，${thread.title}`}
+            accessibilityLabel={`${kind === "running" ? gt("Running", { $context: "thread status" }) : gt("Needs attention")}, ${thread.title}`}
             onPress={() => {
               void Haptics.selectionAsync();
               props.onSelectAssistant(thread);
@@ -1091,7 +1130,9 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
                     includeFontPadding: false,
                   }}
                 >
-                  {kind === "attention" ? gt("{subtitle} · 等你确认", { subtitle }) : subtitle}
+                  {kind === "attention"
+                    ? gt("{subtitle} · Needs attention", { subtitle })
+                    : subtitle}
                 </RNText>
               </View>
             </View>
@@ -1127,7 +1168,7 @@ export const HomeGlimmerActiveAssistantsCard = memo(function HomeGlimmerActiveAs
                     includeFontPadding: false,
                   }}
                 >
-                  {gt("去处理")}
+                  {gt("Review", { $context: "verb, handle pending action" })}
                 </RNText>
               </View>
             )}

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
+import { MOBILE_SHAPE } from "../lib/designTokens";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
@@ -62,8 +63,9 @@ export function CodeBlockHeaderButton(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      hitSlop={10}
+      hitSlop={4}
       onPress={props.onPress}
+      style={styles.actionButton}
     >
       <SymbolView
         name={props.icon}
@@ -81,18 +83,26 @@ export function CodeBlockHeaderButton(props: {
 
 const styles = StyleSheet.create({
   block: {
-    borderRadius: 8,
+    borderRadius: MOBILE_SHAPE.radius.sm,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
   header: {
-    minHeight: 32,
-    paddingHorizontal: 12,
+    minHeight: 36,
+    paddingLeft: 12,
+    paddingRight: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   label: { fontWeight: "500" },
-  actions: { flexDirection: "row", alignItems: "center", gap: 14 },
+  actions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  actionButton: {
+    minWidth: 32,
+    minHeight: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8,
+  },
 });

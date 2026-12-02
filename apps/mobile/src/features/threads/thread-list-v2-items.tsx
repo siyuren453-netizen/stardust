@@ -1833,8 +1833,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined;
   const assistantTagLabel =
     thread.assistantProfile?.kind === "butler" && !thread.title.includes("管家")
-      ? gt("常驻管家")
-      : gt("助手");
+      ? gt("Butler")
+      : gt("Assistant");
   const assistantRoleLabel = thread.assistantProfile?.role?.trim() || null;
 
   const isAttentionStatus =

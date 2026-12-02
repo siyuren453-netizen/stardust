@@ -11,10 +11,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
-  FAILURE_CATEGORY_LABELS,
-  FAILURE_DIAGNOSTIC_UI_COPY,
   diagnoseThreadFailure,
   formatFallbackModelSuggestionHint,
+  getFailureCategoryLabels,
+  getFailureDiagnosticUiCopy,
+  resolveFailureDiagnosticLocale,
   type ThreadFailureActionKind,
   type ThreadFailureCategory,
   type ThreadFailureDiagnosis,
@@ -29,6 +30,8 @@ import {
   FileTextIcon,
   GaugeIcon,
   GitBranchIcon,
+  KeyRoundIcon,
+  Minimize2Icon,
   PackageXIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -42,6 +45,7 @@ import { useEffect, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button, type ButtonVariant } from "../components/ui/button";
+import { readUiLocale } from "../i18n";
 import { cn } from "../lib/utils";
 
 export interface ThreadFailureMessageLike {
@@ -111,6 +115,8 @@ export interface FailureDiagnosticActionCallbacks {
   readonly onRestoreCheckpoint?: (() => void) | undefined;
   readonly onOpenLogs?: (() => void) | undefined;
   readonly onAdjustPermissions?: (() => void) | undefined;
+  readonly onCompactContext?: (() => void) | undefined;
+  readonly onReauthenticate?: (() => void) | undefined;
 }
 
 export interface FailureDiagnosticCardProps extends FailureDiagnosticActionCallbacks {
@@ -119,8 +125,10 @@ export interface FailureDiagnosticCardProps extends FailureDiagnosticActionCallb
   readonly errorCode?: string | null | undefined;
   readonly failure?: ExtractedThreadFailure | null | undefined;
   readonly diagnosis?: ThreadFailureDiagnosis | null | undefined;
+  readonly locale?: string | null | undefined;
   readonly fallbackModelLabel?: string | null | undefined;
   readonly busyAction?: ThreadFailureActionKind | null | undefined;
+  readonly compactingContext?: boolean | undefined;
   readonly onDismiss?: (() => void) | undefined;
   readonly defaultDetailsOpen?: boolean | undefined;
   readonly className?: string | undefined;
@@ -815,17 +823,22 @@ export function resolveWebFailureDiagnosticViewModel(
     | "errorCode"
     | "failure"
     | "diagnosis"
+    | "locale"
     | "busyAction"
+    | "compactingContext"
     | "onSwitchFallbackModel"
     | "onRetry"
     | "onRestoreCheckpoint"
     | "onOpenLogs"
     | "onAdjustPermissions"
+    | "onCompactContext"
+    | "onReauthenticate"
   >,
 ): WebFailureDiagnosticViewModel | null {
   const effectiveErrorMessage = props.failure?.errorMessage ?? props.errorMessage;
   const effectiveErrorClass = props.failure?.errorClass ?? props.errorClass;
   const effectiveErrorCode = props.failure?.errorCode ?? props.errorCode;
+  const effectiveLocale = props.locale ?? (typeof document !== "undefined" ? readUiLocale() : "zh");
 
   const diagnosis =
     props.diagnosis ??
@@ -833,6 +846,7 @@ export function resolveWebFailureDiagnosticViewModel(
       errorMessage: effectiveErrorMessage,
       errorClass: effectiveErrorClass,
       errorCode: effectiveErrorCode,
+      locale: effectiveLocale,
       hasFallbackModel: Boolean(props.onSwitchFallbackModel),
       canRetry: Boolean(props.onRetry),
       canRestoreCheckpoint: Boolean(props.onRestoreCheckpoint),
@@ -844,7 +858,9 @@ export function resolveWebFailureDiagnosticViewModel(
     return null;
   }
 
-  const anyBusy = props.busyAction !== null && props.busyAction !== undefined;
+  const anyBusy =
+    (props.busyAction !== null && props.busyAction !== undefined) ||
+    props.compactingContext === true;
   const boundActions: Array<{
     readonly kind: ThreadFailureActionKind;
     readonly label: string;
@@ -861,8 +877,12 @@ export function resolveWebFailureDiagnosticViewModel(
     });
   }
 
+  const hasGuidedPrimary =
+    (diagnosis.category === "context_overflow" && Boolean(props.onCompactContext)) ||
+    (diagnosis.category === "auth_expired" && Boolean(props.onReauthenticate));
+
   const actions: WebFailureDiagnosticActionButton[] = boundActions.map((action, index) => {
-    const primary = index === 0;
+    const primary = !hasGuidedPrimary && index === 0;
     const variant: ButtonVariant = primary
       ? diagnosis.severity === "warning"
         ? "warning-outline"
@@ -879,15 +899,21 @@ export function resolveWebFailureDiagnosticViewModel(
     };
   });
 
+  const categoryLabels = getFailureCategoryLabels(effectiveLocale);
+
   return {
     diagnosis,
-    categoryBadgeLabel: FAILURE_CATEGORY_LABELS[diagnosis.category],
+    categoryBadgeLabel: categoryLabels[diagnosis.category],
     actions,
   };
 }
 
 function renderCategoryIcon(category: ThreadFailureCategory) {
   switch (category) {
+    case "context_overflow":
+      return <Minimize2Icon aria-hidden="true" className="size-4" />;
+    case "auth_expired":
+      return <KeyRoundIcon aria-hidden="true" className="size-4" />;
     case "model_capacity":
       return <GaugeIcon aria-hidden="true" className="size-4" />;
     case "network_proxy":
@@ -930,6 +956,20 @@ async function copyDetailsToClipboard(text: string): Promise<boolean> {
   );
 }
 
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- self-contained zh/en action labels for context_overflow and auth_expired quick recovery */
+function formatGuidedRecoveryLabel(
+  kind: "compact" | "reauth",
+  locale: "zh" | "en",
+  compacting: boolean,
+): string {
+  if (kind === "compact") {
+    if (compacting) return locale === "zh" ? "正在发送 /compact…" : "Sending /compact…";
+    return locale === "zh" ? "一键 /compact 压缩" : "Compact now (/compact)";
+  }
+  return locale === "zh" ? "重新登录 / 更新密钥" : "Sign in / Update credentials";
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
+
 export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(props.defaultDetailsOpen === true);
   const [copied, setCopied] = useState(false);
@@ -941,7 +981,14 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const viewModel = resolveWebFailureDiagnosticViewModel(props);
+  const effectiveLocale = props.locale ?? (typeof document !== "undefined" ? readUiLocale() : "zh");
+  const normalizedLocale = resolveFailureDiagnosticLocale(effectiveLocale);
+  const uiCopy = getFailureDiagnosticUiCopy(effectiveLocale);
+
+  const viewModel = resolveWebFailureDiagnosticViewModel({
+    ...props,
+    locale: effectiveLocale,
+  });
   if (viewModel === null) {
     return null;
   }
@@ -950,6 +997,13 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
   const isWarning = diagnosis.severity === "warning";
   const hasFallbackButton = actions.some((action) => action.kind === "switch_fallback_model");
   const fallbackModelLabel = nonEmptyText(props.fallbackModelLabel);
+  const anyBusy =
+    (props.busyAction !== null && props.busyAction !== undefined) ||
+    props.compactingContext === true;
+  const showCompactAction =
+    diagnosis.category === "context_overflow" && typeof props.onCompactContext === "function";
+  const showReauthAction =
+    diagnosis.category === "auth_expired" && typeof props.onReauthenticate === "function";
 
   const handleCopyRawDetails = () => {
     void copyDetailsToClipboard(diagnosis.rawDetails).then((ok) => {
@@ -998,7 +1052,7 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={FAILURE_DIAGNOSTIC_UI_COPY.dismissLabel}
+                aria-label={uiCopy.dismissLabel}
                 onClick={props.onDismiss}
               >
                 <XIcon aria-hidden="true" />
@@ -1011,12 +1065,42 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
             <p className="text-xs leading-relaxed text-muted-foreground">
               {diagnosis.suggestion}
               {hasFallbackButton && fallbackModelLabel
-                ? formatFallbackModelSuggestionHint(fallbackModelLabel)
+                ? formatFallbackModelSuggestionHint(fallbackModelLabel, effectiveLocale)
                 : null}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {showCompactAction ? (
+              <Button
+                size="xs"
+                variant="warning-outline"
+                disabled={anyBusy}
+                data-failure-action="compact_context"
+                onClick={props.onCompactContext}
+              >
+                <Minimize2Icon aria-hidden="true" />
+                <span>
+                  {formatGuidedRecoveryLabel(
+                    "compact",
+                    normalizedLocale,
+                    props.compactingContext === true,
+                  )}
+                </span>
+              </Button>
+            ) : null}
+            {showReauthAction ? (
+              <Button
+                size="xs"
+                variant="default"
+                disabled={anyBusy}
+                data-failure-action="reauthenticate"
+                onClick={props.onReauthenticate}
+              >
+                <KeyRoundIcon aria-hidden="true" />
+                <span>{formatGuidedRecoveryLabel("reauth", normalizedLocale, false)}</span>
+              </Button>
+            ) : null}
             {actions.map((action) => (
               <Button
                 key={action.kind}
@@ -1042,11 +1126,7 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
                 ) : (
                   <ChevronDownIcon aria-hidden="true" />
                 )}
-                <span>
-                  {detailsOpen
-                    ? FAILURE_DIAGNOSTIC_UI_COPY.hideRawDetails
-                    : FAILURE_DIAGNOSTIC_UI_COPY.showRawDetails}
-                </span>
+                <span>{detailsOpen ? uiCopy.hideRawDetails : uiCopy.showRawDetails}</span>
               </Button>
             ) : null}
           </div>
@@ -1055,15 +1135,11 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
             <div className="space-y-1.5 rounded-lg border border-border/70 bg-background/75 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-2xs font-medium text-muted-foreground">
-                  {FAILURE_DIAGNOSTIC_UI_COPY.rawDetailsHeading}
+                  {uiCopy.rawDetailsHeading}
                 </span>
                 <Button size="xs" variant="ghost-muted" onClick={handleCopyRawDetails}>
                   {copied ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
-                  <span>
-                    {copied
-                      ? FAILURE_DIAGNOSTIC_UI_COPY.copiedRawDetails
-                      : FAILURE_DIAGNOSTIC_UI_COPY.copyRawDetails}
-                  </span>
+                  <span>{copied ? uiCopy.copiedRawDetails : uiCopy.copyRawDetails}</span>
                 </Button>
               </div>
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs leading-relaxed text-muted-foreground">
