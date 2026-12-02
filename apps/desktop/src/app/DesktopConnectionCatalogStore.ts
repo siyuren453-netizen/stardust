@@ -165,12 +165,15 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       | DesktopConnectionCatalogStoreMigrationError
       | DesktopConnectionCatalogStoreProtectionError
       | DesktopConnectionCatalogStoreWriteError
+      | ElectronSafeStorage.ElectronSafeStorageKeychainAccessError
     >;
     readonly set: (
       catalog: string,
     ) => Effect.Effect<
       boolean,
-      DesktopConnectionCatalogStoreWriteError | DesktopConnectionCatalogStoreProtectionError
+      | DesktopConnectionCatalogStoreWriteError
+      | DesktopConnectionCatalogStoreProtectionError
+      | ElectronSafeStorage.ElectronSafeStorageKeychainAccessError
     >;
   }
 >()("@t3tools/desktop/app/DesktopConnectionCatalogStore") {}
@@ -286,7 +289,8 @@ const migrateSavedEnvironmentRecords = Effect.fn(
   catalogPath: string,
 ): Effect.fn.Return<
   RuntimeConnectionCatalogDocumentType,
-  DesktopConnectionCatalogStoreMigrationError
+  | DesktopConnectionCatalogStoreMigrationError
+  | ElectronSafeStorage.ElectronSafeStorageKeychainAccessError
 > {
   const targets: Array<RuntimeConnectionCatalogDocumentType["targets"][number]> = [];
   const profiles: Array<RuntimeConnectionCatalogDocumentType["profiles"][number]> = [];
@@ -341,14 +345,15 @@ const migrateSavedEnvironmentRecords = Effect.fn(
       }),
     );
     const token = yield* savedEnvironments.getSecret(record.environmentId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DesktopConnectionCatalogStoreMigrationError({
-            operation: "read-legacy-secret",
-            catalogPath,
-            environmentId: record.environmentId,
-            cause,
-          }),
+      Effect.mapError((cause) =>
+        cause._tag === "ElectronSafeStorageKeychainAccessError"
+          ? cause
+          : new DesktopConnectionCatalogStoreMigrationError({
+              operation: "read-legacy-secret",
+              catalogPath,
+              environmentId: record.environmentId,
+              cause,
+            }),
       ),
     );
     if (Option.isSome(token)) {
@@ -379,13 +384,14 @@ export const make = Effect.gen(function* () {
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
-    Effect.mapError(
-      (cause) =>
-        new DesktopConnectionCatalogStoreProtectionError({
-          operation: "check-encryption-availability",
-          catalogPath,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      cause._tag === "ElectronSafeStorageKeychainAccessError"
+        ? cause
+        : new DesktopConnectionCatalogStoreProtectionError({
+            operation: "check-encryption-availability",
+            catalogPath,
+            cause,
+          }),
     ),
   );
 
@@ -412,13 +418,14 @@ export const make = Effect.gen(function* () {
   ) {
     const encryptedCatalog = Base64.encode(
       yield* safeStorage.encryptString(catalog).pipe(
-        Effect.mapError(
-          (cause) =>
-            new DesktopConnectionCatalogStoreProtectionError({
-              operation: "encrypt-catalog",
-              catalogPath,
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          cause._tag === "ElectronSafeStorageKeychainAccessError"
+            ? cause
+            : new DesktopConnectionCatalogStoreProtectionError({
+                operation: "encrypt-catalog",
+                catalogPath,
+                cause,
+              }),
         ),
       ),
     );
@@ -545,13 +552,14 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* writeCatalog(encoded).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DesktopConnectionCatalogStoreMigrationError({
-            operation: "persist-catalog",
-            catalogPath,
-            cause,
-          }),
+      Effect.mapError((cause) =>
+        cause._tag === "ElectronSafeStorageKeychainAccessError"
+          ? cause
+          : new DesktopConnectionCatalogStoreMigrationError({
+              operation: "persist-catalog",
+              catalogPath,
+              cause,
+            }),
       ),
     );
     return Option.some(encoded);

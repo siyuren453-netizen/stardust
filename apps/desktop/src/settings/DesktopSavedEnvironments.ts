@@ -128,7 +128,8 @@ export type DesktopSavedEnvironmentsReadRegistryError =
 export type DesktopSavedEnvironmentsGetSecretError =
   | DesktopSavedEnvironmentsReadRegistryError
   | DesktopSavedEnvironmentSecretDecodeError
-  | DesktopSavedEnvironmentSecretProtectionError;
+  | DesktopSavedEnvironmentSecretProtectionError
+  | ElectronSafeStorage.ElectronSafeStorageKeychainAccessError;
 
 export class DesktopSavedEnvironments extends Context.Service<
   DesktopSavedEnvironments,
@@ -250,14 +251,15 @@ export const make = Effect.gen(function* () {
         return Option.none<string>();
       }
       const encryptionAvailable = yield* safeStorage.isEncryptionAvailable.pipe(
-        Effect.mapError(
-          (cause) =>
-            new DesktopSavedEnvironmentSecretProtectionError({
-              operation: "check-encryption-availability",
-              environmentId,
-              registryPath: environment.savedEnvironmentRegistryPath,
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          cause._tag === "ElectronSafeStorageKeychainAccessError"
+            ? cause
+            : new DesktopSavedEnvironmentSecretProtectionError({
+                operation: "check-encryption-availability",
+                environmentId,
+                registryPath: environment.savedEnvironmentRegistryPath,
+                cause,
+              }),
         ),
       );
       if (!encryptionAvailable) {
@@ -271,14 +273,15 @@ export const make = Effect.gen(function* () {
       );
       return Option.some(
         yield* safeStorage.decryptString(secretBytes).pipe(
-          Effect.mapError(
-            (cause) =>
-              new DesktopSavedEnvironmentSecretProtectionError({
-                operation: "decrypt-secret",
-                environmentId,
-                registryPath: environment.savedEnvironmentRegistryPath,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            cause._tag === "ElectronSafeStorageKeychainAccessError"
+              ? cause
+              : new DesktopSavedEnvironmentSecretProtectionError({
+                  operation: "decrypt-secret",
+                  environmentId,
+                  registryPath: environment.savedEnvironmentRegistryPath,
+                  cause,
+                }),
           ),
         ),
       );

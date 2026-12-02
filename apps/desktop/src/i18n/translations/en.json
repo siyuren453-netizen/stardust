@@ -156,5 +156,10 @@
   "d68bff807f3d6731": "Downloading {version}. Stardust restarts when the download is done.",
   "dda51fa17b7c625f": "The Stardust background service is using this Stardust home (PID {pid}, port {port}, version {version}). Stop it with `t3 service uninstall`, passing `--base-dir` with this Stardust home, and reopen Stardust. You can also set a separate T3CODE_HOME and pair with the running server.",
   "df79b5d90942ed10": "This Stardust home is unavailable",
-  "edca8bd99369e5b1": "Stardust {version} is available."
+  "edca8bd99369e5b1": "Stardust {version} is available.",
+  "f7746bb94e46a7d4": "Stardust",
+  "bec77695b9afcb0d": "Stardust is still waiting for the macOS Keychain.",
+  "7385b979332bb820": "Stardust could not access the macOS Keychain.",
+  "3bfd417161488a19": "Your saved login information is preserved. If a system prompt is still open, respond to it first. Restart Stardust to try again, then choose Allow when macOS requests access.",
+  "a873207f8485c1f7": "Restart and retry"
 }

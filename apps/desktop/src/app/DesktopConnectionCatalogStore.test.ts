@@ -32,7 +32,14 @@ const encodeLegacySavedEnvironments = Schema.encodeEffect(
   ),
 );
 // `key` models Electron's os_crypt key: replacing it orphans everything encrypted before.
-function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = null) {
+function layerSafeStorageFor(
+  available: boolean,
+  key: Ref.Ref<string> | null,
+  checkKeychainAccess: Effect.Effect<
+    void,
+    ElectronSafeStorage.ElectronSafeStorageKeychainAccessError
+  >,
+) {
   const prefix = Effect.gen(function* () {
     return key === null ? "encrypted:" : `encrypted:${yield* Ref.get(key)}:`;
   });
@@ -42,6 +49,7 @@ function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = n
       prefix.pipe(Effect.map((current) => textEncoder.encode(`${current}${value}`))),
     decryptString: (value) => {
       return Effect.gen(function* () {
+        yield* checkKeychainAccess;
         const decoded = textDecoder.decode(value);
         const current = yield* prefix;
         if (!decoded.startsWith(current)) {
@@ -61,6 +69,10 @@ function layerFor(
   encryptionAvailable = true,
   key: Ref.Ref<string> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
+  checkKeychainAccess: Effect.Effect<
+    void,
+    ElectronSafeStorage.ElectronSafeStorageKeychainAccessError
+  > = Effect.void,
 ) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -77,7 +89,7 @@ function layerFor(
       Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: baseDir })),
     ),
   );
-  const layerSafeStorage = layerSafeStorageFor(encryptionAvailable, key);
+  const layerSafeStorage = layerSafeStorageFor(encryptionAvailable, key, checkKeychainAccess);
   const layerDependencies = Layer.mergeAll(
     layerEnvironment,
     layerSafeStorage,
@@ -315,6 +327,55 @@ describe("DesktopConnectionCatalogStore", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("leaves the catalog intact and rejects writes while the Keychain is denied", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "stardust-connection-catalog-test-",
+      });
+      const access = yield* Ref.make(true);
+      const denied = new ElectronSafeStorage.ElectronSafeStorageKeychainAccessError({
+        reason: "unavailable",
+        cause: null,
+      });
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(
+          layerFor(
+            baseDir,
+            true,
+            null,
+            NodeServices.layer,
+            Ref.get(access).pipe(
+              Effect.flatMap((allowed) => (allowed ? Effect.void : Effect.fail(denied))),
+            ),
+          ),
+        ),
+      );
+      assert.isTrue(yield* store.set(emptyCatalog));
+      const stateDir = path.join(baseDir, "userdata");
+      const catalogPath = path.join(stateDir, "connection-catalog.json");
+      const original = yield* fileSystem.readFileString(catalogPath);
+
+      yield* Ref.set(access, false);
+      assert.equal(yield* Effect.flip(store.get), denied);
+      assert.equal(
+        yield* Effect.flip(
+          store.set(`${emptyCatalog}
+`),
+        ),
+        denied,
+      );
+      assert.equal(yield* fileSystem.readFileString(catalogPath), original);
+      assert.deepStrictEqual(yield* fileSystem.readDirectory(stateDir), [
+        "connection-catalog.json",
+      ]);
+
+      yield* Ref.set(access, true);
+      assert.deepStrictEqual(yield* store.get, Option.some(emptyCatalog));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("preserves the undecryptable catalog even when a save replaces it mid-read", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -420,6 +481,10 @@ describe("DesktopConnectionCatalogStore", () => {
       );
       assert.equal(error.operation, "preserve-undecryptable-catalog");
       const saveError = yield* store.set(emptyCatalog).pipe(Effect.flip);
+      assert.instanceOf(
+        saveError,
+        DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreWriteError,
+      );
       assert.equal(saveError.operation, "preserve-undecryptable-catalog");
       assert.isFalse(
         (yield* fileSystem.readDirectory(path.dirname(catalogPath))).some((name) =>
