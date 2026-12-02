@@ -35,6 +35,7 @@ export interface SplitPaneTabBarProps {
   readonly isSplitActive: boolean;
   readonly isMaximized: boolean;
   readonly isTopEdge: boolean;
+  readonly disableWindowDrag?: boolean;
   readonly canSplit: boolean;
   readonly canCreateNewThread?: boolean;
   readonly reserveTitlebarControlsRight: boolean;
@@ -79,6 +80,7 @@ export function SplitPaneTabBar({
   isSplitActive,
   isMaximized,
   isTopEdge,
+  disableWindowDrag = false,
   canSplit,
   canCreateNewThread = true,
   reserveTitlebarControlsRight,
@@ -336,7 +338,7 @@ export function SplitPaneTabBar({
               "min-w-2 flex-1 self-stretch",
               isSplitActive && !isMaximized
                 ? "cursor-grab active:cursor-grabbing [-webkit-app-region:no-drag]"
-                : isElectron && isTopEdge
+                : isElectron && isTopEdge && !disableWindowDrag
                   ? "drag-region"
                   : "",
             )}

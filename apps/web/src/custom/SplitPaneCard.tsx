@@ -687,6 +687,7 @@ export function SplitPaneCard({
           isSplitActive
           isMaximized={isMaximized}
           isTopEdge={isTopEdge}
+          disableWindowDrag={hidden}
           canSplit={canSplit}
           canCreateNewThread={canCreateNewThread}
           reserveTitlebarControlsRight={reserveTitlebarControlsRight}

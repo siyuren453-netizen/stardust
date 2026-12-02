@@ -246,10 +246,28 @@ describe("ChatSwitchKeepAlive", () => {
     );
 
     // 1. Utility pages (/overview, /bots, /transfer, /metrics): lazily mount in the keep-alive
-    // pool, hide the chat workbench immediately via content-visibility, defer ChatView quiescing,
-    // and preserve both utility & chat DOM nodes across round-trips.
+    // pool, park inactive layers without content-visibility: hidden (so Electron's compositor
+    // clears -webkit-app-region: drag immediately instead of freezing stale caption rects), defer
+    // ChatView quiescing, and preserve both utility & chat DOM nodes across round-trips.
     expect(document.querySelectorAll("[data-keep-alive-utility]")).toHaveLength(0);
     const utilityDomByKey = new Map<string, HTMLElement>();
+
+    const readAppRegion = (element: Element) =>
+      window.getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
+
+    const assertNoHeaderLockedByContentVisibility = () => {
+      const headers = document.querySelectorAll<HTMLElement>(
+        '[data-liquid-workspace-header], [data-chat-header], [data-slot="split-pane-tabbar"], [data-assistant-sidebar-header], [data-assistant-conversation-header], [data-assistant-delegated-header], .drag-region',
+      );
+      for (const header of headers) {
+        let ancestor: HTMLElement | null = header;
+        while (ancestor) {
+          expect(ancestor.style.contentVisibility).not.toBe("hidden");
+          expect(window.getComputedStyle(ancestor).contentVisibility).not.toBe("hidden");
+          ancestor = ancestor.parentElement;
+        }
+      }
+    };
 
     for (const { path, key } of [
       { path: "/overview", key: "overview" },
@@ -267,20 +285,18 @@ describe("ChatSwitchKeepAlive", () => {
         )
         .toBe(true);
 
-      const readAppRegion = (element: Element) =>
-        window.getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
+      assertNoHeaderLockedByContentVisibility();
 
       const hiddenWorkbench = document.querySelector<HTMLElement>(
         '[data-keep-alive-workbench="hidden"]',
       );
       expect(hiddenWorkbench?.getAttribute("data-keep-alive-hidden")).toBe("true");
       expect(hiddenWorkbench?.getAttribute("aria-hidden")).toBe("true");
+      expect(hiddenWorkbench?.style.contentVisibility).not.toBe("hidden");
       expect(hiddenWorkbench?.contains(initialWorkspaceRoot!)).toBe(true);
-      const hiddenWorkbenchDragRegions = Array.from(
-        hiddenWorkbench?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
-      );
-      expect(hiddenWorkbenchDragRegions.length).toBeGreaterThan(0);
-      for (const dragEl of hiddenWorkbenchDragRegions) {
+      for (const dragEl of hiddenWorkbench?.querySelectorAll<HTMLElement>(
+        '.drag-region, [class*="app-region"]',
+      ) ?? []) {
         expect(readAppRegion(dragEl)).toBe("none");
       }
       for (const hiddenInset of hiddenWorkbench?.querySelectorAll<HTMLElement>(
@@ -303,15 +319,18 @@ describe("ChatSwitchKeepAlive", () => {
       );
       utilityDomByKey.set(key, activeUtilitySlot!);
 
-      // Deferred quiescing clears parked composer data-testid after paint so utility pages do not collide.
+      // Deferred quiescing clears parked composer data-testid and parked workbench .drag-region classes after paint.
       await expect
         .poll(() => hiddenWorkbench?.querySelector('[data-testid="composer-editor"]'))
         .toBeNull();
+      expect(hiddenWorkbench?.querySelectorAll(".drag-region")).toHaveLength(0);
 
       await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadA.id}` }));
       await expect
         .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
         .not.toBeNull();
+
+      assertNoHeaderLockedByContentVisibility();
 
       const visibleWorkbench = document.querySelector<HTMLElement>(
         '[data-keep-alive-workbench="visible"]',
@@ -325,11 +344,11 @@ describe("ChatSwitchKeepAlive", () => {
       expect(parkedUtilitySlot?.getAttribute("data-keep-alive-hidden")).toBe("true");
       expect(parkedUtilitySlot?.hasAttribute("inert")).toBe(true);
       expect(parkedUtilitySlot?.getAttribute("aria-hidden")).toBe("true");
-      const parkedUtilityDragRegions = Array.from(
-        parkedUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
-      );
-      expect(parkedUtilityDragRegions.length).toBeGreaterThan(0);
-      for (const dragEl of parkedUtilityDragRegions) {
+      expect(parkedUtilitySlot?.style.contentVisibility).not.toBe("hidden");
+      expect(parkedUtilitySlot?.querySelectorAll(".drag-region")).toHaveLength(0);
+      for (const dragEl of parkedUtilitySlot?.querySelectorAll<HTMLElement>(
+        '[data-liquid-workspace-header], [data-assistant-sidebar-header], [data-assistant-conversation-header], [data-assistant-delegated-header], [class*="app-region"]',
+      ) ?? []) {
         expect(readAppRegion(dragEl)).toBe("none");
       }
       for (const parkedInset of parkedUtilitySlot?.querySelectorAll<HTMLElement>(
@@ -346,7 +365,8 @@ describe("ChatSwitchKeepAlive", () => {
       expect(Math.abs((restoredScrollA?.scrollTop ?? 0) - settledScrollTop)).toBeLessThanOrEqual(2);
     }
 
-    // Re-visiting /overview reuses the exact keep-alive slot, and opening /settings keeps /overview visible underneath.
+    // Re-visiting /overview after /metrics & /transfer parked must leave zero parked .drag-region
+    // elements and keep /overview's own header draggable while /settings keeps it visible underneath.
     await act(() => router.navigate({ href: "/overview" }));
     await expect
       .poll(() =>
@@ -355,6 +375,17 @@ describe("ChatSwitchKeepAlive", () => {
         ),
       )
       .toBe(utilityDomByKey.get("overview"));
+    assertNoHeaderLockedByContentVisibility();
+    for (const parkedSlot of document.querySelectorAll<HTMLElement>(
+      '[data-keep-alive-hidden="true"]',
+    )) {
+      expect(parkedSlot.style.contentVisibility).not.toBe("hidden");
+      for (const el of parkedSlot.querySelectorAll<HTMLElement>(
+        '.drag-region, [data-liquid-workspace-header], [class*="app-region"]',
+      )) {
+        expect(readAppRegion(el)).toBe("none");
+      }
+    }
     await act(() => router.navigate({ href: "/settings/general" }));
     await expect
       .poll(() =>

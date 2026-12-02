@@ -130,7 +130,8 @@ export function AssistantConversation({
       data-assistant-conversation-header=""
       className={cn(
         "relative z-20 flex shrink-0 flex-col items-center px-3 sm:px-5",
-        isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+        isElectron && !keepAliveHidden && "drag-region",
+        isElectron && "wco:pr-(--workspace-native-controls-inset)",
       )}
     >
       <div

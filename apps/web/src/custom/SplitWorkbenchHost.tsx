@@ -1150,6 +1150,7 @@ export function SplitWorkbenchHost({
                 isSplitActive={isSplitActive}
                 isMaximized={isPrimaryMaximized}
                 isTopEdge={isPrimaryTopEdge}
+                disableWindowDrag={background}
                 canSplit={canSplitMore}
                 canCreateNewThread={canCreateNewThread}
                 reserveTitlebarControlsRight={primaryReserveTopRight}

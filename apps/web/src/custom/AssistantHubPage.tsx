@@ -963,7 +963,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
             data-assistant-sidebar-header=""
             className={cn(
               "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 px-3",
-              isElectron && "drag-region",
+              isElectron && !hidden && "drag-region",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
@@ -1264,7 +1264,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 data-assistant-delegated-header=""
                 className={cn(
                   "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-7",
-                  isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+                  isElectron && !hidden && "drag-region",
+                  isElectron && "wco:pr-(--workspace-native-controls-inset)",
                 )}
               >
                 <div className="flex h-full min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">

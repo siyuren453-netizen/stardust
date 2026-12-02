@@ -30,10 +30,12 @@ import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoute
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 
-// content-visibility: hidden skips style, layout, and paint for parked keep-alive layers while
-// preserving Chromium's cached layout boxes and scrollTop across rapid route switches.
+// Isolate parked keep-alive layers from layout/paint propagation while keeping style recalculation
+// active so Electron's compositor immediately clears `-webkit-app-region: drag` rectangles on park.
+// Never put `content-visibility: hidden` on a wrapper containing `.drag-region` headers: Chromium
+// skips style recalc on locked subtrees and leaves stale caption-drag rects covering active topbars.
 const HIDDEN_KEEP_ALIVE_STYLE: CSSProperties = {
-  contentVisibility: "hidden",
+  contain: "layout style paint",
 };
 
 type KeepAliveUtilityPage = "overview" | "bots" | "transfer" | "metrics";

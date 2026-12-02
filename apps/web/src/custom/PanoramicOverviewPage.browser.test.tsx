@@ -1018,4 +1018,125 @@ describe("PanoramicOverviewPage", () => {
       }
     }
   });
+
+  it("fits the 3-column sessions and assistants canvases inside a 956px desktop viewport at 17px root font-size without horizontal overflow and uses compact <=14px card titles", async () => {
+    await page.viewport(956, 760);
+    const previousRootFontSize = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize = "17px";
+
+    const parentSession = makeThread({
+      id: ThreadId.make("sess-compact-956"),
+      title:
+        "Audit panoramic flow density and responsive track widths across desktop windows without clipping subagents",
+      updatedAt: "2026-11-29T14:20:00.000Z",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-compact-956"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Claude Agent",
+        lastError: null,
+        updatedAt: "2026-11-29T14:20:00.000Z",
+      },
+    });
+    const subagentWorker = makeThread({
+      id: ThreadId.make("sub-compact-956"),
+      title: "Verify right-column subagent capsule stays inside 956px viewport",
+      updatedAt: "2026-11-29T14:21:00.000Z",
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: parentSession.id,
+        rootThreadId: parentSession.id,
+      },
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.2-sol",
+      },
+    });
+    const assistantStub = makeThread({
+      id: ThreadId.make("bot-compact-956"),
+      title: "Research Planner Assistant",
+      updatedAt: "2026-11-29T14:10:00.000Z",
+      assistantProfile: {
+        kind: "assistant",
+        preset: "research",
+        role: "Research",
+      },
+    });
+    const delegatedSession = makeThread({
+      id: ThreadId.make("sess-assistant-956"),
+      title: "Delegated architecture verification task",
+      updatedAt: "2026-11-29T14:12:00.000Z",
+      delegatedFrom: {
+        assistantThreadId: assistantStub.id,
+        environmentId: ENV_ID,
+      } as unknown as EnvironmentThreadShell["delegatedFrom"],
+    });
+
+    using _scenario = setupScenario(
+      [makeProject(PROJ_ALPHA, "Glimmer Repo")],
+      [parentSession, subagentWorker, assistantStub, delegatedSession],
+    );
+
+    try {
+      await using screen = await render(
+        <div className="h-[760px] w-[956px]">
+          <PanoramicOverviewPage />
+        </div>,
+      );
+
+      await expect.element(screen.getByText(parentSession.title)).toBeVisible();
+      await expect.element(screen.getByText(subagentWorker.title)).toBeVisible();
+
+      const sessionsCanvas = screen.container.querySelector<HTMLElement>(
+        '[data-slot="panoramic-flow-canvas"]',
+      )!;
+      expect(sessionsCanvas).not.toBeNull();
+      expect(sessionsCanvas.dataset.mobileView).toBeUndefined();
+      expect(sessionsCanvas.scrollWidth).toBeLessThanOrEqual(sessionsCanvas.clientWidth + 2);
+
+      const canvasRect = sessionsCanvas.getBoundingClientRect();
+      const subagentCard = screen.container.querySelector<HTMLElement>(
+        `[data-flow-node-id="sub:${ENV_ID}:${subagentWorker.id}"]`,
+      )!;
+      expect(subagentCard).not.toBeNull();
+      expect(subagentCard.getBoundingClientRect().right).toBeLessThanOrEqual(canvasRect.right + 2);
+
+      const sessionTitleButton = screen.container.querySelector<HTMLButtonElement>(
+        `[data-flow-node-id="session:${ENV_ID}:${parentSession.id}"] button`,
+      )!;
+      expect(
+        Number.parseFloat(window.getComputedStyle(sessionTitleButton).fontSize),
+      ).toBeLessThanOrEqual(14);
+
+      const groupTitleEl = screen.getByText("Glimmer Repo").element();
+      expect(Number.parseFloat(window.getComputedStyle(groupTitleEl).fontSize)).toBeLessThanOrEqual(
+        14,
+      );
+
+      const pageHeading = screen.container.querySelector<HTMLElement>("h1")!;
+      expect(Number.parseFloat(window.getComputedStyle(pageHeading).fontSize)).toBeLessThanOrEqual(
+        14,
+      );
+
+      // Verify Assistants 3-column canvas also fits cleanly without horizontal overflow at 956px.
+      await screen.getByRole("tab", { name: overviewText("Assistants overview") }).click();
+      await expect.element(screen.getByText("Research Planner Assistant").first()).toBeVisible();
+
+      const assistantsCanvas = screen.container.querySelector<HTMLElement>(
+        '[data-slot="panoramic-flow-canvas"]',
+      )!;
+      expect(assistantsCanvas).not.toBeNull();
+      expect(assistantsCanvas.dataset.mobileView).toBeUndefined();
+      expect(assistantsCanvas.scrollWidth).toBeLessThanOrEqual(assistantsCanvas.clientWidth + 2);
+
+      const assistantTitleEl = screen.getByText("Research Planner Assistant").first().element();
+      expect(
+        Number.parseFloat(window.getComputedStyle(assistantTitleEl).fontSize),
+      ).toBeLessThanOrEqual(14);
+    } finally {
+      document.documentElement.style.fontSize = previousRootFontSize;
+      await page.viewport(1280, 800);
+    }
+  });
 });

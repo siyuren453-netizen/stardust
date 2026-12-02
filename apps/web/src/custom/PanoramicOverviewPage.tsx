@@ -336,7 +336,7 @@ function TallyFilterButton({
       data-kpi-tone={tone}
       onClick={onClick}
       className={cn(
-        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs leading-none font-medium whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs leading-none font-medium whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected
           ? tone === "needs_you"
             ? "border-warning/55 bg-warning/12 text-warning-foreground shadow-xs"
@@ -355,17 +355,17 @@ function TallyFilterButton({
       ) : null}
       <span>{label}</span>
       {tone === "needs_you" && !isZero ? (
-        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-warning/35 bg-warning/18 px-1.5 text-2xs leading-none font-semibold text-warning-foreground">
+        <span className="glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-warning/35 bg-warning/18 px-1 text-3xs leading-none font-semibold text-warning-foreground">
           {count}
         </span>
       ) : tone === "error" && !isZero ? (
-        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-destructive/35 bg-destructive/15 px-1.5 text-2xs leading-none font-semibold text-destructive">
+        <span className="glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-destructive/35 bg-destructive/15 px-1 text-3xs leading-none font-semibold text-destructive">
           {count}
         </span>
       ) : (
         <span
           className={cn(
-            "glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-(--glimmer-seg) px-1.5 text-2xs leading-none font-semibold",
+            "glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--glimmer-seg) px-1 text-3xs leading-none font-semibold",
             isZero
               ? "text-muted-foreground/60"
               : selected
@@ -957,7 +957,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
           className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
           <div className="flex h-full min-w-0 flex-1 items-center gap-3">
-            <h1 className="hidden shrink-0 text-sm leading-5 font-semibold tracking-tight text-foreground @min-[36rem]/panoramic:block">
+            <h1 className="hidden shrink-0 text-xs leading-4 font-semibold tracking-tight text-foreground @min-[36rem]/panoramic:block">
               {t("Panoramic board")}
             </h1>
             <div
@@ -978,7 +978,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                       setNowMs(Date.now());
                     }}
                     className={cn(
-                      "[-webkit-app-region:no-drag] inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-composer-control px-2.5 text-stardust-body leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                      "[-webkit-app-region:no-drag] inline-flex h-6.5 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-composer-control px-2 text-xs leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                       selected
                         ? "bg-(--glimmer-pick-desk) text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -986,7 +986,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   >
                     <span>{tab.label}</span>
                     {tab.count !== undefined ? (
-                      <span className="glimmer-num text-xs font-medium text-(--glimmer-lamp-text)">
+                      <span className="glimmer-num text-2xs font-medium text-(--glimmer-lamp-text)">
                         {tab.count}
                       </span>
                     ) : null}
@@ -1004,7 +1004,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   setSelectedHostId(value ?? ALL_HOSTS_VALUE);
                 }}
               >
-                <SelectTrigger size="compact" variant="ghost" aria-label={t("Filter by host")}>
+                <SelectTrigger size="xs" variant="ghost" aria-label={t("Filter by host")}>
                   <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
                   <SelectValue>
                     {effectiveSelectedHostId === ALL_HOSTS_VALUE
@@ -1038,7 +1038,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + segmented control & search */}
-            <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
+            <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
@@ -1105,7 +1105,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                           aria-pressed={selected}
                           onClick={() => setSessionGroupBy(option.id)}
                           className={cn(
-                            "h-6 shrink-0 cursor-pointer rounded-composer-control px-2.5 text-stardust-body leading-6 font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                            "inline-flex h-5.5 shrink-0 cursor-pointer items-center rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                             selected
                               ? "bg-(--glimmer-seg-on) text-foreground"
                               : "text-muted-foreground hover:text-foreground",
@@ -1127,7 +1127,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                         }
                       }}
                     >
-                      <SelectTrigger size="compact" variant="ghost" aria-label={t("Time range")}>
+                      <SelectTrigger size="xs" variant="ghost" aria-label={t("Time range")}>
                         <CalendarIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
                         <SelectValue>{sessionRangeLabel}</SelectValue>
                       </SelectTrigger>
@@ -1145,7 +1145,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     <PopoverTrigger
                       render={
                         <Button
-                          size="compact"
+                          size="xs"
                           variant={sessionPopoverFilterCount > 0 ? "secondary" : "ghost-muted"}
                         >
                           <SlidersHorizontalIcon />
@@ -1166,7 +1166,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                             value={selectedAgentId}
                             onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
                           >
-                            <SelectTrigger size="compact" aria-label={t("Filter by agent")}>
+                            <SelectTrigger size="xs" aria-label={t("Filter by agent")}>
                               <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
                               <SelectValue>{selectedAgentLabel}</SelectValue>
                             </SelectTrigger>
@@ -1208,7 +1208,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     </Button>
                   ) : null}
 
-                  <div className="flex w-full items-center gap-1.5 sm:w-52">
+                  <div className="flex w-full items-center gap-1.5 sm:w-40 lg:w-48">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="relative min-w-0 flex-1">
                       <Input
@@ -1234,7 +1234,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                 </div>
               </div>
 
-              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-xs leading-4 text-muted-foreground">
+              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-2xs leading-4 text-muted-foreground">
                 <span>
                   {sessionGroupBy === "project"
                     ? t("{count} projects", { count: sessionsData.totalGroups })
@@ -1278,10 +1278,10 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             {sessionsData.groups.length === 0 ? (
               <div className="flex flex-1 flex-col bg-transparent pb-safe md:pb-0">
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-                  <p className="text-sm font-medium text-foreground">
+                  <p className="text-xs font-medium text-foreground">
                     {hasSessionFilter ? t("No matching threads") : t("No sessions yet")}
                   </p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     {hasSessionFilter ? t("No matching threads hint") : t("No sessions hint")}
                   </p>
                   {hasSessionFilter ? (
@@ -1308,7 +1308,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         ) : activeTab === "assistants" && assistantsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + filter controls */}
-            <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
+            <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
@@ -1366,7 +1366,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                         }
                       }}
                     >
-                      <SelectTrigger size="compact" variant="ghost" aria-label={t("Time range")}>
+                      <SelectTrigger size="xs" variant="ghost" aria-label={t("Time range")}>
                         <CalendarIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
                         <SelectValue>{assistantRangeLabel}</SelectValue>
                       </SelectTrigger>
@@ -1384,7 +1384,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     <PopoverTrigger
                       render={
                         <Button
-                          size="compact"
+                          size="xs"
                           variant={assistantPopoverFilterCount > 0 ? "secondary" : "ghost-muted"}
                         >
                           <SlidersHorizontalIcon />
@@ -1433,7 +1433,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     </Button>
                   ) : null}
 
-                  <div className="flex w-full items-center gap-1.5 sm:w-52">
+                  <div className="flex w-full items-center gap-1.5 sm:w-40 lg:w-48">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="relative min-w-0 flex-1">
                       <Input
@@ -1459,7 +1459,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                 </div>
               </div>
 
-              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-xs leading-4 text-muted-foreground">
+              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-2xs leading-4 text-muted-foreground">
                 <span>
                   {assistantsData.initiatorCount} {t("KPI people")}
                 </span>
@@ -1476,12 +1476,12 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             {assistantsData.assistants.length === 0 ? (
               <div className="flex flex-1 flex-col bg-transparent pb-safe md:pb-0">
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-                  <p className="text-sm font-medium text-foreground">
+                  <p className="text-xs font-medium text-foreground">
                     {assistantsData.totalAssistantCount === 0
                       ? t("No assistants configured")
                       : t("No matching assistants")}
                   </p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     {assistantsData.totalAssistantCount === 0
                       ? t("No assistants hint")
                       : t("No matching threads hint")}

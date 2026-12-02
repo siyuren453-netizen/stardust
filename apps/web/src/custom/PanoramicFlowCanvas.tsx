@@ -77,7 +77,7 @@ const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
 const GLIMMER_WARN_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-warn)";
 
 const GLIMMER_WARN_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2 text-2xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
+  "inline-flex h-4.5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 text-3xs leading-4.5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
 
 function formatElapsedSeconds(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -556,9 +556,9 @@ function MobileCanvasModeBar({
   return (
     <div
       data-slot="panoramic-mobile-mode-bar"
-      className="flex shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-4 py-2"
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-3.5 py-1.5"
     >
-      <span className="glimmer-num min-w-0 truncate text-xs font-medium text-muted-foreground">
+      <span className="glimmer-num min-w-0 truncate text-2xs font-medium text-muted-foreground">
         {summary}
       </span>
       <div
@@ -571,13 +571,13 @@ function MobileCanvasModeBar({
           aria-pressed={viewMode === "list"}
           onClick={() => onChange("list")}
           className={cn(
-            "inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            "inline-flex h-5.5 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             viewMode === "list"
               ? "bg-(--glimmer-seg-on) text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <ListIcon className="size-3.5 shrink-0" aria-hidden />
+          <ListIcon className="size-3 shrink-0" aria-hidden />
           <span>{listLabel}</span>
         </button>
         <button
@@ -585,13 +585,13 @@ function MobileCanvasModeBar({
           aria-pressed={viewMode === "canvas"}
           onClick={() => onChange("canvas")}
           className={cn(
-            "inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            "inline-flex h-5.5 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             viewMode === "canvas"
               ? "bg-(--glimmer-seg-on) text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <WorkflowIcon className="size-3.5 shrink-0" aria-hidden />
+          <WorkflowIcon className="size-3 shrink-0" aria-hidden />
           <span>{canvasLabel}</span>
         </button>
       </div>
@@ -654,14 +654,14 @@ function SessionFlowCard({
   const renderStatusEnd = () => {
     if (status.column === "running") {
       return (
-        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/35 px-2 text-xs leading-none">
+        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/35 px-1.5 text-2xs leading-none">
           <RunningElapsedText
             startedAt={
               startedAt ?? thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? null
             }
             fallbackNowMs={nowMs}
             fallbackLabel={statusLabel}
-            className="text-xs leading-none"
+            className="text-2xs leading-none"
           />
         </span>
       );
@@ -671,20 +671,20 @@ function SessionFlowCard({
     }
     if (status.column === "error") {
       return (
-        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-2 text-2xs leading-none font-medium whitespace-nowrap text-(--glimmer-bad)">
+        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 text-2xs leading-none font-medium whitespace-nowrap text-(--glimmer-bad)">
           {statusLabel}
         </span>
       );
     }
     if (status.labelKey === "Phase WAITING" || isArchived) {
       return (
-        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-2 text-2xs leading-none whitespace-nowrap text-muted-foreground">
+        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 text-2xs leading-none whitespace-nowrap text-muted-foreground">
           {statusLabel}
         </span>
       );
     }
     return (
-      <span className="glimmer-num text-xs whitespace-nowrap text-muted-foreground">
+      <span className="glimmer-num text-2xs whitespace-nowrap text-muted-foreground">
         {recentLabel ?? statusLabel}
       </span>
     );
@@ -704,19 +704,18 @@ function SessionFlowCard({
         }
       }}
       className={cn(
-        "group/flow-card relative flex min-w-0 flex-col rounded-xl border transition-[border-color,background-color,opacity,box-shadow] duration-150",
-        compactMobile ? "px-3 py-2.5" : "px-3.5 py-2.5",
+        "group/flow-card relative flex min-w-0 flex-col rounded-lg border px-2.5 py-2 transition-[border-color,background-color,opacity,box-shadow] duration-150",
         cardSurfaceClassName(highlighted, dimmed, isCardRunning),
       )}
     >
-      <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2">
+      <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5">
         <PanoramicStatusMark column={status.column} labelKey={status.labelKey} />
 
         <button
           type="button"
           onClick={() => onOpenThread(thread)}
           className={cn(
-            "min-w-0 cursor-pointer text-left text-sm leading-5 font-semibold text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
+            "min-w-0 cursor-pointer text-left text-xs leading-snug font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
             compactMobile ? "line-clamp-2 min-h-0" : "truncate",
           )}
         >
@@ -768,8 +767,8 @@ function SessionFlowCard({
         </div>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-5.5 text-xs leading-4 text-muted-foreground">
-        <span className="inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
+        <span className="inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-3xs leading-none font-medium text-foreground/85">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
             displayName={providerDisplay.displayName}
@@ -777,7 +776,7 @@ function SessionFlowCard({
             acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
             acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
             size="compact"
-            iconClassName="size-3.5"
+            iconClassName="size-3"
           />
           <span className="truncate">{modelText}</span>
           {effort ? (
@@ -802,34 +801,34 @@ function SessionFlowCard({
       {subagentSummary && subagentSummary.total > 0 ? (
         <div
           data-slot="session-subagent-summary"
-          className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-(--glimmer-line)/75 pt-1.5 pl-5.5 text-2xs leading-none"
+          className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-(--glimmer-line)/75 pt-1 pl-5 text-3xs leading-none"
         >
           <span className="glimmer-num font-medium text-muted-foreground">
             {t("Subagents badge {count}", { count: subagentSummary.total })}
           </span>
           {subagentSummary.running > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1.5 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-2 py-0.5 font-medium text-(--glimmer-lamp-text)">
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-1.5 py-0.5 font-medium text-(--glimmer-lamp-text)">
               <span aria-hidden className="glimmer-lamp-sm" />
               {t("Subagent summary running", { count: subagentSummary.running })}
             </span>
           ) : null}
           {subagentSummary.needsYou > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-2 py-0.5 font-semibold text-(--glimmer-warn)">
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-semibold text-(--glimmer-warn)">
               {t("Subagent summary attention", { count: subagentSummary.needsYou })}
             </span>
           ) : null}
           {subagentSummary.error > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-2 py-0.5 font-medium text-(--glimmer-bad)">
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 font-medium text-(--glimmer-bad)">
               {t("Subagent summary failed", { count: subagentSummary.error })}
             </span>
           ) : null}
           {subagentSummary.waiting > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-2 py-0.5 font-medium text-muted-foreground">
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 font-medium text-muted-foreground">
               {t("Subagent summary waiting", { count: subagentSummary.waiting })}
             </span>
           ) : null}
           {subagentSummary.done > 0 ? (
-            <span className="glimmer-num inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-2 py-0.5 text-muted-foreground">
+            <span className="glimmer-num inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-1.5 py-0.5 text-muted-foreground">
               {t("Subagent summary done", { count: subagentSummary.done })}
             </span>
           ) : null}
@@ -878,7 +877,7 @@ function SubagentCapsuleCard({
       onFocus={() => onHoverChange(child.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "grid min-h-9 w-full min-w-0 cursor-pointer grid-cols-[14px_auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-left text-xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "grid min-h-7.5 w-full min-w-0 cursor-pointer grid-cols-[14px_auto_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed, isRunning),
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}
@@ -895,7 +894,7 @@ function SubagentCapsuleCard({
         acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
         acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
         size="compact"
-        iconClassName="size-3.5"
+        iconClassName="size-3"
       />
       <span
         className={cn(
@@ -915,7 +914,7 @@ function SubagentCapsuleCard({
             }
             fallbackNowMs={nowMs}
             fallbackLabel={statusLabel}
-            className="text-2xs"
+            className="text-3xs"
           />
         ) : child.status.column === "needs_you" ? (
           <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>
@@ -963,13 +962,13 @@ function SessionGroupCard({
       onFocus={() => onHoverChange(group.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
         {group.kind === "project" && project ? (
-          <ProjectFavicon project={project} className="size-4.5" />
+          <ProjectFavicon project={project} className="size-4" />
         ) : group.kind === "assistant" && group.assistantThread ? (
           <AssistantAvatar
             preset={
@@ -980,21 +979,21 @@ function SessionGroupCard({
             seed={group.assistantThread.id}
             size="sm"
             hideStatusDot
-            className="size-6"
+            className="size-5"
           />
         ) : group.kind === "room" ? (
-          <UsersIcon className="size-4" aria-hidden />
+          <UsersIcon className="size-3.5" aria-hidden />
         ) : group.kind === "workflow" ? (
-          <WorkflowIcon className="size-4" aria-hidden />
+          <WorkflowIcon className="size-3.5" aria-hidden />
         ) : (
-          <MessagesSquareIcon className="size-4" aria-hidden />
+          <MessagesSquareIcon className="size-3.5" aria-hidden />
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm leading-5 font-semibold text-foreground">
+        <span className="block truncate text-xs leading-4 font-medium text-foreground">
           {label}
         </span>
-        <span className="glimmer-num block truncate text-xs leading-4 text-muted-foreground">
+        <span className="glimmer-num block truncate text-2xs leading-4 text-muted-foreground">
           {t("{count} sessions", { count: group.totalSessionCount })}
         </span>
       </span>
@@ -1030,24 +1029,24 @@ function InitiatorCard({
       onFocus={() => onHoverChange(initiator.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
         {initiator.kind === "project" && project ? (
-          <ProjectFavicon project={project} className="size-4.5" />
+          <ProjectFavicon project={project} className="size-4" />
         ) : (
-          <span className="inline-flex size-6 items-center justify-center rounded-full bg-(--glimmer-pick-desk) text-xs font-semibold text-(--glimmer-lamp-text)">
+          <span className="inline-flex size-5 items-center justify-center rounded-full bg-(--glimmer-pick-desk) text-2xs font-semibold text-(--glimmer-lamp-text)">
             {Array.from(label)[0] ?? "•"}
           </span>
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm leading-5 font-semibold text-foreground">
+        <span className="block truncate text-xs leading-4 font-medium text-foreground">
           {label}
         </span>
-        <span className="glimmer-num block truncate text-xs leading-4 text-muted-foreground">
+        <span className="glimmer-num block truncate text-2xs leading-4 text-muted-foreground">
           {t("{count} sessions", { count: initiator.sessionCount })}
         </span>
       </span>
@@ -1183,8 +1182,8 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const mobileSummary = t("Col sessions {count}", { count: props.data.totalSessions });
 
   const outerGridClassName = hasSubagents
-    ? "grid grid-cols-[208px_minmax(340px,552px)_288px] gap-x-8"
-    : "grid grid-cols-[208px_minmax(340px,640px)] gap-x-9";
+    ? "grid grid-cols-[164px_minmax(260px,520px)_220px] gap-x-5 lg:grid-cols-[180px_minmax(300px,520px)_256px] lg:gap-x-6"
+    : "grid grid-cols-[168px_minmax(280px,560px)] gap-x-6";
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
@@ -1201,10 +1200,10 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
           />
           <div
             data-slot="panoramic-flow-content"
-            className="flex min-w-0 flex-col gap-4 px-4 pt-3 pb-6"
+            className="flex min-w-0 flex-col gap-3.5 px-3.5 pt-2.5 pb-5"
           >
             {props.data.groups.map((group) => (
-              <section key={group.key} className="flex min-w-0 flex-col gap-2">
+              <section key={group.key} className="flex min-w-0 flex-col gap-1.5">
                 <SessionGroupCard
                   group={group}
                   projectsByKey={props.projectsByKey}
@@ -1212,7 +1211,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                   dimmed={isDimmed(group.nodeId)}
                   onHoverChange={setHoveredNodeId}
                 />
-                <div className="ml-2.5 flex min-w-0 flex-col gap-2 border-l border-(--glimmer-line) pl-3">
+                <div className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-(--glimmer-line) pl-2.5">
                   {group.sessions.map((session) => {
                     const isExpanded = expandedSessions.has(session.threadKey);
                     const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
@@ -1223,10 +1222,10 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                     const hiddenCount = session.subagents.length - visibleSubagents.length;
 
                     return (
-                      <div key={session.threadKey} className="flex min-w-0 flex-col gap-1.5">
+                      <div key={session.threadKey} className="flex min-w-0 flex-col gap-1">
                         {renderSessionCard(session, true)}
                         {session.subagents.length > 0 ? (
-                          <div className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-(--glimmer-line) pl-2.5">
+                          <div className="ml-2.5 flex min-w-0 flex-col gap-1 border-l border-(--glimmer-line) pl-2">
                             {visibleSubagents.map((child) => (
                               <SubagentCapsuleCard
                                 key={child.threadKey}
@@ -1245,7 +1244,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                 data-slot="subagents-expand-toggle"
                                 data-session-key={session.threadKey}
                                 onClick={() => toggleSessionSubagents(session.threadKey)}
-                                className="flex h-7.5 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                className="flex h-6.5 w-full cursor-pointer items-center justify-center rounded-md border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                               >
                                 {isExpanded
                                   ? t("Show less")
@@ -1287,12 +1286,12 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
             <div
               className={cn(
                 "relative flex min-h-full w-full flex-1 flex-col",
-                hasSubagents ? "min-w-[920px]" : "min-w-[580px]",
+                hasSubagents ? "min-w-[684px]" : "min-w-[472px]",
               )}
             >
               <div
                 className={cn(
-                  "sticky top-0 z-20 h-8 items-center border-b border-(--glimmer-line) bg-background/95 px-5 text-2xs font-semibold text-muted-foreground select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80",
+                  "sticky top-0 z-20 h-7 items-center border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80",
                   outerGridClassName,
                 )}
               >
@@ -1307,7 +1306,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
 
               <div
                 ref={stageRef}
-                className="panoramic-graph relative flex-1 px-5 py-4 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-none"
+                className="panoramic-graph relative flex-1 px-3.5 py-3 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-none"
               >
                 <FlowSvgOverlay
                   measured={measured}
@@ -1318,7 +1317,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
 
                 <div
                   data-slot="panoramic-flow-content"
-                  className="relative z-10 flex flex-col gap-5"
+                  className="relative z-10 flex flex-col gap-3.5"
                 >
                   {props.data.groups.map((group) => (
                     <div key={group.key} className={cn(outerGridClassName, "items-start")}>
@@ -1331,7 +1330,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                       />
 
                       {hasSubagents ? (
-                        <div className="col-span-2 flex min-w-0 flex-col gap-2.5">
+                        <div className="col-span-2 flex min-w-0 flex-col gap-1.5">
                           {group.sessions.map((session) => {
                             const isExpanded = expandedSessions.has(session.threadKey);
                             const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
@@ -1344,10 +1343,10 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                             return (
                               <div
                                 key={session.threadKey}
-                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_288px] items-start gap-x-8"
+                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_220px] items-start gap-x-5 lg:grid-cols-[minmax(0,1fr)_256px] lg:gap-x-6"
                               >
                                 {renderSessionCard(session)}
-                                <div className="flex min-w-0 flex-col gap-1.5">
+                                <div className="flex min-w-0 flex-col gap-1">
                                   {visibleSubagents.map((child) => (
                                     <SubagentCapsuleCard
                                       key={child.threadKey}
@@ -1366,7 +1365,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                       data-slot="subagents-expand-toggle"
                                       data-session-key={session.threadKey}
                                       onClick={() => toggleSessionSubagents(session.threadKey)}
-                                      className="flex h-7.5 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                      className="flex h-6.5 w-full cursor-pointer items-center justify-center rounded-md border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                                     >
                                       {isExpanded
                                         ? t("Show less")
@@ -1379,7 +1378,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                           })}
                         </div>
                       ) : (
-                        <div className="flex min-w-0 flex-col gap-2.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           {group.sessions.map((session) => (
                             <div key={session.threadKey} className="min-w-0">
                               {renderSessionCard(session)}
@@ -1510,7 +1509,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         onFocus={() => setHoveredNodeId(row.nodeId)}
         onBlur={() => setHoveredNodeId(null)}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           cardSurfaceClassName(highlighted, dimmed, isRunning),
         )}
       >
@@ -1521,9 +1520,9 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             size="sm"
             mood={mood}
             hideStatusDot
-            className="size-8"
+            className="size-7"
           />
-          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">
+          <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">
             <ProviderInstanceIcon
               driverKind={providerDisplay.driverKind}
               displayName={providerDisplay.displayName}
@@ -1539,11 +1538,11 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         <span className="min-w-0 flex-1 space-y-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             {isRunning ? <PanoramicStatusMark column="running" size="sm" /> : null}
-            <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
+            <span className="min-w-0 truncate text-xs leading-4 font-medium text-foreground">
               {row.assistant.title}
             </span>
           </span>
-          <span className="flex min-w-0 items-center gap-1 text-xs leading-4 text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1 text-2xs leading-4 text-muted-foreground">
             <span className="shrink-0">{statusLine}</span>
             <span aria-hidden className="shrink-0">
               ·
@@ -1572,11 +1571,11 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
           />
           <div
             data-slot="panoramic-flow-content"
-            className="flex min-w-0 flex-col gap-4 px-4 pt-3 pb-6"
+            className="flex min-w-0 flex-col gap-3.5 px-3.5 pt-2.5 pb-5"
           >
             {props.data.initiators.length > 0 ? (
               <section className="flex min-w-0 flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
+                <span className="text-2xs font-medium text-muted-foreground">
                   {t("Col initiator")}
                 </span>
                 <div className="flex gap-2 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1595,12 +1594,12 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
               </section>
             ) : null}
 
-            <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-2.5">
               {props.data.assistants.map((row) => (
-                <section key={row.assistantKey} className="flex min-w-0 flex-col gap-2">
+                <section key={row.assistantKey} className="flex min-w-0 flex-col gap-1.5">
                   {renderAssistantHeaderButton(row)}
                   {row.sessions.length > 0 ? (
-                    <div className="ml-2.5 flex min-w-0 flex-col gap-2 border-l border-(--glimmer-line) pl-3">
+                    <div className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-(--glimmer-line) pl-2.5">
                       {row.sessions.map((session) => renderAssistantSession(session, true))}
                     </div>
                   ) : null}
@@ -1631,8 +1630,8 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                 "w-full max-w-full touch-pan-x touch-pan-y [-webkit-overflow-scrolling:touch]",
             )}
           >
-            <div className="relative flex min-h-full w-full min-w-[900px] flex-1 flex-col">
-              <div className="sticky top-0 z-20 grid h-8 grid-cols-[204px_256px_minmax(340px,552px)] items-center gap-x-8 border-b border-(--glimmer-line) bg-background/95 px-5 text-2xs font-semibold text-muted-foreground select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
+            <div className="relative flex min-h-full w-full min-w-[660px] flex-1 flex-col">
+              <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(260px,520px)] items-center gap-x-5 border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(300px,520px)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
                 <span>{t("Col initiator")}</span>
                 <span className="pl-0.5">{t("Col assistants")}</span>
                 <span className="glimmer-num pl-0.5">
@@ -1642,7 +1641,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
               <div
                 ref={stageRef}
-                className="panoramic-graph relative flex-1 px-5 py-4 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-none"
+                className="panoramic-graph relative flex-1 px-3.5 py-3 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-none"
               >
                 <FlowSvgOverlay
                   measured={measured}
@@ -1653,9 +1652,9 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
                 <div
                   data-slot="panoramic-flow-content"
-                  className="relative z-10 grid grid-cols-[204px_256px_minmax(340px,552px)] items-start gap-x-8"
+                  className="relative z-10 grid grid-cols-[156px_204px_minmax(260px,520px)] items-start gap-x-5 lg:grid-cols-[176px_232px_minmax(300px,520px)] lg:gap-x-6"
                 >
-                  <div className="flex min-w-0 flex-col gap-3">
+                  <div className="flex min-w-0 flex-col gap-2.5">
                     {props.data.initiators.map((initiator) => (
                       <InitiatorCard
                         key={initiator.key}
@@ -1668,15 +1667,15 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                     ))}
                   </div>
 
-                  <div className="col-span-2 flex min-w-0 flex-col gap-3">
+                  <div className="col-span-2 flex min-w-0 flex-col gap-2.5">
                     {props.data.assistants.map((row) => (
                       <div
                         key={row.assistantKey}
-                        className="grid min-w-0 grid-cols-[256px_minmax(0,1fr)] items-start gap-x-8"
+                        className="grid min-w-0 grid-cols-[204px_minmax(0,1fr)] items-start gap-x-5 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-x-6"
                       >
                         {renderAssistantHeaderButton(row)}
 
-                        <div className="flex min-w-0 flex-col gap-2">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           {row.sessions.map((session) => renderAssistantSession(session))}
                         </div>
                       </div>

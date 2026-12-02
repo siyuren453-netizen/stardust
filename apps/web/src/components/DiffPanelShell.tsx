@@ -1,19 +1,23 @@
-import type { ReactNode } from "react";
+import { type ReactNode, use } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 
+import { KeepAliveHiddenContext } from "./chat/backgroundThread";
 import { Skeleton } from "./ui/skeleton";
 
 export type DiffPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
-function getDiffPanelHeaderRowClassName(mode: DiffPanelMode) {
+function getDiffPanelHeaderRowClassName(mode: DiffPanelMode, keepAliveHidden: boolean) {
   const shouldUseDragRegion = isElectron && mode !== "sheet" && mode !== "embedded";
   return cn(
     "@container/diff-header flex items-center justify-between gap-2 text-xs",
     mode === "embedded" ? "px-2.5" : "px-3.5",
     shouldUseDragRegion
-      ? "drag-region h-[var(--workspace-topbar-height)] border-b border-border/80 wco:pr-(--workspace-native-controls-inset)"
+      ? cn(
+          !keepAliveHidden && "drag-region",
+          "h-[var(--workspace-topbar-height)] border-b border-border/80 wco:pr-(--workspace-native-controls-inset)",
+        )
       : "flex h-10 min-h-10 shrink-0 items-center border-b border-border/70 bg-background in-data-[preview-panel-mode=inline]:mb-2 in-data-[preview-panel-mode=inline]:h-8 in-data-[preview-panel-mode=inline]:min-h-8 in-data-[preview-panel-mode=inline]:border-b-transparent",
   );
 }
@@ -23,6 +27,7 @@ export function DiffPanelShell(props: {
   header: ReactNode;
   children: ReactNode;
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const shouldUseDragRegion = isElectron && props.mode !== "sheet" && props.mode !== "embedded";
 
   return (
@@ -36,9 +41,14 @@ export function DiffPanelShell(props: {
       )}
     >
       {shouldUseDragRegion ? (
-        <div className={getDiffPanelHeaderRowClassName(props.mode)}>{props.header}</div>
+        <div className={getDiffPanelHeaderRowClassName(props.mode, keepAliveHidden)}>
+          {props.header}
+        </div>
       ) : (
-        <div className={getDiffPanelHeaderRowClassName(props.mode)} data-surface-subheader>
+        <div
+          className={getDiffPanelHeaderRowClassName(props.mode, keepAliveHidden)}
+          data-surface-subheader
+        >
           {props.header}
         </div>
       )}
