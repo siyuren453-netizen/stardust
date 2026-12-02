@@ -54,6 +54,8 @@ import {
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
+  StaleBundledClientError,
+  validateBundledClientFreshness,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -2129,5 +2131,33 @@ it.effect("omits sourcemaps when staging server dist and strips patches before p
     assert.isTrue(
       yield* fs.exists(path.join(`${asarPath}.unpacked`, "node_modules/native/addon.node")),
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("rejects stale bundled web client when apps/web/dist has newer main hashes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stale-client-" });
+    const webIndex = path.join(root, "web-index.html");
+    const bundledIndex = path.join(root, "server-index.html");
+    const freshHtml =
+      '<script type="module" src="/assets/main-NEW123.js"></script><link rel="stylesheet" href="/assets/main-NEW456.css">';
+    const staleHtml =
+      '<script type="module" src="/assets/main-OLD111.js"></script><link rel="stylesheet" href="/assets/main-OLD222.css">';
+
+    // Missing web/dist is allowed (e.g. pre-staged server artifacts only).
+    yield* fs.writeFileString(bundledIndex, staleHtml);
+    yield* validateBundledClientFreshness(webIndex, bundledIndex);
+
+    // Mismatched hashes must fail with actionable StaleBundledClientError.
+    yield* fs.writeFileString(webIndex, freshHtml);
+    const failure = yield* Effect.flip(validateBundledClientFreshness(webIndex, bundledIndex));
+    assert.instanceOf(failure, StaleBundledClientError);
+    assert.include(failure.message, "vp run build:desktop");
+
+    // Matching hashes succeed.
+    yield* fs.writeFileString(bundledIndex, freshHtml);
+    yield* validateBundledClientFreshness(webIndex, bundledIndex);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

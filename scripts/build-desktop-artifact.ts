@@ -665,6 +665,20 @@ export class MissingDesktopBuildInputError extends Schema.TaggedError<MissingDes
   }
 }
 
+export class StaleBundledClientError extends Schema.TaggedError<StaleBundledClientError>()(
+  "StaleBundledClientError",
+  {
+    webIndexPath: Schema.String,
+    bundledIndexPath: Schema.String,
+    webAssets: Schema.Array(Schema.String),
+    bundledAssets: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `Stale bundled web client at ${this.bundledIndexPath} (${this.bundledAssets.join(", ") || "none"}) does not match ${this.webIndexPath} (${this.webAssets.join(", ") || "none"}). Run 'vp run build:desktop' (or drop --skip-build) before packaging.`;
+  }
+}
+
 export class MacProvisioningProfileNotFoundError extends Schema.TaggedError<MacProvisioningProfileNotFoundError>()(
   "MacProvisioningProfileNotFoundError",
   {
@@ -2753,6 +2767,38 @@ const validateBundledClientAssets = Effect.fn("build-desktop-artifact.validateBu
   },
 );
 
+function extractHashedMainClientAssets(indexHtml: string): readonly string[] {
+  return [...indexHtml.matchAll(/\b(?:src|href)=["'][^"']*\/(main-[^"'/?#]+\.(?:js|css))["']/g)]
+    .map((match) => match[1])
+    .filter((value): value is string => value !== undefined)
+    .toSorted();
+}
+
+export const validateBundledClientFreshness = Effect.fn(
+  "build-desktop-artifact.validateBundledClientFreshness",
+)(function* (webIndexPath: string, bundledIndexPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(webIndexPath))) return;
+  const [webHtml, bundledHtml] = yield* Effect.all([
+    fs.readFileString(webIndexPath),
+    fs.readFileString(bundledIndexPath),
+  ]);
+  const webAssets = extractHashedMainClientAssets(webHtml);
+  const bundledAssets = extractHashedMainClientAssets(bundledHtml);
+  if (webAssets.length === 0) return;
+  if (
+    webAssets.length !== bundledAssets.length ||
+    webAssets.some((asset, index) => asset !== bundledAssets[index])
+  ) {
+    return yield* new StaleBundledClientError({
+      webIndexPath,
+      bundledIndexPath,
+      webAssets: [...webAssets],
+      bundledAssets: [...bundledAssets],
+    });
+  }
+});
+
 export function resolveDesktopRuntimeDependencies(
   dependencies: Record<string, string> | undefined,
   catalog: Record<string, string>,
@@ -3962,6 +4008,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       buildCommand: "vp run build:desktop",
     });
   }
+
+  yield* validateBundledClientFreshness(
+    path.join(repoRoot, "apps/web/dist/index.html"),
+    bundledClientEntry,
+  );
 
   // Stardust: keep the production web brand under the nightly-named native shell.
   const webAssetBrandOverride = yield* Config.String("T3CODE_DESKTOP_WEB_ASSET_BRAND").pipe(
