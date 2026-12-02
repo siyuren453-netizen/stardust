@@ -50,6 +50,25 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
 
     applyThemeMode("stardust", "light");
     const stardustLightRoot = getComputedStyle(root);
+    expect(stardustLightRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#eef1f6");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
+      "#fcfcfd",
+    );
+    expect(stardustLightRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe(
+      "#f3f5f9",
+    );
+    expect(stardustLightRoot.getPropertyValue("--glimmer-sub-header").trim().toLowerCase()).toBe(
+      "#eaeef5",
+    );
+    expect(stardustLightRoot.getPropertyValue("--glimmer-raise").trim().toLowerCase()).toBe(
+      "#edf1f7",
+    );
+    expect(stardustLightRoot.getPropertyValue("--glimmer-pick").trim().toLowerCase()).toBe(
+      "#ffffff",
+    );
+    expect(stardustLightRoot.getPropertyValue("--glimmer-ok-text").trim().toLowerCase()).toBe(
+      "#0d7a4a",
+    );
     expect(stardustLightRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
       "#9a4306",
     );
@@ -66,6 +85,11 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
 
     applyThemeMode("stardust", "dark");
     const stardustDarkRoot = getComputedStyle(root);
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#0c0d10");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
+      "#13151a",
+    );
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#101216");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
       "#fbbf24",
     );
@@ -145,5 +169,50 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     expect(getComputedStyle(sheen).display).toBe("none");
     expect(getComputedStyle(specular).display).toBe("none");
     expect(getComputedStyle(holoSpecular).display).toBe("none");
+  });
+
+  it("renders Gallery Porcelain 4-tier light separation for code blocks, user bubbles, and floating composer without regressing dark mode", () => {
+    using _theme = restoreRootTheme();
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <div class="chat-markdown">
+        <div class="chat-markdown-codeblock">
+          <div class="chat-markdown-codeblock-header">ts</div>
+          <pre><code>const x = 1;</code></pre>
+        </div>
+      </div>
+      <div data-message-role="user">
+        <div data-user-message-bubble class="bg-message">hello</div>
+      </div>
+      <div data-slot="composer-shell">
+        <div data-slot="composer-host">
+          <input type="text" />
+        </div>
+      </div>
+    `;
+    document.body.append(host);
+    using _cleanup = { [Symbol.dispose]: () => host.remove() };
+
+    const codeblock = host.querySelector<HTMLElement>(".chat-markdown-codeblock")!;
+    const codeHeader = host.querySelector<HTMLElement>(".chat-markdown-codeblock-header")!;
+    const userBubble = host.querySelector<HTMLElement>("[data-user-message-bubble]")!;
+    const composerHost = host.querySelector<HTMLElement>('[data-slot="composer-host"]')!;
+    const composerInput = host.querySelector<HTMLInputElement>("input")!;
+
+    applyThemeMode("stardust", "light");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(243, 245, 249)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(234, 238, 245)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(237, 241, 247)");
+    expect(getComputedStyle(userBubble).boxShadow).toContain("inset");
+    expect(getComputedStyle(composerHost).backgroundColor).toBe("rgb(255, 255, 255)");
+    composerHost.style.transition = "none";
+    composerInput.focus();
+    expect(getComputedStyle(composerHost).boxShadow).toContain("0, 113, 227, 0.44");
+
+    applyThemeMode("stardust", "dark");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(16, 18, 22)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(16, 18, 22)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(30, 34, 42)");
+    expect(getComputedStyle(userBubble).boxShadow).toBe("none");
   });
 });

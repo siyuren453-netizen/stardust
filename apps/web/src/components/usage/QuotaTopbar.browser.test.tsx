@@ -200,7 +200,15 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
     ]);
     expect(items[2]?.hasAttribute("data-current")).toBe(true);
     expect(items.every((el) => el.querySelector("[data-quota-ring]") !== null)).toBe(true);
-    expect(items.map((el) => el.textContent?.trim())).toEqual(["62%", "62%", "62%"]);
+    expect(items.every((el) => el.querySelector("[data-quota-capsule-icon]") !== null)).toBe(true);
+    expect(
+      items.map((el) => el.querySelector("[data-quota-capsule-label]")?.textContent?.trim()),
+    ).toEqual(["Claude", "Codex", "Gemini"]);
+    expect(items.map((el) => el.querySelector("span[data-tone]")?.textContent?.trim())).toEqual([
+      "62%",
+      "62%",
+      "62%",
+    ]);
 
     capsuleBtn.click();
     const popup = await vi.waitFor(() => {
@@ -565,13 +573,71 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
       );
       const item = screen.container.querySelector<HTMLElement>('[data-quota-id="0"]')!;
       expect(getComputedStyle(item).display).not.toBe("none");
-      expect(item.textContent).toBe("62%");
+      expect(item.querySelector("[data-quota-capsule-icon]")).not.toBeNull();
+      expect(item.querySelector("[data-quota-capsule-label]")?.textContent).toBe("Codex");
+      expect(item.querySelector("span[data-tone]")?.textContent).toBe("62%");
     } finally {
       if (beforeStyle === null) root.removeAttribute("style");
       else root.setAttribute("style", beforeStyle);
       if (before === null) root.removeAttribute("data-theme-id");
       else root.setAttribute("data-theme-id", before);
     }
+  });
+
+  it("identifies each provider with an icon and concise short label, and keeps the icon visible in narrow headers", async () => {
+    using _theme = quotaTheme("stardust");
+    await page.viewport(1440, 900);
+    const multiAccounts: readonly QuotaAccount[] = [
+      {
+        ...accounts[1]!,
+        id: "claude-relay",
+        title: "Claude Code - Magpie",
+        label: "Claude",
+      },
+      accounts[0]!,
+      {
+        ...accounts[2]!,
+        id: "agy-main",
+        title: "Antigravity",
+        label: "Antigravity",
+      },
+    ];
+    const view = (width: number) => (
+      <div style={{ containerType: "inline-size", containerName: "quota-header", width }}>
+        <QuotaTopbarView
+          accounts={multiAccounts}
+          now={now}
+          preferences={DEFAULT_QUOTA_PREFERENCES}
+          onPreferences={noop}
+          onRefresh={noop}
+          onUsage={noop}
+        />
+      </div>
+    );
+    await using screen = await render(view(900));
+
+    const items = [...screen.container.querySelectorAll<HTMLElement>("[data-quota-id]")];
+    expect(items).toHaveLength(3);
+    expect(
+      items.map((el) => el.querySelector("[data-quota-capsule-label]")?.textContent?.trim()),
+    ).toEqual(["Magpie", "Codex", "Gemini"]);
+    for (const el of items) {
+      const icon = el.querySelector<HTMLElement>("[data-quota-capsule-icon]");
+      const label = el.querySelector<HTMLElement>("[data-quota-capsule-label]");
+      expect(icon).not.toBeNull();
+      expect(icon!.querySelector("svg")).not.toBeNull();
+      expect(getComputedStyle(icon!).display).not.toBe("none");
+      expect(label).not.toBeNull();
+      expect(getComputedStyle(label!).display).not.toBe("none");
+    }
+
+    await screen.rerender(view(320));
+    const firstItem = screen.container.querySelector<HTMLElement>("[data-quota-id]")!;
+    const narrowIcon = firstItem.querySelector<HTMLElement>("[data-quota-capsule-icon]")!;
+    const narrowLabel = firstItem.querySelector<HTMLElement>("[data-quota-capsule-label]")!;
+    expect(getComputedStyle(narrowLabel).display).toBe("none");
+    expect(getComputedStyle(narrowIcon).display).not.toBe("none");
+    expect(narrowIcon.getBoundingClientRect().width).toBeGreaterThanOrEqual(12);
   });
 });
 

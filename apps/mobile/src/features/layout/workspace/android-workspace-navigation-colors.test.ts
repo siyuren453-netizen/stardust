@@ -55,7 +55,7 @@ describe("Android workspace navigation colors", () => {
     }
   });
 
-  it("aligns rainy-window navigation bar surfaces to #0A0B0E (matte black) / #F5F6F8 (cobalt light) with visible selection", () => {
+  it("aligns rainy-window navigation bar surfaces to #0A0B0E (matte black) / #F1F3F7 (porcelain light) with visible selection", () => {
     const darkVars = getMobileThemeRuntimeVariables("rainy-window", "dark", "android");
     const darkBar = androidWorkspaceNavigationColors(darkVars, false, false, "rainy-window");
     const darkRail = androidWorkspaceNavigationColors(darkVars, true, false, "rainy-window");
@@ -72,8 +72,8 @@ describe("Android workspace navigation colors", () => {
     const lightRail = androidWorkspaceNavigationColors(lightVars, true, false, "rainy-window");
     const lightFloating = androidWorkspaceNavigationColors(lightVars, false, true, "rainy-window");
 
-    expect(lightBar.containerColor).toBe("#F5F6F8");
-    expect(lightRail.containerColor).toBe("#F5F6F8");
+    expect(lightBar.containerColor).toBe("#F1F3F7");
+    expect(lightRail.containerColor).toBe("#F1F3F7");
     expect(lightFloating.containerColor).toBe("#FFFFFF");
     expectVisibleSelection(lightBar);
     expectVisibleSelection(lightRail);

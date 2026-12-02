@@ -5,6 +5,7 @@ import { isChineseLocale } from "~/i18n/customLocale";
 
 const SYSTEM_METRICS_ZH_CN = {
   // Header & controls
+  "Nav stats": "性能",
   "System metrics": "电脑性能",
   "Close system metrics": "关闭电脑性能",
   "Status live": "实时监控中",
@@ -88,6 +89,7 @@ const SYSTEM_METRICS_ZH_CN = {
 type SystemMetricsCopyKey = keyof typeof SYSTEM_METRICS_ZH_CN;
 
 const SYSTEM_METRICS_EN_OVERRIDES: Partial<Record<SystemMetricsCopyKey, string>> = {
+  "Nav stats": "Stats",
   "System metrics": "Host Performance",
   "Close system metrics": "Close host performance",
   "Status live": "Live",

@@ -10,6 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { overviewText } from "./i18n/overviewText";
 import { PanoramicOverviewPage } from "./PanoramicOverviewPage";
 
@@ -769,13 +770,18 @@ describe("PanoramicOverviewPage", () => {
     try {
       using _timers = fakeTimers();
       await using screen = await render(
-        <div className="h-[720px] w-[1180px]">
-          <PanoramicOverviewPage />
-        </div>,
+        <KeepAliveHiddenContext value={false}>
+          <div className="h-[720px] w-[1180px]">
+            <PanoramicOverviewPage />
+          </div>
+        </KeepAliveHiddenContext>,
       );
 
+      // Initial Swarm/subagent enrichment defers past synchronous mount until after requestAnimationFrame.
+      expect(swarmCalls).toHaveLength(0);
+      expect(subagentCalls).toHaveLength(0);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(20);
       });
       expect(swarmCalls).toHaveLength(1);
       expect(subagentCalls).toHaveLength(1);
@@ -842,6 +848,38 @@ describe("PanoramicOverviewPage", () => {
       });
       expect(swarmCalls).toHaveLength(4);
       expect(subagentCalls).toHaveLength(4);
+
+      // Keep-alive hidden pauses Swarm polling immediately and resumes when shown again.
+      await act(async () => {
+        swarmTab.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(swarmCalls).toHaveLength(5);
+      await screen.rerender(
+        <KeepAliveHiddenContext value={true}>
+          <div className="h-[720px] w-[1180px]">
+            <PanoramicOverviewPage />
+          </div>
+        </KeepAliveHiddenContext>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(24_000);
+      });
+      expect(swarmCalls).toHaveLength(5);
+      expect(subagentCalls).toHaveLength(5);
+
+      await screen.rerender(
+        <KeepAliveHiddenContext value={false}>
+          <div className="h-[720px] w-[1180px]">
+            <PanoramicOverviewPage />
+          </div>
+        </KeepAliveHiddenContext>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(swarmCalls).toHaveLength(6);
+      expect(subagentCalls).toHaveLength(6);
     } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];

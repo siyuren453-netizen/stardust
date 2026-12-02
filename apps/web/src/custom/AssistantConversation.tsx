@@ -16,10 +16,10 @@ import {
   PencilIcon,
   PlusIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { use, useRef, useState } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
-import { useUtilityTopbarActive } from "../components/sidebar/utilityTopbarContext";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { toastManager } from "../components/ui/toast";
@@ -59,7 +59,7 @@ export function AssistantConversation({
   onSelect: (id: ThreadId) => void;
 }) {
   const t = useAssistantText();
-  const utilityTopbarActive = useUtilityTopbarActive();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
     (settings) => settings.timestampFormat,
@@ -129,9 +129,7 @@ export function AssistantConversation({
     <header
       className={cn(
         "relative z-20 flex shrink-0 flex-col items-center px-3 pt-2.5 pb-1 sm:px-5",
-        isElectron &&
-          !utilityTopbarActive &&
-          "drag-region wco:pr-(--workspace-native-controls-inset)",
+        isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
       )}
     >
       <div className="relative flex w-full items-center justify-center">
@@ -157,7 +155,7 @@ export function AssistantConversation({
             pokeable
             hideStatusDot
           />
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+          <Popover open={menuOpen && !keepAliveHidden} onOpenChange={setMenuOpen}>
             <PopoverTrigger
               render={
                 <button
@@ -387,7 +385,7 @@ export function AssistantConversation({
           assistantConversation={{ name: assistant.title, header, greeting }}
         />
       )}
-      {dialog && (
+      {!keepAliveHidden && dialog && (
         <AssistantSettingsDialog
           assistant={assistant}
           mode={dialog}

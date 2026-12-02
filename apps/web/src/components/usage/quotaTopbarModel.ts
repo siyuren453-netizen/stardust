@@ -922,6 +922,10 @@ function shortLabelForAccount(driver: ProviderDriverKind, title: string): string
       return `Gemini ${trimmed.replace(/^Antigravity\s+/i, "")}`;
     }
   }
+  const bridgedSuffix = /^(?:Claude\s*Code|ChatGPT)\s*[-–—:|·/]+\s*(.+)$/i
+    .exec(trimmed)?.[1]
+    ?.trim();
+  if (bridgedSuffix) return bridgedSuffix;
   return trimmed || String(driver);
 }
 

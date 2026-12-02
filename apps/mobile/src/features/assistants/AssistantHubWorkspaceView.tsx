@@ -64,7 +64,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -75,6 +75,7 @@ import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { Sheet } from "../../components/ui/Sheet";
 import { Toolbar } from "../../components/ui/Toolbar";
 import {
   AssistantAvatarSvg,
@@ -85,9 +86,13 @@ import {
   type OpenDelegatedTaskPayload,
 } from "../../custom/AssistantHubPanel";
 import {
+  buildAssistantConversationItems,
   buildMobileAssistantCards,
   collectMobileAssistantFamilyRoots,
   createAssistantPresetDraft,
+  resolveFallbackConversationId,
+  type AssistantConversationItem,
+  type AssistantConversationStatus,
   type AssistantMood,
   type DelegatedAssistantTaskItem,
   type MobileAssistantThread,
@@ -113,7 +118,7 @@ import {
   getGlimmerDepthTokens,
   GLIMMER_TABULAR_NUM_STYLE,
 } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -850,6 +855,415 @@ function AssistantMessageAttachments(props: {
   );
 }
 
+export {
+  buildAssistantConversationItems,
+  resolveFallbackConversationId,
+  type AssistantConversationItem,
+  type AssistantConversationStatus,
+};
+
+function resolveConversationHistoryIcon(): AppSymbolName {
+  return Platform.OS === "android"
+    ? "clock"
+    : {
+        ios: "clock.arrow.circlepath",
+        android: "chat",
+      };
+}
+
+function ConversationStatusDot(props: {
+  readonly status: AssistantConversationStatus;
+  readonly appearance: MobileThemeAppearance;
+  readonly accentColor: string;
+  readonly warnColor: string;
+  readonly errorColor: string;
+  readonly idleColor: string;
+  readonly isRainyWindow: boolean;
+}) {
+  if (props.status === "running") {
+    return (
+      <GlimmerLampDot
+        appearance={props.appearance}
+        size="sm"
+        style={!props.isRainyWindow ? { backgroundColor: props.accentColor } : undefined}
+      />
+    );
+  }
+  if (props.status === "waiting") {
+    return (
+      <View
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: 4,
+          backgroundColor: props.warnColor,
+        }}
+      />
+    );
+  }
+  if (props.status === "error") {
+    return (
+      <View
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: 4,
+          backgroundColor: props.errorColor,
+        }}
+      />
+    );
+  }
+  return (
+    <View
+      style={{
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        borderWidth: 1.5,
+        borderColor: props.idleColor,
+      }}
+    />
+  );
+}
+
+interface AssistantConversationSheetProps {
+  readonly open: boolean;
+  readonly assistantName: string;
+  readonly conversations: ReadonlyArray<AssistantConversationItem>;
+  readonly currentConversationId?: string | null | undefined;
+  readonly appearance: MobileThemeAppearance;
+  readonly isRainyWindow: boolean;
+  readonly themeVariables?: MobileThemeVariables | undefined;
+  readonly canOperate: boolean;
+  readonly startingConversation?: boolean | undefined;
+  readonly deletingConversationId?: string | null | undefined;
+  readonly onSelectConversation: (conversationId: string) => void;
+  readonly onStartNewConversation: () => void;
+  readonly onDeleteConversation?: ((item: AssistantConversationItem) => void) | undefined;
+  readonly onClose: () => void;
+}
+
+function AssistantConversationSheet(props: AssistantConversationSheetProps) {
+  if (!props.open) return null;
+
+  const depthTokens = getGlimmerDepthTokens(props.appearance);
+  const vars = props.isRainyWindow ? undefined : props.themeVariables;
+  const primaryText = vars?.["--color-foreground"] ?? depthTokens.t1;
+  const secondaryText = vars?.["--color-foreground-secondary"] ?? depthTokens.t2;
+  const mutedText = vars?.["--color-foreground-muted"] ?? depthTokens.t3;
+  const borderColor = vars?.["--color-border-subtle"] ?? depthTokens.line;
+  const badgeBorderColor = vars?.["--color-border"] ?? depthTokens.t4;
+  const cardBg = vars?.["--color-card"] ?? depthTokens.sheet;
+  const accentColor =
+    vars?.["--color-primary-text"] ?? vars?.["--color-primary"] ?? depthTokens.lampText;
+  const accentBg = vars?.["--color-primary"] ?? depthTokens.accent;
+  const accentInk = vars?.["--color-primary-foreground"] ?? "#FFFFFF";
+  const selectedRowBg = props.isRainyWindow
+    ? depthTokens.statusAccentBg
+    : (vars?.["--color-subtle"] ?? depthTokens.seg);
+  const warnColor = vars?.["--color-warning-foreground"] ?? depthTokens.statusWarnColor;
+  const errorColor = vars?.["--color-danger-foreground"] ?? depthTokens.bad;
+  const minTouchHeight = Platform.OS === "android" ? 48 : 44;
+  const trimmedAssistantName = props.assistantName.trim();
+
+  return (
+    <Sheet title={trimmedAssistantName || "历史对话"} onClose={props.onClose}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: 36,
+          gap: 14,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            paddingHorizontal: 2,
+          }}
+        >
+          <AppText
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              {
+                fontSize: 14,
+                lineHeight: 20,
+                fontWeight: "600",
+                color: secondaryText,
+              },
+            ]}
+          >
+            {`历史对话 · ${props.conversations.length}`}
+          </AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="新对话"
+            disabled={!props.canOperate || props.startingConversation}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              props.onStartNewConversation();
+            }}
+            style={({ pressed }) => ({
+              minHeight: minTouchHeight,
+              paddingHorizontal: 14,
+              borderRadius: 22,
+              backgroundColor: accentBg,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              opacity: !props.canOperate || props.startingConversation ? 0.55 : pressed ? 0.72 : 1,
+            })}
+          >
+            {props.startingConversation ? (
+              <AppActivityIndicator size="small" color={accentInk} />
+            ) : (
+              <SymbolView name="square.and.pencil" size={14} tintColor={accentInk} />
+            )}
+            <AppText
+              style={{
+                fontSize: 14,
+                lineHeight: 18,
+                fontWeight: "600",
+                color: accentInk,
+                includeFontPadding: false,
+              }}
+            >
+              新对话
+            </AppText>
+          </Pressable>
+        </View>
+
+        <View
+          style={{
+            borderRadius: 16,
+            backgroundColor: cardBg,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor,
+            overflow: "hidden",
+          }}
+        >
+          {props.conversations.length === 0 ? (
+            <View style={{ alignItems: "center", paddingHorizontal: 16, paddingVertical: 28 }}>
+              <AppText style={{ fontSize: 14, color: secondaryText, includeFontPadding: false }}>
+                暂无历史对话
+              </AppText>
+            </View>
+          ) : (
+            props.conversations.map((item, index) => {
+              const isCurrent =
+                props.currentConversationId != null && item.id === props.currentConversationId;
+              const isDeleting = props.deletingConversationId === item.id;
+              const canDelete =
+                !item.isRoot && props.canOperate && props.onDeleteConversation !== undefined;
+              const displayTitle =
+                item.isRoot && item.title === "主对话" && trimmedAssistantName.length > 0
+                  ? trimmedAssistantName
+                  : item.title;
+              const showRootBadge = item.isRoot && displayTitle !== "主对话";
+
+              return (
+                <View
+                  key={item.id}
+                  style={[
+                    {
+                      flexDirection: "row",
+                      alignItems: "center",
+                      minHeight: Platform.OS === "android" ? 56 : 52,
+                      backgroundColor: isCurrent ? selectedRowBg : undefined,
+                    },
+                    index > 0
+                      ? {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: borderColor,
+                        }
+                      : undefined,
+                  ]}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isCurrent }}
+                    accessibilityLabel={`切换到${displayTitle}${item.isRoot ? "（主对话）" : ""}`}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      props.onSelectConversation(item.id);
+                    }}
+                    style={({ pressed }) => ({
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: minTouchHeight,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingVertical: 11,
+                      paddingLeft: 14,
+                      paddingRight: canDelete ? 6 : 14,
+                      opacity: pressed ? 0.7 : 1,
+                    })}
+                  >
+                    <View
+                      style={{
+                        width: 16,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <ConversationStatusDot
+                        status={item.status}
+                        appearance={props.appearance}
+                        accentColor={accentColor}
+                        warnColor={warnColor}
+                        errorColor={errorColor}
+                        idleColor={mutedText}
+                        isRainyWindow={props.isRainyWindow}
+                      />
+                    </View>
+
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          minWidth: 0,
+                        }}
+                      >
+                        <AppText
+                          numberOfLines={1}
+                          style={{
+                            flexShrink: 1,
+                            fontSize: 15,
+                            lineHeight: 20,
+                            fontWeight: isCurrent ? "600" : "500",
+                            color: isCurrent ? accentColor : primaryText,
+                            includeFontPadding: false,
+                          }}
+                        >
+                          {displayTitle}
+                        </AppText>
+                        {showRootBadge ? (
+                          <View
+                            style={{
+                              height: 19,
+                              paddingHorizontal: 6,
+                              borderRadius: 6,
+                              borderWidth: 1,
+                              borderColor: badgeBorderColor,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <AppText
+                              style={{
+                                fontSize: 10.5,
+                                lineHeight: 13,
+                                fontWeight: "500",
+                                color: secondaryText,
+                                includeFontPadding: false,
+                              }}
+                            >
+                              主对话
+                            </AppText>
+                          </View>
+                        ) : null}
+                      </View>
+                      {item.preview ? (
+                        <AppText
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 12.5,
+                            lineHeight: 17,
+                            color: secondaryText,
+                            includeFontPadding: false,
+                          }}
+                        >
+                          {item.preview}
+                        </AppText>
+                      ) : null}
+                    </View>
+
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {item.relativeTime ? (
+                        <AppText
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 12.5,
+                              lineHeight: 17,
+                              color: item.status === "running" ? accentColor : mutedText,
+                            },
+                          ]}
+                        >
+                          {item.relativeTime}
+                        </AppText>
+                      ) : null}
+                      {isCurrent ? (
+                        <SymbolView
+                          name="checkmark"
+                          size={14}
+                          tintColor={accentColor}
+                          weight="semibold"
+                        />
+                      ) : null}
+                    </View>
+                  </Pressable>
+
+                  {canDelete ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`删除对话 ${displayTitle}`}
+                      disabled={props.deletingConversationId != null}
+                      onPress={() => {
+                        void Haptics.selectionAsync().catch(() => undefined);
+                        props.onDeleteConversation?.(item);
+                      }}
+                      hitSlop={4}
+                      style={({ pressed }) => ({
+                        width: minTouchHeight,
+                        height: minTouchHeight,
+                        marginRight: 4,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        opacity:
+                          props.deletingConversationId != null && !isDeleting
+                            ? 0.4
+                            : pressed
+                              ? 0.6
+                              : 1,
+                      })}
+                    >
+                      {isDeleting ? (
+                        <AppActivityIndicator size="small" color={mutedText} />
+                      ) : (
+                        <SymbolView name="trash" size={15} tintColor={mutedText} />
+                      )}
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })
+          )}
+        </View>
+      </ScrollView>
+    </Sheet>
+  );
+}
+
 export function MobileAssistantConversationView(props: {
   readonly mode: "workspace" | "route";
   readonly chat: ActiveMobileAssistantChat;
@@ -867,6 +1281,7 @@ export function MobileAssistantConversationView(props: {
   const { onBack } = props;
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
+  const { themeVariables } = useAppearancePreferences();
   const depthTokens = getGlimmerDepthTokens(props.themeAppearance);
   const markdownStyles = useMarkdownPreviewStyles();
   const threadId = ThreadId.make(props.chat.conversationThreadId);
@@ -903,6 +1318,9 @@ export function MobileAssistantConversationView(props: {
   const [sending, setSending] = useState(false);
   const [startingConversation, setStartingConversation] = useState(false);
   const [deletingAssistant, setDeletingAssistant] = useState(false);
+  const [conversationSheetOpen, setConversationSheetOpen] = useState(false);
+  const [sheetOpenedAtMs, setSheetOpenedAtMs] = useState(() => Date.now());
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
   const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
   const [userInputDrafts, setUserInputDrafts] = useState<
@@ -1364,6 +1782,42 @@ export function MobileAssistantConversationView(props: {
     }
   };
 
+  const conversations = buildAssistantConversationItems({
+    threads: allThreadShells,
+    environmentId,
+    assistantThreadId: props.chat.assistantThreadId,
+    assistantName: props.chat.name,
+    nowMs: sheetOpenedAtMs,
+  });
+  const hasMultipleConversations = conversations.length > 1;
+  const conversationCountBadge = hasMultipleConversations
+    ? String(conversations.length)
+    : undefined;
+  const historyConversationIcon = resolveConversationHistoryIcon();
+  const headerBadgeBg = props.isRainyWindow
+    ? depthTokens.accent
+    : (themeVariables?.["--color-primary"] ?? depthTokens.accent);
+  const headerBadgeInk = props.isRainyWindow
+    ? "#FFFFFF"
+    : (themeVariables?.["--color-primary-foreground"] ?? "#FFFFFF");
+
+  const openConversationSheet = () => {
+    Keyboard.dismiss();
+    void Haptics.selectionAsync().catch(() => undefined);
+    setSheetOpenedAtMs(Date.now());
+    setConversationSheetOpen(true);
+  };
+
+  const switchToConversation = (nextConversationThreadId: string) => {
+    setConversationSheetOpen(false);
+    if (nextConversationThreadId === props.chat.conversationThreadId) return;
+    if (props.onSwitchConversation) {
+      props.onSwitchConversation(nextConversationThreadId);
+    } else {
+      props.onOpenFullThread(environmentId, nextConversationThreadId);
+    }
+  };
+
   const handleStartNewConversation = async () => {
     if (operateDenied || startingConversation) return;
     const targetProjectId =
@@ -1408,11 +1862,58 @@ export function MobileAssistantConversationView(props: {
       }
       return;
     }
+    setConversationSheetOpen(false);
     if (props.onSwitchConversation) {
       props.onSwitchConversation(String(nextThreadId));
     } else {
       props.onOpenFullThread(environmentId, String(nextThreadId));
     }
+  };
+
+  const handleDeleteConversation = (item: AssistantConversationItem) => {
+    if (
+      operateDenied ||
+      item.isRoot ||
+      item.id === props.chat.assistantThreadId ||
+      deletingConversationId !== null
+    ) {
+      return;
+    }
+    Dialog.confirm({
+      title: `删除对话「${item.title || "该对话"}」？`,
+      message: "仅删除这条历史对话，不会删除助手本体及其他对话，此操作不可撤销。",
+      confirmText: "删除对话",
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingConversationId(item.id);
+          const result = await deleteThread({
+            environmentId,
+            input: { threadId: ThreadId.make(item.id) },
+          });
+          setDeletingConversationId((current) => (current === item.id ? null : current));
+          if (result._tag === "Failure") {
+            if (!isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert("删除对话失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+            }
+            return;
+          }
+          const fallbackConversationId = resolveFallbackConversationId({
+            conversations,
+            currentConversationId: props.chat.conversationThreadId,
+            deletedConversationId: item.id,
+            assistantThreadId: props.chat.assistantThreadId,
+          });
+          if (
+            fallbackConversationId !== null &&
+            fallbackConversationId !== props.chat.conversationThreadId
+          ) {
+            switchToConversation(fallbackConversationId);
+          }
+        })();
+      },
+    });
   };
 
   const confirmDeleteAssistant = () => {
@@ -1458,6 +1959,14 @@ export function MobileAssistantConversationView(props: {
     });
   };
 
+  const historyConversationAction: AppBarAction = {
+    accessibilityLabel: "切换历史对话",
+    icon: historyConversationIcon,
+    badgeText: conversationCountBadge,
+    selected: conversationSheetOpen,
+    onPress: openConversationSheet,
+  };
+
   const newConversationAction: AppBarAction = {
     accessibilityLabel: "开启新助手对话",
     icon: "square.and.pencil",
@@ -1466,16 +1975,16 @@ export function MobileAssistantConversationView(props: {
     onPress: () => void handleStartNewConversation(),
   };
 
-  const openFullAction: AppBarAction = {
-    accessibilityLabel: "打开完整会话",
-    icon: "arrow.up.right",
-    onPress: () => props.onOpenFullThread(),
-  };
-
   const assistantManageMenu: AppBarMenu = {
     title: "助手操作",
     icon: "ellipsis.circle",
     items: [
+      {
+        id: "switch-conversation",
+        title: `切换历史对话（${Math.max(1, conversations.length)}）`,
+        icon: "clock.arrow.circlepath",
+        onPress: openConversationSheet,
+      },
       {
         id: "new-conversation",
         title: "开启新对话",
@@ -1548,6 +2057,131 @@ export function MobileAssistantConversationView(props: {
     return () => sub.remove();
   }, []);
 
+  const appBarTitleInner = (
+    <>
+      <AssistantAvatarSvg
+        preset={props.chat.preset}
+        seed={props.chat.assistantThreadId}
+        appearance={props.themeAppearance}
+        size={26}
+        hideStatusDot
+      />
+      <AppText
+        textRole="body"
+        numberOfLines={1}
+        className="shrink font-t3-semibold text-foreground"
+      >
+        {props.chat.name}
+      </AppText>
+      {props.chat.isButler ? (
+        <View
+          style={{
+            height: 19,
+            paddingHorizontal: 6,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: depthTokens.t4,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <AppText
+            style={{
+              fontSize: 10.5,
+              lineHeight: 13,
+              fontWeight: "500",
+              color: depthTokens.t2,
+              includeFontPadding: false,
+            }}
+          >
+            常驻
+          </AppText>
+        </View>
+      ) : null}
+      {hasMultipleConversations ? (
+        <View className="flex-row items-center gap-0.5">
+          <AppText
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              {
+                fontSize: 12,
+                lineHeight: 15,
+                fontWeight: "600",
+                color: depthTokens.t3,
+              },
+            ]}
+          >
+            {conversationCountBadge}
+          </AppText>
+          <SymbolView name="chevron.down" size={11} tintColor={depthTokens.t3} />
+        </View>
+      ) : null}
+    </>
+  );
+
+  const appBarTitleNode = hasMultipleConversations ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="切换历史对话"
+      onPress={openConversationSheet}
+      hitSlop={6}
+      className="min-h-11 flex-row items-center gap-2 active:opacity-70"
+    >
+      {appBarTitleInner}
+    </Pressable>
+  ) : (
+    <View className="flex-row items-center gap-2">{appBarTitleInner}</View>
+  );
+
+  const customIosTitleInner = (
+    <>
+      <AssistantAvatarSvg
+        preset={props.chat.preset}
+        seed={props.chat.assistantThreadId}
+        appearance={props.themeAppearance}
+        size={28}
+        hideStatusDot
+      />
+      <AppText
+        textRole="body"
+        numberOfLines={1}
+        className="shrink font-t3-semibold text-base text-foreground"
+      >
+        {props.chat.name}
+      </AppText>
+      {props.chat.isButler ? (
+        <View
+          style={{
+            height: 20,
+            paddingHorizontal: 7,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: depthTokens.t4,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <AppText
+            style={{
+              fontSize: 11,
+              lineHeight: 14,
+              fontWeight: "500",
+              color: depthTokens.t2,
+              includeFontPadding: false,
+            }}
+          >
+            常驻
+          </AppText>
+        </View>
+      ) : null}
+      {hasMultipleConversations ? (
+        <SymbolView name="chevron.down" size={11} tintColor={depthTokens.t3} />
+      ) : null}
+    </>
+  );
+
   return (
     <View
       collapsable={false}
@@ -1558,51 +2192,15 @@ export function MobileAssistantConversationView(props: {
       {!showCustomIosBar ? (
         <AppBar
           title={props.chat.name}
-          titleContent={
-            <View className="flex-row items-center gap-2">
-              <AssistantAvatarSvg
-                preset={props.chat.preset}
-                seed={props.chat.assistantThreadId}
-                appearance={props.themeAppearance}
-                size={26}
-                hideStatusDot
-              />
-              <AppText
-                textRole="body"
-                numberOfLines={1}
-                className="shrink font-t3-semibold text-foreground"
-              >
-                {props.chat.name}
-              </AppText>
-              {props.chat.isButler ? (
-                <View
-                  style={{
-                    height: 19,
-                    paddingHorizontal: 6,
-                    borderRadius: 6,
-                    borderWidth: 1,
-                    borderColor: depthTokens.t4,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <AppText
-                    style={{
-                      fontSize: 10.5,
-                      lineHeight: 13,
-                      fontWeight: "500",
-                      color: depthTokens.t2,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    常驻
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-          }
+          titleContent={appBarTitleNode}
+          iosTitleContent={appBarTitleNode}
+          optionsVersion={[
+            conversations.length,
+            props.chat.conversationThreadId,
+            props.chat.isButler,
+          ]}
           onBack={props.onBack}
-          actions={[newConversationAction, openFullAction]}
+          actions={[historyConversationAction, newConversationAction]}
           menus={[assistantManageMenu]}
           hideBottomBorder
         />
@@ -1621,47 +2219,67 @@ export function MobileAssistantConversationView(props: {
               >
                 <SymbolView name="chevron.left" size={18} tintColorClassName="accent-foreground" />
               </Pressable>
-              <AssistantAvatarSvg
-                preset={props.chat.preset}
-                seed={props.chat.assistantThreadId}
-                appearance={props.themeAppearance}
-                size={28}
-                hideStatusDot
-              />
-              <AppText
-                textRole="body"
-                numberOfLines={1}
-                className="shrink font-t3-semibold text-base text-foreground"
-              >
-                {props.chat.name}
-              </AppText>
-              {props.chat.isButler ? (
-                <View
-                  style={{
-                    height: 20,
-                    paddingHorizontal: 7,
-                    borderRadius: 6,
-                    borderWidth: 1,
-                    borderColor: depthTokens.t4,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
+              {hasMultipleConversations ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="切换历史对话"
+                  onPress={openConversationSheet}
+                  hitSlop={6}
+                  className="min-h-11 min-w-0 shrink flex-row items-center gap-2 active:opacity-70"
                 >
-                  <AppText
-                    style={{
-                      fontSize: 11,
-                      lineHeight: 14,
-                      fontWeight: "500",
-                      color: depthTokens.t2,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    常驻
-                  </AppText>
+                  {customIosTitleInner}
+                </Pressable>
+              ) : (
+                <View className="min-w-0 shrink flex-row items-center gap-2">
+                  {customIosTitleInner}
                 </View>
-              ) : null}
+              )}
             </View>
             <View className="flex-row items-center gap-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="切换历史对话"
+                onPress={openConversationSheet}
+                hitSlop={8}
+                className="relative h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+              >
+                <SymbolView
+                  name={historyConversationIcon}
+                  size={17}
+                  tintColorClassName="accent-icon-muted"
+                />
+                {conversationCountBadge ? (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: "absolute",
+                      top: 1,
+                      right: 0,
+                      minWidth: 16,
+                      height: 16,
+                      paddingHorizontal: 4,
+                      borderRadius: 8,
+                      backgroundColor: headerBadgeBg,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <AppText
+                      style={[
+                        GLIMMER_TABULAR_NUM_STYLE,
+                        {
+                          fontSize: 10,
+                          lineHeight: 12,
+                          fontWeight: "700",
+                          color: headerBadgeInk,
+                        },
+                      ]}
+                    >
+                      {conversationCountBadge}
+                    </AppText>
+                  </View>
+                ) : null}
+              </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="开启新助手对话"
@@ -2297,6 +2915,22 @@ export function MobileAssistantConversationView(props: {
             </View>
           </View>
         </Animated.View>
+        <AssistantConversationSheet
+          open={conversationSheetOpen}
+          assistantName={props.chat.name}
+          conversations={conversations}
+          currentConversationId={props.chat.conversationThreadId}
+          appearance={props.themeAppearance}
+          isRainyWindow={props.isRainyWindow}
+          themeVariables={themeVariables}
+          canOperate={!operateDenied}
+          startingConversation={startingConversation}
+          deletingConversationId={deletingConversationId}
+          onSelectConversation={switchToConversation}
+          onStartNewConversation={() => void handleStartNewConversation()}
+          onDeleteConversation={handleDeleteConversation}
+          onClose={() => setConversationSheetOpen(false)}
+        />
         <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
         <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
       </View>
@@ -2335,6 +2969,15 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [presetPickerOpen, setPresetPickerOpen] = useState(false);
+  const [historySheetTarget, setHistorySheetTarget] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly assistantThreadId: string;
+  } | null>(null);
+  const [historySheetOpenedAtMs, setHistorySheetOpenedAtMs] = useState(() => Date.now());
+  const [startingHubConversation, setStartingHubConversation] = useState(false);
+  const [deletingHubConversationId, setDeletingHubConversationId] = useState<string | null>(null);
+  const [androidLongPressPayload, setAndroidLongPressPayload] =
+    useState<OpenAssistantPayload<EnvironmentThreadShell> | null>(null);
   const localVisitsByKey = useMobileAssistantVisits();
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -2551,10 +3194,41 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     });
   };
 
+  const historySheetOperateDenied = useEnvironmentScopeDenied(
+    historySheetTarget?.environmentId ?? activeEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const historySheetAssistant =
+    historySheetTarget !== null
+      ? (threads.find(
+          (shell) =>
+            shell.environmentId === historySheetTarget.environmentId &&
+            String(shell.id) === historySheetTarget.assistantThreadId &&
+            shell.deletedAt == null,
+        ) ?? null)
+      : null;
+  const historySheetConversations =
+    historySheetTarget !== null
+      ? buildAssistantConversationItems({
+          threads,
+          environmentId: historySheetTarget.environmentId,
+          assistantThreadId: historySheetTarget.assistantThreadId,
+          assistantName: historySheetAssistant?.title,
+          nowMs: historySheetOpenedAtMs,
+        })
+      : [];
+
+  const openAssistantHistorySheet = (environmentId: EnvironmentId, assistantThreadId: string) => {
+    setHistorySheetOpenedAtMs(Date.now());
+    setHistorySheetTarget({ environmentId, assistantThreadId });
+  };
+
   const handleStartNewAssistantConversation = async (assistant: EnvironmentThreadShell) => {
+    if (startingHubConversation) return;
     const profile = assistant.assistantProfile;
     const isButler = profile?.kind === "butler";
     const nextThreadId = ThreadId.make(uuidv4());
+    setStartingHubConversation(true);
     const result = await createThread({
       environmentId: assistant.environmentId,
       input: {
@@ -2570,6 +3244,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         worktreePath: null,
       },
     });
+    setStartingHubConversation(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -2577,6 +3252,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       }
       return;
     }
+    setHistorySheetTarget(null);
     openAssistantChat({
       environmentId: assistant.environmentId,
       assistantThreadId: String(assistant.id),
@@ -2585,6 +3261,39 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       role: profile?.role ?? "",
       preset: isButler ? "butler" : profile?.preset,
       isButler,
+    });
+  };
+
+  const handleDeleteHubConversation = (item: AssistantConversationItem) => {
+    if (
+      !historySheetTarget ||
+      historySheetOperateDenied ||
+      item.isRoot ||
+      item.id === historySheetTarget.assistantThreadId ||
+      deletingHubConversationId !== null
+    ) {
+      return;
+    }
+    const targetEnvironmentId = historySheetTarget.environmentId;
+    Dialog.confirm({
+      title: `删除对话「${item.title || "该对话"}」？`,
+      message: "仅删除这条历史对话，不会删除助手本体及其他对话，此操作不可撤销。",
+      confirmText: "删除对话",
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingHubConversationId(item.id);
+          const result = await deleteThread({
+            environmentId: targetEnvironmentId,
+            input: { threadId: ThreadId.make(item.id) },
+          });
+          setDeletingHubConversationId((current) => (current === item.id ? null : current));
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            Dialog.alert("删除对话失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+          }
+        })();
+      },
     });
   };
 
@@ -2625,21 +3334,63 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     });
   };
 
-  const handleLongPressAssistant = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
-    Dialog.alert(payload.assistant.title, "选择要执行的操作", [
+  const buildLongPressOptions = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
+    const assistantConversations = buildAssistantConversationItems({
+      threads,
+      environmentId: payload.environmentId,
+      assistantThreadId: payload.threadId,
+      assistantName: payload.assistant.title,
+      nowMs,
+    });
+    const historyIcon = resolveConversationHistoryIcon();
+    return [
+      ...(assistantConversations.length > 1
+        ? [
+            {
+              id: "switch-conversation",
+              label: `切换历史对话（${assistantConversations.length}）`,
+              icon: historyIcon,
+              destructive: false,
+              onPress: () => openAssistantHistorySheet(payload.environmentId, payload.threadId),
+            },
+          ]
+        : []),
       {
-        text: "开启新对话",
+        id: "new-conversation",
+        label: "开启新对话",
+        icon: "square.and.pencil" as AppSymbolName,
+        destructive: false,
         onPress: () => void handleStartNewAssistantConversation(payload.assistant),
       },
       {
-        text: "打开完整会话",
+        id: "open-full",
+        label: "打开完整会话",
+        icon: "arrow.up.right" as AppSymbolName,
+        destructive: false,
         onPress: () => openFullThread(payload.environmentId, payload.latestConversationId),
       },
       {
-        text: "删除助手",
-        style: "destructive",
+        id: "delete-assistant",
+        label: "删除助手",
+        icon: "trash" as AppSymbolName,
+        destructive: true,
         onPress: () => handleDeleteAssistantFromHub(payload.assistant),
       },
+    ];
+  };
+
+  const handleLongPressAssistant = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
+    if (Platform.OS === "android") {
+      setAndroidLongPressPayload(payload);
+      return;
+    }
+    const options = buildLongPressOptions(payload);
+    Dialog.alert(payload.assistant.title, "选择要执行的操作", [
+      ...options.map((option) => ({
+        text: option.label,
+        ...(option.destructive ? { style: "destructive" as const } : {}),
+        onPress: option.onPress,
+      })),
       { text: "取消", style: "cancel" },
     ]);
   };
@@ -3498,6 +4249,171 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           </View>
         </View>
       </Modal>
+
+      <AssistantConversationSheet
+        open={historySheetTarget !== null && historySheetAssistant !== null}
+        assistantName={historySheetAssistant?.title ?? "助手"}
+        conversations={historySheetConversations}
+        appearance={themeAppearance}
+        isRainyWindow={isRainyWindow}
+        themeVariables={themeVariables}
+        canOperate={!historySheetOperateDenied}
+        startingConversation={startingHubConversation}
+        deletingConversationId={deletingHubConversationId}
+        onSelectConversation={(conversationId) => {
+          const assistant = historySheetAssistant;
+          setHistorySheetTarget(null);
+          if (!assistant) return;
+          const profile = assistant.assistantProfile;
+          const isButler = profile?.kind === "butler";
+          openAssistantChat({
+            environmentId: assistant.environmentId,
+            assistantThreadId: String(assistant.id),
+            conversationThreadId: conversationId,
+            name: assistant.title,
+            role: profile?.role ?? "",
+            preset: isButler ? "butler" : profile?.preset,
+            isButler,
+          });
+        }}
+        onStartNewConversation={() => {
+          if (historySheetAssistant) {
+            void handleStartNewAssistantConversation(historySheetAssistant);
+          }
+        }}
+        onDeleteConversation={handleDeleteHubConversation}
+        onClose={() => setHistorySheetTarget(null)}
+      />
+
+      {androidLongPressPayload !== null ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setAndroidLongPressPayload(null)}
+        >
+          <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: presetScrimColor }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭助手操作菜单"
+              onPress={() => setAndroidLongPressPayload(null)}
+              style={{ flex: 1 }}
+            />
+            <View
+              style={[
+                presetSheetStyle,
+                {
+                  paddingTop: 10,
+                  paddingBottom: Math.max(insets.bottom + 16, 24),
+                },
+              ]}
+            >
+              <View style={{ alignItems: "center", paddingBottom: 12 }}>
+                <View
+                  style={{
+                    width: 36,
+                    height: 5,
+                    borderRadius: 3,
+                    backgroundColor: depthTokens.t4,
+                  }}
+                />
+              </View>
+              <AppText
+                numberOfLines={1}
+                style={{
+                  paddingHorizontal: 20,
+                  paddingBottom: 10,
+                  fontSize: 17,
+                  lineHeight: 22,
+                  fontWeight: "600",
+                  color: depthTokens.t1,
+                  includeFontPadding: false,
+                }}
+              >
+                {androidLongPressPayload.assistant.title}
+              </AppText>
+              {buildLongPressOptions(androidLongPressPayload).map((option, index) => (
+                <View key={option.id}>
+                  {index > 0 ? (
+                    <View
+                      style={{
+                        marginHorizontal: 20,
+                        height: StyleSheet.hairlineWidth,
+                        backgroundColor: depthTokens.line,
+                      }}
+                    />
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={option.label}
+                    onPress={() => {
+                      setAndroidLongPressPayload(null);
+                      option.onPress();
+                    }}
+                    style={({ pressed }) => ({
+                      minHeight: 50,
+                      paddingHorizontal: 20,
+                      paddingVertical: 12,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      opacity: pressed ? 0.65 : 1,
+                    })}
+                  >
+                    <SymbolView
+                      name={option.icon}
+                      size={17}
+                      tintColor={option.destructive ? depthTokens.bad : depthTokens.t2}
+                    />
+                    <AppText
+                      style={{
+                        fontSize: 16,
+                        lineHeight: 21,
+                        fontWeight: "500",
+                        color: option.destructive ? depthTokens.bad : depthTokens.t1,
+                        includeFontPadding: false,
+                      }}
+                    >
+                      {option.label}
+                    </AppText>
+                  </Pressable>
+                </View>
+              ))}
+              <View
+                style={{
+                  marginTop: 6,
+                  marginHorizontal: 20,
+                  height: StyleSheet.hairlineWidth,
+                  backgroundColor: depthTokens.line,
+                }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="取消"
+                onPress={() => setAndroidLongPressPayload(null)}
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.65 : 1,
+                })}
+              >
+                <AppText
+                  style={{
+                    fontSize: 15,
+                    lineHeight: 20,
+                    fontWeight: "600",
+                    color: depthTokens.t2,
+                    includeFontPadding: false,
+                  }}
+                >
+                  取消
+                </AppText>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </View>
   );
 }

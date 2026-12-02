@@ -1,11 +1,24 @@
 import { EnvironmentId, ThreadId, type AssistantPreset } from "@t3tools/contracts";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  CommonActions,
+  StackActions,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
+import * as Option from "effect/Option";
 import { Keyboard, type ViewStyle } from "react-native";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
+import {
+  pushMobileAssistantReadWatermarks,
+  recordMobileAssistantVisits,
+} from "../../custom/personalSyncClient";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { environmentSession } from "../../state/session";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
@@ -91,10 +104,28 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
   };
 
   const openNewConversationThread = (nextConversationThreadId: string) => {
+    if (nextConversationThreadId === conversationThreadId) return;
     Keyboard.dismiss();
+    const { changedWatermarks } = recordMobileAssistantVisits(
+      environmentId,
+      [assistantThreadId, nextConversationThreadId],
+      new Date().toISOString(),
+    );
+    if (Object.keys(changedWatermarks).length > 0) {
+      const targetPrepared = Option.getOrNull(
+        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+      );
+      const targetConnection = resolveCustomServerConnectionFromPrepared(targetPrepared);
+      if (targetConnection) {
+        void pushMobileAssistantReadWatermarks({
+          connection: targetConnection,
+          watermarks: changedWatermarks,
+        });
+      }
+    }
     startOpeningEnvironmentThread(environmentId, ThreadId.make(nextConversationThreadId));
     navigation.dispatch(
-      StackActions.replace("AssistantChat", {
+      CommonActions.setParams({
         environmentId: String(environmentId),
         assistantThreadId,
         conversationThreadId: nextConversationThreadId,

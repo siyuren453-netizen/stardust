@@ -210,6 +210,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const readFollow = () => followStore.read(visit);
   // Async settles outlive their render; this reads the visit shown now.
   const readCurrentFollow = useStableCallback(readFollow);
+  const readCurrentVisit = useStableCallback(() => visit);
   const isTimelineAtLogicalEnd = () => {
     const current = readFollow();
     return (
@@ -311,7 +312,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setTimelineAnchor(releaseChatTimelineAnchor);
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
+    const scheduledVisit = visit;
     requestAnimationFrame(() => {
+      if (readCurrentVisit() !== scheduledVisit || readCurrentFollow().mode !== "following") return;
       const list = legendListRef.current;
       if (!list) return;
       void Promise.resolve(
@@ -322,7 +325,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
         settleListScroll(
           list,
           measuredEndOffset,
-          () => readCurrentFollow().mode !== "following" || legendListRef.current !== list,
+          () =>
+            readCurrentVisit() !== scheduledVisit ||
+            readCurrentFollow().mode !== "following" ||
+            legendListRef.current !== list,
         ),
       );
     });

@@ -16,13 +16,13 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 import { ArrowLeftIcon, CheckIcon, ListTodoIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
-import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
-import { useUtilityTopbarActive } from "../components/sidebar/utilityTopbarContext";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -100,13 +100,14 @@ function LiveTaskTimer({
   readonly startedAt: string | null;
   readonly fallbackLabel: string;
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
   const hasStart = Number.isFinite(startedMs);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates running task elapsed text every second without triggering CSS repaint animations.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates running task elapsed text every second while visible and stops immediately when keep-alive hidden.
   useEffect(() => {
-    if (!hasStart) return;
+    if (!hasStart || keepAliveHidden) return;
     let timer: number | null = null;
     const stopTimer = () => {
       if (timer !== null) {
@@ -127,13 +128,15 @@ function LiveTaskTimer({
         startTimer();
       }
     };
+    const refreshFrame = window.requestAnimationFrame(() => setNowMs(Date.now()));
     startTimer();
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      window.cancelAnimationFrame(refreshFrame);
       stopTimer();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [hasStart]);
+  }, [hasStart, keepAliveHidden]);
 
   if (!hasStart) {
     return (
@@ -687,13 +690,58 @@ function QuickAddPresetRow({
   );
 }
 
-export function AssistantHubPage() {
+interface AssistantSearch {
+  readonly host?: string | undefined;
+  readonly assistant?: string | undefined;
+  readonly conversation?: string | undefined;
+  readonly create?: boolean | undefined;
+}
+
+function readAssistantSearch(raw: unknown): AssistantSearch {
+  if (typeof raw !== "object" || raw === null) return {};
+  const record = raw as Record<string, unknown>;
+  return {
+    host: typeof record.host === "string" ? record.host : undefined,
+    assistant: typeof record.assistant === "string" ? record.assistant : undefined,
+    conversation: typeof record.conversation === "string" ? record.conversation : undefined,
+    create: record.create === true ? true : undefined,
+  };
+}
+
+interface AssistantHubContentProps {
+  readonly hidden: boolean;
+  readonly search: AssistantSearch;
+  readonly threads: ReturnType<typeof useThreadShells>;
+  readonly localVisitsByKey: Readonly<Record<string, string>>;
+}
+
+function areAssistantHubContentPropsEqual(
+  prev: AssistantHubContentProps,
+  next: AssistantHubContentProps,
+): boolean {
+  if (prev.hidden && next.hidden) return true;
+  return (
+    prev.hidden === next.hidden &&
+    prev.threads === next.threads &&
+    prev.localVisitsByKey === next.localVisitsByKey &&
+    prev.search.host === next.search.host &&
+    prev.search.assistant === next.search.assistant &&
+    prev.search.conversation === next.search.conversation &&
+    prev.search.create === next.search.create
+  );
+}
+
+const AssistantHubContent = memo(function AssistantHubContent({
+  hidden,
+  search,
+  threads,
+  localVisitsByKey,
+}: AssistantHubContentProps) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
   const singlePane = useMediaQuery("max-lg");
   const navigate = useNavigate();
   const router = useRouter();
-  const search = useSearch({ from: "/_chat/bots" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -720,8 +768,6 @@ export function AssistantHubPage() {
   const [creating, setCreating] = useState(false);
   const quickAdding = useRef(false);
   const attemptedButlers = useRef(new Set<EnvironmentId>());
-  const threads = useThreadShells();
-  const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hubStatus = summarizeAssistantHubStatus({
     threads,
     environmentId: canRead ? environmentId : null,
@@ -813,8 +859,9 @@ export function AssistantHubPage() {
       false,
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provisions the default assistant only after the server shell confirms there is no existing butler
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provisions the default assistant only while visible and after the server shell confirms there is no existing butler
   useEffect(() => {
+    if (hidden) return;
     if (
       environmentId &&
       canRead &&
@@ -827,6 +874,7 @@ export function AssistantHubPage() {
       ensureButler(environmentId);
     }
   }, [
+    hidden,
     environmentId,
     canRead,
     canCreate,
@@ -899,9 +947,7 @@ export function AssistantHubPage() {
       ? firstAssistant
       : undefined;
   const rows = pinned ? results.assistants.slice(1) : results.assistants;
-  const utilityTopbarActive = useUtilityTopbarActive();
   const showDesktopDelegatedMain = showDelegated && !singlePane;
-  const showAssistantSidebarHeader = !utilityTopbarActive || environments.length > 1;
 
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
@@ -913,53 +959,45 @@ export function AssistantHubPage() {
             selectedRef !== null && !showDelegated && "hidden",
           )}
         >
-          {showAssistantSidebarHeader ? (
-            <div
-              data-assistant-sidebar-header=""
-              className={cn(
-                "flex shrink-0 items-center justify-between gap-2 px-3",
-                utilityTopbarActive ? "h-9" : "h-10",
-                !utilityTopbarActive && isElectron && "drag-region",
-                !utilityTopbarActive && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-                {environments.length > 1 ? (
-                  <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
-                    <Select
-                      value={environmentId}
-                      onValueChange={(host) =>
-                        void navigate({ to: "/bots", search: { host: host ?? undefined } })
-                      }
-                    >
-                      <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
-                        <SelectValue>{environment?.label}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {environments.map(({ environmentId: id, label }) => (
-                          <SelectItem key={id} value={id}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </div>
-                ) : (
-                  <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
-                    {t("Assistant")}
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Persistent search + quick new button row */}
           <div
+            data-assistant-sidebar-header=""
             className={cn(
-              "flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]",
-              !showAssistantSidebarHeader && "pt-2.5",
+              "flex h-10 shrink-0 items-center justify-between gap-2 px-3",
+              isElectron && "drag-region",
+              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
+            <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+              {environments.length > 1 ? (
+                <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
+                  <Select
+                    value={environmentId}
+                    onValueChange={(host) =>
+                      void navigate({ to: "/bots", search: { host: host ?? undefined } })
+                    }
+                  >
+                    <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
+                      <SelectValue>{environment?.label}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {environments.map(({ environmentId: id, label }) => (
+                        <SelectItem key={id} value={id}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              ) : (
+                <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
+                  {t("Assistant")}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Persistent search + quick new button row */}
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]">
             <InputGroup className="min-w-0 flex-1">
               <InputGroupAddon align="inline-start">
                 <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
@@ -1112,7 +1150,7 @@ export function AssistantHubPage() {
 
             <TaskFamilyState
               roots={taskRoots}
-              showStatus={showDelegated || hasQuery}
+              showStatus={!hidden && (showDelegated || hasQuery)}
               empty={showDelegated && !hasQuery && results.tasks.length === 0}
             />
 
@@ -1130,7 +1168,7 @@ export function AssistantHubPage() {
           {/* Bottom add specialist & delegated flow footer */}
           <div className="pb-safe flex shrink-0 items-center justify-between gap-1 border-t border-(--glimmer-line) px-2 py-2 lg:pb-2">
             {supported ? (
-              <Popover open={presetsOpen} onOpenChange={setPresetsOpen}>
+              <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
                 <PopoverTrigger
                   render={
                     <button
@@ -1304,7 +1342,7 @@ export function AssistantHubPage() {
         </div>
       </div>
 
-      {search.create && environmentId && canCreate && (
+      {!hidden && search.create && environmentId && canCreate && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -1330,5 +1368,37 @@ export function AssistantHubPage() {
         </Dialog>
       )}
     </SidebarInset>
+  );
+}, areAssistantHubContentPropsEqual);
+
+export function AssistantHubPage() {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const rawRouteSearch = useLocation({
+    select: (location) => (location.pathname === "/bots" ? location.search : null),
+  });
+  const [rememberedSearch, setRememberedSearch] = useState<AssistantSearch>(() =>
+    readAssistantSearch(rawRouteSearch),
+  );
+  const liveSearch = rawRouteSearch !== null ? readAssistantSearch(rawRouteSearch) : null;
+  if (
+    liveSearch !== null &&
+    (liveSearch.host !== rememberedSearch.host ||
+      liveSearch.assistant !== rememberedSearch.assistant ||
+      liveSearch.conversation !== rememberedSearch.conversation ||
+      liveSearch.create !== rememberedSearch.create)
+  ) {
+    setRememberedSearch(liveSearch);
+  }
+  const search = liveSearch ?? rememberedSearch;
+  const threads = useThreadShells();
+  const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
+
+  return (
+    <AssistantHubContent
+      hidden={keepAliveHidden}
+      search={search}
+      threads={threads}
+      localVisitsByKey={localVisitsByKey}
+    />
   );
 }

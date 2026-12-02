@@ -16,9 +16,10 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, use, useEffect, useId, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { getTriggerDisplayModelName } from "../components/chat/providerIconUtils";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { Badge } from "../components/ui/badge";
@@ -404,17 +405,51 @@ function FilterCheckbox({
   );
 }
 
-export function PanoramicOverviewPage() {
+interface PanoramicOverviewContentProps {
+  readonly hidden: boolean;
+  readonly liveThreads: ReturnType<typeof useThreadShells>;
+  readonly projects: ReturnType<typeof useProjects>;
+  readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
+  readonly serverConfigs: ReturnType<typeof useServerConfigs>;
+  readonly groupRoomsState: ReturnType<typeof useGroupChatRoomsState>;
+  readonly multiHostTargets: ReturnType<typeof useMultiHostEnvironments>["targets"];
+  readonly isMultiHost: boolean;
+  readonly labelById: ReturnType<typeof useMultiHostEnvironments>["labelById"];
+}
+
+function arePanoramicOverviewContentPropsEqual(
+  prev: PanoramicOverviewContentProps,
+  next: PanoramicOverviewContentProps,
+): boolean {
+  if (prev.hidden && next.hidden) return true;
+  return (
+    prev.hidden === next.hidden &&
+    prev.liveThreads === next.liveThreads &&
+    prev.projects === next.projects &&
+    prev.providersByEnvironment === next.providersByEnvironment &&
+    prev.serverConfigs === next.serverConfigs &&
+    prev.groupRoomsState === next.groupRoomsState &&
+    prev.multiHostTargets === next.multiHostTargets &&
+    prev.isMultiHost === next.isMultiHost &&
+    prev.labelById === next.labelById
+  );
+}
+
+const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
+  hidden,
+  liveThreads,
+  projects,
+  providersByEnvironment,
+  serverConfigs,
+  groupRoomsState,
+  multiHostTargets,
+  isMultiHost,
+  labelById,
+}: PanoramicOverviewContentProps) {
   const { t } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
-  const liveThreads = useThreadShells();
-  const projects = useProjects();
-  const { targets: multiHostTargets, isMultiHost, labelById } = useMultiHostEnvironments();
   const connectedEnvironmentIds = multiHostTargets.map((target) => target.environmentId);
-  const providersByEnvironment = useEnvironmentProviders();
-  const serverConfigs = useServerConfigs();
-  const groupRoomsState = useGroupChatRoomsState();
   const { archiveThread, unarchiveThread } = useThreadActions();
 
   const [activeTab, setActiveTab] = useState<PanoramicTab>("sessions");
@@ -470,8 +505,9 @@ export function PanoramicOverviewPage() {
   const lastHostTargetsKeyRef = useRef(activeHostTargetsKey);
 
   const shouldLoadArchived =
-    (activeTab === "sessions" && sessionIncludeArchived) ||
-    (activeTab === "assistants" && assistantIncludeArchived);
+    !hidden &&
+    ((activeTab === "sessions" && sessionIncludeArchived) ||
+      (activeTab === "assistants" && assistantIncludeArchived));
   const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots(
     shouldLoadArchived ? connectedEnvironmentIds : EMPTY_ENVIRONMENT_IDS,
   );
@@ -509,8 +545,16 @@ export function PanoramicOverviewPage() {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch Swarm/subagent snapshots once for initial overview enrichment and only poll every 8s while the Swarm tab is active.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Defers initial Swarm/subagent enrichment past first paint, polls every 8s only on the Swarm tab while visible, and stops immediately when keep-alive hidden.
   useEffect(() => {
+    if (hidden) {
+      swarmAbortRef.current?.abort();
+      swarmInFlightRef.current = false;
+      subagentAbortRef.current?.abort();
+      subagentInFlightRef.current = false;
+      return;
+    }
+
     const parsedHosts: PanoramicHostTarget[] = activeHostTargetsKey
       ? activeHostTargetsKey.split("\n").map((line) => {
           const tabIdx = line.indexOf("\t");
@@ -560,18 +604,34 @@ export function PanoramicOverviewPage() {
       if (swarmLastFetchedAtRef.current !== null) {
         return;
       }
+      let frameId: number | null = null;
+      const scheduleInitialFetch = () => {
+        if (frameId !== null) return;
+        frameId = window.requestAnimationFrame(() => {
+          frameId = null;
+          if (!isDocumentVisible() || swarmLastFetchedAtRef.current !== null) return;
+          triggerFetch();
+        });
+      };
       if (isDocumentVisible()) {
-        triggerFetch();
-        return;
+        scheduleInitialFetch();
+        return () => {
+          if (frameId !== null) {
+            window.cancelAnimationFrame(frameId);
+          }
+        };
       }
       const handleInitialVisibility = () => {
         if (isDocumentVisible() && swarmLastFetchedAtRef.current === null) {
-          triggerFetch();
+          scheduleInitialFetch();
           document.removeEventListener("visibilitychange", handleInitialVisibility);
         }
       };
       document.addEventListener("visibilitychange", handleInitialVisibility);
       return () => {
+        if (frameId !== null) {
+          window.cancelAnimationFrame(frameId);
+        }
         document.removeEventListener("visibilitychange", handleInitialVisibility);
       };
     }
@@ -603,93 +663,7 @@ export function PanoramicOverviewPage() {
       stopTimer();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [activeTab, swarmAutoRefresh, activeHostTargetsKey]);
-
-  const providerEntriesByEnv = deriveProviderEntriesByEnvironment(
-    [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
-      const settings = serverConfigs.get(environmentId)?.settings;
-      return settings !== undefined
-        ? ([environmentId, providers, settings] as const)
-        : ([environmentId, providers] as const);
-    }),
-  );
-
-  const noProjectTitle = t("No project");
-  const decorateMultiHostProjectTitle = (
-    environmentId: EnvironmentId,
-    rawTitle: string,
-  ): string => {
-    if (!isMultiHost || effectiveSelectedHostId !== ALL_HOSTS_VALUE) return rawTitle;
-    const hostLabel = labelById.get(environmentId);
-    if (!hostLabel || rawTitle.includes(`[${hostLabel}]`)) return rawTitle;
-    return `${rawTitle} · ${hostLabel}`;
-  };
-  const projectsByKey = new Map<string, EnvironmentProject>();
-  const normalizedProjects: EnvironmentProject[] = [];
-  for (const project of projects) {
-    if (
-      effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
-      project.environmentId !== effectiveSelectedHostId
-    ) {
-      continue;
-    }
-    const baseTitle = getProjectDisplayTitle(project, noProjectTitle);
-    const title = decorateMultiHostProjectTitle(project.environmentId, baseTitle);
-    const normalized = title === project.title ? project : { ...project, title };
-    const key = `${normalized.environmentId}:${normalized.id}`;
-    projectsByKey.set(key, normalized);
-    normalizedProjects.push(normalized);
-  }
-  if (shouldLoadArchived) {
-    for (const entry of archivedSnapshots) {
-      if (
-        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
-        entry.environmentId !== effectiveSelectedHostId
-      ) {
-        continue;
-      }
-      for (const project of entry.snapshot.projects) {
-        const key = `${entry.environmentId}:${project.id}`;
-        if (projectsByKey.has(key)) continue;
-        const scoped: EnvironmentProject = { ...project, environmentId: entry.environmentId };
-        const baseTitle = getProjectDisplayTitle(scoped, noProjectTitle);
-        const title = decorateMultiHostProjectTitle(entry.environmentId, baseTitle);
-        const normalized = title === scoped.title ? scoped : { ...scoped, title };
-        projectsByKey.set(key, normalized);
-        normalizedProjects.push(normalized);
-      }
-    }
-  }
-
-  const mergedThreads: EnvironmentThreadShell[] = liveThreads.filter(
-    (thread) =>
-      effectiveSelectedHostId === ALL_HOSTS_VALUE ||
-      thread.environmentId === effectiveSelectedHostId,
-  );
-  if (shouldLoadArchived && archivedSnapshots.length > 0) {
-    const seenThreadKeys = new Set(
-      mergedThreads.map((thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      ),
-    );
-    for (const entry of archivedSnapshots) {
-      if (
-        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
-        entry.environmentId !== effectiveSelectedHostId
-      ) {
-        continue;
-      }
-      for (const rawThread of entry.snapshot.threads) {
-        const key = scopedThreadKey(scopeThreadRef(entry.environmentId, rawThread.id));
-        if (seenThreadKeys.has(key)) continue;
-        seenThreadKeys.add(key);
-        mergedThreads.push(presentThreadShell(entry.environmentId, rawThread));
-      }
-    }
-  }
-
-  const resolveProviderDisplay = (thread: EnvironmentThreadShell): PanoramicProviderDisplay =>
-    resolveThreadProviderInfo(thread, providerEntriesByEnv);
+  }, [activeTab, swarmAutoRefresh, activeHostTargetsKey, hidden]);
 
   const swarmMembers: PanoramicSwarmMemberStatus[] = [];
   let activeSwarmCount = 0;
@@ -716,42 +690,141 @@ export function PanoramicOverviewPage() {
     }
   }
 
-  const sessionsData = buildSessionsPanoramicData({
-    threads: mergedThreads,
-    projects: normalizedProjects,
-    groupRooms: groupRoomsState.rooms,
-    externalSubagentStatuses: subagentStatuses,
-    swarmMembers,
-    resolveAgent: (thread) => {
-      const instanceId =
-        thread.runtime?.providerInstanceId ??
-        thread.modelSelection?.instanceId ??
-        thread.providerInstanceId;
-      const display = resolveProviderDisplay(thread);
-      return { id: String(instanceId), label: display.displayName };
-    },
-    groupBy: sessionGroupBy,
-    timeRange: sessionTimeRange,
-    agentId: selectedAgentId === ALL_AGENTS_VALUE ? null : selectedAgentId,
-    includeArchived: sessionIncludeArchived,
-    statusFilter: sessionStatusFilter,
-    query: sessionQuery,
-    nowMs,
-  });
+  const needsThreadDataset = activeTab !== "swarm";
+  const providerEntriesByEnv = needsThreadDataset
+    ? deriveProviderEntriesByEnvironment(
+        [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
+          const settings = serverConfigs.get(environmentId)?.settings;
+          return settings !== undefined
+            ? ([environmentId, providers, settings] as const)
+            : ([environmentId, providers] as const);
+        }),
+      )
+    : new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
 
-  const assistantsData = buildAssistantsPanoramicData({
-    threads: mergedThreads,
-    projects: normalizedProjects,
-    externalSubagentStatuses: subagentStatuses,
-    swarmMembers,
-    timeRange: assistantTimeRange,
-    includeAssistantChats,
-    includeIdleAssistants,
-    includeArchived: assistantIncludeArchived,
-    statusFilter: assistantStatusFilter,
-    query: assistantQuery,
-    nowMs,
-  });
+  const noProjectTitle = t("No project");
+  const decorateMultiHostProjectTitle = (
+    environmentId: EnvironmentId,
+    rawTitle: string,
+  ): string => {
+    if (!isMultiHost || effectiveSelectedHostId !== ALL_HOSTS_VALUE) return rawTitle;
+    const hostLabel = labelById.get(environmentId);
+    if (!hostLabel || rawTitle.includes(`[${hostLabel}]`)) return rawTitle;
+    return `${rawTitle} · ${hostLabel}`;
+  };
+  const projectsByKey = new Map<string, EnvironmentProject>();
+  const normalizedProjects: EnvironmentProject[] = [];
+  if (needsThreadDataset) {
+    for (const project of projects) {
+      if (
+        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+        project.environmentId !== effectiveSelectedHostId
+      ) {
+        continue;
+      }
+      const baseTitle = getProjectDisplayTitle(project, noProjectTitle);
+      const title = decorateMultiHostProjectTitle(project.environmentId, baseTitle);
+      const normalized = title === project.title ? project : { ...project, title };
+      const key = `${normalized.environmentId}:${normalized.id}`;
+      projectsByKey.set(key, normalized);
+      normalizedProjects.push(normalized);
+    }
+    if (shouldLoadArchived) {
+      for (const entry of archivedSnapshots) {
+        if (
+          effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+          entry.environmentId !== effectiveSelectedHostId
+        ) {
+          continue;
+        }
+        for (const project of entry.snapshot.projects) {
+          const key = `${entry.environmentId}:${project.id}`;
+          if (projectsByKey.has(key)) continue;
+          const scoped: EnvironmentProject = { ...project, environmentId: entry.environmentId };
+          const baseTitle = getProjectDisplayTitle(scoped, noProjectTitle);
+          const title = decorateMultiHostProjectTitle(entry.environmentId, baseTitle);
+          const normalized = title === scoped.title ? scoped : { ...scoped, title };
+          projectsByKey.set(key, normalized);
+          normalizedProjects.push(normalized);
+        }
+      }
+    }
+  }
+
+  const mergedThreads: EnvironmentThreadShell[] = needsThreadDataset
+    ? liveThreads.filter(
+        (thread) =>
+          effectiveSelectedHostId === ALL_HOSTS_VALUE ||
+          thread.environmentId === effectiveSelectedHostId,
+      )
+    : [];
+  if (needsThreadDataset && shouldLoadArchived && archivedSnapshots.length > 0) {
+    const seenThreadKeys = new Set(
+      mergedThreads.map((thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      ),
+    );
+    for (const entry of archivedSnapshots) {
+      if (
+        effectiveSelectedHostId !== ALL_HOSTS_VALUE &&
+        entry.environmentId !== effectiveSelectedHostId
+      ) {
+        continue;
+      }
+      for (const rawThread of entry.snapshot.threads) {
+        const key = scopedThreadKey(scopeThreadRef(entry.environmentId, rawThread.id));
+        if (seenThreadKeys.has(key)) continue;
+        seenThreadKeys.add(key);
+        mergedThreads.push(presentThreadShell(entry.environmentId, rawThread));
+      }
+    }
+  }
+
+  const resolveProviderDisplay = (thread: EnvironmentThreadShell): PanoramicProviderDisplay =>
+    resolveThreadProviderInfo(thread, providerEntriesByEnv);
+
+  const sessionsData =
+    activeTab === "sessions"
+      ? buildSessionsPanoramicData({
+          threads: mergedThreads,
+          projects: normalizedProjects,
+          groupRooms: groupRoomsState.rooms,
+          externalSubagentStatuses: subagentStatuses,
+          swarmMembers,
+          resolveAgent: (thread) => {
+            const instanceId =
+              thread.runtime?.providerInstanceId ??
+              thread.modelSelection?.instanceId ??
+              thread.providerInstanceId;
+            const display = resolveProviderDisplay(thread);
+            return { id: String(instanceId), label: display.displayName };
+          },
+          groupBy: sessionGroupBy,
+          timeRange: sessionTimeRange,
+          agentId: selectedAgentId === ALL_AGENTS_VALUE ? null : selectedAgentId,
+          includeArchived: sessionIncludeArchived,
+          statusFilter: sessionStatusFilter,
+          query: sessionQuery,
+          nowMs,
+        })
+      : null;
+
+  const assistantsData =
+    activeTab === "assistants"
+      ? buildAssistantsPanoramicData({
+          threads: mergedThreads,
+          projects: normalizedProjects,
+          externalSubagentStatuses: subagentStatuses,
+          swarmMembers,
+          timeRange: assistantTimeRange,
+          includeAssistantChats,
+          includeIdleAssistants,
+          includeArchived: assistantIncludeArchived,
+          statusFilter: assistantStatusFilter,
+          query: assistantQuery,
+          nowMs,
+        })
+      : null;
 
   const handleOpenThread = (thread: EnvironmentThreadShell) => {
     void navigate({
@@ -831,7 +904,7 @@ export function PanoramicOverviewPage() {
   const selectedAgentLabel =
     selectedAgentId === ALL_AGENTS_VALUE
       ? t("All agents")
-      : (sessionsData.agentOptions.find((option) => option.id === selectedAgentId)?.label ??
+      : (sessionsData?.agentOptions.find((option) => option.id === selectedAgentId)?.label ??
         t("All agents"));
 
   const sessionRangeLabel = t(
@@ -962,7 +1035,7 @@ export function PanoramicOverviewPage() {
           </div>
         </WorkspacePageHeader>
 
-        {activeTab === "sessions" ? (
+        {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + segmented control & search */}
             <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
@@ -1232,7 +1305,7 @@ export function PanoramicOverviewPage() {
               />
             )}
           </div>
-        ) : activeTab === "assistants" ? (
+        ) : activeTab === "assistants" && assistantsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + filter controls */}
             <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
@@ -1447,5 +1520,29 @@ export function PanoramicOverviewPage() {
         )}
       </div>
     </SidebarInset>
+  );
+}, arePanoramicOverviewContentPropsEqual);
+
+export function PanoramicOverviewPage() {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const liveThreads = useThreadShells();
+  const projects = useProjects();
+  const { targets: multiHostTargets, isMultiHost, labelById } = useMultiHostEnvironments();
+  const providersByEnvironment = useEnvironmentProviders();
+  const serverConfigs = useServerConfigs();
+  const groupRoomsState = useGroupChatRoomsState();
+
+  return (
+    <PanoramicOverviewContent
+      hidden={keepAliveHidden}
+      liveThreads={liveThreads}
+      projects={projects}
+      providersByEnvironment={providersByEnvironment}
+      serverConfigs={serverConfigs}
+      groupRoomsState={groupRoomsState}
+      multiHostTargets={multiHostTargets}
+      isMultiHost={isMultiHost}
+      labelById={labelById}
+    />
   );
 }

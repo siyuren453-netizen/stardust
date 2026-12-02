@@ -3,7 +3,6 @@ import { platformProfile } from "~/lib/PlatformProfile";
 import "./stardustWordmark.css";
 import { StardustMark } from "./StardustMark";
 import { useUiText } from "~/i18n/useUiText";
-import { useUtilityTopbarActive } from "./utilityTopbarContext";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
 import {
@@ -14,14 +13,13 @@ import {
   ChartNoAxesColumnIcon,
   CompassIcon,
   EllipsisIcon,
-  LayoutGridIcon,
   MessagesSquareIcon,
   PanelLeftCloseIcon,
   SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode, useLegacySidebarEnabled } from "../../hooks/useSettings";
@@ -62,7 +60,6 @@ import { openRecentWork } from "../../workbenchNavigation";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { HistorySyncButton } from "./HistorySyncButton";
 import { SidebarHostStatusRow } from "./SidebarHostStatusRow";
 import {
@@ -88,7 +85,6 @@ import { BuildProgressCard } from "../../custom/BuildProgressCard";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
-import { useOverviewText } from "../../custom/i18n/overviewText";
 import {
   setCompactSidebar,
   setShowSidebarQuickBar,
@@ -413,17 +409,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 }) {
   const uiText = useUiText();
   const customT = useCustomText();
-  const { t: overviewT } = useOverviewText();
   const { t: orchT } = useOrchestratorRoomsText();
   const navigate = useNavigate();
-  const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
-  const utilityTopbarActive = useUtilityTopbarActive();
-  const showSidebarBackButton = isOnUtilityPage && !utilityTopbarActive;
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
@@ -473,10 +462,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigate({ to: "/usage" });
   };
-  const handleOverviewClick = () => {
-    closeMobileSidebar();
-    void navigate({ href: "/overview" });
-  };
   const handleOrchestratorClick = () => {
     closeMobileSidebar();
     void navigate({ href: "/orchestrator" });
@@ -489,47 +474,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigate({ to: "/settings/archived" });
   };
-  const handleBackClick = () => {
-    closeMobileSidebar();
-    void navigateToMainApp();
-  };
   return (
     <SidebarMenu className="flex-row items-center">
-      {showSidebarBackButton ? (
-        <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={handleBackClick}>
-            <ArrowLeftIcon />
-            <span>
-              <T>Back</T>
-            </span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : (
-        <>
-          {!compactSidebar && !legacySidebarEnabled && pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt("Pull requests")}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {!compactSidebar && issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
-          {!compactSidebar ? (
-            <SidebarUtilityItem
-              icon={<LayoutGridIcon />}
-              label={overviewT("Panoramic board")}
-              onClick={handleOverviewClick}
-            />
-          ) : null}
-          {!compactSidebar ? archiveSlot : null}
-        </>
-      )}
+      {!compactSidebar && !legacySidebarEnabled && pullRequestsSupported ? (
+        <SidebarUtilityItem
+          icon={<PullRequestGlyph.pullRequest />}
+          label={gt("Pull requests")}
+          onClick={handlePullRequestsClick}
+        />
+      ) : null}
+      {!compactSidebar && issuesSupported ? (
+        <SidebarUtilityItem
+          icon={<IssueGlyph.issue />}
+          label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+          onClick={handleIssuesClick}
+        />
+      ) : null}
+      {!compactSidebar ? archiveSlot : null}
       <SidebarThreadUndoNotice />
       <SidebarMenuItem className="ml-auto shrink-0">
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
@@ -570,32 +531,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             ) : null}
             <div className="mt-2 flex flex-col gap-0.5">
               {compactSidebar ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handleOverviewClick();
-                    }}
-                  >
-                    <LayoutGridIcon />
-                    <span>{overviewT("Panoramic board")}</span>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handleUsageClick();
-                    }}
-                  >
-                    <ChartNoAxesColumnIcon />
-                    <span>{gt("Usage")}</span>
-                  </Button>
-                </>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleUsageClick();
+                  }}
+                >
+                  <ChartNoAxesColumnIcon />
+                  <span>{gt("Usage")}</span>
+                </Button>
               ) : null}
               <Button
                 size="sm"

@@ -1,12 +1,6 @@
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { observeResize } from "~/lib/observeResize";
-import {
-  PanelBottomIcon,
-  PanelRightIcon,
-  SquareMenuIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-} from "lucide-react";
+import { InfoIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TerminalIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
@@ -114,7 +108,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={gt("Toggle thread details panel")}
     >
-      <SquareMenuIcon className={iconClassName} />
+      <InfoIcon className={iconClassName} />
     </TogglePrimitive>
   ) : (
     <Toggle
@@ -125,7 +119,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       variant="ghost"
       size="sm"
     >
-      <SquareMenuIcon className={iconClassName} />
+      <InfoIcon className={iconClassName} />
     </Toggle>
   );
   const threadPanelControl = (
@@ -179,7 +173,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               data-terminal-panel-toggle
               disabled={!terminalAvailable}
             >
-              <PanelBottomIcon className={iconClassName} />
+              <TerminalIcon className={iconClassName} />
             </TogglePrimitive>
           ) : (
             <Toggle
@@ -192,7 +186,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               size="sm"
               disabled={!terminalAvailable}
             >
-              <PanelBottomIcon className={iconClassName} />
+              <TerminalIcon className={iconClassName} />
             </Toggle>
           )}
         </SharedTooltipTrigger>

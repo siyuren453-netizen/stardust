@@ -130,13 +130,18 @@ function LayoutPreviewGlyph({
   );
 }
 
-function ActiveLayoutIcon({ layout }: { readonly layout: SplitWorkbenchLayout }) {
-  if (layout === "two-row") return <Rows2Icon className="size-4" />;
-  if (layout === "three-col") return <Columns3Icon className="size-4" />;
-  if (layout === "three-pane" || layout === "grid-2x2" || layout === "custom") {
-    return <LayoutGridIcon className="size-4" />;
-  }
-  return <Columns2Icon className="size-4" />;
+function ActiveLayoutIcon({
+  layout,
+  compact = false,
+}: {
+  readonly layout: SplitWorkbenchLayout;
+  readonly compact?: boolean;
+}) {
+  const iconClassName = compact ? "size-3.5" : "size-4";
+  if (layout === "two-col") return <Columns2Icon className={iconClassName} />;
+  if (layout === "two-row") return <Rows2Icon className={iconClassName} />;
+  if (layout === "three-col") return <Columns3Icon className={iconClassName} />;
+  return <LayoutGridIcon className={iconClassName} />;
 }
 
 const COMPACT_SPLIT_TOGGLE_CLASS =
@@ -198,7 +203,7 @@ export function SplitWorkbenchToolbarButton({ compact = false }: { compact?: boo
               setOpen(true);
             }}
           >
-            <ActiveLayoutIcon layout={state.layout} />
+            <ActiveLayoutIcon layout={state.layout} compact />
           </TogglePrimitive>
         ) : (
           <Toggle

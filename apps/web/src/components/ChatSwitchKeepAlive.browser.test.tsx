@@ -228,9 +228,19 @@ describe("ChatSwitchKeepAlive", () => {
       initialScrollA!.scrollHeight - initialScrollA!.clientHeight - 100,
     );
 
-    // 1. Utility pages (/bots, /transfer, /overview): keep workbench mounted, inert, and hidden.
-    for (const utilityPath of ["/bots", "/transfer", "/overview"] as const) {
-      await act(() => router.navigate({ href: utilityPath }));
+    // 1. Utility pages (/overview, /bots, /transfer, /metrics): lazily mount in the keep-alive
+    // pool, hide the chat workbench immediately via content-visibility, defer ChatView quiescing,
+    // and preserve both utility & chat DOM nodes across round-trips.
+    expect(document.querySelectorAll("[data-keep-alive-utility]")).toHaveLength(0);
+    const utilityDomByKey = new Map<string, HTMLElement>();
+
+    for (const { path, key } of [
+      { path: "/overview", key: "overview" },
+      { path: "/bots", key: "bots" },
+      { path: "/transfer", key: "transfer" },
+      { path: "/metrics", key: "metrics" },
+    ] as const) {
+      await act(() => router.navigate({ href: path }));
 
       await expect
         .poll(() =>
@@ -245,13 +255,29 @@ describe("ChatSwitchKeepAlive", () => {
       );
       expect(hiddenWorkbench?.getAttribute("aria-hidden")).toBe("true");
       expect(hiddenWorkbench?.contains(initialWorkspaceRoot!)).toBe(true);
-      // Parked composer omits data-testid so utility pages with their own composer do not collide.
-      expect(hiddenWorkbench?.querySelector('[data-testid="composer-editor"]')).toBeNull();
+
+      const activeUtilitySlot = document.querySelector<HTMLElement>(
+        `[data-keep-alive-utility="${key}"][data-keep-alive-utility-state="visible"]`,
+      );
+      expect(activeUtilitySlot).not.toBeNull();
+      utilityDomByKey.set(key, activeUtilitySlot!);
+
+      // Deferred quiescing clears parked composer data-testid after paint so utility pages do not collide.
+      await expect
+        .poll(() => hiddenWorkbench?.querySelector('[data-testid="composer-editor"]'))
+        .toBeNull();
 
       await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadA.id}` }));
       await expect
         .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
         .not.toBeNull();
+
+      const parkedUtilitySlot = document.querySelector<HTMLElement>(
+        `[data-keep-alive-utility="${key}"][data-keep-alive-utility-state="hidden"]`,
+      );
+      expect(parkedUtilitySlot).toBe(utilityDomByKey.get(key));
+      expect(parkedUtilitySlot?.hasAttribute("inert")).toBe(true);
+      expect(parkedUtilitySlot?.getAttribute("aria-hidden")).toBe("true");
 
       expect(document.querySelector("[data-chat-workspace-root]")).toBe(initialWorkspaceRoot);
       const restoredScrollA = document.querySelector<HTMLElement>(
@@ -260,6 +286,30 @@ describe("ChatSwitchKeepAlive", () => {
       expect(restoredScrollA).toBe(initialScrollA);
       expect(Math.abs((restoredScrollA?.scrollTop ?? 0) - settledScrollTop)).toBeLessThanOrEqual(2);
     }
+
+    // Re-visiting /overview reuses the exact keep-alive slot, and opening /settings keeps /overview visible underneath.
+    await act(() => router.navigate({ href: "/overview" }));
+    await expect
+      .poll(() =>
+        document.querySelector<HTMLElement>(
+          '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
+        ),
+      )
+      .toBe(utilityDomByKey.get("overview"));
+    await act(() => router.navigate({ href: "/settings/general" }));
+    await expect
+      .poll(() =>
+        document
+          .querySelector<HTMLElement>(
+            '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
+          )
+          ?.hasAttribute("inert"),
+      )
+      .toBe(true);
+    await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadA.id}` }));
+    await expect
+      .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
+      .not.toBeNull();
 
     // 2. Modal page (/settings/general): keeps workspace & scroll steady without remounting.
     await act(() => router.navigate({ href: "/settings/general" }));
@@ -278,12 +328,20 @@ describe("ChatSwitchKeepAlive", () => {
     // 3. Thread A -> Thread B: A parks in the timeline pool while B becomes active without leakage.
     await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadB.id}` }));
     await expect
-      .poll(() =>
-        document.querySelector(
+      .poll(() => {
+        const scrollB = document.querySelector<HTMLElement>(
           `[data-timeline-keep-alive="active"][data-timeline-keep-alive-key="${keyB}"] .messages-timeline-scroll`,
-        ),
-      )
-      .not.toBeNull();
+        );
+        return (
+          scrollB !== null &&
+          scrollB.scrollHeight > scrollB.clientHeight + 200 &&
+          Math.abs(scrollB.scrollHeight - scrollB.clientHeight - scrollB.scrollTop) <= 2 &&
+          scrollB.querySelector(".chat-markdown-shiki span") !== null &&
+          document.querySelector('[data-scroll-to-end="true"][data-show="true"]') === null &&
+          readTimelinePosition(keyB)?.atEnd === true
+        );
+      })
+      .toBe(true);
 
     const parkedSlotA = document.querySelector<HTMLElement>(
       `[data-timeline-keep-alive="hidden"][data-timeline-keep-alive-key="${keyA}"]`,

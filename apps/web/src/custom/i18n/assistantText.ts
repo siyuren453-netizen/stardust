@@ -4,6 +4,7 @@ import { isChineseLocale } from "~/i18n/customLocale";
 
 const chinese = {
   Assistant: "助手",
+  Bots: "助手",
   "Assistant messages": "助手消息",
   "New assistant": "新建助手",
   "Create assistant": "创建助手",

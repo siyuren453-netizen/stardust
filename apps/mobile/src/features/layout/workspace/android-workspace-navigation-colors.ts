@@ -17,7 +17,7 @@ function isRainyWindowNavigationColors(
   const primary = colors["--color-primary"].toLowerCase();
   return (
     (screen === "#0a0b0e" && primary === "#3b9eff") ||
-    (screen === "#f5f6f8" && primary === "#0071e3")
+    (screen === "#f1f3f7" && primary === "#0071e3")
   );
 }
 

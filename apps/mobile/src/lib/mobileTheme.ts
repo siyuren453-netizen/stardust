@@ -496,15 +496,19 @@ export function getMobileThemeVariables(
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
   const groupedCard =
-    themeId === "t3-code" || themeId === DEFAULT_MOBILE_THEME_ID
+    themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
-        ? colors.toolbarControlHover
+        ? colors.surface
         : colors.sidebarRowActive
-      : themeId === "t3-chat"
+      : themeId === "t3-code"
         ? appearance === "light"
-          ? colors.toolbarControl
-          : colors.surface
-        : colors.muted;
+          ? colors.toolbarControlHover
+          : colors.sidebarRowActive
+        : themeId === "t3-chat"
+          ? appearance === "light"
+            ? colors.toolbarControl
+            : colors.surface
+          : colors.muted;
   const mobileColors =
     themeId === "t3-code"
       ? {
@@ -528,8 +532,17 @@ export function getMobileThemeVariables(
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
+  const resolvedBaseVariables: MobileThemeVariables =
+    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "light"
+      ? {
+          ...baseVariables,
+          "--color-composer-border": "rgba(15, 23, 36, 0.11)",
+        }
+      : baseVariables;
 
-  return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
+  return overrides
+    ? ({ ...resolvedBaseVariables, ...overrides } as MobileThemeVariables)
+    : resolvedBaseVariables;
 }
 
 export function getMobileThemePreviewColors(

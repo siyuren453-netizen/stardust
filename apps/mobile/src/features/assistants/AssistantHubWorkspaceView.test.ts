@@ -110,6 +110,9 @@ vi.mock("../../components/ui/Dialog", () => ({
 vi.mock("../../components/ui/GlimmerLampDot", () => ({
   GlimmerLampDot: () => null,
 }));
+vi.mock("../../components/ui/Sheet", () => ({
+  Sheet: () => null,
+}));
 vi.mock("../../components/ui/Toolbar", () => ({
   Toolbar: Object.assign(() => null, {
     Button: () => null,
@@ -230,6 +233,7 @@ import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
+  buildAssistantConversationItems,
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
   isAssistantScrollNearBottom,
@@ -240,6 +244,7 @@ import {
   resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
   resolveButlerRunningStartedAtMs,
+  resolveFallbackConversationId,
   selectAssistantChatBubbles,
   selectAssistantPendingSubagentTasks,
   shouldRunAssistantElapsedClock,
@@ -1169,5 +1174,128 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       'keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}',
     );
     expect(workspaceSource).toContain("Keyboard.dismiss();");
+  });
+
+  it("supports switching, sorting, and deleting non-root assistant conversations across chat header, native Sheet, and hub long-press", () => {
+    const nowMs = Date.parse("2026-12-02T12:00:00.000Z");
+    const envId = EnvironmentId.make("env-1");
+    const rootId = ThreadId.make("assistant-root");
+    const childNewId = ThreadId.make("conv-new");
+    const childOldId = ThreadId.make("conv-old");
+    const deletedChildId = ThreadId.make("conv-deleted");
+    const archivedChildId = ThreadId.make("conv-archived");
+
+    const shells = [
+      makeShell({
+        environmentId: envId,
+        id: rootId,
+        title: "常驻管家",
+        createdAt: "2026-12-01T08:00:00.000Z",
+        updatedAt: "2026-12-02T11:50:00.000Z",
+        assistantReply: {
+          text: "主对话最新结论",
+          updatedAt: "2026-12-02T11:55:00.000Z",
+        },
+      }),
+      makeShell({
+        environmentId: envId,
+        id: childNewId,
+        title: "修复历史对话切换",
+        assistantConversationOf: rootId,
+        createdAt: "2026-12-02T11:00:00.000Z",
+        updatedAt: "2026-12-02T11:59:30.000Z",
+        latestUserMessageAt: "2026-12-02T11:59:30.000Z",
+        runtime: makeRuntime("running"),
+      }),
+      makeShell({
+        environmentId: envId,
+        id: childOldId,
+        title: "旧话题讨论",
+        assistantConversationOf: rootId,
+        createdAt: "2026-12-01T09:00:00.000Z",
+        updatedAt: "2026-12-01T10:00:00.000Z",
+        hasPendingUserInput: true,
+      }),
+      makeShell({
+        environmentId: envId,
+        id: deletedChildId,
+        title: "已删除子对话",
+        assistantConversationOf: rootId,
+        deletedAt: "2026-12-02T11:59:50.000Z",
+        updatedAt: "2026-12-02T11:59:50.000Z",
+      }),
+      makeShell({
+        environmentId: envId,
+        id: archivedChildId,
+        title: "已归档子对话",
+        assistantConversationOf: rootId,
+        archivedAt: "2026-12-02T11:59:50.000Z",
+        updatedAt: "2026-12-02T11:59:50.000Z",
+      }),
+    ];
+
+    const conversations = buildAssistantConversationItems({
+      threads: shells,
+      environmentId: envId,
+      assistantThreadId: String(rootId),
+      assistantName: "常驻管家",
+      nowMs,
+    });
+
+    expect(conversations.map((item) => item.id)).toEqual([
+      String(childNewId),
+      String(rootId),
+      String(childOldId),
+    ]);
+    expect(conversations.map((item) => item.title)).toEqual([
+      "修复历史对话切换",
+      "主对话",
+      "旧话题讨论",
+    ]);
+    expect(conversations.map((item) => item.status)).toEqual(["running", "idle", "waiting"]);
+    expect(conversations.map((item) => item.isRoot)).toEqual([false, true, false]);
+    expect(conversations[0]?.relativeTime).toBe("刚刚");
+    expect(conversations[1]?.relativeTime).toBe("5 分钟前");
+
+    // Deleting the active conversation switches cleanly to the next newest remaining conversation (root).
+    expect(
+      resolveFallbackConversationId({
+        conversations,
+        currentConversationId: String(childNewId),
+        deletedConversationId: String(childNewId),
+        assistantThreadId: String(rootId),
+      }),
+    ).toBe(String(rootId));
+
+    // Deleting a background conversation keeps the currently opened conversation active.
+    expect(
+      resolveFallbackConversationId({
+        conversations,
+        currentConversationId: String(childNewId),
+        deletedConversationId: String(childOldId),
+        assistantThreadId: String(rootId),
+      }),
+    ).toBe(String(childNewId));
+
+    const workspaceSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
+      "utf8",
+    );
+    const routeSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantChatRouteScreen.tsx"),
+      "utf8",
+    );
+
+    expect(workspaceSource).toContain('import { Sheet } from "../../components/ui/Sheet";');
+    expect(workspaceSource).toContain("clock.arrow.circlepath");
+    expect(workspaceSource).toContain('accessibilityLabel: "切换历史对话"');
+    expect(workspaceSource).toContain("badgeText: conversationCountBadge");
+    expect(workspaceSource).toContain("iosTitleContent={appBarTitleNode}");
+    expect(workspaceSource).toContain("切换历史对话（");
+    expect(workspaceSource).toContain("历史对话 · ");
+    expect(workspaceSource).toContain("主对话");
+    expect(workspaceSource).toContain("<AssistantConversationSheet");
+    expect(routeSource).toContain("onSwitchConversation={openNewConversationThread}");
+    expect(routeSource).toContain("CommonActions.setParams(");
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import type { FileTransferItem, FileTransferSendTextResult } from "./fileTransferClient";
 
 interface Deferred<T> {
@@ -23,9 +24,31 @@ const mocks = vi.hoisted(() => {
   const sendFileTransferText =
     vi.fn<(input: { readonly text: string }) => Promise<FileTransferSendTextResult>>();
   const toastAdd = vi.fn();
+  const listFileTransferItems = vi.fn(async () => ({
+    ok: true as const,
+    data: {
+      version: 1,
+      retentionDays: 7,
+      maxFileBytes: 500 * 1024 * 1024,
+      items: [] as readonly FileTransferItem[],
+    },
+  }));
+  const fetchHostFsRoots = vi.fn(async () => ({
+    ok: true as const,
+    data: {
+      roots: [],
+      defaultPath: "",
+    },
+  }));
+  const sseUnsubscribe = vi.fn();
+  const subscribeFileTransferEvents = vi.fn(() => sseUnsubscribe);
   return {
     sendFileTransferText,
     toastAdd,
+    listFileTransferItems,
+    fetchHostFsRoots,
+    sseUnsubscribe,
+    subscribeFileTransferEvents,
   };
 });
 
@@ -39,22 +62,8 @@ vi.mock("./fileTransferClient", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fileTransferClient")>();
   return {
     ...actual,
-    listFileTransferItems: vi.fn(async () => ({
-      ok: true as const,
-      data: {
-        version: 1,
-        retentionDays: 7,
-        maxFileBytes: 500 * 1024 * 1024,
-        items: [] as readonly FileTransferItem[],
-      },
-    })),
-    fetchHostFsRoots: vi.fn(async () => ({
-      ok: true as const,
-      data: {
-        roots: [],
-        defaultPath: "",
-      },
-    })),
+    listFileTransferItems: mocks.listFileTransferItems,
+    fetchHostFsRoots: mocks.fetchHostFsRoots,
     listHostFsDirectory: vi.fn(async () => ({
       ok: true as const,
       data: {
@@ -66,7 +75,7 @@ vi.mock("./fileTransferClient", async (importOriginal) => {
         skippedCount: 0,
       },
     })),
-    subscribeFileTransferEvents: vi.fn(() => () => {}),
+    subscribeFileTransferEvents: mocks.subscribeFileTransferEvents,
     sendFileTransferText: mocks.sendFileTransferText,
   };
 });
@@ -212,5 +221,55 @@ describe("FileTransferPage handleSendText draft preservation", () => {
       await Promise.resolve();
     });
     expect(textarea!.value).toBe("新输入的第二段");
+  });
+
+  it("tears down SSE and global paste listener when keep-alive hidden and refreshes silently on resume without resetting host roots", async () => {
+    mocks.subscribeFileTransferEvents.mockClear();
+    mocks.sseUnsubscribe.mockClear();
+    mocks.listFileTransferItems.mockClear();
+    mocks.fetchHostFsRoots.mockClear();
+    mocks.toastAdd.mockClear();
+
+    await using screen = await render(
+      <KeepAliveHiddenContext value={false}>
+        <FileTransferPage />
+      </KeepAliveHiddenContext>,
+      { router: false },
+    );
+
+    await vi.waitFor(() => expect(mocks.subscribeFileTransferEvents).toHaveBeenCalledTimes(1));
+    expect(mocks.fetchHostFsRoots).toHaveBeenCalledTimes(1);
+    expect(mocks.listFileTransferItems).toHaveBeenCalledTimes(1);
+
+    // Parking the page tears down SSE immediately and prevents window paste hijacking.
+    await screen.rerender(
+      <KeepAliveHiddenContext value={true}>
+        <FileTransferPage />
+      </KeepAliveHiddenContext>,
+    );
+    expect(mocks.sseUnsubscribe).toHaveBeenCalledTimes(1);
+
+    const textarea = screen.container.querySelector("textarea")!;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "should-not-hijack-while-hidden");
+    const pasteEvent = new ClipboardEvent("paste", {
+      clipboardData,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(pasteEvent);
+    });
+    expect(textarea.value).toBe("");
+
+    // Returning reconnects SSE and refreshes dropbox silently without reloading host roots.
+    await screen.rerender(
+      <KeepAliveHiddenContext value={false}>
+        <FileTransferPage />
+      </KeepAliveHiddenContext>,
+    );
+    await vi.waitFor(() => expect(mocks.subscribeFileTransferEvents).toHaveBeenCalledTimes(2));
+    expect(mocks.listFileTransferItems).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchHostFsRoots).toHaveBeenCalledTimes(1);
   });
 });

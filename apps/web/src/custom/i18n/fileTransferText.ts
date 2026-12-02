@@ -5,6 +5,7 @@ import { isChineseLocale } from "~/i18n/customLocale";
 
 const FILE_TRANSFER_ZH_CN = {
   // Entry & header
+  "Nav files": "互传",
   "File transfer": "文件互传",
   "Close file transfer": "关闭文件互传",
   "Select host": "切换主机",
@@ -180,6 +181,7 @@ const FILE_TRANSFER_ZH_CN = {
 type FileTransferCopyKey = keyof typeof FILE_TRANSFER_ZH_CN;
 
 const FILE_TRANSFER_EN_OVERRIDES: Partial<Record<FileTransferCopyKey, string>> = {
+  "Nav files": "Files",
   "Status connected": "Live sync",
   "Status connecting": "Connecting",
   "Status reconnecting": "Reconnecting",

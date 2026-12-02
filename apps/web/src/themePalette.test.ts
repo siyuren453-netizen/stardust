@@ -658,7 +658,7 @@ describe("context chip colors", () => {
 
   it("reads at 5:1 on the default Stardust surfaces as index.css paints them", () => {
     const painted = {
-      light: ["#f6f7f9", "#ffffff", "#f1f3f6"],
+      light: ["#eef1f6", "#fcfcfd", "#ffffff", "#edf1f7"],
       dark: ["#13151a", "#191c22", "#1e222a"],
     } as const;
     const properties = new Map<string, string>();

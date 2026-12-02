@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  use,
   useEffect,
   useId,
   useRef,
@@ -41,6 +42,7 @@ import {
 } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -1072,6 +1074,7 @@ function HostFsEntriesTable({
 }
 
 export function FileTransferPage() {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const { locale, t } = useFileTransferText();
   const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -1167,10 +1170,13 @@ export function FileTransferPage() {
   const hostRecursiveSearchRef = useRef(false);
   const activeTabRef = useRef<ActiveTab>("host-fs");
   const isWideSplitRef = useRef(true);
+  const initializedEnvRef = useRef<EnvironmentId | null | undefined>(undefined);
+  const hostRootsLoadedRef = useRef(false);
   const envOption = effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {};
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks workspace width via ResizeObserver to switch cleanly between side-by-side split (>= 900px) and narrow two-tab mode.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks workspace width via ResizeObserver while visible to switch cleanly between side-by-side split (>= 900px) and narrow two-tab mode.
   useEffect(() => {
+    if (keepAliveHidden) return;
     const element = workspaceRef.current;
     if (!element) return;
     const sync = (width: number) => {
@@ -1184,7 +1190,7 @@ export function FileTransferPage() {
       const entry = entries[0];
       if (entry) sync(entry.contentRect.width);
     });
-  }, []);
+  }, [keepAliveHidden]);
 
   const setItemBusy = (id: string, busy: boolean) => {
     setBusyItemIds((current) => {
@@ -1389,6 +1395,7 @@ export function FileTransferPage() {
     if (controller.signal.aborted) return;
 
     if (result.ok) {
+      hostRootsLoadedRef.current = true;
       setHostRoots(result.data.roots);
       setHostRootsError(null);
       setHostRootsLoading(false);
@@ -1450,6 +1457,8 @@ export function FileTransferPage() {
 
   const handleSelectHost = (nextEnvId: EnvironmentId) => {
     if (nextEnvId === effectiveEnvironmentId) return;
+    initializedEnvRef.current = undefined;
+    hostRootsLoadedRef.current = false;
     listAbortRef.current?.abort();
     hostRootsAbortRef.current?.abort();
     hostListAbortRef.current?.abort();
@@ -1786,16 +1795,32 @@ export function FileTransferPage() {
     toastManager.add({ type: "info", title: t("Pasted into text box") });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, SSE live updates, and background transfer completion sync; leaving the page only disconnects page SSE/directory fetches and keeps active background uploads/downloads running.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, SSE live updates, and background transfer completion sync while visible; parking via keep-alive tears down page SSE/fetches immediately while background uploads/downloads continue.
   useEffect(() => {
     setWebFileTransferNotifier((notice) => {
       toastManager.add({ type: notice.type, title: notice.title });
     });
 
+    if (keepAliveHidden) {
+      listAbortRef.current?.abort();
+      hostRootsAbortRef.current?.abort();
+      hostListAbortRef.current?.abort();
+      return;
+    }
+
     const abortController = new AbortController();
     textFetchAbortRef.current = abortController;
-    void loadHostRoots(true);
-    void fetchItems("initial");
+    const isInitialForEnv = initializedEnvRef.current !== effectiveEnvironmentId;
+    initializedEnvRef.current = effectiveEnvironmentId;
+    if (isInitialForEnv) {
+      void loadHostRoots(true);
+      void fetchItems("initial");
+    } else {
+      if (!hostRootsLoadedRef.current) {
+        void loadHostRoots(true);
+      }
+      void fetchItems("silent");
+    }
 
     const unsubscribe = subscribeFileTransferEvents({
       ...(effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {}),
@@ -1861,10 +1886,11 @@ export function FileTransferPage() {
         copiedTimerRef.current = null;
       }
     };
-  }, [fetchItems, loadHostDirectory, loadHostRoots, effectiveEnvironmentId]);
+  }, [fetchItems, loadHostDirectory, loadHostRoots, effectiveEnvironmentId, keepAliveHidden]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces host directory search queries before issuing server requests.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces host directory search queries while visible before issuing server requests.
   useEffect(() => {
+    if (keepAliveHidden) return;
     const trimmed = hostSearchDraft.trim();
     if (trimmed === hostSearchQueryRef.current) {
       return;
@@ -1884,15 +1910,16 @@ export function FileTransferPage() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [hostSearchDraft, loadHostDirectory]);
+  }, [hostSearchDraft, loadHostDirectory, keepAliveHidden]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Attaches global clipboard paste listener for instant screenshot/file upload and text snippet capture.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Attaches global clipboard paste listener only while visible so parked FileTransferPage never hijacks paste in ChatView.
   useEffect(() => {
+    if (keepAliveHidden) return;
     window.addEventListener("paste", handleGlobalPaste);
     return () => {
       window.removeEventListener("paste", handleGlobalPaste);
     };
-  }, [handleGlobalPaste]);
+  }, [handleGlobalPaste, keepAliveHidden]);
 
   const handleSwitchTab = (nextTab: ActiveTab) => {
     activeTabRef.current = nextTab;
@@ -2092,12 +2119,15 @@ export function FileTransferPage() {
     }
   };
 
+  const effectiveConnectionState: FileTransferConnectionState = keepAliveHidden
+    ? "paused"
+    : connectionState;
   const statusLabel =
-    connectionState === "connected"
+    effectiveConnectionState === "connected"
       ? t("Status connected")
-      : connectionState === "reconnecting"
+      : effectiveConnectionState === "reconnecting"
         ? t("Status reconnecting")
-        : connectionState === "paused"
+        : effectiveConnectionState === "paused"
           ? t("Status paused")
           : t("Status connecting");
 
@@ -2144,8 +2174,8 @@ export function FileTransferPage() {
     setDropboxVisibleLimit(items.length);
   };
 
-  const hostPaneVisible = isWideSplit || activeTab === "host-fs";
-  const dropboxPaneVisible = isWideSplit || activeTab === "dropbox";
+  const hostPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "host-fs");
+  const dropboxPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "dropbox");
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -2163,7 +2193,7 @@ export function FileTransferPage() {
               {t("File transfer")}
             </h1>
             <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-              {connectionState === "connected" ? (
+              {effectiveConnectionState === "connected" ? (
                 <span aria-hidden className="glimmer-lamp-sm" />
               ) : null}
               <span>{statusLabel}</span>
@@ -2973,7 +3003,7 @@ export function FileTransferPage() {
 
         {/* Image preview dialog */}
         <FileTransferImagePreviewDialog
-          preview={imagePreview}
+          preview={keepAliveHidden ? null : imagePreview}
           environmentId={effectiveEnvironmentId}
           downloading={imagePreview !== null && busyItemIds.has(imagePreview.item.id)}
           onClose={() => setImagePreview(null)}
@@ -2983,7 +3013,7 @@ export function FileTransferPage() {
 
         {/* Host file read-only text/code/log preview dialog */}
         <HostFsTextPreviewDialog
-          entry={hostPreviewEntry}
+          entry={keepAliveHidden ? null : hostPreviewEntry}
           environmentId={effectiveEnvironmentId}
           onClose={() => setHostPreviewEntry(null)}
           onSendToComposer={handleSendHostEntryToComposer}
@@ -2992,7 +3022,7 @@ export function FileTransferPage() {
 
         {/* New folder dialog */}
         <Dialog
-          open={mkdirDialogOpen}
+          open={mkdirDialogOpen && !keepAliveHidden}
           onOpenChange={(open) => {
             if (!open && !mkdirSubmitting) {
               setMkdirDialogOpen(false);
@@ -3043,7 +3073,7 @@ export function FileTransferPage() {
 
         {/* Rename dialog */}
         <Dialog
-          open={renameTarget !== null}
+          open={renameTarget !== null && !keepAliveHidden}
           onOpenChange={(open) => {
             if (!open && !renameSubmitting) {
               setRenameTarget(null);
@@ -3095,7 +3125,10 @@ export function FileTransferPage() {
         </Dialog>
 
         {/* Clear all confirmation dialog */}
-        <AlertDialog open={clearAllDialogOpen} onOpenChange={setClearAllDialogOpen}>
+        <AlertDialog
+          open={clearAllDialogOpen && !keepAliveHidden}
+          onOpenChange={setClearAllDialogOpen}
+        >
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>{t("Clear all dialog title")}</AlertDialogTitle>

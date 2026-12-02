@@ -3540,11 +3540,6 @@ html:root[data-theme-id="stardust"] [data-liquid-workspace-header] {
   background-color: var(--glimmer-desk);
 }
 
-html:root[data-theme-id="stardust"] [data-utility-quick-nav] {
-  background-color: var(--glimmer-bg);
-  border-bottom-color: transparent;
-}
-
 @media (min-width: 768px) {
   html:root[data-theme-id="stardust"] [data-slot="sidebar-container"][data-app-sidebar] {
     padding: 0;
@@ -3591,34 +3586,24 @@ html:root[data-theme-id="stardust"] [data-utility-quick-nav] {
     margin: 6px;
   }
 
-  html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-wrapper"][data-utility-topbar="true"]
-    [data-slot="workspace-content-slot"]
-    > [data-slot="sidebar-inset"] {
-    margin-top: 0;
-    height: calc(100% - 6px);
-  }
-
-  html:root[data-theme-id="stardust"] [data-slot="split-workbench-host"] {
+  html:root[data-theme-id="stardust"] [data-slot="split-workbench-host"],
+  html:root[data-theme-id="stardust"] [data-slot="workspace-utility-slot"] {
     padding: 6px 6px 6px 0;
     background-color: transparent;
   }
 
   html:root[data-theme-id="stardust"]
     [data-slot="sidebar-wrapper"][data-sidebar-state="collapsed"]
-    [data-slot="split-workbench-host"] {
+    :is([data-slot="split-workbench-host"], [data-slot="workspace-utility-slot"]) {
     padding: 6px;
   }
 
   html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-wrapper"][data-utility-topbar="true"]
-    [data-slot="split-workbench-host"] {
-    padding-top: 0;
-  }
-
-  html:root[data-theme-id="stardust"]
     [data-slot="split-workbench-host"]
-    [data-slot="sidebar-inset"] {
+    [data-slot="sidebar-inset"],
+  html:root[data-theme-id="stardust"]
+    [data-slot="workspace-utility-slot"]
+    > [data-slot="sidebar-inset"] {
     position: relative;
     z-index: 1;
     border-radius: 12px;
@@ -3636,14 +3621,6 @@ html:root[data-theme-id="stardust"] [data-utility-quick-nav] {
     background-color: var(--glimmer-desk);
     border-bottom: 1px solid var(--glimmer-line);
   }
-
-  html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-inset"]
-    [data-utility-page-header="true"] {
-    height: 36px !important;
-    min-height: 36px !important;
-    max-height: 36px !important;
-  }
 }
 
 /* Theme-safe custom wallpaper stacking: leaves every theme CSS variable untouched. */
@@ -3655,9 +3632,6 @@ html[data-stardust-wallpaper="on"] [data-slot="sidebar-wrapper"] {
 html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="sidebar-wrapper"][data-slot="sidebar-wrapper"] {
   background-color: transparent;
-}
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"] [data-utility-quick-nav] {
-  background-color: color-mix(in srgb, var(--glimmer-bg) 56%, transparent);
 }
 html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="sidebar-container"][data-app-sidebar]
@@ -3677,6 +3651,9 @@ html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="workspace-content-slot"]
   > [data-slot="sidebar-inset"],
 html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
+  [data-slot="workspace-utility-slot"]
+  > [data-slot="sidebar-inset"],
+html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="split-workbench-host"]
   [data-slot="sidebar-inset"] {
   background-color: color-mix(in srgb, var(--glimmer-desk) 82%, transparent);
@@ -3688,6 +3665,9 @@ html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
   > [data-slot="sidebar-inset"],
 html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
   [data-slot="workspace-content-slot"]
+  > [data-slot="sidebar-inset"],
+html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
+  [data-slot="workspace-utility-slot"]
   > [data-slot="sidebar-inset"],
 html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
   [data-slot="split-workbench-host"]

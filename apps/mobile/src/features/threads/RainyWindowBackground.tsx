@@ -63,10 +63,10 @@ function RainyWindowGlowSvg(props: {
           preserveAspectRatio="xMidYMin slice"
         >
           <Defs>
-            <RadialGradient id={skyGradientId} cx="18%" cy="0%" rx="144%" ry="53%" fx="18%" fy="0%">
-              <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
-              <Stop offset="36%" stopColor={stop1} stopOpacity={1} />
-              <Stop offset="68%" stopColor={stop2} stopOpacity={1} />
+            <RadialGradient id={skyGradientId} cx="20%" cy="0%" rx="138%" ry="56%" fx="20%" fy="0%">
+              <Stop offset="0%" stopColor={stop0} stopOpacity={0.96} />
+              <Stop offset="38%" stopColor={stop1} stopOpacity={0.86} />
+              <Stop offset="72%" stopColor={stop2} stopOpacity={0.54} />
               <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
             </RadialGradient>
           </Defs>

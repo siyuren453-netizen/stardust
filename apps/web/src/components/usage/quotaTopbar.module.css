@@ -103,7 +103,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: auto;
   min-width: 0;
   height: 26px;
@@ -138,15 +138,43 @@
 }
 
 .qs-item {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
   font-size: 11px;
   line-height: 1;
   color: var(--q-ink-2);
   font-variant-numeric: tabular-nums;
+}
+
+.qs-item + .qs-item {
+  padding-left: 8px;
+}
+
+.qs-item + .qs-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 12px;
+  transform: translateY(-50%);
+  background: var(--q-line);
+  pointer-events: none;
+}
+
+.qs-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 1px;
+  color: var(--q-ink-1);
 }
 
 .qs-ring {
@@ -194,12 +222,23 @@
 }
 
 .qs-name {
-  max-width: 5.5rem;
+  max-width: 72px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1;
   font-weight: 500;
   color: var(--q-ink-2);
+  margin-right: 2px;
+}
+
+.quota-strip-btn:hover .qs-name,
+.quota-strip-btn[aria-expanded="true"] .qs-name,
+.quota-strip-btn[data-popup-open] .qs-name,
+.qs-item[data-current] .qs-name {
+  color: var(--q-ink-1);
 }
 
 .qs-val {
@@ -809,6 +848,12 @@
 
 @container quota-header (max-width: 480px) {
   .qs-item:nth-child(n + 2) {
+    display: none;
+  }
+}
+
+@container quota-header (max-width: 340px) {
+  .qs-name {
     display: none;
   }
 }

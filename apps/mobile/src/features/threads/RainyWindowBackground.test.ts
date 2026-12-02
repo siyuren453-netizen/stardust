@@ -42,6 +42,7 @@ vi.mock("../../state/glimmerSkyIntensity", () => ({
 }));
 
 import {
+  getGlimmerDepthCardStyle,
   getGlimmerDepthTokens,
   getGlimmerHeroTimerStyle,
   resolveGlimmerSkyIntensity,
@@ -61,7 +62,7 @@ describe("RainyWindowBackground", () => {
     expect(source).not.toContain("Animated.loop");
   });
 
-  it("uses the pure Cobalt B matte-black dark and neutral-white light radial sky stops with zero legacy blue-black or purple", () => {
+  it("uses the pure Cobalt B matte-black dark and morning-glimmer porcelain light radial sky stops with zero legacy blue-black or purple", () => {
     const darkTokens = getGlimmerDepthTokens("dark");
     const lightTokens = getGlimmerDepthTokens("light");
     expect(darkTokens.bg).toBe("#0A0B0E");
@@ -69,10 +70,30 @@ describe("RainyWindowBackground", () => {
     expect(darkTokens.accent).toBe("#3B9EFF");
     expect(darkTokens.lamp).toBe("#3B9EFF");
     expect(darkTokens.heroGradient).toEqual(["#16325C", "#10213E"]);
-    expect(lightTokens.bg).toBe("#F5F6F8");
-    expect(lightTokens.skyStops).toEqual(["#EEF2F7", "#F2F4F8", "#F4F5F8", "#F5F6F8"]);
+    expect(darkTokens.cardShadow).toEqual({});
+    expect(lightTokens.bg).toBe("#F1F3F7");
+    expect(lightTokens.sheet).toBe("#FFFFFF");
+    expect(lightTokens.sheet2).toBe("#EBEEF4");
+    expect(lightTokens.bubble).toBe("#EBF0F7");
+    expect(lightTokens.seg).toBe("rgba(15, 23, 36, 0.065)");
+    expect(lightTokens.line).toBe("rgba(15, 23, 36, 0.09)");
+    expect(lightTokens.skyStops).toEqual(["#DCEBFF", "#E8F1FC", "#EFF3F8", "#F1F3F7"]);
     expect(lightTokens.accent).toBe("#0071E3");
-    expect(lightTokens.heroGradient).toEqual(["#0A78E8", "#245BD6"]);
+    expect(lightTokens.heroGradient).toEqual(["#0B6EDB", "#1F52C7"]);
+    expect(lightTokens.cardShadow).toEqual({
+      shadowColor: "#0F1724",
+      shadowOpacity: 0.055,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
+    });
+    expect(getGlimmerDepthCardStyle("light", "group", 24)).toMatchObject({
+      backgroundColor: "#FFFFFF",
+      borderColor: "rgba(15, 23, 36, 0.09)",
+      shadowColor: "#0F1724",
+      elevation: 1,
+    });
+    expect(getGlimmerDepthCardStyle("dark", "group", 24).elevation).toBeUndefined();
 
     const darkMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "dark", intensity: 1 }),
@@ -87,9 +108,9 @@ describe("RainyWindowBackground", () => {
     const lightMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "light", intensity: 0.3 }),
     );
-    expect(lightMarkup).toContain("#EEF2F7");
-    expect(lightMarkup).toContain("#F2F4F8");
-    expect(lightMarkup).toContain("#F4F5F8");
+    expect(lightMarkup).toContain("#DCEBFF");
+    expect(lightMarkup).toContain("#E8F1FC");
+    expect(lightMarkup).toContain("#EFF3F8");
     expect(lightMarkup).toContain('viewBox="0 0 390 844"');
   });
 

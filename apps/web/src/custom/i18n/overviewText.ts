@@ -5,6 +5,8 @@ import { isChineseLocale } from "~/i18n/customLocale";
 
 const OVERVIEW_ZH_CN = {
   // Entry points & page header
+  "Nav chat": "对话",
+  "Nav board": "看板",
   "Panoramic board": "全景看板",
   "Sessions overview": "会话全景",
   "Assistants overview": "助手全景",
@@ -183,6 +185,8 @@ const OVERVIEW_ZH_CN = {
 export type OverviewCopyKey = keyof typeof OVERVIEW_ZH_CN;
 
 const OVERVIEW_EN_OVERRIDES: Partial<Record<OverviewCopyKey, string>> = {
+  "Nav chat": "Chat",
+  "Nav board": "Board",
   "Sessions overview": "Sessions",
   "Assistants overview": "Assistants",
   "Swarm collaboration": "Swarm",

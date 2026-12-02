@@ -905,6 +905,17 @@ export function QuotaTopbarView({
                   data-critical={item.tone === "critical" || undefined}
                   data-stale={item.state !== "current" || undefined}
                 >
+                  <span className={styles["qs-icon"]} data-quota-capsule-icon="" aria-hidden="true">
+                    <ProviderInstanceIcon
+                      driverKind={item.account.driver}
+                      displayName={item.account.title}
+                      className="size-[13px] shrink-0"
+                      iconClassName="size-[13px]"
+                    />
+                  </span>
+                  <span className={styles["qs-name"]} data-quota-capsule-label="">
+                    {item.displayName}
+                  </span>
                   <QuotaRingGauge
                     driver={item.account.driver}
                     remaining={item.remaining}

@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { PauseIcon, PlayIcon, RefreshCwIcon, ServerIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import {
   Select,
@@ -718,6 +719,7 @@ function ProcessRow({
 }
 
 export function SystemMetricsPage() {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const { locale, t } = useSystemMetricsText();
   const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -774,9 +776,10 @@ export function SystemMetricsPage() {
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to authenticated on-demand SSE metrics stream when active and tears down immediately when paused or unmounted so the server stops sampling.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to authenticated on-demand SSE metrics stream when active and tears down immediately when paused, keep-alive hidden, or unmounted so the server stops sampling.
   useEffect(() => {
-    if (paused) {
+    if (paused || keepAliveHidden) {
+      manualAbortRef.current?.abort();
       return;
     }
 
@@ -797,7 +800,7 @@ export function SystemMetricsPage() {
     return () => {
       unsubscribe();
     };
-  }, [paused, effectiveEnvironmentId]);
+  }, [paused, keepAliveHidden, effectiveEnvironmentId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts any pending manual refresh request when leaving the page.
   useEffect(() => {
@@ -810,7 +813,9 @@ export function SystemMetricsPage() {
   const history = payload?.history ?? [];
   const effectiveConnectionState: SystemMetricsConnectionState = paused
     ? "paused"
-    : connectionState;
+    : keepAliveHidden
+      ? "hidden"
+      : connectionState;
 
   const statusLabel =
     effectiveConnectionState === "live"

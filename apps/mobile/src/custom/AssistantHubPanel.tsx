@@ -21,6 +21,7 @@ import {
   ASSISTANT_BOT_SHAPES,
   buildMobileAssistantCards,
   filterMobileAssistantHub,
+  formatAssistantListTime,
   resolveAssistantVisual,
   type AssistantMood,
   type AssistantPaletteId,
@@ -29,6 +30,8 @@ import {
   type DelegatedAssistantTaskItem,
   type MobileAssistantThread,
 } from "./assistantProfiles";
+
+export { formatAssistantListTime };
 
 export type GlimmerAvatarColorKey = keyof GlimmerDepthTokens["avatarPalette"];
 
@@ -378,38 +381,6 @@ export function resolveAssistantThreadRunStartedAtMs(
     if (Number.isFinite(parsed)) return parsed;
   }
   return null;
-}
-
-const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
-
-export function formatAssistantListTime(iso: string, nowMs: number): string {
-  const parsed = new Date(iso);
-  const parsedMs = parsed.getTime();
-  if (Number.isNaN(parsedMs)) return "";
-
-  const diffMs = Math.max(0, nowMs - parsedMs);
-  if (diffMs < 60_000) return "刚刚";
-  if (diffMs < 3_600_000) {
-    return `${Math.floor(diffMs / 60_000)} 分钟前`;
-  }
-
-  const now = new Date(nowMs);
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(
-    parsed.getFullYear(),
-    parsed.getMonth(),
-    parsed.getDate(),
-  ).getTime();
-  const dayDiff = Math.round((startOfToday - startOfTarget) / 86_400_000);
-
-  if (dayDiff === 0) {
-    return `${Math.max(1, Math.floor(diffMs / 3_600_000))} 小时前`;
-  }
-  if (dayDiff === 1) return "昨天";
-  if (dayDiff > 1 && dayDiff < 7) {
-    return WEEKDAY_LABELS[parsed.getDay()] ?? `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
-  }
-  return `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
 }
 
 export interface OpenAssistantPayload<T extends MobileAssistantThread = MobileAssistantThread> {

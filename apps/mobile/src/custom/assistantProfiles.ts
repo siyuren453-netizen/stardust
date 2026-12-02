@@ -450,8 +450,152 @@ export function latestAssistantReplyPreview(
 function activityAt(thread: MobileAssistantThread): string {
   const replyAt = thread.assistantReply?.updatedAt;
   const userAt = thread.latestUserMessageAt;
-  if (!replyAt) return userAt ?? thread.updatedAt;
+  if (!replyAt) return userAt || thread.updatedAt || thread.createdAt;
   return userAt && userAt > replyAt ? userAt : replyAt;
+}
+
+const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+export function formatAssistantListTime(iso: string, nowMs: number): string {
+  const parsed = new Date(iso);
+  const parsedMs = parsed.getTime();
+  if (Number.isNaN(parsedMs)) return "";
+
+  const diffMs = Math.max(0, nowMs - parsedMs);
+  if (diffMs < 60_000) return "刚刚";
+  if (diffMs < 3_600_000) {
+    return `${Math.floor(diffMs / 60_000)} 分钟前`;
+  }
+
+  const now = new Date(nowMs);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((startOfToday - startOfTarget) / 86_400_000);
+
+  if (dayDiff === 0) {
+    return `${Math.max(1, Math.floor(diffMs / 3_600_000))} 小时前`;
+  }
+  if (dayDiff === 1) return "昨天";
+  if (dayDiff > 1 && dayDiff < 7) {
+    return WEEKDAY_LABELS[parsed.getDay()] ?? `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
+  }
+  return `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
+}
+
+function compareIsoDesc(left: string, right: string): number {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+    return rightMs - leftMs;
+  }
+  return right.localeCompare(left);
+}
+
+export type AssistantConversationStatus = "running" | "waiting" | "error" | "idle";
+
+export interface AssistantConversationItem<
+  T extends MobileAssistantThread = MobileAssistantThread,
+> {
+  readonly id: string;
+  readonly title: string;
+  readonly isRoot: boolean;
+  readonly status: AssistantConversationStatus;
+  readonly activityAt: string;
+  readonly relativeTime: string;
+  readonly preview: string | null;
+  readonly thread: T;
+}
+
+export function buildAssistantConversationItems<T extends MobileAssistantThread>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly environmentId: EnvironmentId;
+  readonly assistantThreadId: string;
+  readonly assistantName?: string | undefined;
+  readonly nowMs?: number | undefined;
+}): readonly AssistantConversationItem<T>[] {
+  const matched: T[] = [];
+  const seenIds = new Set<string>();
+  let rootThread: T | null = null;
+
+  for (const thread of input.threads) {
+    if (thread.environmentId !== input.environmentId) continue;
+    if (thread.deletedAt != null || thread.archivedAt != null) continue;
+    const threadId = String(thread.id);
+    const isRoot = threadId === input.assistantThreadId;
+    const isChildConversation =
+      !isRoot &&
+      thread.assistantConversationOf === input.assistantThreadId &&
+      thread.delegatedFrom == null &&
+      thread.lineage?.relationshipToParent !== "subagent";
+    if (!isRoot && !isChildConversation) continue;
+    if (seenIds.has(threadId)) continue;
+    seenIds.add(threadId);
+    if (isRoot) rootThread = thread;
+    matched.push(thread);
+  }
+
+  const normalizedAssistantName = (input.assistantName ?? rootThread?.title ?? "").trim();
+  const referenceNowMs = input.nowMs ?? Date.now();
+
+  const items = matched.map((thread): AssistantConversationItem<T> => {
+    const id = String(thread.id);
+    const isRoot = id === input.assistantThreadId;
+    const rawTitle = thread.title.trim();
+    const hasIndependentTitle =
+      rawTitle.length > 0 &&
+      (normalizedAssistantName.length === 0 || rawTitle !== normalizedAssistantName);
+    const title = isRoot
+      ? hasIndependentTitle
+        ? rawTitle
+        : "主对话"
+      : hasIndependentTitle
+        ? rawTitle
+        : "新对话";
+    const workState = classifyThreadWorkState(thread);
+    const status: AssistantConversationStatus = workState === "done" ? "idle" : workState;
+    const threadActivityAt = activityAt(thread);
+    const preview = thread.assistantReply?.text.replace(/\s+/g, " ").trim() || null;
+
+    return {
+      id,
+      title,
+      isRoot,
+      status,
+      activityAt: threadActivityAt,
+      relativeTime: formatAssistantListTime(threadActivityAt, referenceNowMs),
+      preview,
+      thread,
+    };
+  });
+
+  items.sort(
+    (a, b) =>
+      compareIsoDesc(a.activityAt, b.activityAt) ||
+      compareIsoDesc(a.thread.createdAt, b.thread.createdAt) ||
+      b.id.localeCompare(a.id),
+  );
+
+  return items;
+}
+
+export function resolveFallbackConversationId(input: {
+  readonly conversations: ReadonlyArray<Pick<AssistantConversationItem, "id" | "isRoot">>;
+  readonly currentConversationId: string;
+  readonly deletedConversationId: string;
+  readonly assistantThreadId: string;
+}): string | null {
+  if (input.deletedConversationId !== input.currentConversationId) {
+    return input.currentConversationId;
+  }
+  const remaining = input.conversations.filter((item) => item.id !== input.deletedConversationId);
+  if (remaining.length > 0) {
+    return remaining[0]?.id ?? null;
+  }
+  return input.assistantThreadId !== input.deletedConversationId ? input.assistantThreadId : null;
 }
 
 function classifyThreadWorkState(

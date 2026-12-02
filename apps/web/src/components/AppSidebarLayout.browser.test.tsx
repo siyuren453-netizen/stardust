@@ -162,7 +162,7 @@ describe("unified single sidebar layout", () => {
     expect(sidebarContainer.getBoundingClientRect().left).toBe(0);
   });
 
-  it("auto-collapses the sidebar on utility pages, switches between them in one click, and restores on return", async () => {
+  it("keeps the sidebar steady on utility pages without mounting UtilityQuickNavBar, and respects manual toggles symmetrically", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -170,6 +170,7 @@ describe("unified single sidebar layout", () => {
       <AppSidebarLayout>
         <SidebarInset className="h-dvh">
           <header data-testid="page-header">Workspace</header>
+          <button type="button">Focus target</button>
         </SidebarInset>
       </AppSidebarLayout>,
     );
@@ -177,8 +178,9 @@ describe("unified single sidebar layout", () => {
     const router = screen.router!;
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(screen.container.querySelector("[data-utility-quick-nav]")).toBeNull();
+    expect(wrapper.getAttribute("data-utility-topbar")).toBeNull();
 
-    // Modal pages opened from a session keep the session sidebar steady behind the modal.
+    // Modal pages opened from a session keep the sidebar steady behind the modal.
     for (const modalPath of ["/usage", "/settings"]) {
       await act(async () => {
         await router.navigate({ to: modalPath as never });
@@ -187,49 +189,33 @@ describe("unified single sidebar layout", () => {
       expect(screen.container.querySelector("[data-utility-quick-nav]")).toBeNull();
     }
 
-    // Navigating to a dedicated utility page auto-collapses the sidebar and mounts the top quick switcher without overlapping content.
-    await act(async () => {
-      await router.navigate({ to: "/bots" as never });
-    });
+    // Utility pages keep the user's sidebar state untouched with zero UtilityQuickNavBar jump.
+    for (const utilityPath of ["/overview", "/bots", "/transfer", "/metrics"]) {
+      await act(async () => {
+        await router.navigate({ to: utilityPath as never });
+      });
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe(utilityPath));
+      expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+      expect(wrapper.getAttribute("data-utility-topbar")).toBeNull();
+      expect(screen.container.querySelector("[data-utility-quick-nav]")).toBeNull();
+    }
+
+    // Manual collapse via Mod+B on a utility page works symmetrically and keeps the floating trigger reachable.
+    await userEvent.click(screen.getByRole("button", { name: "Focus target" }));
+    await userEvent.keyboard("{Control>}b{/Control}");
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    expect(wrapper.getAttribute("data-utility-topbar")).toBe("true");
+    const fixedTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-control] [data-sidebar="trigger"]',
+    )!;
+    expect(fixedTrigger.getBoundingClientRect().width).toBeGreaterThan(0);
 
-    const quickNav = screen.container.querySelector<HTMLElement>("[data-utility-quick-nav]")!;
-    const pageHeader = screen.getByTestId("page-header").element();
-    expect(quickNav).not.toBeNull();
-    expect(quickNav.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      pageHeader.getBoundingClientRect().top + 1,
-    );
-    expect(
-      quickNav.querySelector('[data-utility-nav-item="bots"]')?.getAttribute("aria-current"),
-    ).toBe("page");
-
-    // One-click switch between utility pages keeps the sidebar collapsed and moves the active pill.
-    await userEvent.click(
-      quickNav.querySelector<HTMLButtonElement>('[data-utility-nav-item="transfer"]')!,
-    );
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/transfer"));
+    // Returning to main route preserves the user's collapsed choice until manually re-expanded.
+    await act(async () => {
+      await router.navigate({ to: "/" });
+    });
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-    expect(
-      quickNav.querySelector('[data-utility-nav-item="transfer"]')?.getAttribute("aria-current"),
-    ).toBe("page");
-
-    // Manual override via the top-bar sidebar trigger temporarily expands the project sidebar.
-    const utilityTrigger = quickNav.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
-    await userEvent.click(utilityTrigger);
+    await userEvent.click(fixedTrigger);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-
-    // One-click back returns to the main session route and restores normal sidebar behavior.
-    await userEvent.click(quickNav.querySelector<HTMLButtonElement>("[data-utility-nav-back]")!);
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    expect(screen.container.querySelector("[data-utility-quick-nav]")).toBeNull();
-
-    // Entering a utility page again auto-collapses cleanly (previous manual override was per-visit).
-    await act(async () => {
-      await router.navigate({ to: "/overview" as never });
-    });
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
   });
 
   it("auto-collapses the sidebar once when the right panel opens on narrow desktop viewports", async () => {
@@ -246,21 +232,19 @@ describe("unified single sidebar layout", () => {
       { router: "/pull-requests" },
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const utilityTrigger = screen.container.querySelector<HTMLButtonElement>(
-      '[data-utility-quick-nav] [data-sidebar="trigger"]',
+    const fixedTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-control] [data-sidebar="trigger"]',
     )!;
-    // Utility page starts auto-collapsed; manually expand it first, then open the right panel.
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-    await userEvent.click(utilityTrigger);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    // Utility pages now honor the expanded sidebar until the right panel opens on a narrow viewport.
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
 
     await act(() => {
       useRightPanelStore.getState().open(PULL_REQUESTS_PANEL_REF, "pull-requests");
     });
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
 
-    // User can still manually reopen the sidebar while the right panel stays open.
-    await userEvent.click(utilityTrigger);
+    // User can still manually reopen the sidebar via the fixed floating trigger while the right panel stays open.
+    await userEvent.click(fixedTrigger);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
     await act(() => {
@@ -268,7 +252,7 @@ describe("unified single sidebar layout", () => {
     });
   });
 
-  it("never unmounts children when switching to /bots and back, preserves stardust rounded sheet, and keeps utility sidebar toggles isolated", async () => {
+  it("never unmounts children when switching across utility pages and modals, preserves stardust rounded sheet, and keeps single-layer drag headers", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     const previousThemeId = document.documentElement.getAttribute("data-theme-id");
     document.documentElement.setAttribute("data-theme-id", "stardust");
@@ -323,45 +307,36 @@ describe("unified single sidebar layout", () => {
     expect(unmountCount).toBe(0);
     expect(getComputedStyle(main).borderRadius).toBe("12px");
 
-    // Enter /bots: children must NOT unmount/remount, stardust sheet stays rounded, and header drops drag-region.
+    // Enter /bots: children must NOT unmount/remount, sidebar stays expanded, stardust sheet stays rounded, and header keeps drag-region.
     await act(async () => {
       await router.navigate({ to: "/bots" as never });
     });
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
     expect(getComputedStyle(main).borderRadius).toBe("12px");
 
     const pageHeader = screen.getByTestId("utility-header").element();
-    expect(pageHeader.getAttribute("data-utility-page-header")).toBe("true");
-    expect(pageHeader.className).not.toContain("drag-region");
+    expect(pageHeader.getAttribute("data-utility-page-header")).toBeNull();
+    expect(pageHeader.className).toContain("drag-region");
+    expect(screen.container.querySelector("[data-utility-quick-nav]")).toBeNull();
 
-    const quickNav = screen.container.querySelector<HTMLElement>("[data-utility-quick-nav]")!;
-    expect(quickNav.querySelector('[data-utility-nav-item="metrics"]')).not.toBeNull();
-    expect(quickNav.className).not.toContain("backdrop-blur");
-
-    // Expand AND collapse sidebar inside /bots; localStorage must stay clean so returning to chat restores expanded state.
-    const utilityTrigger = quickNav.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
-    await userEvent.click(utilityTrigger);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-    await userEvent.keyboard("{Control>}b{/Control}");
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    expect(window.localStorage.getItem("chat_thread_sidebar_open")).toBeNull();
-
-    // Open /usage modal from /bots: UtilityQuickNavBar must stay clickable and switch to /metrics in one click.
-    await userEvent.click(
-      quickNav.querySelector<HTMLButtonElement>('[data-utility-nav-item="usage"]')!,
-    );
+    // Open /usage modal from /bots and navigate to /metrics, then back to /: subtree never remounts.
+    await act(async () => {
+      await router.navigate({ to: "/usage" as never });
+    });
     await expect.element(page.getByRole("dialog", { name: "Usage" })).toBeVisible();
-    await userEvent.click(
-      quickNav.querySelector<HTMLButtonElement>('[data-utility-nav-item="metrics"]')!,
-    );
+    await act(async () => {
+      await router.navigate({ to: "/metrics" as never });
+    });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
 
-    // Return to main session: sidebar restores to expanded and subtree was never remounted.
-    await userEvent.click(quickNav.querySelector<HTMLButtonElement>("[data-utility-nav-back]")!);
+    await act(async () => {
+      await router.navigate({ to: "/" });
+    });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);

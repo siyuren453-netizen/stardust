@@ -10,10 +10,12 @@ import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
 import {
   ALL_ASSISTANT_PRESETS,
   ASSISTANT_PRESET_CATALOG,
+  buildAssistantConversationItems,
   buildMobileAssistantCards,
   createAssistantPresetDraft,
   filterMobileAssistantHub,
   resolveAssistantVisual,
+  resolveFallbackConversationId,
   type MobileAssistantThread,
 } from "./assistantProfiles";
 import {
@@ -997,6 +999,178 @@ describe("mobile assistant hub profiles & mapping", () => {
       "t-delegated-child",
       "t-swarm-worker",
     ]);
+  });
+
+  it("collects, filters, sorts assistant conversations by latest activity and resolves delete fallback targets", () => {
+    const otherEnvId = EnvironmentId.make("env-other");
+    const nowMs = Date.parse("2026-12-02T10:00:00.000Z");
+
+    const threads: MobileAssistantThread[] = [
+      {
+        id: "t-butler",
+        environmentId: ENV_ID,
+        title: "常驻管家",
+        createdAt: "2026-12-01T08:00:00.000Z",
+        updatedAt: "2026-12-02T09:50:00.000Z",
+        assistantProfile: createAssistantPresetDraft("butler").profile,
+        assistantReply: {
+          text: "主线进展已汇总完毕。",
+          updatedAt: "2026-12-02T09:55:00.000Z",
+        },
+        hasPendingApprovals: true,
+      },
+      {
+        id: "t-conv-running",
+        environmentId: ENV_ID,
+        title: "移动端对话切换排查",
+        createdAt: "2026-12-02T09:00:00.000Z",
+        updatedAt: "2026-12-02T09:59:40.000Z",
+        latestUserMessageAt: "2026-12-02T09:59:40.000Z",
+        assistantConversationOf: "t-butler",
+        runtime: { status: "running" },
+      },
+      {
+        id: "t-conv-error",
+        environmentId: ENV_ID,
+        title: "常驻管家",
+        createdAt: "2026-12-02T08:30:00.000Z",
+        updatedAt: "2026-12-02T08:45:00.000Z",
+        assistantConversationOf: "t-butler",
+        latestRun: { status: "failed" },
+      },
+      {
+        id: "t-conv-idle",
+        environmentId: ENV_ID,
+        title: "   ",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        updatedAt: "2026-12-01T10:00:00.000Z",
+        assistantConversationOf: "t-butler",
+      },
+      {
+        id: "t-conv-deleted",
+        environmentId: ENV_ID,
+        title: "已删除对话",
+        createdAt: "2026-12-02T09:59:50.000Z",
+        updatedAt: "2026-12-02T09:59:50.000Z",
+        deletedAt: "2026-12-02T09:59:55.000Z",
+        assistantConversationOf: "t-butler",
+      },
+      {
+        id: "t-conv-archived",
+        environmentId: ENV_ID,
+        title: "已归档对话",
+        createdAt: "2026-12-02T09:59:50.000Z",
+        updatedAt: "2026-12-02T09:59:50.000Z",
+        archivedAt: "2026-12-02T09:59:55.000Z",
+        assistantConversationOf: "t-butler",
+      },
+      {
+        id: "t-conv-other-env",
+        environmentId: otherEnvId,
+        title: "另一台主机对话",
+        createdAt: "2026-12-02T09:59:50.000Z",
+        updatedAt: "2026-12-02T09:59:50.000Z",
+        assistantConversationOf: "t-butler",
+      },
+      {
+        id: "t-conv-other-assistant",
+        environmentId: ENV_ID,
+        title: "别的助手对话",
+        createdAt: "2026-12-02T09:59:50.000Z",
+        updatedAt: "2026-12-02T09:59:50.000Z",
+        assistantConversationOf: "t-dev",
+      },
+      {
+        id: "t-delegated-subagent",
+        environmentId: ENV_ID,
+        title: "交办子任务",
+        createdAt: "2026-12-02T09:59:50.000Z",
+        updatedAt: "2026-12-02T09:59:50.000Z",
+        assistantConversationOf: "t-butler",
+        delegatedFrom: { environmentId: ENV_ID, threadId: "t-butler" } as never,
+      },
+    ];
+
+    const items = buildAssistantConversationItems({
+      threads,
+      environmentId: ENV_ID,
+      assistantThreadId: "t-butler",
+      nowMs,
+    });
+
+    expect(items.map((item) => item.id)).toEqual([
+      "t-conv-running",
+      "t-butler",
+      "t-conv-error",
+      "t-conv-idle",
+    ]);
+    expect(items.map((item) => item.title)).toEqual([
+      "移动端对话切换排查",
+      "主对话",
+      "新对话",
+      "新对话",
+    ]);
+    expect(items.map((item) => item.isRoot)).toEqual([false, true, false, false]);
+    expect(items.map((item) => item.status)).toEqual(["running", "waiting", "error", "idle"]);
+    expect(items[0]?.relativeTime).toBe("刚刚");
+    expect(items[1]?.relativeTime).toBe("5 分钟前");
+    expect(items[1]?.preview).toBe("主线进展已汇总完毕。");
+
+    // Root conversation keeps custom independent title when explicitly distinct from assistantName.
+    const withIndependentRootTitle = buildAssistantConversationItems({
+      threads: [
+        {
+          ...threads[0]!,
+          title: "年度规划主线",
+        },
+      ],
+      environmentId: ENV_ID,
+      assistantThreadId: "t-butler",
+      assistantName: "常驻管家",
+      nowMs,
+    });
+    expect(withIndependentRootTitle[0]?.title).toBe("年度规划主线");
+    expect(withIndependentRootTitle[0]?.isRoot).toBe(true);
+
+    // Deleting a non-current conversation keeps currentConversationId unchanged.
+    expect(
+      resolveFallbackConversationId({
+        conversations: items,
+        currentConversationId: "t-butler",
+        deletedConversationId: "t-conv-error",
+        assistantThreadId: "t-butler",
+      }),
+    ).toBe("t-butler");
+
+    // Deleting the currently active child conversation falls back to the newest remaining conversation.
+    expect(
+      resolveFallbackConversationId({
+        conversations: items,
+        currentConversationId: "t-conv-running",
+        deletedConversationId: "t-conv-running",
+        assistantThreadId: "t-butler",
+      }),
+    ).toBe("t-butler");
+
+    // Deleting a current conversation when another child is newest falls back to that newest child.
+    expect(
+      resolveFallbackConversationId({
+        conversations: [items[0]!, items[2]!, items[1]!],
+        currentConversationId: "t-conv-running",
+        deletedConversationId: "t-conv-running",
+        assistantThreadId: "t-butler",
+      }),
+    ).toBe("t-conv-error");
+
+    // Deleting the sole listed child conversation falls back to assistantThreadId even if root wasn't in the slice.
+    expect(
+      resolveFallbackConversationId({
+        conversations: [items[0]!],
+        currentConversationId: "t-conv-running",
+        deletedConversationId: "t-conv-running",
+        assistantThreadId: "t-butler",
+      }),
+    ).toBe("t-butler");
   });
 
   it("highlights one-tap /compact action when context usage reaches warning or danger thresholds", () => {

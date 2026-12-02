@@ -1,16 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
-import { type CSSProperties, useState } from "react";
+import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
+import { type CSSProperties, memo, startTransition, useEffect, useState } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { resolveParkedThreadTarget } from "../components/chat/threadKeepAlive";
+import {
+  BackgroundThreadContext,
+  HiddenThreadContext,
+  KeepAliveHiddenContext,
+} from "../components/chat/backgroundThread";
+import {
+  resolveParkedThreadTarget,
+  threadRouteTargetKey,
+} from "../components/chat/threadKeepAlive";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { AssistantHubPage } from "../custom/AssistantHubPage";
+import { FileTransferPage } from "../custom/FileTransferPage";
+import { PanoramicOverviewPage } from "../custom/PanoramicOverviewPage";
 import { SplitWorkbenchHost } from "../custom/SplitWorkbenchHost";
+import { SystemMetricsPage } from "../custom/SystemMetricsPage";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { readThreadShells } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
@@ -18,16 +30,109 @@ import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoute
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 
-// content-visibility: hidden skips style, layout, and paint for the parked workbench while
-// preserving Chromium's cached layout boxes and scrollTop across utility-page sidebar collapses.
+// content-visibility: hidden skips style, layout, and paint for parked keep-alive layers while
+// preserving Chromium's cached layout boxes and scrollTop across rapid route switches.
 const HIDDEN_KEEP_ALIVE_STYLE: CSSProperties = {
   contentVisibility: "hidden",
 };
+
+type KeepAliveUtilityPage = "overview" | "bots" | "transfer" | "metrics";
+
+const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
+  "overview",
+  "bots",
+  "transfer",
+  "metrics",
+];
+
+function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | null {
+  switch (pathname) {
+    case "/overview":
+      return "overview";
+    case "/bots":
+      return "bots";
+    case "/transfer":
+      return "transfer";
+    case "/metrics":
+      return "metrics";
+    default:
+      return null;
+  }
+}
+
+const KeepAliveWorkbench = memo(function KeepAliveWorkbench({
+  target,
+  background,
+  keepAliveHidden,
+}: {
+  readonly target: ThreadRouteTarget;
+  readonly background: boolean;
+  readonly keepAliveHidden: boolean;
+}) {
+  return (
+    <SplitWorkbenchHost primaryTarget={target} suspended={false} background={background}>
+      <ThreadRouteView target={target} background={background} keepAliveHidden={keepAliveHidden} />
+    </SplitWorkbenchHost>
+  );
+});
+
+const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
+  pageKey,
+  active,
+  modalOpen,
+}: {
+  readonly pageKey: KeepAliveUtilityPage;
+  readonly active: boolean;
+  readonly modalOpen: boolean;
+}) {
+  const hidden = !active;
+  const background = hidden || modalOpen;
+  return (
+    <div
+      data-slot="workspace-utility-slot"
+      data-keep-alive-utility={pageKey}
+      data-keep-alive-utility-state={active ? "visible" : "hidden"}
+      inert={hidden || modalOpen}
+      aria-hidden={hidden || undefined}
+      style={hidden ? HIDDEN_KEEP_ALIVE_STYLE : undefined}
+      className={
+        active
+          ? "flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+          : "pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+      }
+    >
+      <KeepAliveHiddenContext value={hidden}>
+        <BackgroundThreadContext value={background}>
+          <HiddenThreadContext value={background}>
+            {pageKey === "overview" ? (
+              <PanoramicOverviewPage />
+            ) : pageKey === "bots" ? (
+              <AssistantHubPage />
+            ) : pageKey === "transfer" ? (
+              <FileTransferPage />
+            ) : (
+              <SystemMetricsPage />
+            )}
+          </HiddenThreadContext>
+        </BackgroundThreadContext>
+      </KeepAliveHiddenContext>
+    </div>
+  );
+});
 
 function ChatRouteLayout() {
   // Keep one primary SplitWorkbenchHost + ChatView mounted across utility/modal switches
   // so returning to a thread (or cold-opening another) skips rebuilding ChatView and Tiptap.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const routeKeepAliveUtilityPage = useMatches({
+    select: (matches): KeepAliveUtilityPage | null => {
+      for (let index = matches.length - 1; index >= 0; index -= 1) {
+        const resolved = resolveKeepAliveUtilityPage(matches[index]!.pathname);
+        if (resolved !== null) return resolved;
+      }
+      return null;
+    },
+  });
   const liveThreadRefs = useAtomValue(environmentThreadShells.threadRefsAtom);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const [parkedState, setParkedState] = useState<{
@@ -37,8 +142,14 @@ function ChatRouteLayout() {
 
   const liveKeySet = new Set(liveThreadRefs.map(scopedThreadKey));
   const parkedTarget = parkedState.target;
+  const stableShownTarget =
+    shownTarget !== null &&
+    parkedTarget !== null &&
+    threadRouteTargetKey(shownTarget) === threadRouteTargetKey(parkedTarget)
+      ? parkedTarget
+      : shownTarget;
   const parkedDraftId =
-    shownTarget === null && parkedTarget?.kind === "draft" ? parkedTarget.draftId : null;
+    stableShownTarget === null && parkedTarget?.kind === "draft" ? parkedTarget.draftId : null;
   const parkedDraftPromoted = useComposerDraftStore((store) =>
     parkedDraftId === null ? null : store.getPromotedDraftRedirect(parkedDraftId),
   );
@@ -48,7 +159,7 @@ function ChatRouteLayout() {
 
   const resolvedTarget = resolveParkedThreadTarget({
     currentParked: parkedTarget,
-    shownTarget,
+    shownTarget: stableShownTarget,
     getPromotedDraftRedirect: (draftId) => (draftId === parkedDraftId ? parkedDraftPromoted : null),
     isDraftAlive: (draftId) => (draftId === parkedDraftId ? parkedDraftAlive : true),
     isServerThreadEvicted: (threadRef) => {
@@ -78,13 +189,76 @@ function ChatRouteLayout() {
     setParkedState({ target: resolvedTarget, wasInLiveShell: nextWasInLiveShell });
   }
 
-  const workbenchVisible = shownTarget !== null;
-  const workbenchTarget = shownTarget ?? resolvedTarget;
+  const workbenchVisible = stableShownTarget !== null;
+  const workbenchTarget = stableShownTarget ?? resolvedTarget;
+
+  // Hide the workbench container immediately via content-visibility: hidden, then defer
+  // ChatView's keepAliveHidden prop until after the destination page paints its first frame
+  // so leaving a long thread never synchronously re-renders 100+ message rows before paint.
+  const [deferredWorkbenchHidden, setDeferredWorkbenchHidden] = useState(!workbenchVisible);
+  if (workbenchVisible && deferredWorkbenchHidden) {
+    setDeferredWorkbenchHidden(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers ChatView keep-alive quiescing until after the destination page paints its first frame
+  useEffect(() => {
+    if (workbenchVisible) return;
+    let cancelled = false;
+    let timeoutId: number | null = null;
+    const frameId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        startTransition(() => {
+          setDeferredWorkbenchHidden(true);
+        });
+      }, 0);
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frameId);
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [workbenchVisible]);
+
+  const effectiveWorkbenchKeepAliveHidden = !workbenchVisible && deferredWorkbenchHidden;
+
+  // Keep the last non-modal keep-alive utility page visible behind /settings and /usage modals.
+  const [backgroundUtilityPage, setBackgroundUtilityPage] = useState<KeepAliveUtilityPage | null>(
+    routeKeepAliveUtilityPage,
+  );
+  if (!modalOpen && backgroundUtilityPage !== routeKeepAliveUtilityPage) {
+    setBackgroundUtilityPage(routeKeepAliveUtilityPage);
+  }
+  const activeUtilityPage: KeepAliveUtilityPage | null = workbenchVisible
+    ? null
+    : modalOpen
+      ? backgroundUtilityPage
+      : routeKeepAliveUtilityPage;
+
+  const [mountedUtilityPages, setMountedUtilityPages] = useState<{
+    readonly overview: boolean;
+    readonly bots: boolean;
+    readonly transfer: boolean;
+    readonly metrics: boolean;
+  }>(() => ({
+    overview: activeUtilityPage === "overview",
+    bots: activeUtilityPage === "bots",
+    transfer: activeUtilityPage === "transfer",
+    metrics: activeUtilityPage === "metrics",
+  }));
+  if (activeUtilityPage !== null && !mountedUtilityPages[activeUtilityPage]) {
+    setMountedUtilityPages({
+      ...mountedUtilityPages,
+      [activeUtilityPage]: true,
+    });
+  }
 
   return (
     <>
-      {shownTarget?.kind === "server" && !modalOpen ? (
-        <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
+      {stableShownTarget?.kind === "server" && !modalOpen ? (
+        <ThreadLinkPrompt threadRef={stableShownTarget.threadRef} />
       ) : null}
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
         {workbenchTarget !== null ? (
@@ -99,21 +273,28 @@ function ChatRouteLayout() {
                 : "pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 overflow-hidden"
             }
           >
-            <SplitWorkbenchHost
-              primaryTarget={workbenchTarget}
-              suspended={false}
-              background={modalOpen || !workbenchVisible}
-            >
-              <ThreadRouteView
-                target={workbenchTarget}
-                background={modalOpen || !workbenchVisible}
-                keepAliveHidden={!workbenchVisible}
-              />
-            </SplitWorkbenchHost>
+            <KeepAliveWorkbench
+              target={workbenchTarget}
+              background={modalOpen || effectiveWorkbenchKeepAliveHidden}
+              keepAliveHidden={effectiveWorkbenchKeepAliveHidden}
+            />
           </div>
         ) : null}
-        {!workbenchVisible ? (
-          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!">
+        {KEEP_ALIVE_UTILITY_PAGES.map((pageKey) =>
+          mountedUtilityPages[pageKey] ? (
+            <KeepAliveUtilitySlot
+              key={pageKey}
+              pageKey={pageKey}
+              active={activeUtilityPage === pageKey}
+              modalOpen={modalOpen}
+            />
+          ) : null,
+        )}
+        {!workbenchVisible && activeUtilityPage === null ? (
+          <div
+            data-slot="workspace-utility-slot"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+          >
             {modalOpen ? <SidebarInset className="h-dvh" /> : <Outlet />}
           </div>
         ) : null}

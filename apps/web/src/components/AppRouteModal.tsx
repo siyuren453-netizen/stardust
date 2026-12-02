@@ -12,11 +12,9 @@ import {
 } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
-import { cn } from "../lib/utils";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
-import { useUtilityTopbarActive } from "./sidebar/utilityTopbarContext";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
@@ -37,7 +35,6 @@ export function AppRouteModal({
   children: ReactNode;
 }) {
   const closeAppModal = useCloseAppModal();
-  const utilityTopbarActive = useUtilityTopbarActive();
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
@@ -74,7 +71,6 @@ export function AppRouteModal({
   return (
     <DialogPrimitive.Root
       open={open}
-      modal={!utilityTopbarActive}
       actionsRef={actionsRef}
       // Portaled layers outside this tree (toasts, Clerk, confirm dialogs) are not backdrop presses.
       disablePointerDismissal
@@ -104,7 +100,7 @@ export function AppRouteModal({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogBackdrop className={cn(utilityTopbarActive && "top-(--workspace-topbar-height)")} />
+        <DialogBackdrop />
         <DialogPrimitive.Viewport
           style={
             {
@@ -115,12 +111,7 @@ export function AppRouteModal({
           }
           // Electron hit-tests drag regions under the backdrop regardless of z-index; without
           // this, presses above the modal move the window instead of dismissing it.
-          className={cn(
-            "fixed z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 lg:p-10",
-            utilityTopbarActive
-              ? "inset-x-0 bottom-0 top-(--workspace-topbar-height)"
-              : "inset-0 sm:pt-(--app-modal-sm-top)",
-          )}
+          className="fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10"
           onPointerDown={(event) => {
             backdropPressRef.current = event.target === event.currentTarget;
           }}

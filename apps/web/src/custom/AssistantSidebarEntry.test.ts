@@ -7,7 +7,9 @@ import { summarizeAssistantHubStatus } from "./assistantHub.logic";
 import {
   collectActiveAssistantFamilyRoots,
   createIncrementalThreadFamilyMounter,
+  isDedicatedDockPath,
   resolveButlerSidebarIndicator,
+  resolveOverviewSidebarIndicator,
 } from "./AssistantSidebarEntry";
 
 const ENV_ID = EnvironmentId.make("env-sidebar-test");
@@ -305,5 +307,57 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     expect(summary.runningCount).toBe(1);
     expect(summary.waitingCount).toBe(1);
     expect(summary.badgeKind).toBe("waiting");
+  });
+
+  it("treats /overview and other dedicated dock routes as non-chat paths", () => {
+    expect(isDedicatedDockPath("/overview")).toBe(true);
+    expect(isDedicatedDockPath("/bots")).toBe(true);
+    expect(isDedicatedDockPath("/bots/detail")).toBe(true);
+    expect(isDedicatedDockPath("/transfer")).toBe(true);
+    expect(isDedicatedDockPath("/metrics")).toBe(true);
+    expect(isDedicatedDockPath("/settings/general")).toBe(true);
+    expect(isDedicatedDockPath("/usage")).toBe(true);
+    expect(isDedicatedDockPath("/")).toBe(false);
+    expect(isDedicatedDockPath("/env-1/thread-1")).toBe(false);
+  });
+
+  it("resolves overview board activity dot prioritizing attention over running and respecting readable environments", () => {
+    const readable = new Set([ENV_ID]);
+    const idleThread = makeThread({ id: ThreadId.make("t-idle"), title: "Idle" });
+    const runningThread = makeThread({
+      id: ThreadId.make("t-run"),
+      title: "Running",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-live"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Claude",
+        lastError: null,
+        updatedAt: "2026-11-30T03:00:00.000Z",
+      },
+    });
+    const attentionThread = makeThread({
+      id: ThreadId.make("t-wait"),
+      title: "Needs approval",
+      hasPendingApprovals: true,
+    });
+    const otherHostAttention = makeThread({
+      environmentId: EnvironmentId.make("env-other"),
+      id: ThreadId.make("t-other"),
+      title: "Other host",
+      hasPendingApprovals: true,
+    });
+
+    expect(resolveOverviewSidebarIndicator([idleThread, otherHostAttention], readable)).toBeNull();
+    expect(resolveOverviewSidebarIndicator([idleThread, runningThread], readable)).toEqual({
+      kind: "running",
+      count: 1,
+    });
+    expect(
+      resolveOverviewSidebarIndicator([idleThread, runningThread, attentionThread], readable),
+    ).toEqual({
+      kind: "attention",
+      count: 1,
+    });
   });
 });

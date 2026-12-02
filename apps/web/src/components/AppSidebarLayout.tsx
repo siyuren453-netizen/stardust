@@ -55,9 +55,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { UtilityQuickNavBar } from "./sidebar/UtilityQuickNavBar";
-import { UtilityTopbarProvider } from "./sidebar/utilityTopbarContext";
-import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -348,15 +346,20 @@ function NarrowViewportRightPanelSidebarGuard({
   readonly viewportWidth: number;
 }) {
   const params = useParams({ strict: false });
-  const pathname = useLocation({ select: (location) => location.pathname });
+  const panelRoutePath = useLocation({
+    select: (location) =>
+      location.pathname === "/pull-requests" || location.pathname === "/issues"
+        ? location.pathname
+        : null,
+  });
   const { setOpen } = useSidebar();
   const routeThreadRef = resolveThreadRouteRef(params);
   const panelThreadKey =
     routeThreadRef !== null
       ? scopedThreadKey(routeThreadRef)
-      : pathname === "/pull-requests"
+      : panelRoutePath === "/pull-requests"
         ? scopedThreadKey(PULL_REQUESTS_PANEL_REF)
-        : pathname === "/issues"
+        : panelRoutePath === "/issues"
           ? scopedThreadKey(ISSUES_PANEL_REF)
           : null;
   const isRightPanelOpen = useRightPanelStore((state) =>
@@ -385,15 +388,7 @@ function NarrowViewportRightPanelSidebarGuard({
   return null;
 }
 
-function SidebarControl({
-  showSidebar,
-  hideDesktopTrigger = false,
-  hideMobileTrigger = false,
-}: {
-  readonly showSidebar: boolean;
-  readonly hideDesktopTrigger?: boolean;
-  readonly hideMobileTrigger?: boolean;
-}) {
+function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -466,8 +461,7 @@ function SidebarControl({
 
   // When expanded on desktop, SidebarChromeHeader hosts the collapse button on the right;
   // when collapsed, this fixed top-left trigger always stays reachable on every platform.
-  const hideTriggerOnDesktop = hideDesktopTrigger || isSidebarVisible;
-  const renderFloatingTrigger = showSidebar && !(hideDesktopTrigger && hideMobileTrigger);
+  const hideTriggerOnDesktop = isSidebarVisible;
 
   return (
     <div
@@ -478,7 +472,7 @@ function SidebarControl({
       )}
       data-sidebar-control=""
     >
-      {renderFloatingTrigger ? (
+      {showSidebar ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
@@ -486,7 +480,6 @@ function SidebarControl({
               className={cn(
                 "pointer-events-auto",
                 hideTriggerOnDesktop && "md:hidden",
-                hideMobileTrigger && "max-md:hidden",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt("Toggle main sidebar")}
@@ -522,8 +515,26 @@ export function AppSidebarLayout({
   }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
+  // Keep-alive tool pages (/overview, /bots, /transfer, /metrics) have no sliding side panels,
+  // so leaving a parked ChatView for them must not toggle PanelAnimationSuppressionProvider or
+  // root data-panel-animations (which would force a full ChatView re-render & style recalc).
+  const panelNavPathname = useLocation({
+    select: (location) =>
+      location.pathname === "/overview" ||
+      location.pathname === "/bots" ||
+      location.pathname === "/transfer" ||
+      location.pathname === "/metrics"
+        ? null
+        : location.pathname,
+  });
+  const isSettingsPath = useLocation({
+    select: (location) => location.pathname.startsWith("/settings"),
+  });
+  const [lastPanelNavKey, setLastPanelNavKey] = useState(panelNavPathname ?? "/");
+  if (panelNavPathname !== null && panelNavPathname !== lastPanelNavKey) {
+    setLastPanelNavKey(panelNavPathname);
+  }
+  const panelAnimationsSuppressed = usePanelNavigationSuppression(lastPanelNavKey);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(platformProfile.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
@@ -558,110 +569,71 @@ export function AppSidebarLayout({
     ...sidebarHeaderInsetStyle,
   } as CSSProperties;
 
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const isUtilityPage = isSidebarUtilityPage(pathname);
-  const isModalPage = isAppModalPage(pathname);
-  const [lastNonModalWasUtility, setLastNonModalWasUtility] = useState(isUtilityPage);
-  const [utilitySidebarPinnedOpen, setUtilitySidebarPinnedOpen] = useState(false);
-
-  if (!isModalPage && lastNonModalWasUtility !== isUtilityPage) {
-    setLastNonModalWasUtility(isUtilityPage);
-    if (!isUtilityPage && utilitySidebarPinnedOpen) {
-      setUtilitySidebarPinnedOpen(false);
-    }
-  }
-
-  const effectiveUtilityPage = isUtilityPage || (isModalPage && lastNonModalWasUtility);
-  const focusSuspended = workbenchMode === "focus" && !pathname.startsWith("/settings");
-  const utilitySidebarShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
-    context: { usagePageOpen: pathname === "/usage" },
-  });
-  const utilitySidebarToggleTooltip = utilitySidebarShortcut
-    ? gt("Toggle main sidebar ({shortcut})", { shortcut: utilitySidebarShortcut })
-    : gt("Toggle main sidebar");
+  const focusSuspended = workbenchMode === "focus" && !isSettingsPath;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <UtilityTopbarProvider value={effectiveUtilityPage}>
-        <SidebarProvider
-          suspended={focusSuspended}
-          ephemeralDesktopOpen={effectiveUtilityPage ? utilitySidebarPinnedOpen : undefined}
-          onEphemeralDesktopOpenChange={
-            effectiveUtilityPage ? setUtilitySidebarPinnedOpen : undefined
+      <SidebarProvider
+        suspended={focusSuspended}
+        onResume={() => {
+          if (focusSuspended) {
+            useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
           }
-          onResume={() => {
-            if (focusSuspended) {
-              useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
-            }
-          }}
-          className="h-dvh! min-h-0!"
-          data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
-          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-          data-utility-topbar={effectiveUtilityPage ? "true" : undefined}
-          storageKey="chat_thread_sidebar_open"
-          style={sidebarProviderStyle}
-        >
-          {showSidebar ? (
-            <>
-              <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
-              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-              <Sidebar
-                side="left"
-                collapsible="offcanvas"
-                data-app-sidebar=""
-                {...sidebarArea}
-                role="navigation"
-                aria-label={gt("Threads")}
-                resizable={{
-                  collapseOnResize: true,
-                  maxWidth: sidebarMaximumWidth,
-                  minWidth: sidebarMinimumWidth,
-                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                    nextWidth <= currentWidth ||
-                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                  onResize: setSidebarWidth,
-                }}
-                style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
-              >
-                {customSidebar && workbenchMode !== "full" ? (
-                  <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                ) : (
-                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                )}
-                <SidebarRail onDoubleClick={resetSidebarWidth} />
-              </Sidebar>
-            </>
-          ) : null}
-          {/* Keep the wrapper around children invariant across utility/session switches so React never unmounts the chat/workbench subtree. */}
-          <div
-            data-slot="workspace-main-shell"
-            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-          >
-            {effectiveUtilityPage ? (
-              <UtilityQuickNavBar
-                showSidebar={showSidebar}
-                sidebarToggleLabel={gt("Toggle main sidebar")}
-                sidebarToggleTooltip={utilitySidebarToggleTooltip}
-                macosCollapsedInset={isMacosDesktop && !isWindowFullscreen}
-              />
-            ) : null}
-            <div
-              data-slot="workspace-content-slot"
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        }}
+        className="h-dvh! min-h-0!"
+        data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
+        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        storageKey="chat_thread_sidebar_open"
+        style={sidebarProviderStyle}
+      >
+        {showSidebar ? (
+          <>
+            <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
+            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            <Sidebar
+              side="left"
+              collapsible="offcanvas"
+              data-app-sidebar=""
+              {...sidebarArea}
+              role="navigation"
+              aria-label={gt("Threads")}
+              resizable={{
+                collapseOnResize: true,
+                maxWidth: sidebarMaximumWidth,
+                minWidth: sidebarMinimumWidth,
+                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                  nextWidth <= currentWidth ||
+                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                onResize: setSidebarWidth,
+              }}
+              style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
-              {children}
-            </div>
+              {customSidebar && workbenchMode !== "full" ? (
+                <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+              ) : (
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              )}
+              <SidebarRail onDoubleClick={resetSidebarWidth} />
+            </Sidebar>
+          </>
+        ) : null}
+        {/* Keep the wrapper around children invariant across utility/session switches so React never unmounts the chat/workbench subtree. */}
+        <div
+          data-slot="workspace-main-shell"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          <div
+            data-slot="workspace-content-slot"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {children}
           </div>
-          <BackgroundThreadAnnouncer />
-          <SidebarControl
-            showSidebar={showSidebar}
-            hideDesktopTrigger={effectiveUtilityPage}
-            hideMobileTrigger={effectiveUtilityPage}
-          />
-          {isElectron ? <HistorySwipeNavigation /> : null}
-        </SidebarProvider>
-      </UtilityTopbarProvider>
+        </div>
+        <BackgroundThreadAnnouncer />
+        <SidebarControl showSidebar={showSidebar} />
+        {isElectron ? <HistorySwipeNavigation /> : null}
+      </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );
 }
