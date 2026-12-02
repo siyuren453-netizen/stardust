@@ -293,10 +293,11 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
         Effect.provideService(
           DesktopLifecycle.DesktopLifecycle,
-          stub.lifecycle ?? {
-            register: Effect.void,
-            relaunch: () => Effect.void,
-          },
+          stub.lifecycle ??
+            DesktopLifecycle.DesktopLifecycle.of({
+              register: () => Effect.void,
+              relaunch: () => Effect.void,
+            }),
         ),
         Effect.provideService(DesktopClerk.DesktopClerk, {
           configure: Effect.void,
@@ -310,9 +311,6 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
           configure: stub.record("menu"),
         }),
-        Effect.provideService(DesktopUpdates.DesktopUpdates, {
-          configure: Effect.void,
-        } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
         Effect.provideService(DesktopLinuxUrlHandler.DesktopLinuxUrlHandler, {
           register: stub.registerLinuxUrlHandler,
         }),
@@ -412,6 +410,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
+          Layer.mock(DesktopUpdates.DesktopUpdates, {
+            configure: Effect.void,
+            prepareInstallOnQuit: Effect.succeed(true),
+          }),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
           Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
           Layer.mock(ElectronMenu.ElectronMenu, {}),
