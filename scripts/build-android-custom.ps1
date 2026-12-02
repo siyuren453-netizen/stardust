@@ -544,6 +544,7 @@ try {
         } finally {
             Pop-Location
         }
+        Set-Content -LiteralPath $FingerprintPath -Value (Get-AndroidNativeFingerprint) -NoNewline -Encoding ASCII
     } else {
         Write-Host "[1/4] 原生指纹一致，复用 Android 工程。" -ForegroundColor Cyan
     }
