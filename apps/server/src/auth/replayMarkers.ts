@@ -19,7 +19,7 @@ const REPLAY_MARKER_PREFIXES = [DPOP_REPLAY_MARKER_PREFIX, ...CLOUD_REPLAY_MARKE
  * for DPoP, 7 for cloud proofs). After that, the time check rejects a replay by
  * itself.
  */
-export const REPLAY_MARKER_MAX_AGE = Duration.days(1);
+const REPLAY_MARKER_MAX_AGE = Duration.minutes(20);
 
 /** Prunes only <marker prefix>*.bin, excluding other secrets and temporary files. */
 export const pruneExpiredReplayMarkers = Effect.fn("replayMarkers.pruneExpired")(function* () {
@@ -61,7 +61,7 @@ export const layer = Layer.effectDiscard(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to prune expired replay markers", { cause }),
       ),
-      Effect.repeat(Schedule.spaced(Duration.hours(1))),
+      Effect.repeat(Schedule.spaced(Duration.minutes(5))),
     ),
   ),
 );
