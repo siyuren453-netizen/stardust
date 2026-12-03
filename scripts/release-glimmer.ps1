@@ -27,7 +27,7 @@ function Invoke-ReleaseCommand {
         if ($AllowMissing -and $Message -match '(?m)^gh: .+\(HTTP 404\)\s*$') { return }
         throw "$Command 执行失败（退出码 $LASTEXITCODE）。$Message"
     }
-    return ($Lines | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | Out-String).Trim()
+    return ($Lines | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | Out-String).Trim([char]13, [char]10)
 }
 
 function Read-GitHub {
@@ -172,12 +172,7 @@ try {
     $Step = '检查仓库状态和发布权限'
     Write-Host "[微光] $Step"
     $null = Invoke-ReleaseCommand gh @('api', "repos/$Repository")
-    $Dirty = @((Invoke-ReleaseCommand git @('status', '--porcelain', '--untracked-files=all')) -split '\r?\n' | Where-Object { $_ })
-    foreach ($Line in $Dirty) {
-        if ($Line.Length -lt 4 -or $Line.Substring(0, 2) -match '[DRCU?!]' -or $Line.Substring(3) -cnotin $ReleaseFiles) {
-            throw '工作区还有其他改动，请先保存到独立提交，再发版。'
-        }
-    }
+    $Dirty = Get-GlimmerReleaseDirtyFiles (Invoke-ReleaseCommand git @('status', '--porcelain', '--untracked-files=all')) $ReleaseFiles
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
     try {
         $Lock = [IO.File]::Open((Join-Path $ReleaseDir '.release-lock'), 'OpenOrCreate', 'ReadWrite', 'None')

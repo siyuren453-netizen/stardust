@@ -63,3 +63,15 @@ function Test-GlimmerPortableVersion {
     return ((Test-Path -LiteralPath $ExePath -PathType Leaf) -and
         (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion -in @($Version, "$Version.0"))
 }
+
+function Get-GlimmerReleaseDirtyFiles {
+    param([string]$PorcelainOutput, [string[]]$AllowedFiles)
+    $Files = @()
+    foreach ($Line in @($PorcelainOutput.Trim([char]13, [char]10) -split '\r?\n' | Where-Object { $_ })) {
+        if ($Line.Length -lt 4 -or $Line.Substring(0, 2) -match '[DRCU?!]' -or $Line.Substring(3) -cnotin $AllowedFiles) {
+            throw '工作区还有其他改动，请先保存到独立提交，再发版。'
+        }
+        $Files += $Line.Substring(3)
+    }
+    return ,$Files
+}

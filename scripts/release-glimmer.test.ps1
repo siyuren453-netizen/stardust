@@ -60,4 +60,14 @@ $Windows.state = 'uploaded'
 $Windows.size = 0
 if (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash) { throw '空包不能用来设为最新。' }
 
+$Allowed = @('GLIMMER_CHANGELOG.md', 'stardust.version.json')
+if ((Get-GlimmerReleaseDirtyFiles '' $Allowed).Count -ne 0) { throw '干净工作区不应返回改动文件。' }
+$Unstaged = Get-GlimmerReleaseDirtyFiles " M GLIMMER_CHANGELOG.md`r`n" $Allowed
+if ($Unstaged.Count -ne 1 -or $Unstaged[0] -cne 'GLIMMER_CHANGELOG.md') { throw '未暂存的更新记录被误判。' }
+$Both = Get-GlimmerReleaseDirtyFiles "M  GLIMMER_CHANGELOG.md`n M stardust.version.json" $Allowed
+if ($Both.Count -ne 2 -or $Both[1] -cne 'stardust.version.json') { throw '多行工作区改动没有正确解析。' }
+Assert-Fails { Get-GlimmerReleaseDirtyFiles " M README.md" $Allowed } '放行了非发版文件的修改。'
+Assert-Fails { Get-GlimmerReleaseDirtyFiles " D GLIMMER_CHANGELOG.md" $Allowed } '放行了发版文件的删除。'
+Assert-Fails { Get-GlimmerReleaseDirtyFiles "?? extra.txt" $Allowed } '放行了未跟踪文件。'
+
 Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'
