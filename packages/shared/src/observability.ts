@@ -588,6 +588,10 @@ function redactExitCredentials(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unk
   return cause === exit.cause ? exit : ExitRuntime.failCause(cause);
 }
 
+const BACKGROUND_ATTRIBUTE = "t3.trace.background";
+export const backgroundSpan = { [BACKGROUND_ATTRIBUTE]: true } as const;
+const SLOW_BACKGROUND_SPAN_NANOS = 200_000_000n;
+
 const ROUTINE_ATTRIBUTE = "t3.trace.routine";
 /** Marks high-volume bookkeeping spans the local trace file may sample. SQLite spans count without it. */
 export const routineSpan = { [ROUTINE_ATTRIBUTE]: true } as const;
@@ -655,7 +659,16 @@ class LocalFileSpan implements Tracer.Span {
     };
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
-    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
+    const dropBackground =
+      this.attributes.get(BACKGROUND_ATTRIBUTE) === true &&
+      ExitRuntime.isSuccess(traceExit) &&
+      this.events.length === 0 &&
+      endTime - this.status.startTime < SLOW_BACKGROUND_SPAN_NANOS;
+    if (
+      this.sampled &&
+      !dropBackground &&
+      !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))
+    ) {
       this.push(spanToTraceRecord(this));
     }
   }
