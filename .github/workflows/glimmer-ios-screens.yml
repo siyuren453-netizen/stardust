@@ -5,6 +5,8 @@ name: Glimmer iOS screens
 
 on:
   push:
+    branches:
+      - glimmer-ios-shots
     tags:
       - "ios-shots-*"
   workflow_dispatch:
