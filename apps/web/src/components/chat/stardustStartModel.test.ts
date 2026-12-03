@@ -5,6 +5,7 @@ import {
   matchesContinueWorkShortcut,
   recentProjectThreads,
   startThreadStatus,
+  startThreadStatusTone,
   startRelativeTime,
 } from "./stardustStartModel";
 describe("recent project starters", () => {
@@ -107,3 +108,10 @@ it.each([
     expect(continueWorkShortcut(2, platform)).toMatchObject({ key: "3", modKey: true, altKey });
   },
 );
+
+it("uses warning only for work that needs attention", () => {
+  expect(startThreadStatusTone("running")).toBe("neutral");
+  expect(startThreadStatusTone("有新结果")).toBe("neutral");
+  expect(startThreadStatusTone("待授权")).toBe("warning");
+  expect(startThreadStatusTone("运行失败")).toBe("destructive");
+});

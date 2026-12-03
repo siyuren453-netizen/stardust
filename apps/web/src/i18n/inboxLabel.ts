@@ -10,6 +10,10 @@ const reasonSources: Readonly<Record<string, string>> = {
   需要解锁: "Needs unlocking",
 };
 
+export function inboxReasonSource(reason: string): string {
+  return reasonSources[reason] ?? reason;
+}
+
 export function inboxLabel(reason: string): string {
-  return uiText(reasonSources[reason] ?? reason);
+  return uiText(inboxReasonSource(reason));
 }
