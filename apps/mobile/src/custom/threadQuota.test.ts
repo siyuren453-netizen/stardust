@@ -194,6 +194,23 @@ describe("threadQuota", () => {
     expect(formatCompactProviderQuotaDetail(overview.activeCard!)).toContain("2/2 可用");
   });
 
+  it("calls a Codex that is not installed unavailable, not out of quota", () => {
+    const missing = makeProvider({
+      instanceId: "codex",
+      driver: "codex",
+      displayName: "Codex",
+      installed: false,
+      availability: "unavailable",
+    });
+    const overview = buildThreadQuotaOverview({
+      providers: [missing],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      now: NOW,
+    });
+    expect(overview.activeCard?.statusText).toBe("不可用");
+  });
+
   it("shows neutral quota label instead of another provider when active provider has no subscription quota", () => {
     const custom = makeProvider({
       instanceId: "custom-api",

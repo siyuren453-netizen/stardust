@@ -193,6 +193,9 @@ export function V5CardStackView(
                 });
               }}
               onDidAppear={() => {
+                // A cold start opening straight into a page can report the root appearing without
+                // a matching disappear; a page finishing its appearance means the root is covered.
+                if (index > 0) props.onRootVisibilityChange?.(false);
                 const source = nativePopSource.current;
                 if (source === route.key) {
                   setNativePopSource(null);

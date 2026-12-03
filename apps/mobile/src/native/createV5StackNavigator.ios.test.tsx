@@ -45,7 +45,10 @@ import {
 const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread" };
 
-function fire(key: string, event: "onWillAppear" | "onWillDisappear" | "onDidDisappear") {
+function fire(
+  key: string,
+  event: "onWillAppear" | "onDidAppear" | "onWillDisappear" | "onDidDisappear",
+) {
   const handler = screens.get(key)?.[event] as (() => void) | undefined;
   if (!handler) throw new Error(`No ${event} for ${key}`);
   act(() => handler());
@@ -96,6 +99,53 @@ it("forgets native Back when a full-screen presentation covers the top card", ()
     fire("home", "onWillAppear");
     fire("thread", "onDidDisappear");
     expect(onNativePopChange).toHaveBeenLastCalledWith("thread");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reports the root covered once a page finishes appearing over it", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const state: StackNavigationState<ParamListBase> = {
+    key: "stack",
+    type: "stack",
+    stale: false,
+    index: 1,
+    routeNames: ["Home", "Thread"],
+    routes: [home, thread],
+    preloadedRoutes: [],
+  };
+  const navigation = { getState: () => state, emit: vi.fn(), dispatch: vi.fn() };
+  const descriptor = (route: typeof home) => ({
+    route,
+    navigation,
+    options: {},
+    render: () => null,
+  });
+  const onRootVisibilityChange = vi.fn();
+  const root = createRoot(document.createElement("div"));
+  try {
+    act(() =>
+      root.render(
+        <V5CardStackView
+          {...({
+            state,
+            navigation,
+            descriptors: { home: descriptor(home), thread: descriptor(thread) },
+            describe: () => descriptor(home),
+          } as unknown as V5StackViewProps)}
+          onRootVisibilityChange={onRootVisibilityChange}
+        />,
+      ),
+    );
+
+    // A cold start into a thread: Home reports appearing, then the thread lands on top of it
+    // without Home ever reporting it disappeared. The tab bar must not stay over the composer.
+    fire("home", "onWillAppear");
+    expect(onRootVisibilityChange).toHaveBeenLastCalledWith(true);
+    fire("thread", "onDidAppear");
+    expect(onRootVisibilityChange).toHaveBeenLastCalledWith(false);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

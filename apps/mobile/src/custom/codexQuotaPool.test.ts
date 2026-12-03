@@ -939,6 +939,23 @@ describe("cross-account Codex reasoning effort memory", () => {
 });
 
 describe("unified quota card builders for mobile providers", () => {
+  it("labels a lone Codex that is not installed unavailable, not out of quota", () => {
+    const summary = buildCodexQuotaPoolSummary({
+      providers: [makeCodexProvider({ id: "codex", installed: false, status: "error" })],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      now: NOW,
+    })!;
+    const card = buildCodexUnifiedQuotaCard({
+      environmentId: "env-1",
+      environmentLabel: null,
+      summary,
+      limitAccountByInstanceId: new Map(),
+      codexPoolWindows: [],
+      t: codexQuotaPoolText,
+    });
+    expect(card.badges.map((badge) => badge.text)).toEqual(["不可用"]);
+  });
+
   it("builds uniform Codex smart pool, Claude, Antigravity (Gemini), Cursor, and HTTP quota cards", () => {
     const codexA = makeCodexProvider({
       id: "codex-a",

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - Host-side simulator capture uses Node subprocess and filesystem APIs directly.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalFetch:off - Host-side simulator capture uses Node subprocess, filesystem and fetch APIs directly.
 /**
  * Screenshots Glimmer's main iOS screens in light and dark against a seeded fixture server.
  * Runs on macOS CI (glimmer-ios-screens.yml). Env: GLIMMER_APP_PATH (required), GLIMMER_BUNDLE_ID,
@@ -338,9 +338,23 @@ interface Screen {
 
 const inBottomBand = (node: UiNode, size: { height: number }) => node.frame.y > size.height * 0.6;
 
-function screens(environmentId: string, threadId: string): Screen[] {
+function screens(environmentId: string, thread: { id: string; title: string }): Screen[] {
+  const threadId = thread.id;
   return [
-    { name: "home", tab: "threads", scrolls: 2 },
+    {
+      name: "home",
+      tab: "threads",
+      scrolls: 2,
+      then: async (udid, capture) => {
+        // Opening a thread from the list is the everyday path; the deep link below is the cold one.
+        const row = new RegExp(`^${thread.title.slice(0, 16).replace(/[^\p{L}\p{N} ]/gu, ".")}`);
+        if (!(await tapLabel(udid, row, (node, size) => !inBottomBand(node, size)))) {
+          throw new Error("no row for the fixture thread on the home list");
+        }
+        await delay(3_000);
+        await capture("thread-from-list");
+      },
+    },
     { name: "assistants", tab: "assistants", scrolls: 1 },
     { name: "board", tab: "board", scrolls: 2 },
     { name: "usage", tab: "usage", scrolls: 3 },
@@ -547,7 +561,7 @@ async function main(): Promise<void> {
         environment.port,
         await issuePairingCredential(environment.baseDir),
       );
-    const list = screens(environment.environmentId, thread.id);
+    const list = screens(environment.environmentId, thread);
     for (const model of DEVICES) {
       try {
         await captureDevice(model, pairingUrl, list, failures);

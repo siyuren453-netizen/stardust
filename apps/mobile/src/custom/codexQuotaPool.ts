@@ -1669,6 +1669,9 @@ export function buildCodexUnifiedQuotaCard(input: {
       badges.push({ text: t(sole.authIssue), tone: "critical" });
     } else if (sole?.blocked) {
       badges.push({ text: t(sole.blocked), tone: "critical" });
+    } else if (sole && !sole.available) {
+      // A missing or disabled Codex has no quota to run out of.
+      badges.push({ text: t("Unavailable"), tone: "muted" });
     } else {
       badges.push(
         resolveStatusBadge(summary.bottleneckRemainingPercent, summary.usableCount > 0, t),

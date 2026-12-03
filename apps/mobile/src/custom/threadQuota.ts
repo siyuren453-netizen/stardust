@@ -363,9 +363,11 @@ export function buildThreadQuotaOverview(input: {
       : (codexSummary.bottleneckRemainingPercent ?? computedHeadline);
     const statusText = codexSummary.poolAuthIssue
       ? t(codexSummary.poolAuthIssue)
-      : codexSummary.usableCount === 0
-        ? t("Exhausted")
-        : null;
+      : codexSummary.availableCount === 0
+        ? t("Unavailable")
+        : codexSummary.usableCount === 0
+          ? t("Exhausted")
+          : null;
     const tone: QuotaRemainingTone = codexSummary.poolAuthIssue
       ? "critical"
       : codexSummary.usableCount === 0
