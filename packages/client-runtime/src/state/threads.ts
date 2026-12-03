@@ -75,6 +75,7 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const MAX_HTTP_MISS_RETRIES = 3;
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -1105,14 +1106,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   yield* markSynchronizing;
-  let awaitingCreation = false;
+  // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
+  let httpMisses = 0;
   yield* watchThreadCreation(
     environmentId,
     threadId,
     Effect.gen(function* () {
       const current = yield* SubscriptionRef.get(state);
-      if (Option.isSome(current.data) || (!awaitingCreation && current.status !== "empty")) return;
-      awaitingCreation = false;
+      if (Option.isSome(current.data) || (httpMisses === 0 && current.status !== "empty")) return;
+      httpMisses = 0;
       yield* SubscriptionRef.update(state, (value) => ({
         ...value,
         status: "synchronizing" as const,
@@ -1136,8 +1138,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
         let current = yield* SubscriptionRef.get(state);
-        // A delete event or a missing HTTP snapshot clears this thread.
-        if (current.status === "deleted") {
+        // A delete event already cleared this thread. Park without opening the socket.
+        if (current.status === "deleted" && httpMisses === 0) {
           return yield* Effect.never;
         }
 
@@ -1174,6 +1176,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* snapshotLoader.load(prepared, threadId);
           switch (httpResult._tag) {
             case "present": {
+              httpMisses = 0;
               if (canLoadHistory && httpResult.history !== undefined) {
                 yield* Ref.set(acceptsBoundedSocketSnapshots, true);
               }
@@ -1202,10 +1205,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               break;
             }
             case "missing": {
-              awaitingCreation = true;
-              yield* setDeleted();
-              // A creation receipt or a new shell row can wake a missing thread.
+              if (current.status !== "deleted") yield* setDeleted();
+              // A 404 also means "not created yet", which settles within a few retries.
+              // After that only a creation signal wakes the thread, so deleted ones stop polling.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              if (httpMisses >= MAX_HTTP_MISS_RETRIES) return yield* Effect.never;
+              yield* Effect.sleep(
+                subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
+              );
+              yield* Queue.offer(resubscribes, undefined);
               return yield* Effect.never;
             }
             case "unavailable": {

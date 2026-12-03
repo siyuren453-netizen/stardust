@@ -921,12 +921,33 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect("does not retry a missing HTTP snapshot without a creation signal", () =>
+  it.effect("keeps asking a mounted thread over HTTP after a miss until it exists", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        httpSnapshots: [
+          { _tag: "missing" },
+          { _tag: "missing" },
+          {
+            _tag: "present",
+            snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
+          },
+        ],
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      yield* TestClock.adjust("250 millis");
+      yield* TestClock.adjust("500 millis");
+      const state = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(3);
+    }),
+  );
+
+  it.effect("stops asking for a missing thread after a few misses until it is created", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ httpSnapshot: { _tag: "missing" } });
       yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
-      yield* TestClock.adjust("40 seconds");
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+      for (let tick = 0; tick < 20; tick++) yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(4);
     }),
   );
 
