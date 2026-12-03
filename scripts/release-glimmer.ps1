@@ -413,7 +413,12 @@ try {
     if ($UpdateLocal) {
         $Step = '更新并重启本机微光'
         Write-Host "[微光] $Step"
-        & (Join-Path $PSScriptRoot 'update-local-glimmer.ps1') -ExpectedVersion $Version -Restart
+        # Run detached: this script usually runs inside Glimmer and is killed with it.
+        $UpdateLog = Join-Path $Root 'release\update-local-glimmer.log'
+        $UpdateCommand = "& '$(Join-Path $PSScriptRoot 'update-local-glimmer.ps1')' -ExpectedVersion $Version -Restart *> '$UpdateLog'"
+        Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $UpdateCommand)
+        Write-Host "已在后台更新本机微光，几秒后会重新打开。出错时看 $UpdateLog。"
     }
     Write-Host "[微光] $Title 发布完成。https://github.com/$Repository/releases/tag/$Tag"
 } catch {

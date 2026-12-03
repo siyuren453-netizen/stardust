@@ -37,18 +37,34 @@ $Running = @(Get-LiveGlimmer)
 if ($Running.Count) {
     if ($Restart) {
         Write-Host '正在退出本机微光，所有本机会话将断开。'
-        $Running | Stop-Process -ErrorAction Stop
-        $Running | Wait-Process -Timeout 15
+        # Child processes exit with the main one, so some PIDs may already be gone.
+        $Running | Stop-Process -Force -ErrorAction SilentlyContinue
+        $Deadline = (Get-Date).AddSeconds(30)
     } else {
         Write-Host '请从托盘退出本机微光，退出后会继续更新。'
-        while (Get-LiveGlimmer) { Start-Sleep -Seconds 2 }
+        $Deadline = [datetime]::MaxValue
+    }
+    while (Get-LiveGlimmer) {
+        if ((Get-Date) -gt $Deadline) { throw '本机微光没能退出，请手动退出后重跑。' }
+        Start-Sleep -Seconds 2
     }
 }
 
 New-Item -ItemType Directory -Path $LiveParent -Force | Out-Null
-$Backup = Join-Path $LiveParent ("win-unpacked.before-" + [guid]::NewGuid().ToString('N'))
-$HasBackup = Test-Path -LiteralPath $Live -PathType Container
-if ($HasBackup) { Move-Item -LiteralPath $Live -Destination $Backup }
+$HasBackup = Test-Path -LiteralPath $LiveExe -PathType Leaf
+$OldVersion = if ($HasBackup) { (Get-Item -LiteralPath $LiveExe).VersionInfo.ProductVersion } else { 'unknown' }
+$Backup = Join-Path $LiveParent "win-unpacked.before-v$OldVersion"
+if ($HasBackup) {
+    if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -Recurse -Force }
+    # Windows can hold file handles for a few seconds after the app exits.
+    for ($Attempt = 1; ; $Attempt++) {
+        try { Move-Item -LiteralPath $Live -Destination $Backup; break }
+        catch {
+            if ($Attempt -ge 15) { throw '旧版文件还被占用，请确认微光已完全退出后重跑。' }
+            Start-Sleep -Seconds 2
+        }
+    }
+}
 try {
     Move-Item -LiteralPath $Next -Destination $Live
 } catch {
