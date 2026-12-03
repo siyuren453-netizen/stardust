@@ -38,7 +38,7 @@ const COPY_ZH = {
   sectionTitle: "高负载并发保护",
   enableTitle: "启用高负载并发保护",
   enableDescription:
-    "限制同时运行的高负载重任务数量，修改即时生效无需重启。不限制 AGY（Antigravity）及正在运行父会话派出的子代理。",
+    "限制同时运行的高负载重任务数量，修改即时生效无需重启。不限制 Antigravity 及正在运行父会话派出的子代理。",
   limitTitle: "同时运行上限",
   limitDescription: "超出上限的新重任务自动排队（默认 {defaultLimit} 个），可随时调整。",
   limitAria: "高负载并发上限",
@@ -69,7 +69,7 @@ const COPY_EN = {
   sectionTitle: "Heavy-load concurrency guard",
   enableTitle: "Enable heavy-load concurrency guard",
   enableDescription:
-    "Limit concurrent heavy tasks to keep the host responsive. Applies immediately. Exempts AGY (Antigravity) and subagents spawned by active parent threads.",
+    "Limit concurrent heavy tasks to keep the host responsive. Applies immediately. Exempts Antigravity and subagents spawned by active parent threads.",
   limitTitle: "Concurrency limit",
   limitDescription: "Extra heavy runs queue automatically (default {defaultLimit}).",
   limitAria: "Heavy-load concurrency limit",

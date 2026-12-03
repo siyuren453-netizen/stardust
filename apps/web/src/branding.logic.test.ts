@@ -4,7 +4,6 @@ import {
   formatAppDisplayName,
   isStableReleaseChannel,
   resolveReleaseStageLabel,
-  resolveServerBackedAppDisplayName,
   resolveServerBackedAppStageLabel,
 } from "./branding.logic";
 import {
@@ -51,15 +50,6 @@ describe("stable release hides the Nightly stage", () => {
     expect(formatAppDisplayName({ baseName: "T3 Stardust", stageLabel: stage })).toBe(
       "T3 Stardust",
     );
-    expect(
-      resolveServerBackedAppDisplayName({
-        baseName: "T3 Stardust",
-        fallbackDisplayName: "T3 Stardust",
-        fallbackStageLabel: stage,
-        primaryServerVersion: NIGHTLY_STAMP,
-        releaseChannel: "stable",
-      }),
-    ).toBe("T3 Stardust");
   });
 
   it("still shows Dev on a stable flag, and Nightly artwork on a nightly build", () => {

@@ -5,7 +5,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
 import { applyThemePalette } from "~/themePalette";
@@ -427,3 +427,32 @@ it("V14 caps cards at two windows, reorders from the keyboard, remembers it and 
     localStorage.removeItem("t3code:usage-limit-card-order:v1");
   }
 });
+
+it.each(["light", "dark"] as const)(
+  "keeps quota figures and windows separate in %s mode",
+  async (appearance) => {
+    using _locale = testUiLocale("zh-CN");
+    using _theme = appleLightTheme();
+    applyThemePalette("apple", appearance);
+    const presentations = fixturePresentations() as never;
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={now} />,
+    );
+    for (const width of [360, 393, 430, 768, 1280]) {
+      await page.viewport(width, 900);
+      const cards = screen.container.querySelectorAll("[data-quota-vessel]");
+      expect(cards.length).toBeGreaterThan(1);
+      for (const card of cards) {
+        const header = card.querySelector("[data-usage-limit-header]")!.getBoundingClientRect();
+        const figure = card.querySelector('[data-lv9~="v13-figure"]')!.getBoundingClientRect();
+        const verdict = card.querySelector("[data-usage-verdict]")!.getBoundingClientRect();
+        const rows = card.querySelector("[data-usage-limit-windows]")!.getBoundingClientRect();
+        expect(header.top - card.getBoundingClientRect().top).toBeLessThan(30);
+        expect(figure.top).toBeGreaterThanOrEqual(header.bottom);
+        expect(verdict.top).toBeGreaterThanOrEqual(figure.bottom);
+        expect(rows.top).toBeGreaterThanOrEqual(verdict.bottom);
+        expect(rows.bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom);
+      }
+    }
+  },
+);

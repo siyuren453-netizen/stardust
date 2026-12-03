@@ -8,12 +8,13 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { collectLimitAccounts, limitPoolId, type LimitPool } from "@t3tools/shared/usageLimits";
 import { CornerUpLeftIcon, RotateCwIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { useUiText } from "~/i18n/useUiText";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getAppModalReturnThreadTarget } from "../sidebar/mainAppLocation";
-import { summarizeHealth, type PoolHealth } from "./limitsHealthModel";
+import { needsQuotaAttention, summarizeHealth, type PoolHealth } from "./limitsHealthModel";
 
 type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
 
@@ -43,15 +44,9 @@ export interface CompassNextMessageResult {
   readonly selection: ModelSelection | null;
 }
 
-function isAlertPool(entry: PoolHealth): boolean {
-  return (
-    entry.runsOutToday || entry.state === "early" || (entry.lowest !== null && entry.lowest <= 20)
-  );
-}
-
 function orbitColor(entry: PoolHealth): string {
-  if (isAlertPool(entry)) return "var(--bad)";
-  if (entry.lowest !== null) return "var(--ok)";
+  if (needsQuotaAttention(entry)) return "var(--bad)";
+  if (entry.tone === "ok") return "var(--ok)";
   return "var(--fg-3)";
 }
 
@@ -133,7 +128,7 @@ function buildCompassGeometry(pools: readonly PoolHealth[]): CompassGeometry {
 /** Returns the 1–2 most ample real pools with live readings for the compass back face. */
 function compassBackupCandidates(pools: readonly PoolHealth[]): readonly PoolHealth[] {
   return pools
-    .filter((entry) => entry.lowest !== null)
+    .filter((entry) => entry.tone === "ok" && entry.lowest !== null)
     .toSorted((a, b) => (b.lowest ?? 0) - (a.lowest ?? 0))
     .slice(0, 2);
 }
@@ -253,38 +248,28 @@ export function UsageLimitsCompass({
   readonly onFocusPool: (poolId: string) => void;
 }) {
   const text = useUiText();
+  const { t: qt } = useQuotaPanelText();
   const [flipped, setFlipped] = useState(false);
   const [queuedPoolId, setQueuedPoolId] = useState<string | null>(null);
-  const outerRef = useRef<HTMLElement>(null);
-  const tiltRef = useRef<HTMLDivElement>(null);
 
   if (health.length === 0) return null;
 
   const summary = summarizeHealth(health);
-  const alertCount = health.filter(isAlertPool).length;
-  const ampleCount = health.filter((entry) => !isAlertPool(entry) && entry.lowest !== null).length;
+  const alertCount = summary.attention;
+  const ampleCount = summary.lasting;
   const geometry = buildCompassGeometry(health);
   const backups = compassBackupCandidates(health);
   const poolById = new Map(pools.map((pool) => [limitPoolId(pool), pool]));
 
   const alertPools = health
-    .filter(isAlertPool)
+    .filter(needsQuotaAttention)
     .toSorted(
       (a, b) =>
         Number(b.runsOutToday) - Number(a.runsOutToday) || (a.lowest ?? 100) - (b.lowest ?? 100),
     );
   const tightest = alertPools[0] ?? null;
   const bestBackup =
-    backups.find((entry) => entry.id !== tightest?.id && !isAlertPool(entry)) ?? null;
-  const anyCredits = health.some((entry) => (entry.credits ?? 0) > 0);
-
-  const headline =
-    alertCount === 0
-      ? text("All orbits ready")
-      : ampleCount > 0
-        ? text("Global capacity ample")
-        : text("All orbits running tight");
-
+    backups.find((entry) => entry.id !== tightest?.id && !needsQuotaAttention(entry)) ?? null;
   const descriptionNode = (() => {
     if (alertCount > 0 && tightest) {
       const hasCard = (tightest.credits ?? 0) > 0 && tightest.redeemable;
@@ -319,44 +304,12 @@ export function UsageLimitsCompass({
           { backup: backupText },
         );
       }
-      return text("{provider} is running low; no ample backup orbit right now.", {
+      return qt("{provider} is running low; no backup has enough quota.", {
         provider: tightest.label,
       });
     }
-    if (anyCredits) {
-      return text(
-        "All orbits are at safe levels; remaining reset cards can wait for next week's peak.",
-      );
-    }
-    return text("All orbits are at safe levels and ready to route.");
+    return null;
   })();
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
-    const outer = outerRef.current;
-    const tilt = tiltRef.current;
-    if (!outer || !tilt) return;
-    const rect = outer.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
-    outer.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
-    outer.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
-    if (
-      event.pointerType === "mouse" &&
-      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    ) {
-      tilt.style.setProperty("--rx", `${((0.5 - y) * 7).toFixed(2)}deg`);
-      tilt.style.setProperty("--ry", `${((x - 0.5) * 8).toFixed(2)}deg`);
-    }
-  };
-
-  const handlePointerLeave = () => {
-    const tilt = tiltRef.current;
-    if (tilt) {
-      tilt.style.setProperty("--rx", "0deg");
-      tilt.style.setProperty("--ry", "0deg");
-    }
-  };
 
   const handleUseBackup = (entry: PoolHealth) => {
     const pool = poolById.get(entry.id);
@@ -374,21 +327,18 @@ export function UsageLimitsCompass({
 
   return (
     <section
-      ref={outerRef}
       data-usage-compass=""
       data-lv9="vessel-outer"
       data-vid="compass"
       data-flipped={flipped || undefined}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
     >
-      <div ref={tiltRef} data-lv9="vessel-tilt">
+      <div data-lv9="vessel-tilt">
         <div data-lv9="vessel-flip">
           <div data-lv9="vessel-face compass-glass" aria-hidden={flipped || undefined}>
             <div data-lv9="vessel-sheen" aria-hidden="true" />
             <div data-lv9="vessel-content">
               <div data-lv9="v-head compass-head-front">
-                <span data-lv9="badge violet">{text("Stardust compass")}</span>
+                <span data-lv9="badge violet">{qt("Quota advice")}</span>
                 <span data-lv9="sp" />
                 <button
                   type="button"
@@ -405,17 +355,7 @@ export function UsageLimitsCompass({
                 </button>
               </div>
               <div data-lv9="compass-stage">
-                <svg
-                  data-lv9="compass-svg"
-                  viewBox="0 0 130 130"
-                  role="img"
-                  aria-label={text(
-                    summary.total === 1
-                      ? "Monitoring {count} compute orbit"
-                      : "Monitoring {count} compute orbits",
-                    { count: summary.total },
-                  )}
-                >
+                <svg data-lv9="compass-svg" viewBox="0 0 130 130" aria-hidden="true">
                   <circle
                     cx="65"
                     cy="65"
@@ -456,46 +396,28 @@ export function UsageLimitsCompass({
                   ))}
                 </svg>
                 <div data-lv9="compass-copy">
-                  <div data-lv9="compass-title">{headline}</div>
-                  <div data-lv9="compass-desc">{descriptionNode}</div>
                   <div data-lv9="compass-badges">
                     {ampleCount > 0 ? (
                       <span data-lv9="badge ok">
-                        {text(ampleCount === 1 ? "{count} ample orbit" : "{count} ample orbits", {
+                        {qt(ampleCount === 1 ? "{count} ample account" : "{count} ample accounts", {
                           count: ampleCount,
                         })}
                       </span>
                     ) : null}
                     {alertCount > 0 ? (
-                      <span data-lv9="badge bad">
-                        {text(alertCount === 1 ? "{count} alert orbit" : "{count} alert orbits", {
+                      <span data-lv9={alertCount === 1 ? "badge warn" : "badge bad"}>
+                        {qt(alertCount === 1 ? "{count} tight account" : "{count} tight accounts", {
                           count: alertCount,
                         })}
                       </span>
                     ) : null}
-                    {ampleCount === 0 && alertCount === 0 ? (
-                      <span data-lv9="badge muted">
-                        {text(
-                          summary.total === 1
-                            ? "{count} orbit monitored"
-                            : "{count} orbits monitored",
-                          { count: summary.total },
-                        )}
-                      </span>
-                    ) : null}
                   </div>
+                  {descriptionNode || ampleCount + alertCount === 0 ? (
+                    <div data-lv9="compass-desc">
+                      {descriptionNode ?? qt("No fresh quota readings")}
+                    </div>
+                  ) : null}
                 </div>
-              </div>
-              <div data-lv9="cap-foot">
-                <span>
-                  {text(
-                    summary.total === 1
-                      ? "Monitoring {count} compute orbit"
-                      : "Monitoring {count} compute orbits",
-                    { count: summary.total },
-                  )}
-                </span>
-                <span data-lv9="compass-foot-status">{text("Stardust routing ready")}</span>
               </div>
             </div>
           </div>
@@ -517,13 +439,13 @@ export function UsageLimitsCompass({
                   }}
                 >
                   <CornerUpLeftIcon aria-hidden="true" />
-                  <span>{text("Back to compass")}</span>
+                  <span>{text("Back")}</span>
                 </button>
               </div>
               <div data-lv9="compass-sub-list">
                 {backups.length > 0 ? (
                   backups.map((entry, index) => {
-                    const tone = isAlertPool(entry)
+                    const tone = needsQuotaAttention(entry)
                       ? entry.state === "tight"
                         ? "warn"
                         : "bad"
@@ -561,7 +483,7 @@ export function UsageLimitsCompass({
                     );
                   })
                 ) : (
-                  <div data-lv9="compass-desc">{text("No backup orbits with live quota yet.")}</div>
+                  <div data-lv9="compass-desc">{qt("No backup with fresh quota readings.")}</div>
                 )}
               </div>
               <div data-lv9="cap-foot">

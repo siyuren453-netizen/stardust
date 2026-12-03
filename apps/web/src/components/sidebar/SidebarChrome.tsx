@@ -15,7 +15,6 @@ import {
   EllipsisIcon,
   MessagesSquareIcon,
   PanelLeftCloseIcon,
-  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -25,7 +24,6 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode, useLegacySidebarEnabled } from "../../hooks/useSettings";
 
 import { useAtomValue } from "@effect/atom-react";
-import { openCommandPalette } from "../../commandPaletteBus";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -94,10 +92,8 @@ import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPrefe
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
-  onFocusSearch,
 }: {
   isElectron: boolean;
-  onFocusSearch?: () => void;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -124,17 +120,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     ? gt("Toggle main sidebar ({shortcut})", { shortcut: toggleShortcut })
     : gt("Toggle main sidebar");
   const actionButtonVariant = backdropVariant !== null ? "media-navigation" : "ghost-muted";
-  const handleSearchClick = () => {
-    if (onFocusSearch) {
-      onFocusSearch();
-      return;
-    }
-    openCommandPalette();
-  };
   const handleSettingsClick = () => {
     if (isMobile) setOpenMobile(false);
     void navigate({ to: "/settings" });
   };
+
   return (
     <div
       className={cn(
@@ -152,7 +142,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden py-0.5 md:top-[calc(-1*var(--liquid-sidebar-inset,0px))]">
         <div className="flex min-w-0 shrink-0 items-center gap-0.5">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
+          <div className="md:[[data-has-activity-rail=true]:has([data-activity-rail-brand])_&]:hidden">
+            <SidebarBrand onBackdrop={backdropVariant !== null} />
+          </div>
           {isElectron ? (
             // Back/forward stay out of sight until the pointer is in the sidebar (or a key focuses
             // them), so the titlebar row stays visually calm at rest.
@@ -170,22 +162,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
         <div className="ml-auto hidden shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag] @[11rem]/sidebar-head:flex">
-          <SharedTooltipTrigger
-            side="bottom"
-            label={gt("Search threads")}
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant={actionButtonVariant}
-                aria-label={gt("Search threads")}
-                data-sidebar-header-action="search"
-                onClick={handleSearchClick}
-              />
-            }
-          >
-            <SearchIcon />
-          </SharedTooltipTrigger>
           <span className="inline-flex md:hidden">
             <QuickPromptsPopover
               side="bottom"

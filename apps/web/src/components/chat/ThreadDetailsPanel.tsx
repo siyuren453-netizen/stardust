@@ -164,7 +164,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const [artifactCount, setArtifactCount] = useState<ArtifactCountState | null>(null);
   const tabLabels: Record<InspectorTab, string> = {
     artifacts:
-      artifactCount?.key === countKey
+      artifactCount?.key === countKey && artifactCount.count > 0
         ? uiText("Artifact {count}", { count: artifactCount.count })
         : uiText("Artifacts"),
     history: uiText("Continuations"),

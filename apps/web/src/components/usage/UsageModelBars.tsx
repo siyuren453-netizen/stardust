@@ -4,7 +4,8 @@ import { useState } from "react";
 import { modelBarGeometry } from "./usageAnalysis";
 import { useUsageDateFormat } from "./useUsageDateFormat";
 import type { MergedUsage } from "@t3tools/shared/usageMerge";
-import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatUsd } from "@t3tools/shared/usageFormat";
+import { formatTokens } from "./usageTokenFormat";
 import type { UsageChartWindow } from "./UsageModelDialog";
 import { useUiText } from "~/i18n/useUiText";
 export function UsageModelBars({

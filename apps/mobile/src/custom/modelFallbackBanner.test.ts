@@ -11,6 +11,11 @@ const { selectionAsyncMock } = vi.hoisted(() => ({
   selectionAsyncMock: vi.fn(async () => undefined),
 }));
 
+vi.mock("gt-react-native", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react-native")>();
+  return { ...actual, useMessages: () => actual.gtFallback };
+});
+
 vi.mock("expo-haptics", () => ({
   selectionAsync: selectionAsyncMock,
 }));
@@ -109,7 +114,7 @@ describe("Mobile ModelFallbackBanner", () => {
     ).toBeNull();
   });
 
-  it("extracts the latest model fallback notice, renders Chinese prompt, triggers onSwitchBack, and auto-hides", () => {
+  it("extracts the latest fallback, renders the notice, and lets the user switch back", () => {
     selectionAsyncMock.mockClear();
     const originalSelection: ModelSelection = {
       instanceId: instanceId("codex-a"),
@@ -154,7 +159,7 @@ describe("Mobile ModelFallbackBanner", () => {
     });
     expect(notice).not.toBeNull();
     expect(formatMobileModelFallbackCopy(notice!, providers).title).toBe(
-      "已从 GPT-6.2 Sol 自动切换到 GPT-6.1 Terra",
+      "Switched from GPT-6.2 Sol to GPT-6.1 Terra",
     );
 
     const onSwitchBack = vi.fn();
@@ -172,8 +177,8 @@ describe("Mobile ModelFallbackBanner", () => {
 
     expect(tree).not.toBeNull();
     const renderedText = collectText(tree);
-    expect(renderedText).toContain("已从 GPT-6.2 Sol 自动切换到 GPT-6.1 Terra");
-    expect(renderedText).toContain("一键切回原模型");
+    expect(renderedText).toContain("Switched from GPT-6.2 Sol to GPT-6.1 Terra");
+    expect(renderedText).toContain("Switch back to the previous model");
 
     const switchButton = findElementByTestId(tree, "model-fallback-switch-back");
     expect(switchButton).not.toBeNull();
@@ -197,6 +202,22 @@ describe("Mobile ModelFallbackBanner", () => {
       }),
     );
     expect(hiddenTree).toBeNull();
+  });
+
+  it("describes a change of account on the same model without repeating the model name", () => {
+    const notice = {
+      id: "switch",
+      fromModel: "gpt-6.2-sol",
+      toModel: "gpt-6.2-sol",
+      fromInstanceId: instanceId("relay-a"),
+      toInstanceId: instanceId("relay-b"),
+      fromSelection: null,
+      reason: "provider_fallback",
+    } as const;
+    expect(formatMobileModelFallbackCopy(notice)).toMatchObject({
+      title: "Continuing with another account",
+      detail: null,
+    });
   });
 
   it("also parses fallback notice from system_notice messages when runs are absent", () => {

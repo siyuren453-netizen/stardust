@@ -793,9 +793,6 @@ export function SwarmBoardView({
               {error}
             </p>
           </div>
-          <Button size="xs" variant="outline" onClick={onRefresh}>
-            {t("Retry scan")}
-          </Button>
         </div>
       ) : null}
 

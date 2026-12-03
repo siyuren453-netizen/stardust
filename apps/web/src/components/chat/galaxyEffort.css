@@ -145,7 +145,7 @@
   color: #fffaff;
   --stardust-accent: #d2befe;
   filter: drop-shadow(0 1px 1px #40237e88) drop-shadow(0 0 4px #dcbdffb0);
-  animation: gx-float 3.2s ease-in-out infinite;
+  animation: gx-float 3.2s ease-in-out 1;
 }
 .gx-star {
   position: relative;
@@ -187,7 +187,7 @@
   stroke-linejoin: round;
 }
 .gx[data-awake] [data-eye] {
-  animation: gx-blink 4.8s linear infinite;
+  animation: gx-blink 4.8s linear 1;
 }
 @keyframes gx-blink {
   0%,

@@ -1,4 +1,4 @@
-import { uiText } from "../../i18n";
+import { uiText, displayThreadTitle } from "../../i18n";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { type BoardTask } from "../../taskBoard.logic";
@@ -713,7 +713,7 @@ export function WorkbenchInbox({
                             <InboxQuickActions
                               mode="done"
                               threadRef={ref}
-                              title={thread.title}
+                              title={displayThreadTitle(thread.title)}
                               onRestore={() => reopenThread(thread)}
                               onOpen={() => navigate(ref)}
                             />

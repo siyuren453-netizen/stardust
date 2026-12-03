@@ -30,8 +30,9 @@ import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoord
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startWebPushSync } from "./custom/webPushClient";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
-import { appBaseName, appDisplayName, APP_STAGE_LABEL, RELEASE_CHANNEL } from "./branding";
-import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
+import { resolveWindowTitle } from "./branding.logic";
+import { displayThreadTitle, uiText } from "./i18n";
+import { isChineseLocale } from "./i18n/customLocale";
 import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
@@ -45,8 +46,10 @@ import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLoca
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
+  isClientSettingsHydrated,
   startModelPreferencesMigration,
   subscribeClientSettings,
+  subscribeClientSettingsHydration,
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
@@ -64,7 +67,7 @@ import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
-import { startI18n, subscribeI18n } from "./i18n/runtime";
+import { getRequestedUiLocale, startI18n, subscribeI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
@@ -165,6 +168,7 @@ function startDocumentTitle(router: AppRouter): void {
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
   const write = () => {
+    if (!isClientSettingsHydrated()) return;
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
     const thread =
@@ -179,17 +183,11 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
+    const locale = isChineseLocale(getRequestedUiLocale()) ? "zh-CN" : "en";
     const title = resolveWindowTitle({
-      appDisplayName: resolveServerBackedAppDisplayName({
-        baseName: appBaseName(),
-        fallbackDisplayName: appDisplayName(),
-        fallbackStageLabel: APP_STAGE_LABEL,
-        releaseChannel: RELEASE_CHANNEL,
-        primaryServerVersion:
-          appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
-      }),
+      appDisplayName: uiText("Glimmer", undefined, locale),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
+      threadTitle: thread ? displayThreadTitle(thread.title, locale) : null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
@@ -231,6 +229,7 @@ function startDocumentTitle(router: AppRouter): void {
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
+  subscribeClientSettingsHydration(write);
   subscribeI18n(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);

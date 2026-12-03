@@ -64,6 +64,10 @@ export type ModelOption = {
   readonly providerSubProviders?: T3ServerConfig["providers"][number]["subProviders"];
 };
 
+export function normalizeModelDisplayName(name: string): string {
+  return name.replace(/\b(GPT-\d+(?:\.\d+)?)-([A-Za-z][A-Za-z0-9]*)\b/gu, "$1 $2");
+}
+
 type ProviderUpdateRequired = Pick<
   T3ServerConfig["providers"][number],
   "driver" | "updateRequiredModels" | "versionAdvisory"
@@ -424,7 +428,7 @@ export function buildModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
-        label: model.name,
+        label: normalizeModelDisplayName(model.name),
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,

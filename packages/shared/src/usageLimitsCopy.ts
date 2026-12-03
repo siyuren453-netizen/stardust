@@ -17,6 +17,7 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { formatUsageErrorForClient } from "./usageFormatCopy.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -59,9 +60,12 @@ export function cursorUsageWindowDetails(
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
   resolve: MFunctionType = mFallback,
+  showEnvironmentNames = true,
 ) {
   return collectExternalUsageLinksWith(presentations, (provider, environment) =>
-    resolve(msg("{provider} on {environment}", { provider, environment })),
+    showEnvironmentNames
+      ? resolve(msg("{provider} on {environment}", { provider, environment }))
+      : provider,
   );
 }
 
@@ -83,9 +87,11 @@ export function limitsNotice(
 export function collectLimitNotices(
   presentations: LimitPresentations,
   resolve: MFunctionType = mFallback,
+  showEnvironmentNames = presentations.size > 1,
+  sourceName: (label: string) => string = (label) => label,
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
-    presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
+    showEnvironmentNames ? `${environmentLabel} · ${subject}` : subject;
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
@@ -106,7 +112,9 @@ export function collectLimitNotices(
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
-        notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
+        notices.add(
+          `${label(environmentLabel, sourceName(source.label))}: ${formatUsageErrorForClient(source.error, resolve)}`,
+        );
       } else if (
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
         0
@@ -114,7 +122,7 @@ export function collectLimitNotices(
         notices.add(
           resolve(
             msg("{source}: No accounts reported.", {
-              source: label(environmentLabel, source.label),
+              source: label(environmentLabel, sourceName(source.label)),
             }),
           ),
         );
@@ -123,7 +131,7 @@ export function collectLimitNotices(
         const name = failedAccounts.get(account);
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, resolve);
-        notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
+        notices.add(`${label(environmentLabel, sourceName(source.label))} · ${name}: ${notice}`);
       }
     }
   }

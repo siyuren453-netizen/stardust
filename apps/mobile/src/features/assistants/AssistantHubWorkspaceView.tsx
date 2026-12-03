@@ -2070,32 +2070,6 @@ export function MobileAssistantConversationView(props: {
       >
         {props.chat.name}
       </AppText>
-      {props.chat.isButler ? (
-        <View
-          style={{
-            height: 19,
-            paddingHorizontal: 6,
-            borderRadius: 6,
-            borderWidth: 1,
-            borderColor: depthTokens.t4,
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <AppText
-            style={{
-              fontSize: 10.5,
-              lineHeight: 13,
-              fontWeight: "500",
-              color: depthTokens.t2,
-              includeFontPadding: false,
-            }}
-          >
-            常驻
-          </AppText>
-        </View>
-      ) : null}
       {hasMultipleConversations ? (
         <View className="flex-row items-center gap-0.5">
           <AppText
@@ -2147,32 +2121,6 @@ export function MobileAssistantConversationView(props: {
       >
         {props.chat.name}
       </AppText>
-      {props.chat.isButler ? (
-        <View
-          style={{
-            height: 20,
-            paddingHorizontal: 7,
-            borderRadius: 6,
-            borderWidth: 1,
-            borderColor: depthTokens.t4,
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <AppText
-            style={{
-              fontSize: 11,
-              lineHeight: 14,
-              fontWeight: "500",
-              color: depthTokens.t2,
-              includeFontPadding: false,
-            }}
-          >
-            常驻
-          </AppText>
-        </View>
-      ) : null}
       {hasMultipleConversations ? (
         <SymbolView name="chevron.down" size={11} tintColor={depthTokens.t3} />
       ) : null}
@@ -3652,30 +3600,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               >
                 {existingButler.name}
               </AppText>
-              <View
-                style={{
-                  height: 20,
-                  paddingHorizontal: 7,
-                  borderRadius: 6,
-                  borderWidth: 1,
-                  borderColor: depthTokens.t4,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <AppText
-                  style={{
-                    fontSize: 11,
-                    lineHeight: 14,
-                    fontWeight: "500",
-                    color: depthTokens.t2,
-                    includeFontPadding: false,
-                  }}
-                >
-                  常驻
-                </AppText>
-              </View>
             </View>
 
             {butlerPresentation.statusTone === "waiting" ? (
@@ -3866,30 +3790,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               >
                 {butlerDraft.name}
               </AppText>
-              <View
-                style={{
-                  height: 20,
-                  paddingHorizontal: 7,
-                  borderRadius: 6,
-                  borderWidth: 1,
-                  borderColor: depthTokens.t4,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <AppText
-                  style={{
-                    fontSize: 11,
-                    lineHeight: 14,
-                    fontWeight: "500",
-                    color: depthTokens.t2,
-                    includeFontPadding: false,
-                  }}
-                >
-                  常驻
-                </AppText>
-              </View>
             </View>
 
             <View

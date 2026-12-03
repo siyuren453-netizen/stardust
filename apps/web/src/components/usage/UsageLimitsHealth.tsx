@@ -1,5 +1,6 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { type CSSProperties, useState } from "react";
+import { useQuotaPanelText, type QuotaPanelTranslator } from "../../custom/i18n/quotaPanelText";
 import { useUiText } from "~/i18n/useUiText";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -11,7 +12,7 @@ import {
 
 type UiText = ReturnType<typeof useUiText>;
 
-export function gapText(text: UiText, ms: number): string {
+export function gapText(text: QuotaPanelTranslator, ms: number): string {
   const { unit, count } = gapParts(ms);
   return unit === "day"
     ? text(count === 1 ? "{count} day gap" : "{count} days gap", { count })
@@ -64,13 +65,16 @@ export function StardustOrbitMeter({
   readonly onFocusPool: (poolId: string) => void;
 }) {
   const text = useUiText();
+  const { t: qt } = useQuotaPanelText();
   const [flipped, setFlipped] = useState(false);
   const read = pools.filter((pool) => pool.lowest !== null);
   const pooled = pooledRemaining(read);
   if (pooled === null) return null;
   const ranked = read.toSorted((a, b) => (b.lowest ?? 0) - (a.lowest ?? 0));
   const best = ranked[0]!;
-  const fullBackups = ranked.filter((pool) => (pool.lowest ?? 0) >= 80).length;
+  const fullBackups = ranked.filter(
+    (pool) => pool.tone === "ok" && (pool.lowest ?? 0) >= 80,
+  ).length;
   const circumference = 2 * Math.PI * 39;
   // Place highest-remaining node at 12 o'clock and lowest last so warning rings sit cleanly on the lower arc.
   const nodes = ranked.slice(0, 6);
@@ -84,8 +88,7 @@ export function StardustOrbitMeter({
           <div data-lv9="holo-face liquid-front" aria-hidden={flipped || undefined}>
             <div data-lv9="liquid-specular" aria-hidden="true" />
             <div data-lv9="holo-row">
-              <span data-lv9="badge ac">{text("Stardust orbit")}</span>
-              <span>{text("Tap to flip")}</span>
+              <span data-lv9="badge ac">{qt("Average remaining quota")}</span>
             </div>
             <div data-lv9="orbit-stage">
               <svg
@@ -178,12 +181,12 @@ export function StardustOrbitMeter({
                     )
                   : text("No near-full backup right now")}
               </span>
-              <b>{text("Flip for routing →")}</b>
+              <b>{qt("View account quotas")}</b>
             </div>
           </div>
           <div data-lv9="holo-face liquid-back" aria-hidden={!flipped || undefined}>
             <div data-lv9="holo-row">
-              <b>{text("Routing suggestions")}</b>
+              <b>{qt("Account quotas")}</b>
               <span>{text("Flip back")}</span>
             </div>
             <div data-lv9="holo-recs">
@@ -213,15 +216,13 @@ export function StardustOrbitMeter({
                         {pool.label} · {Math.round(pool.lowest ?? 0)}%
                       </b>
                       <small data-lv9={tone}>
-                        {pool === best
-                          ? pool.gapMs === null
-                            ? text("Most quota left · no gap this week")
-                            : text("Most quota left")
-                          : pool.runsOutToday
-                            ? text("Runs out today")
-                            : pool.gapMs !== null
-                              ? gapText(text, pool.gapMs)
-                              : text("Lasts until reset")}
+                        {pool.gapMs !== null
+                          ? gapText(qt, pool.gapMs)
+                          : pool.tone === "ok"
+                            ? text("Lasts until reset")
+                            : pool.tone === null
+                              ? qt("No fresh quota readings")
+                              : qt("Running low")}
                       </small>
                     </span>
                     <span data-lv9="holo-go">{text("View")}</span>
@@ -229,28 +230,14 @@ export function StardustOrbitMeter({
                 );
               })}
             </div>
-            <div data-lv9="holo-note">{text("Live quota · nothing here is sample data")}</div>
           </div>
         </div>
       </div>
       <div data-lv9="v4-orbit-copy">
-        <div data-lv9="v4-orbit-badges">
-          <span data-lv9="badge ac">{text("Stardust orbit")}</span>
-          <span data-lv9="badge muted">{text("Liquid glass 3D flip card")}</span>
-        </div>
-        <h2>{text("Stardust orbit energy meter")}</h2>
-        <p>
-          {text(
-            "The ring is the average of each subscription's lowest remaining quota; nodes on the orbit are your subscriptions, ringed when 20% or less is left. Flip the card for which one to use next.",
-          )}
-        </p>
         <div data-lv9="v4-orbit-actions">
           <button type="button" data-lv9="chip-btn" onClick={toggleFlip}>
-            {flipped ? text("Flip back") : text("Flip to see suggestions")}
+            {flipped ? text("Flip back") : qt("View account quotas")}
           </button>
-          <span data-lv9="v4-orbit-hint">
-            {text("Move mouse for liquid-glass refraction; click card or button to flip 180°")}
-          </span>
         </div>
       </div>
     </section>

@@ -295,6 +295,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   const [sessionTimeRange, setSessionTimeRange] = useState<PanoramicTimeRange>("all");
   const [selectedAgentId, setSelectedAgentId] = useState<string>(ALL_AGENTS_VALUE);
   const [sessionIncludeArchived, setSessionIncludeArchived] = useState(false);
+  const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
   const [sessionStatusFilter, setSessionStatusFilter] = useState<PanoramicBucketFilter>("all");
   const [sessionQuery, setSessionQuery] = useState("");
 
@@ -801,6 +802,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     aria-selected={selected}
                     onClick={() => {
                       setActiveTab(tab.id);
+                      setCompactFiltersOpen(false);
                       setNowMs(Date.now());
                     }}
                     className={cn(
@@ -849,15 +851,36 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                 </SelectPopup>
               </Select>
             ) : null}
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              aria-label={t("Refresh board")}
-              disabled={swarmLoading}
-              onClick={() => void handleManualRefresh()}
-            >
-              <RefreshCwIcon />
-            </Button>
+            {activeTab !== "swarm" ? (
+              <>
+                <div className="@min-[48rem]/panoramic:hidden">
+                  <Button
+                    size="icon-sm"
+                    variant={
+                      (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
+                        ? "secondary"
+                        : "ghost-muted"
+                    }
+                    aria-label={t("Filters")}
+                    aria-expanded={compactFiltersOpen}
+                    onClick={() => setCompactFiltersOpen((open) => !open)}
+                  >
+                    <SlidersHorizontalIcon aria-hidden />
+                  </Button>
+                </div>
+                <div className="flex h-full items-center">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={t("Refresh board")}
+                    disabled={swarmLoading}
+                    onClick={() => void handleManualRefresh()}
+                  >
+                    <RefreshCwIcon aria-hidden />
+                  </Button>
+                </div>
+              </>
+            ) : null}
           </div>
         </WorkspacePageHeader>
 
@@ -870,12 +893,17 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + segmented control & search */}
-            <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
+            <div
+              className={cn(
+                "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
+                !compactFiltersOpen && "@max-[48rem]/panoramic:hidden",
+              )}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
                     filterKey="all"
@@ -1113,7 +1141,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   <p className="text-xs font-medium text-foreground">
                     {hasSessionFilter ? t("No matching threads") : t("No sessions yet")}
                   </p>
-                  <p className="text-2xs text-muted-foreground">
+                  <p className="text-2xs text-pretty text-muted-foreground">
                     {hasSessionFilter ? t("No matching threads hint") : t("No sessions hint")}
                   </p>
                   {hasSessionFilter ? (
@@ -1140,12 +1168,17 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         ) : activeTab === "assistants" && assistantsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Layer 2: Compact filter pills + filter controls */}
-            <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
+            <div
+              className={cn(
+                "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
+                !compactFiltersOpen && "@max-[48rem]/panoramic:hidden",
+              )}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
                     filterKey="all"
@@ -1157,7 +1190,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   <TallyFilterButton
                     filterKey="running"
                     count={assistantsData.kpi.running}
-                    label={t("KPI running short")}
+                    label={t("KPI in progress")}
                     tone="running"
                     selected={assistantStatusFilter === "running"}
                     onClick={() => handleAssistantStatusClick("running")}
@@ -1165,7 +1198,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   <TallyFilterButton
                     filterKey="needs_you"
                     count={assistantsData.kpi.needsYou}
-                    label={t("KPI waiting short")}
+                    label={t("KPI needs you")}
                     tone="needs_you"
                     selected={assistantStatusFilter === "needs_you"}
                     onClick={() => handleAssistantStatusClick("needs_you")}
@@ -1181,7 +1214,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   <TallyFilterButton
                     filterKey="done"
                     count={assistantsData.kpi.done}
-                    label={t("KPI has result")}
+                    label={t("KPI completed")}
                     selected={assistantStatusFilter === "done"}
                     onClick={() => handleAssistantStatusClick("done")}
                   />
@@ -1313,7 +1346,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                       ? t("No assistants configured")
                       : t("No matching assistants")}
                   </p>
-                  <p className="text-2xs text-muted-foreground">
+                  <p className="text-2xs text-pretty text-muted-foreground">
                     {assistantsData.totalAssistantCount === 0
                       ? t("No assistants hint")
                       : t("No matching threads hint")}

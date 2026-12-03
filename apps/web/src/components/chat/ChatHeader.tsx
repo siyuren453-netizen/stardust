@@ -1,4 +1,4 @@
-import { uiText } from "~/i18n";
+import { displayThreadTitle } from "~/i18n";
 
 import {
   AuthOrchestrationOperateScope,
@@ -13,7 +13,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -91,8 +91,7 @@ export const ChatHeader = memo(function ChatHeader({
   swarmBoardControl,
 }: ChatHeaderProps) {
   const gt = useGT();
-  const localizedThreadTitle =
-    activeThreadTitle === "New thread" ? uiText("New thread") : activeThreadTitle;
+  const localizedThreadTitle = displayThreadTitle(activeThreadTitle, useLocale());
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);

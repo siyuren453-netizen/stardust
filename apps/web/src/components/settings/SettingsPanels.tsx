@@ -522,7 +522,8 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="notifications" title={gt("Notifications")}>
         <NotificationSettings />
         <SettingsRow
-          {...setting("in-app-notifications")}
+          id="in-app-notifications"
+          title={gt("In-app notifications")}
           description={
             <T>
               Show a toast when another thread finishes, fails, or needs input or approval while

@@ -18,12 +18,21 @@ function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
 
 const injectedDesktopAppBranding = readInjectedDesktopAppBranding();
 const HOSTED_APP_CHANNEL: "latest" | "nightly" | null = null;
-// oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Matches legacy upstream brand names so they normalize to the localized app name.
-const stardustNames = new Set(["Stardust", "星尘", "T3 Stardust", "T3 星尘版", "T3 Code"]);
+/* oxlint-disable t3code/no-hardcoded-ui-han -- Legacy and current brand names normalize to the localized app name. */
+const stardustNames = new Set([
+  "Stardust",
+  "Glimmer",
+  "微光",
+  "星尘",
+  "T3 Stardust",
+  "T3 星尘版",
+  "T3 Code",
+]);
+/* oxlint-enable t3code/no-hardcoded-ui-han */
 export function appBaseName(): string {
   if (platformProfile.isWindowsDesktop) return STARDUST_WINDOWS_BRAND.displayName;
   const name = injectedDesktopAppBranding?.baseName;
-  return !name || stardustNames.has(name) ? uiText("Stardust") : name;
+  return !name || stardustNames.has(name) ? uiText("Glimmer") : name;
 }
 // Set by the stable release build (VITE_RELEASE_CHANNEL=stable). Such a build hides the Nightly
 // stage even though it carries the upstream nightly version stamp.

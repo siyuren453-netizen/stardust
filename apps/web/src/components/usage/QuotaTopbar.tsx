@@ -1,6 +1,7 @@
 import { UsageSegments } from "./UsageSegments";
 import { Toggle } from "../ui/toggle-group";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
@@ -87,7 +88,11 @@ import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/Cus
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
-import { quotaPlanLabel, quotaWindowLabel } from "./usageQuotaPresentation";
+import {
+  quotaPlanLabel,
+  quotaWindowLabel,
+  summaryQuotaWindowLabel,
+} from "./usageQuotaPresentation";
 import { quotaPanelText, useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import {
   formatQuotaAccountIdentity,
@@ -254,42 +259,6 @@ function QuotaRingGauge({
 
 /** The popup's open settle duration; deferred refresh runs after it settles. */
 const QUOTA_OPEN_SETTLE_MS = 320;
-
-/** Smoothly counts numeric percentage updates on the text node without triggering extra React renders. */
-function SmoothPercent({ value }: { readonly value: number | null }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const previousRef = useRef<number | null>(value);
-  const text = value === null ? "–" : `${value}%`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a finite 320ms rAF text-node transition only when the percentage changes
-  useEffect(() => {
-    const node = ref.current;
-    const from = previousRef.current;
-    previousRef.current = value;
-    if (!node || value === null) return;
-    if (
-      from === null ||
-      from === value ||
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    ) {
-      node.textContent = `${value}%`;
-      return;
-    }
-    const start = performance.now();
-    const duration = 320;
-    let frame = 0;
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      node.textContent = `${Math.round(from + (value - from) * eased)}%`;
-      if (progress < 1) {
-        frame = requestAnimationFrame(step);
-      }
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [value]);
-  return <span ref={ref}>{text}</span>;
-}
 
 const QUOTA_ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
@@ -921,11 +890,16 @@ export function QuotaTopbarView({
                     remaining={item.remaining}
                     tone={item.tone}
                   />
+                  {item.window && item.remaining !== null && !isAlertText ? (
+                    <span data-quota-capsule-window="">
+                      {summaryQuotaWindowLabel(item.window, qt)}
+                    </span>
+                  ) : null}
                   <span className={styles["qs-val"]} data-tone={item.tone}>
                     {isAlertText ? (
                       "!"
                     ) : item.remaining !== null ? (
-                      <SmoothPercent key={item.account.id} value={item.remaining} />
+                      <span>{item.remaining}%</span>
                     ) : (
                       "–"
                     )}
@@ -1770,6 +1744,7 @@ export function SidebarQuotaSummaryCardView({
   openOnHover = true,
   className,
 }: SidebarQuotaSummaryCardViewProps) {
+  const messages = useMessages();
   const gt = useGT();
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
@@ -1884,6 +1859,9 @@ export function SidebarQuotaSummaryCardView({
                     <span className={styles["quota-summary-label"]} data-tone={tone}>
                       {row.shortLabel}
                     </span>{" "}
+                    {row.window && row.remainingPercent !== null ? (
+                      <span>{summaryQuotaWindowLabel(row.window, qt)} </span>
+                    ) : null}
                     <span
                       className={cn(QUOTA_ROUNDED_NUM_CLASS, styles["quota-summary-pct"])}
                       data-tone={tone}
@@ -1966,12 +1944,19 @@ export function SidebarQuotaSummaryCardView({
                             }}
                           />
                         </span>
-                        <span
-                          data-sidebar-quota-value=""
-                          data-tone={tone}
-                          className={cn(QUOTA_ROUNDED_NUM_CLASS, styles["quota-summary-pct"])}
-                        >
-                          {formatSummaryPercentText(row)}
+                        <span className="flex items-center gap-1 whitespace-nowrap">
+                          {row.window && row.remainingPercent !== null ? (
+                            <span data-sidebar-quota-window="">
+                              {summaryQuotaWindowLabel(row.window, qt)}
+                            </span>
+                          ) : null}
+                          <span
+                            data-sidebar-quota-value=""
+                            data-tone={tone}
+                            className={cn(QUOTA_ROUNDED_NUM_CLASS, styles["quota-summary-pct"])}
+                          >
+                            {formatSummaryPercentText(row)}
+                          </span>
                         </span>
                       </div>
                     );
@@ -2121,7 +2106,7 @@ export function SidebarQuotaSummaryCardView({
                     </div>
                     {source.error ? (
                       <p className="text-xs font-medium text-destructive-foreground">
-                        {source.error}
+                        {formatUsageErrorForClient(source.error, messages)}
                       </p>
                     ) : source.windows.length > 0 ? (
                       <div className="flex flex-col gap-1">

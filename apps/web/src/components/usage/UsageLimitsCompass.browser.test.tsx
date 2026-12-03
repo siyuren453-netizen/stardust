@@ -230,33 +230,9 @@ it("replaces empty slots with the V9 stardust compass card driven by live health
   expect(compass.textContent).toContain("Codex");
   expect(compass.textContent).toContain("ChatGPT Pro");
   expect(compass.textContent).toContain("Antigravity 98%");
-  expect(compass.textContent).toContain("2 轨充盈");
-  expect(compass.textContent).toContain("1 轨预警");
-  expect(compass.textContent).toContain("实时监测 3 条算力轨道");
+  expect(compass.textContent).toContain("2 个充足");
+  expect(compass.textContent).toContain("1 个紧张");
 
-  // Pointer tilt updates CSS vars on mouse move and resets on leave.
-  compass.dispatchEvent(
-    new PointerEvent("pointermove", {
-      bubbles: true,
-      pointerType: "mouse",
-      clientX: compass.getBoundingClientRect().left + 10,
-      clientY: compass.getBoundingClientRect().top + 10,
-    }),
-  );
-  const tilt = compass.querySelector<HTMLElement>('[data-lv9~="vessel-tilt"]')!;
-  expect(tilt.style.getPropertyValue("--rx")).not.toBe("");
-  expect(tilt.style.getPropertyValue("--ry")).not.toBe("");
-  compass.dispatchEvent(
-    new PointerEvent("pointerout", {
-      bubbles: true,
-      pointerType: "mouse",
-      relatedTarget: document.body,
-    }),
-  );
-  expect(tilt.style.getPropertyValue("--rx")).toBe("0deg");
-  expect(tilt.style.getPropertyValue("--ry")).toBe("0deg");
-
-  // Flip to back face and back to front face; hidden face gets pointer-events: none.
   const flipBtn = compass.querySelector<HTMLButtonElement>('[data-flip-id="compass"]')!;
   await userEvent.click(flipBtn);
   expect(compass.hasAttribute("data-flipped")).toBe(true);
@@ -361,8 +337,7 @@ it("also applies next-message switch to a local draft thread when returning to a
   );
 
   const compass = screen.container.querySelector<HTMLElement>("[data-usage-compass]")!;
-  expect(compass.textContent).toContain("全轨道满血就绪");
-  expect(compass.textContent).toContain("3 轨充盈");
+  expect(compass.textContent).toContain("3 个充足");
   expect(compass.textContent).not.toContain("alert orbits");
 
   await userEvent.click(compass.querySelector<HTMLButtonElement>('[data-flip-id="compass"]')!);

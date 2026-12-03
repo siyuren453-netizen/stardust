@@ -1,6 +1,6 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party API balance panel intentionally renders concise Chinese copy */
+import { useGT } from "gt-react-native";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatTokensCompact } from "@t3tools/shared/usageFormat";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -9,6 +9,7 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinuteMs } from "../lib/clock";
 import { cn } from "../lib/cn";
 import {
@@ -17,10 +18,11 @@ import {
   type GlimmerDepthTokens,
 } from "../lib/glimmerDepthSurface";
 import {
-  codexQuotaPoolText,
+  useCodexQuotaPoolText,
   formatCodexResetDuration,
   quotaRemainingTone,
   type QuotaRemainingTone,
+  type CodexQuotaPoolTranslator,
 } from "./codexQuotaPool";
 import {
   getCustomApiBalanceSnapshotVersion,
@@ -51,36 +53,36 @@ const STANDARD_TEXT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
   unavailable: "text-foreground-muted",
 };
 
-function formatBalanceWindowLabel(label: string): string {
+function formatBalanceWindowLabel(label: string, gt: ReturnType<typeof useGT>): string {
   const trimmed = label.trim();
-  if (!trimmed) return "周期";
-  if (/^(?:5h|5[- ]?hours?|five[- ]?hours?|session)$/iu.test(trimmed)) return "5H";
-  if (/^(?:daily|day|today|24h|1d)$/iu.test(trimmed)) return "日";
-  if (/^(?:weekly|week|7d|7[- ]?days?)$/iu.test(trimmed)) return "周";
-  if (/^(?:monthly|month|30d|30[- ]?days?)$/iu.test(trimmed)) return "月";
+  if (!trimmed) return gt("Period");
+  if (/^(?:5h|5[- ]?hours?|five[- ]?hours?|session)$/iu.test(trimmed)) return gt("5 hours");
+  if (/^(?:daily|day|today|24h|1d)$/iu.test(trimmed)) return gt("Daily");
+  if (/^(?:weekly|week|7d|7[- ]?days?)$/iu.test(trimmed)) return gt("Weekly");
+  if (/^(?:monthly|month|30d|30[- ]?days?)$/iu.test(trimmed)) return gt("Monthly");
   return trimmed;
 }
 
-function formatBalanceExpiryDate(raw: string | undefined): string | null {
+function formatBalanceExpiryDate(raw: string | undefined, locale: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const parsed = Date.parse(trimmed);
   if (!Number.isFinite(parsed)) return trimmed;
-  const date = new Date(parsed);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return new Date(parsed).toLocaleDateString(locale, { dateStyle: "medium" });
 }
 
-function formatWindowResetText(resetAt: string | undefined, nowMs: number): string | null {
+function formatWindowResetText(
+  resetAt: string | undefined,
+  nowMs: number,
+  t: CodexQuotaPoolTranslator,
+): string | null {
   if (!resetAt) return null;
   const parsed = Date.parse(resetAt);
   if (!Number.isFinite(parsed)) return null;
   const diffMs = parsed - nowMs;
-  if (diffMs <= 0) return "即将重置";
-  return `${formatCodexResetDuration(diffMs, codexQuotaPoolText)}后重置`;
+  if (diffMs <= 0) return t("Resets soon");
+  return t("Resets in {duration}", { duration: formatCodexResetDuration(diffMs, t) });
 }
 
 function resolveRainyToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
@@ -96,13 +98,16 @@ function resolveRainyToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTok
   }
 }
 
-function computeHeadlineBalance(balance: CustomApiBalanceData): {
+function computeHeadlineBalance(
+  balance: CustomApiBalanceData,
+  gt: ReturnType<typeof useGT>,
+): {
   readonly primary: string;
   readonly secondary: string | null;
   readonly tone: QuotaRemainingTone;
 } {
   if (balance.unlimited) {
-    return { primary: "不限量", secondary: null, tone: "healthy" };
+    return { primary: gt("Unlimited"), secondary: null, tone: "healthy" };
   }
   const computedRemaining =
     balance.remaining !== undefined
@@ -131,12 +136,14 @@ function computeHeadlineBalance(balance: CustomApiBalanceData): {
   }
   if (balance.used !== undefined) {
     return {
-      primary: `已用 ${formatCustomApiBalanceAmount(balance.used, balance.currency)}`,
+      primary: gt("Used {amount}", {
+        amount: formatCustomApiBalanceAmount(balance.used, balance.currency),
+      }),
       secondary: null,
       tone: "unavailable",
     };
   }
-  return { primary: "已连通", secondary: null, tone: "healthy" };
+  return { primary: gt("Connected"), secondary: null, tone: "healthy" };
 }
 
 function BalanceWindowBarRow(props: {
@@ -146,7 +153,9 @@ function BalanceWindowBarRow(props: {
   readonly rainyTokens: GlimmerDepthTokens | null;
 }) {
   const { window, currency, nowMs, rainyTokens } = props;
-  const label = formatBalanceWindowLabel(window.label);
+  const gt = useGT();
+  const t = useCodexQuotaPoolText();
+  const label = formatBalanceWindowLabel(window.label, gt);
   const safeLimit = Number.isFinite(window.limit) && window.limit > 0 ? window.limit : 0;
   const remainingPct =
     safeLimit > 0
@@ -155,11 +164,14 @@ function BalanceWindowBarRow(props: {
         ? 100
         : 0;
   const tone = quotaRemainingTone(remainingPct);
-  const resetText = formatWindowResetText(window.resetAt, nowMs);
+  const resetText = formatWindowResetText(window.resetAt, nowMs, t);
   const valueText =
     safeLimit > 0
-      ? `余 ${formatCustomApiBalanceAmount(window.remaining, currency)} / ${formatCustomApiBalanceAmount(window.limit, currency)}`
-      : `已用 ${formatCustomApiBalanceAmount(window.used, currency)}`;
+      ? gt("{remaining} of {limit} left", {
+          remaining: formatCustomApiBalanceAmount(window.remaining, currency),
+          limit: formatCustomApiBalanceAmount(window.limit, currency),
+        })
+      : gt("Used {amount}", { amount: formatCustomApiBalanceAmount(window.used, currency) });
 
   if (rainyTokens) {
     const barColor =
@@ -275,6 +287,8 @@ export interface CustomApiBalancePanelProps {
 }
 
 export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
+  const formattingLocale = useFormattingLocale();
+  const gt = useGT();
   const nowMs = useNowMinuteMs();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const rainyTokens =
@@ -362,7 +376,13 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
-  const buttonLabel = loading ? "查询中…" : balance !== null ? "刷新" : error ? "重试" : "查余额";
+  const buttonLabel = loading
+    ? gt("Checking balance…")
+    : balance !== null
+      ? gt("Refresh")
+      : error
+        ? gt("Retry")
+        : gt("Check balance");
   const actionButton = (
     <Pressable
       accessibilityRole="button"
@@ -413,47 +433,66 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
     </Pressable>
   );
 
-  const headline = balance ? computeHeadlineBalance(balance) : null;
+  const headline = balance ? computeHeadlineBalance(balance, gt) : null;
   const costParts: string[] = [];
   if (balance) {
     if (balance.todayCost !== undefined) {
       costParts.push(
-        `今日花费 ${formatCustomApiBalanceAmount(balance.todayCost, balance.currency)}`,
+        gt("Spent {amount} today", {
+          amount: formatCustomApiBalanceAmount(balance.todayCost, balance.currency),
+        }),
       );
     }
     if (balance.totalCost !== undefined) {
       costParts.push(
-        `累计花费 ${formatCustomApiBalanceAmount(balance.totalCost, balance.currency)}`,
+        gt("Spent {amount} in total", {
+          amount: formatCustomApiBalanceAmount(balance.totalCost, balance.currency),
+        }),
       );
     } else if (
       balance.used !== undefined &&
       !balance.unlimited &&
       balance.remaining !== undefined
     ) {
-      costParts.push(`已用 ${formatCustomApiBalanceAmount(balance.used, balance.currency)}`);
+      costParts.push(
+        gt("Used {amount}", {
+          amount: formatCustomApiBalanceAmount(balance.used, balance.currency),
+        }),
+      );
     }
     if (balance.todayRequests !== undefined && balance.todayRequests > 0) {
-      costParts.push(`今日 ${balance.todayRequests} 次`);
+      costParts.push(
+        gt("{count, plural, one {{count} request today} other {{count} requests today}}", {
+          count: balance.todayRequests,
+        }),
+      );
     }
     if (balance.todayTokens !== undefined && balance.todayTokens > 0) {
-      costParts.push(`${formatTokens(balance.todayTokens)} tokens`);
+      costParts.push(
+        gt("Used {amount} today", {
+          amount: formatTokensCompact(balance.todayTokens, formattingLocale),
+        }),
+      );
     }
   }
 
-  const expiryDate = formatBalanceExpiryDate(balance?.expiresAt);
+  const expiryDate = formatBalanceExpiryDate(balance?.expiresAt, formattingLocale);
   const daysUntilExpiry = balance?.daysUntilExpiry;
   const expiryExpired = daysUntilExpiry !== undefined && daysUntilExpiry <= 0;
   const expirySoon = daysUntilExpiry !== undefined && daysUntilExpiry > 0 && daysUntilExpiry <= 7;
   const expiryText = expiryExpired
     ? expiryDate
-      ? `已到期（${expiryDate}）`
-      : "套餐已到期"
+      ? gt("Expired on {date}", { date: expiryDate })
+      : gt("Plan expired")
     : expiryDate && daysUntilExpiry !== undefined
-      ? `到期 ${expiryDate}（剩 ${Math.ceil(daysUntilExpiry)} 天）`
+      ? gt("Expires on {date} ({days} days left)", {
+          date: expiryDate,
+          days: Math.ceil(daysUntilExpiry),
+        })
       : expiryDate
-        ? `到期 ${expiryDate}`
+        ? gt("Expires on {date}", { date: expiryDate })
         : daysUntilExpiry !== undefined
-          ? `剩余 ${Math.ceil(daysUntilExpiry)} 天到期`
+          ? gt("Expires in {days} days", { days: Math.ceil(daysUntilExpiry) })
           : null;
 
   const hasResult = balance !== null || error !== null;
@@ -470,7 +509,7 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
               className={cn("font-t3-medium", !rainyTokens && "text-foreground-muted")}
               style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
             >
-              {props.connection === null ? "未连接主机" : "接口余额"}
+              {props.connection === null ? gt("Computer is disconnected") : gt("Service balance")}
             </AppText>
             {balance?.planName ? (
               <View
@@ -685,4 +724,3 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
     </View>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

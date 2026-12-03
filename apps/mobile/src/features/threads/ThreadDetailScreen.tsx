@@ -1563,6 +1563,23 @@ function ThreadDetailBody(
     props.selectedThread.runtime?.status === "failed" &&
     (props.selectedThread.runtime.lastErrorClass === "usage_limit" || mobileChatGptLimit) &&
     Boolean(props.selectedThread.latestRun?.runId);
+  const recoveryRunId = usageLimitCardActive ? props.selectedThread.latestRun?.runId : null;
+  const feedWithRecovery = recoveryRunId
+    ? selectedThreadFeed.flatMap((entry) => {
+        if (entry.type !== "activity-group" || entry.runId !== recoveryRunId) return [entry];
+        const activities = entry.activities.filter((activity) => {
+          const item = activity.projectedItem.item;
+          return (
+            item.type !== "error" ||
+            item.status !== "failed" ||
+            (item.failure.class !== "usage_limit" &&
+              item.failure.code !== CHATGPT_WORKSPACE_USAGE_LIMIT_CODE &&
+              item.failure.code !== CHATGPT_USAGE_LIMIT_CODE)
+          );
+        });
+        return activities.length === 0 ? [] : [{ ...entry, activities }];
+      })
+    : selectedThreadFeed;
   const activeMobileFailure =
     props.draftMode || usageLimitCardActive
       ? null
@@ -1897,7 +1914,7 @@ function ThreadDetailBody(
                   threadId={props.selectedThread.id}
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
-                  feed={props.selectedThreadFeed}
+                  feed={feedWithRecovery}
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}

@@ -18,7 +18,7 @@ const FILE_TRANSFER_ZH_CN = {
   "Status connected": "实时同步中",
   "Status connecting": "正在连接",
   "Status reconnecting": "正在重连",
-  "Status paused": "后台已暂停",
+  "Status paused": "暂时停止同步",
   Refresh: "刷新",
   "Clear expired": "清空过期",
   "Clear all": "清空全部",

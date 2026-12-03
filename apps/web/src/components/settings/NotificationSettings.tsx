@@ -21,11 +21,9 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { BarkPushSettings } from "./BarkPushSettings";
 import { SettingsRow } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 export function NotificationSettings() {
-  const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
   const { t } = useWebPushText();
@@ -66,7 +64,8 @@ export function NotificationSettings() {
   return (
     <>
       <SettingsRow
-        {...searchableSetting("thread-notifications")}
+        id="thread-notifications"
+        title={gt("Thread notifications")}
         description={
           permissionMessage ??
           gt(

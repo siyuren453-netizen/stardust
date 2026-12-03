@@ -1,3 +1,5 @@
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
+import { useMessages } from "gt-react";
 import "./limitsV9.css";
 import {
   DndContext,
@@ -265,7 +267,9 @@ function SegmentPopover({
         ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        {account.plan ? <Row label={uiText("Subscription plan")}>{account.plan}</Row> : null}
+        {formatProviderPlanName(account.plan) ? (
+          <Row label={uiText("Subscription plan")}>{formatProviderPlanName(account.plan)}</Row>
+        ) : null}
         {where ? (
           <Row label={account.environments.length > 0 ? uiText("Signed in") : uiText("Via")}>
             {where}
@@ -1061,7 +1065,7 @@ function PoolResetTray({
     ? resetPreviewOutcome(selectedMeta.scope, health?.gapMs ?? null)
     : null;
   const totalCount = credits?.availableCount ?? 0;
-  const plan = health?.plans.join(" / ") || account.plan || "";
+  const plan = health?.plans.join(" / ") || formatProviderPlanName(account.plan) || "";
 
   const previewSummary = (() => {
     if (!preview || !selectedMeta) return null;
@@ -1997,7 +2001,9 @@ export function UsageLimitsPooled({
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
 }) {
+  const messages = useMessages();
   const uiText = useUiText();
+  const { t: qt } = useQuotaPanelText();
   const apple = useAppleMaterialTheme();
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [flashPoolId, setFlashPoolId] = useState<string | null>(null);
@@ -2149,7 +2155,7 @@ export function UsageLimitsPooled({
     collectUnavailablePoolAccounts(pool, presentations),
   );
   const notices = filterRedundantLimitNotices(
-    collectLimitNotices(presentations),
+    collectLimitNotices(presentations, messages),
     displayedUnavailable,
     environmentLabels,
   );
@@ -2157,8 +2163,7 @@ export function UsageLimitsPooled({
   const headline = limitsHeadline(pools, titles, now);
   const healthSummary = summarizeHealth(health);
   const sentence = healthSentence(uiText, healthSummary);
-  const showHealthHero =
-    apple && !staleAccount && (sentence.alert !== null || sentence.rest !== null);
+  const showHealthHero = sentence.alert !== null || sentence.rest !== null;
   const focusPool = (poolId: string) => {
     setHighlighted(poolId);
     setFlashPoolId(poolId);
@@ -2167,9 +2172,12 @@ export function UsageLimitsPooled({
       setFlashPoolId((cur) => (cur === poolId ? null : cur));
       flashTimerRef.current = null;
     }, 800);
-    document
-      .getElementById(`usage-limit-${poolId}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    document.getElementById(`usage-limit-${poolId}`)?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+      block: "nearest",
+    });
   };
   const missing = [
     ...new Set(
@@ -2223,9 +2231,7 @@ export function UsageLimitsPooled({
                   : copy("Quota from official sources")}
             </div>
             <div data-lv9="risk-headline">
-              {staleAccount ? (
-                quotaReadingLabel(staleAccount.limits)
-              ) : showHealthHero ? (
+              {showHealthHero ? (
                 <span data-usage-health-headline>
                   {sentence.alert ? <em>{sentence.alert}</em> : null}
                   {sentence.alert && sentence.rest ? uiText("; ") : null}
@@ -2235,6 +2241,8 @@ export function UsageLimitsPooled({
                     <em data-lv9="ok">{sentence.rest}</em>
                   ) : null}
                 </span>
+              ) : staleAccount ? (
+                quotaReadingLabel(staleAccount.limits)
               ) : headline ? (
                 <>
                   {headline.lead}
@@ -2253,7 +2261,7 @@ export function UsageLimitsPooled({
                   const chipTone =
                     entry.tone === "bad" ? "bad" : entry.tone === "warn" ? "warn" : null;
                   const parts: string[] = [];
-                  if (entry.gapMs !== null) parts.push(gapText(uiText, entry.gapMs));
+                  if (entry.gapMs !== null) parts.push(gapText(qt, entry.gapMs));
                   if ((entry.credits ?? 0) > 0) {
                     parts.push(
                       uiText(entry.credits === 1 ? "{count} card" : "{count} cards", {
@@ -2384,11 +2392,7 @@ export function UsageLimitsPooled({
                   <p className="text-xs break-words text-muted-foreground">
                     {link.accounts.join(", ")}
                   </p>
-                  {link.url === CHATGPT_USAGE_URL ? (
-                    <p className="text-xs text-muted-foreground">
-                      {uiText("View usage in ChatGPT with your connected account.")}
-                    </p>
-                  ) : link.message ? (
+                  {link.url !== CHATGPT_USAGE_URL && link.message ? (
                     <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
                   ) : null}
                 </div>
@@ -2408,7 +2412,7 @@ export function UsageLimitsPooled({
               {uiText("No quota reported by {names}. Usage is still available.", {
                 names: missing
                   .filter((driver) => driver !== "cursor")
-                  .map((driver) => providerClients.get(driver)?.label ?? driver)
+                  .map((driver) => uiText(providerClients.get(driver)?.label ?? driver))
                   .join(copy(", ")),
               })}
             </div>
@@ -2592,11 +2596,7 @@ export function UsageLimitsPooled({
                 <p className="text-xs break-words text-muted-foreground">
                   {link.accounts.join(", ")}
                 </p>
-                {link.url === CHATGPT_USAGE_URL ? (
-                  <p className="text-xs text-muted-foreground">
-                    {uiText("View usage in ChatGPT with your connected account.")}
-                  </p>
-                ) : link.message ? (
+                {link.url !== CHATGPT_USAGE_URL && link.message ? (
                   <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
                 ) : null}
               </div>
@@ -2619,7 +2619,7 @@ export function UsageLimitsPooled({
             {uiText("No quota reported by {names}. Usage is still available.", {
               names: missing
                 .filter((driver) => driver !== "cursor")
-                .map((driver) => providerClients.get(driver)?.label ?? driver)
+                .map((driver) => uiText(providerClients.get(driver)?.label ?? driver))
                 .join(copy(", ")),
             })}
           </div>

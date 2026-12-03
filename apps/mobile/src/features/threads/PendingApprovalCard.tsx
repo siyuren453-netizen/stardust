@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { Button } from "../../components/ui/Button";
 import type {
   ProviderApprovalDecision,
@@ -31,6 +32,7 @@ export interface PendingApprovalCardProps {
 }
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
+  const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const m = useMessages();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
@@ -94,7 +96,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
                 {gt(
                   "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-                  { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
+                  {
+                    count: detail.hiddenLength,
+                    hidden: detail.hiddenLength.toLocaleString(formattingLocale),
+                  },
                 )}
               </Text>
               <ApprovalTextScroll parts={detail.tail} fromEnd />

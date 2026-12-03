@@ -1,5 +1,6 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { limitPoolId, paceOf, type LimitPool } from "@t3tools/shared/usageLimits";
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import {
   pooledForecastWindow,
   pooledQuotaForecastState,
@@ -110,13 +111,21 @@ export function poolHealth(pool: LimitPool, label: string, now: number): PoolHea
     driver: String(pool.driver),
     label,
     lowest,
-    state: !hasFreshWindow || groups.length === 0 ? "unknown" : pooledQuotaForecastState(groups, now),
+    state:
+      !hasFreshWindow || groups.length === 0 ? "unknown" : pooledQuotaForecastState(groups, now),
     tone: worstTone(tones),
     runsOutToday: earliestRunOut !== null && earliestRunOut <= endOfDay(now),
     gapMs,
     gapRunOutAt,
     gapResetAt,
-    plans: [...new Set(pool.accounts.flatMap((account) => (account.plan ? [account.plan] : [])))],
+    plans: [
+      ...new Set(
+        pool.accounts.flatMap((account) => {
+          const plan = formatProviderPlanName(account.plan);
+          return plan ? [plan] : [];
+        }),
+      ),
+    ],
     credits,
     redeemable: pool.accounts.some(
       (account) =>
@@ -134,11 +143,15 @@ export interface LimitsHealthSummary {
   readonly anyGap: boolean;
 }
 
+export function needsQuotaAttention(pool: PoolHealth): boolean {
+  return pool.tone === "warn" || pool.tone === "bad";
+}
+
 export function summarizeHealth(pools: readonly PoolHealth[]): LimitsHealthSummary {
   // Pools without a fresh reading are in neither group; they stay out of the sentence.
   return {
     total: pools.length,
-    attention: pools.filter((pool) => pool.tone === "warn" || pool.tone === "bad").length,
+    attention: pools.filter(needsQuotaAttention).length,
     lasting: pools.filter((pool) => pool.tone === "ok").length,
     anyGap: pools.some((pool) => pool.gapMs !== null),
   };

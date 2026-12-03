@@ -23,6 +23,18 @@ import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
 
+function classicTheme(): Disposable {
+  const previousTheme = readThemePreference();
+  const previousMode = readAppearanceModePreference(previousTheme);
+  setTheme("harbor");
+  return {
+    [Symbol.dispose]() {
+      setTheme(previousTheme);
+      setAppearanceMode(previousMode);
+    },
+  };
+}
+
 function managedChatGpt(instanceId: string, displayName: string): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make(instanceId),
@@ -69,14 +81,13 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
     await expect
       .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
       .toBeVisible();
-    await expect
-      .element(screen.getByText("View usage in ChatGPT with your connected account."))
-      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Manage usage" })).toBeVisible();
   });
 });
 
 describe("UsageLimitsPooled next refill", () => {
   it("skips elapsed resets while waiting for refreshed account data", async () => {
+    using _theme = classicTheme();
     function account(instanceId: string, usedPercent: number, resetsAt: string): ServerProvider {
       return {
         ...managedChatGpt(instanceId, instanceId),
@@ -104,7 +115,7 @@ describe("UsageLimitsPooled next refill", () => {
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
     );
     await expect.element(screen.getByText("Resets in 30m", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Next refill of ~30% in 30m")).toBeVisible();
+    await expect.element(screen.getByRole("progressbar", { name: "60% remaining" })).toBeVisible();
 
     await screen.rerender(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
@@ -246,6 +257,7 @@ it("suppresses stale and failed quota predictions while keeping last readings vi
 });
 
 it("gives each Claude login its own card, titled by its instance name", async () => {
+  using _theme = classicTheme();
   const claude = (instanceId: string, displayName: string, email: string, used: number) => ({
     ...managedChatGpt(instanceId, displayName),
     driver: ProviderDriverKind.make("claudeAgent"),

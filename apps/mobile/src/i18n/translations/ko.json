@@ -1312,6 +1312,10 @@
   "c13753167634f7aa": "파일 읽음",
   "5ce648cd03020fd9": "{path} 읽음 외 {count}개",
   "5d6c2898401c94e6": "{path} 읽음",
+  "530b6ab2540984ff": "{source}: {error}",
+  "f83c91fa0a36216a": "Could not load the limits from this source. We’ll retry automatically.",
+  "b13344e916103672": "Check the address of this limits source.",
+  "0d5e0a0a70dc7d2c": "Check the sign-in details for this limits source.",
   "69150fe436b3a0c2": "{count, plural, other {형식이 잘못되었거나 일관되지 않은 사용량 기록 {count}개를 건너뛰었습니다. 사용량이 불완전할 수 있습니다.}}",
   "ee448ceb6820ce2f": "{environment}은(는) 이전 서버 버전을 실행 중이어서 합계에서 제외됩니다.",
   "732708950237004e": "이 클라이언트가 {environment}의 서버보다 오래되어 해당 사용량은 합계에서 제외됩니다.",
@@ -1506,6 +1510,8 @@
   "8bdedbf15473479f": "{product} 세션을 사용할 수 없습니다.",
   "23b1dfa942028e49": "모바일 기기 ID를 불러올 수 없습니다: {cause}",
   "9e3ddc12ab6f7982": "{feature} 환경은 데스크톱 앱에서만 사용할 수 있습니다.",
+  "5d26e24d8d0a911a": "Running low",
+  "81aeebfeee16634f": "Almost out",
   "2bad9f04046f1a2d": "Plenty of room",
   "72ae56238ebe8d75": "High, keep an eye on it",
   "cb0d34dd4baf54c8": "Near limit, compact recommended",
@@ -1520,9 +1526,56 @@
   "2431a1d696f95ac1": "Send /compact anytime to summarize earlier turns, keep key decisions, and reduce response latency.",
   "72f5150f13698a14": "Compacting context…",
   "74c9e0b915df4730": "Compact context (/compact)",
+  "562902d88d4bc7ab": "Period",
+  "a2a088fcfc4ba3e0": "5 hours",
+  "077ca0a8bb1aea28": "Daily",
+  "e9f3a9337aab62c6": "Weekly",
+  "c7d1e9c9bd97d52d": "Monthly",
+  "80f8289c9b52f7bd": "{remaining} of {limit} left",
+  "2d190f059a04e25f": "Used {amount}",
+  "9d6764eec84916f9": "Checking balance…",
+  "eaa6c91a05d95ce7": "새로 고침",
+  "991b64c6bd3eeeb4": "Check balance",
+  "a764a8e49b9de8a7": "Unlimited",
+  "c752acb0b7088295": "Connected",
+  "b528fe5ce02ae214": "Spent {amount} today",
+  "f86c748421e92db0": "Spent {amount} in total",
+  "558e89d7771988d4": "{count, plural, one {{count} request today} other {{count} requests today}}",
+  "929d7be781464f28": "Used {amount} today",
+  "3bc698716861508b": "Expired on {date}",
+  "b4fdb2331c2914c4": "Plan expired",
+  "4a939e60e40080e9": "Expires on {date} ({days} days left)",
+  "26becd0fa3ca6617": "Expires on {date}",
+  "19575285a896f441": "Expires in {days} days",
+  "d456658ddbea6abb": "Computer is disconnected",
+  "6d555c2c040c2a9d": "Service balance",
   "9559047d35dbac15": "업로드 실패: {name}",
   "fa41edf9fb89b269": "다운로드 실패: {name}",
   "5bbf199afe39d5e1": "닫기",
+  "c138bc637ce18341": "The previous model is busy.",
+  "44646a135ec3a160": "The previous account is out of usage.",
+  "42cadd3a5d09ee45": "Continuing with another account",
+  "e4f6b634d958b925": "Switched from {from} to {to}",
+  "353b528db1ff2529": "Switch back to the previous account",
+  "aa1c0a789f919675": "Switch back to the previous model",
+  "39ab219c9f8a837a": "Dismiss model switch notice",
+  "e8e5feb6a9e5cee5": "지금 번역",
+  "272b21696f1f7e1b": "Refreshing limits…",
+  "ab4beafedd95b4f2": "Could not refresh. Showing the last saved limits.",
+  "30a9b89446fe4ac3": "Updated just now",
+  "3b090f26a668dc14": "Updated at {time}",
+  "6c1ee98864efa68d": "Remaining allowance",
+  "67070d5478b6aeec": "Refresh limits",
+  "a2bded0a93096ada": "Refreshing…",
+  "1e382df814e27c70": "This conversation",
+  "1437b5d11addf455": "No limits yet. Tap Refresh to try again.",
+  "302398e7c1e867fd": "Other model limits on this account",
+  "2d34c85dbe0a3516": "This service doesn’t report subscription limits.",
+  "a3e23483fe2bf690": "See remaining limits for your other services below.",
+  "4adbadade5153e37": "Other service limits",
+  "077de403ace2684d": "All service limits",
+  "77eec29e35e0b671": "Switch model or change reasoning effort",
+  "fbd3eea13e98cc89": "Model and reasoning effort",
   "648d9c9d195935df": "이 환경에 다시 연결한 후 다시 시도하세요.",
   "58338c75c462f236": "이 파일을 읽을 수 없습니다.",
   "7b85b60b86db3870": "로컬 파일을 사용할 수 없습니다.",
@@ -1810,6 +1863,7 @@
   "9a3550cf75561a43": "다음 초기화 {time}",
   "a4b4e5eb6d313af9": "{time} 초기화",
   "22b4900ff385eebe": "초기화 시간을 알 수 없음",
+  "30623e5600cfd20d": "External limits source",
   "ebd3a4d6fb5d987b": "{count, plural, other {계정 {count}개 · 통합}}",
   "67651da8154563a1": "사용 가능한 한도 정보 없음",
   "2e3c5b8d59dc8455": "위로 이동",
@@ -4473,7 +4527,6 @@
   "d9f6244b252d11f6": "로그인 완료",
   "8aecbd38f1facf71": "브라우저에서 액세스를 승인하세요. 그러면 로드되지 않을 수 있는 페이지가 열립니다. 그 페이지의 주소를 복사해 여기에 붙여넣으세요.",
   "12ba9fa1445f92a2": "서브에이전트 작업",
-  "eaa6c91a05d95ce7": "새로 고침",
   "4740c38b2edd194d": "읽기 전용입니다. 이 서브에이전트는 메시지를 받을 수 없습니다.",
   "5a0125dd9241cdec": "불러오는 중…",
   "292cccd1075abd6e": "제공자에 이 호출이 시작한 서브에이전트 기록이 없습니다.",
@@ -4492,6 +4545,7 @@
   "3e5104c3e03c6a10": "서버에서 분류를 준비할 수 없습니다.",
   "60f1e4428eca5eac": "{title} 연결 세부 정보 숨기기",
   "400667ed9c6be7f1": "{title} 연결 세부 정보 표시",
+  "5d60857bdfbf019a": "Next reconnect at {time}",
   "70a6342814614ba1": "지금 다시 연결",
   "24ab73837f60e592": "브랜치를 전환할 수 없습니다",
   "ae508eab4195971a": "브랜치를 체크아웃할 수 없습니다.",
@@ -4504,14 +4558,6 @@
   "3deab0226b0b3ee7": "브랜치 불러오는 중…",
   "0c9fed0c55def2fe": "일치하는 브랜치 없음",
   "1f39846dc7b5bd36": "사용 가능한 브랜치 없음",
-  "157aaccad29d0d5a": [
-    "다음 다시 연결 시각 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "bfa67bf6b0dd1bdf": "브랜치 전환 중...",
   "bfb226487ee3e3da": "첨부된 스레드를 사용할 수 없음",
   "3d047cec50a41e9f": "\"{title}\"은(는) 다른 머신에 있습니다. 해당 머신으로 다시 전환하거나 초안에서 제거하세요.",
@@ -5173,21 +5219,18 @@
     },
     ". 연결한 계정으로 ChatGPT를 여세요."
   ],
+  "595b706999ac7bd7": "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
   "d2d071e45a2d6b89": "한도를 보려면 환경을 선택하세요.",
   "f411a8cef140a5ea": "선택한 환경에 구독 한도를 보고하는 제공자가 없습니다.",
+  "47f3fc68d5df642f": "{computers} could not refresh limits. Showing saved limits.",
   "b29a752dd8ee9aa7": "계정",
   "55a38e69338c54ee": "계정 이메일 숨기기",
   "0d3e9f1f27c0e780": "계정 이메일 표시",
+  "a78cd5e9ba29195c": "Resets at {time}",
+  "93a02d41b81ee933": "At a steady pace, {percent}% would be left now",
+  "5fe7ec1c88fb8151": "At reset, {percent}% of the total allowance becomes available again",
   "9217e0c91cee3cf8": "로그인됨",
   "5f12a194d158f9b1": "소스",
-  "6af5e3cf03861f55": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "에서 한도를 새로 고칠 수 없습니다. 마지막으로 확인된 값을 표시합니다."
-  ],
   "726ece0c7139ce8a": "이 계정은 선택한 환경에서 더 이상 한도를 보고하지 않습니다.",
   "412e3b93454812aa": [
     {
@@ -5196,33 +5239,6 @@
       "v": "v"
     },
     "% 남음"
-  ],
-  "82d204e1a9e7da17": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "초기화"
-  ],
-  "23d0be01844d163c": [
-    "균등 속도: 지금까지 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "% 남음"
-  ],
-  "a6ae2f414eb6349a": [
-    "풀의 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "% 복원"
   ],
   "427c46cf712e8cb6": "초기화 크레딧",
   "fb7be23247bbe5ec": "속도 초과",
@@ -5262,7 +5278,6 @@
   "621d60f9c3bddcf3": "사용량 최신 상태",
   "9731ff4d8bd46087": "사용량",
   "f84a568a46203b5d": "사용량 환경 필터",
-  "67070d5478b6aeec": "Refresh limits",
   "93a3e5869ba37c86": "Refresh usage",
   "a9b664b4dc630ffa": "사용량을 보려면 환경을 연결하세요.",
   "c9180daea905a0a6": "사용량을 보려면 환경을 선택하세요.",
@@ -5270,6 +5285,8 @@
   "ae86762909d453d2": "시간별 처리 토큰",
   "66ab3e4edb2b4fe7": "일별 비용",
   "08f867ac9eaa7508": "일별 처리 토큰",
+  "10050496ea6c05b3": "Used by {services}",
+  "8bce041b9818f876": "Third-party balances",
   "0b363b02a7e17bcb": "원시 토큰 비용",
   "ea4beda46b22b8b0": "처리된 토큰",
   "212d974007cacf3f": "* 전체 API 요율로 청구되는 경우",
@@ -5750,6 +5767,5 @@
   "ad208e3e32c85029": "모두 숨기기",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "채팅의 도구 호출",
-  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
-  "e8e5feb6a9e5cee5": "지금 번역"
+  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다."
 }

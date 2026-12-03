@@ -8,7 +8,7 @@
 [data-lv9-root] {
   --motion-scale: 1;
   --spring: cubic-bezier(0.3, 0.7, 0.2, 1);
-  --spring-flip: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --spring-flip: ease-out;
 
   --ac: var(--primary);
   --ac-text: var(--glimmer-lamp-text, var(--primary));
@@ -381,7 +381,7 @@ html:root[data-theme-id] [data-lv9-root] [data-lv9~="limit-4grid"][data-usage-li
 html:root[data-theme-id] .usage-limit-ring-card:has([data-lv9~="vessel-outer"]),
 [data-lv9-root] .usage-limit-ring-card {
   display: block;
-  height: var(--lv9-card-h, 224px);
+  height: auto;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -552,35 +552,6 @@ html:root[data-theme-id]
   color: var(--surface);
   box-shadow: none;
 }
-/* An empty slot takes a card cell: same height and radius as a vessel. */
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-limit-flip {
-  height: var(--lv9-card-h, 224px);
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-back,
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-front {
-  border-radius: 16px;
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-back {
-  padding: 16px 18px;
-  gap: 6px;
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-holo {
-  width: 84px;
-  height: 84px;
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-front {
-  padding: 16px 18px;
-  gap: 6px;
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-slot-logo {
-  width: 36px;
-  height: 36px;
-}
-[data-lv9-root] [data-lv9~="limit-4grid"] .usage-limit-missing,
-[data-lv9-root] [data-lv9~="limit-4grid"] [data-lv9~="lv9-external"] {
-  grid-column: 1 / -1;
-}
-
 [data-lv9-root][data-lv9~="vessel-outer"],
 [data-lv9-root] [data-lv9~="vessel-outer"] {
   perspective: 1100px;
@@ -1567,8 +1538,8 @@ html:root[data-theme-id]
   font-size: 13.5px;
 }
 [data-lv9-root] button[data-lv9~="v13-figure"] {
-  height: 30px;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
   align-self: flex-start;
@@ -1783,5 +1754,52 @@ html:root[data-theme-id]
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: var(--surface);
+  }
+}
+
+[data-lv9-root][data-quota-vessel] {
+  height: auto;
+  min-height: var(--lv9-card-h, 224px);
+  display: grid;
+}
+[data-quota-vessel] [data-lv9~="vessel-flip"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-quota-vessel] [data-lv9~="vessel-face"] {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+[data-quota-vessel] [data-lv9~="vessel-content"] {
+  flex: 1;
+  height: auto;
+}
+[data-quota-vessel] button[data-lv9~="vessel-trigger"] {
+  position: absolute;
+}
+[data-quota-vessel] [data-lv9~="cap-foot"] {
+  height: 34px;
+  min-height: 34px;
+  flex-wrap: wrap;
+}
+
+@container (width < 480px) {
+  [data-lv9-root][data-quota-vessel] button[data-lv9~="v13-figure"] {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    height: auto;
+  }
+
+  [data-lv9-root][data-quota-vessel] [data-lv9~="cap-foot"] {
+    margin-top: 8px;
+    height: auto;
+    min-height: 34px;
+  }
+
+  [data-lv9-root][data-quota-vessel] [data-lv9~="v13-rows"] {
+    flex: none;
+    justify-content: flex-start;
   }
 }

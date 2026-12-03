@@ -351,7 +351,10 @@ export interface LimitAccount {
   }>;
 }
 
-export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
+export function collectHttpQuotaSources(
+  presentations: LimitPresentations,
+  showEnvironmentNames = presentations.size > 1,
+) {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
       source.kind === "http" && source.quotaAccounts?.length
@@ -359,10 +362,9 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
             {
               ...source,
               key: `${environmentId}:${source.id}`,
-              label:
-                presentations.size > 1
-                  ? `${presentation.entry.target.label} · ${source.label}`
-                  : source.label,
+              label: showEnvironmentNames
+                ? `${presentation.entry.target.label} · ${source.label}`
+                : source.label,
             },
           ]
         : [],
@@ -370,7 +372,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  showEnvironmentNames = presentations.size > 1,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -489,10 +494,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       });
     }
   }
-  const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const sourceLabel = labelEnvironment
+      const sourceLabel = showEnvironmentNames
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {

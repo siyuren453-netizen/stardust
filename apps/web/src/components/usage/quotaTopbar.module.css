@@ -788,7 +788,7 @@
 
 .quota-summary-row {
   display: grid;
-  grid-template-columns: minmax(48px, auto) minmax(0, 1fr) 32px;
+  grid-template-columns: minmax(48px, auto) minmax(0, 1fr) max-content;
   column-gap: 7px;
   align-items: center;
   min-height: 16px;

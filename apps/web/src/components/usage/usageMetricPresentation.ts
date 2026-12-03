@@ -1,4 +1,5 @@
-import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatTokens } from "./usageTokenFormat";
 import { uiText } from "~/i18n";
 import type { UsageMetric } from "./usageShortcuts";
 

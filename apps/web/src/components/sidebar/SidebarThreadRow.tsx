@@ -1,6 +1,5 @@
-import { uiText as translateUi } from "~/i18n";
+import { displayThreadTitle, uiText as translateUi } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
-import { useLocale } from "gt-react";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -75,7 +74,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -359,7 +358,7 @@ function SidebarThreadTooltip({
   return (
     <>
       <ThreadHoverCard
-        title={thread.title}
+        title={displayThreadTitle(thread.title)}
         footer={
           supportsMultiplePullRequests && thread.pullRequests.length > 0 ? (
             <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
@@ -878,6 +877,7 @@ function ThreadRenameInput(props: {
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const {
     isRenaming,
@@ -1372,9 +1372,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       )}
       dir={textDirection(thread.title)}
     >
-      {thread.title}
+      {displayThreadTitle(thread.title, locale)}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">
+          {displayThreadTitle(thread.title)}
+        </ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -2026,6 +2028,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
   const messages = useMessages();
+  const locale = useLocale();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const accessibility = resolveSidebarRowAccessibility({
@@ -2192,9 +2195,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                       : "text-(--glimmer-t2) group-hover/sidebar-row:text-(--glimmer-t1)",
               )}
             >
-              {thread.title}
+              {displayThreadTitle(thread.title, locale)}
               {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+                <ActivityShimmerOverlay className="truncate">
+                  {displayThreadTitle(thread.title)}
+                </ActivityShimmerOverlay>
               ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">

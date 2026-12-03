@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 const locale = vi.hoisted(() => ({ value: "zh-CN" }));
 vi.mock("~/i18n", () => ({
+  readUiLocale: () => locale.value,
   uiText: (key: string, values?: Record<string, unknown>) => {
     const text =
       locale.value === "zh-CN"
@@ -31,7 +32,7 @@ describe("usage currency and token presentation", () => {
       expect(cost.value).toBe("$218.27");
       expect(cost.share).toContain("84.6%");
       expect(tokens.isCost).toBe(false);
-      expect(tokens.value).toBe("394M");
+      expect(tokens.value).toBe(language === "zh-CN" ? "3.94亿" : "394M");
       expect(tokens.share).toContain("78.0%");
     },
   );

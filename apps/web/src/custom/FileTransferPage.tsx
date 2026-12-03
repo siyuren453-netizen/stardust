@@ -196,6 +196,12 @@ function normalizePathForCompare(rawPath: string): string {
   return unified.replace(/\\+$/u, "").toLowerCase();
 }
 
+const hostSystemFileNames = new Set(["desktop.ini", "thumbs.db", ".ds_store"]);
+
+function showHostEntry(entry: HostFsEntry): boolean {
+  return entry.kind !== "file" || !hostSystemFileNames.has(entry.name.toLowerCase());
+}
+
 function currentFolderLabel(path: string, breadcrumbs: readonly HostFsBreadcrumb[]): string {
   const last = breadcrumbs.at(-1);
   if (last?.name) return last.name;
@@ -837,13 +843,13 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
     return (
       <div
         style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-        className="group grid min-h-[34px] w-full grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
+        className="group grid min-h-[34px] w-full grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
       >
         {renderHostFsEntryIcon(entry)}
         <button
           type="button"
           onClick={() => onOpenDirectory(entry.path)}
-          className="min-w-0 cursor-pointer truncate text-left font-medium outline-none focus-visible:underline"
+          className="min-w-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap @max-[528px]/host-files:col-span-2 @max-[528px]/host-files:whitespace-normal @max-[528px]/host-files:break-words text-left font-medium outline-none focus-visible:underline"
         >
           <span>{entry.name}</span>
           {relativeHint ? (
@@ -852,13 +858,15 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
             </span>
           ) : null}
         </button>
-        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
-          {folderLabel}
-        </span>
-        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
-          {modifiedLabel}
-        </span>
-        <div className="flex items-center justify-end gap-0.5">
+        <div className="contents @max-[528px]/host-files:col-start-2 @max-[528px]/host-files:flex @max-[528px]/host-files:min-w-0 @max-[528px]/host-files:flex-wrap @max-[528px]/host-files:gap-x-2">
+          <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
+            {folderLabel}
+          </span>
+          <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+            {modifiedLabel}
+          </span>
+        </div>
+        <div className="flex items-center justify-end gap-0.5 @max-[528px]/host-files:col-start-3">
           <button
             type="button"
             aria-label={`${sendToChatLabel} ${entry.name}`}
@@ -891,22 +899,24 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
   return (
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-      className="group grid min-h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
+      className="group grid min-h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
     >
       {renderHostFsEntryIcon(entry)}
-      <div className="min-w-0 truncate">
+      <div className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap @max-[528px]/host-files:col-span-2 @max-[528px]/host-files:whitespace-normal @max-[528px]/host-files:break-words">
         <span>{entry.name}</span>
         {relativeHint ? (
           <span className="ml-1.5 text-2xs text-muted-foreground">{relativeHint}</span>
         ) : null}
       </div>
-      <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
-        {formatFileTransferBytes(entry.size)}
-      </span>
-      <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
-        {modifiedLabel}
-      </span>
-      <div className="flex items-center justify-end gap-0.5">
+      <div className="contents @max-[528px]/host-files:col-start-2 @max-[528px]/host-files:flex @max-[528px]/host-files:min-w-0 @max-[528px]/host-files:flex-wrap @max-[528px]/host-files:gap-x-2">
+        <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
+          {formatFileTransferBytes(entry.size)}
+        </span>
+        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+          {modifiedLabel}
+        </span>
+      </div>
+      <div className="flex items-center justify-end gap-0.5 @max-[528px]/host-files:col-start-3">
         <button
           type="button"
           aria-label={`${previewLabel} ${entry.name}`}
@@ -1057,8 +1067,8 @@ function HostFsEntriesTable({
   const activeDownloadPath = useActiveHostDownloadPath(environmentId);
   const cols = formatTableHeaders(locale);
   return (
-    <div className="-mx-2">
-      <div className="grid h-7 grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
+    <div className="@container/host-files -mx-2">
+      <div className="grid h-7 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
         <span />
         <span>{cols.name}</span>
         <span className="text-right">{cols.size}</span>
@@ -1460,11 +1470,13 @@ function FileTransferHostPage({
 
         setNowMs(readNowMs());
         if (searchResult.ok) {
-          const sortedEntries = [...searchResult.data.entries].sort((left, right) => {
-            if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-            if (sort === "name") return left.name.localeCompare(right.name);
-            return right.mtimeMs - left.mtimeMs || left.name.localeCompare(right.name);
-          });
+          const sortedEntries = searchResult.data.entries
+            .filter(showHostEntry)
+            .sort((left, right) => {
+              if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+              if (sort === "name") return left.name.localeCompare(right.name);
+              return right.mtimeMs - left.mtimeMs || left.name.localeCompare(right.name);
+            });
           setHostEntries(sortedEntries);
           setHostTotalCount(sortedEntries.length);
           setHostSkippedCount(0);
@@ -1497,10 +1509,11 @@ function FileTransferHostPage({
         setHostPath(result.data.path);
         setHostParentPath(result.data.parentPath);
         setHostBreadcrumbs(result.data.breadcrumbs);
+        const entries = result.data.entries.filter(showHostEntry);
         setHostEntries((previous) => {
-          if (!cursor) return result.data.entries;
+          if (!cursor) return entries;
           const paths = new Set(previous.map((entry) => entry.path));
-          return [...previous, ...result.data.entries.filter((entry) => !paths.has(entry.path))];
+          return [...previous, ...entries.filter((entry) => !paths.has(entry.path))];
         });
         setHostEffectiveSort(result.data.effectiveSort);
         setHostNextCursor(result.data.nextCursor);
@@ -2254,10 +2267,15 @@ function FileTransferHostPage({
   const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
   const effectiveVisibleHostLimit =
     hostRenderWindow.key === hostListKey ? hostRenderWindow.count : HOST_ENTRIES_INITIAL_LIMIT;
-  const visibleHostEntries =
-    hostEntries.length > effectiveVisibleHostLimit
-      ? hostEntries.slice(0, effectiveVisibleHostLimit)
-      : hostEntries;
+  const visibleHostEntries = hostEntries.slice(0, effectiveVisibleHostLimit);
+  const visibleBreadcrumbs = hostBreadcrumbs.filter(
+    (crumb, index) =>
+      index !== 0 ||
+      !/^[a-z]:[\\/]?$/i.test(crumb.name) ||
+      !hostRoots.some(
+        (root) => normalizePathForCompare(root.path) === normalizePathForCompare(crumb.path),
+      ),
+  );
   const visibleDropboxItems =
     items.length > dropboxVisibleLimit ? items.slice(0, dropboxVisibleLimit) : items;
 
@@ -2402,9 +2420,9 @@ function FileTransferHostPage({
           </div>
         </div>
 
-        {/* Wide (>= 900px) 56% / 44% side-by-side split; narrow falls back to active tab */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[900px]/transfer:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
-          {/* Left pane (~56%): Host PC Filesystem */}
+        {/* Wide (>= 900px) even side-by-side split; narrow falls back to active tab */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[900px]/transfer:grid-cols-2">
+          {/* Left pane: Host PC Filesystem */}
           <section
             ref={hostScrollRef}
             onDragEnter={handleZoneDragEnter("host-fs")}
@@ -2489,13 +2507,13 @@ function FileTransferHostPage({
 
               {/* Breadcrumbs + Up / Upload actions */}
               <div className="flex flex-wrap items-center gap-2">
-                {hostBreadcrumbs.length > 0 ? (
+                {visibleBreadcrumbs.length > 0 ? (
                   <nav
                     aria-label={t("Breadcrumb aria")}
                     className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-stardust-body leading-4.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   >
-                    {hostBreadcrumbs.map((crumb, index) => {
-                      const isLast = index === hostBreadcrumbs.length - 1;
+                    {visibleBreadcrumbs.map((crumb, index) => {
+                      const isLast = index === visibleBreadcrumbs.length - 1;
                       return (
                         <div key={crumb.path} className="flex shrink-0 items-center gap-1">
                           {index > 0 ? (
@@ -2581,8 +2599,8 @@ function FileTransferHostPage({
               </div>
 
               {/* Search + sort row */}
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <InputGroup className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <InputGroup className="min-w-32 flex-1">
                   <InputGroupAddon align="inline-start">
                     <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
                   </InputGroupAddon>

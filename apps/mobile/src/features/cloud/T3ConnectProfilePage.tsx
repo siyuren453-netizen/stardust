@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
@@ -25,13 +26,15 @@ import {
   useManagedRelayEnvironments,
 } from "./managedRelayState";
 
-const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-function linkedAtLabel(value: string, resolve: MessageResolver): string {
+function linkedAtLabel(value: string, resolve: MessageResolver, locale: string): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
-    : resolve(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
+    : resolve(
+        msg("Linked {date}", {
+          date: linkedAt.toLocaleDateString(locale, { dateStyle: "medium" }),
+        }),
+      );
 }
 
 function endpointLabel(
@@ -63,6 +66,7 @@ function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm:
 export function T3ConnectProfilePage() {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
@@ -192,7 +196,7 @@ export function T3ConnectProfilePage() {
           <ClerkRow
             key={environment.environmentId}
             title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
+            subtitle={`${linkedAtLabel(environment.linkedAt, m, locale)} · ${endpointLabel(environment, m)}`}
             accessory={
               deregisteringEnvironmentId === environment.environmentId ? (
                 <AppActivityIndicator

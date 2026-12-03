@@ -590,16 +590,17 @@
         white-space: nowrap;
       }
     </style>
+    <title>Glimmer</title>
     <script>
-      // Desktop's preload injects branding before page scripts. Titling before the <title> below
-      // parses keeps Electron from reporting the web build's channel to the window first.
-      const desktopDisplayName = window.desktopBridge?.getAppBranding?.()?.displayName;
-      if (desktopDisplayName) {
-        document.title = desktopDisplayName.replace(/^(T3 Stardust|T3 Code)(?= \(|$)/, "Stardust");
-      }
+      let language;
+      try {
+        language = JSON.parse(localStorage.getItem("t3code:client-settings:v1"))?.language;
+      } catch {}
+      const systemLanguage =
+        window.desktopBridge?.getPreferredSystemLanguages?.()[0] ?? navigator.language;
+      const selectedLanguage = language && language !== "system" ? language : systemLanguage;
+      document.title = /^zh(?:[-_]|$)/i.test(selectedLanguage) ? "微光" : "Glimmer";
     </script>
-    <!-- vite.config.ts stamps the web build's channel into this title. -->
-    <title>Stardust</title>
   </head>
   <body>
     <div id="ios-pwa-statusbar-shield" aria-hidden="true"></div>

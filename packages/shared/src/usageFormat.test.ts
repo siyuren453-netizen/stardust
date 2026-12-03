@@ -6,6 +6,7 @@ import {
   formatDateTimeShort,
   formatHourShort,
   formatTokens,
+  formatTokensCompact,
   makeWindow,
   usageSourceMessages,
 } from "./usageFormat.ts";
@@ -243,6 +244,12 @@ describe("token formatting", () => {
     expect(formatTokens(999_999)).toBe("1M");
     expect(formatTokens(999_999_999)).toBe("1B");
     expect(formatTokens(-999_999)).toBe("-1M");
+  });
+
+  it("uses Chinese compact units without changing English formatting", () => {
+    expect(formatTokensCompact(30_600_000, "zh-CN")).toBe("3060万");
+    expect(formatTokensCompact(1_200_000_000, "zh-CN")).toBe("12亿");
+    expect(formatTokensCompact(30_600_000, "en-US")).toBe("30.6M");
   });
 });
 

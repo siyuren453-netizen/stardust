@@ -1312,6 +1312,10 @@
   "c13753167634f7aa": "Fichier lu",
   "5ce648cd03020fd9": "Lecture de {path} +{count} autres",
   "5d6c2898401c94e6": "Lecture de {path}",
+  "530b6ab2540984ff": "{source}: {error}",
+  "f83c91fa0a36216a": "Could not load the limits from this source. We’ll retry automatically.",
+  "b13344e916103672": "Check the address of this limits source.",
+  "0d5e0a0a70dc7d2c": "Check the sign-in details for this limits source.",
   "69150fe436b3a0c2": "{count, plural, one {{count} enregistrement d’utilisation mal formé ou incohérent a été ignoré ; l’utilisation peut être incomplète.} other {{count} enregistrements d’utilisation mal formés ou incohérents ont été ignorés ; l’utilisation peut être incomplète.}}",
   "ee448ceb6820ce2f": "{environment} utilise une ancienne version du serveur et est exclu des totaux.",
   "732708950237004e": "Ce client est plus ancien que le serveur de {environment} ; son utilisation est exclue des totaux.",
@@ -1506,6 +1510,8 @@
   "8bdedbf15473479f": "La session {product} n’est pas disponible.",
   "23b1dfa942028e49": "Impossible de charger l’identité de l’appareil mobile : {cause}",
   "9e3ddc12ab6f7982": "Les environnements {feature} ne sont disponibles que dans l’app de bureau.",
+  "5d26e24d8d0a911a": "Running low",
+  "81aeebfeee16634f": "Almost out",
   "2bad9f04046f1a2d": "Plenty of room",
   "72ae56238ebe8d75": "High, keep an eye on it",
   "cb0d34dd4baf54c8": "Near limit, compact recommended",
@@ -1520,9 +1526,56 @@
   "2431a1d696f95ac1": "Send /compact anytime to summarize earlier turns, keep key decisions, and reduce response latency.",
   "72f5150f13698a14": "Compacting context…",
   "74c9e0b915df4730": "Compact context (/compact)",
+  "562902d88d4bc7ab": "Period",
+  "a2a088fcfc4ba3e0": "5 hours",
+  "077ca0a8bb1aea28": "Daily",
+  "e9f3a9337aab62c6": "Weekly",
+  "c7d1e9c9bd97d52d": "Monthly",
+  "80f8289c9b52f7bd": "{remaining} of {limit} left",
+  "2d190f059a04e25f": "Used {amount}",
+  "9d6764eec84916f9": "Checking balance…",
+  "eaa6c91a05d95ce7": "Actualiser",
+  "991b64c6bd3eeeb4": "Check balance",
+  "a764a8e49b9de8a7": "Unlimited",
+  "c752acb0b7088295": "Connected",
+  "b528fe5ce02ae214": "Spent {amount} today",
+  "f86c748421e92db0": "Spent {amount} in total",
+  "558e89d7771988d4": "{count, plural, one {{count} request today} other {{count} requests today}}",
+  "929d7be781464f28": "Used {amount} today",
+  "3bc698716861508b": "Expired on {date}",
+  "b4fdb2331c2914c4": "Plan expired",
+  "4a939e60e40080e9": "Expires on {date} ({days} days left)",
+  "26becd0fa3ca6617": "Expires on {date}",
+  "19575285a896f441": "Expires in {days} days",
+  "d456658ddbea6abb": "Computer is disconnected",
+  "6d555c2c040c2a9d": "Service balance",
   "9559047d35dbac15": "Échec de l’envoi de {name}",
   "fa41edf9fb89b269": "Échec du téléchargement de {name}",
   "5bbf199afe39d5e1": "Ignorer",
+  "c138bc637ce18341": "The previous model is busy.",
+  "44646a135ec3a160": "The previous account is out of usage.",
+  "42cadd3a5d09ee45": "Continuing with another account",
+  "e4f6b634d958b925": "Switched from {from} to {to}",
+  "353b528db1ff2529": "Switch back to the previous account",
+  "aa1c0a789f919675": "Switch back to the previous model",
+  "39ab219c9f8a837a": "Dismiss model switch notice",
+  "e8e5feb6a9e5cee5": "Traduire maintenant",
+  "272b21696f1f7e1b": "Refreshing limits…",
+  "ab4beafedd95b4f2": "Could not refresh. Showing the last saved limits.",
+  "30a9b89446fe4ac3": "Updated just now",
+  "3b090f26a668dc14": "Updated at {time}",
+  "6c1ee98864efa68d": "Remaining allowance",
+  "67070d5478b6aeec": "Refresh limits",
+  "a2bded0a93096ada": "Refreshing…",
+  "1e382df814e27c70": "This conversation",
+  "1437b5d11addf455": "No limits yet. Tap Refresh to try again.",
+  "302398e7c1e867fd": "Other model limits on this account",
+  "2d34c85dbe0a3516": "This service doesn’t report subscription limits.",
+  "a3e23483fe2bf690": "See remaining limits for your other services below.",
+  "4adbadade5153e37": "Other service limits",
+  "077de403ace2684d": "All service limits",
+  "77eec29e35e0b671": "Switch model or change reasoning effort",
+  "fbd3eea13e98cc89": "Model and reasoning effort",
   "648d9c9d195935df": "Reconnectez-vous à cet environnement et réessayez.",
   "58338c75c462f236": "Impossible de lire ce fichier.",
   "7b85b60b86db3870": "Le fichier local n’est pas disponible.",
@@ -1810,6 +1863,7 @@
   "9a3550cf75561a43": "Prochaine réinitialisation {time}",
   "a4b4e5eb6d313af9": "Réinitialisation {time}",
   "22b4900ff385eebe": "Heure de réinitialisation indisponible",
+  "30623e5600cfd20d": "External limits source",
   "ebd3a4d6fb5d987b": "{count, plural, one {{count} compte · mutualisé} other {{count} comptes · mutualisés}}",
   "67651da8154563a1": "Aucune limite disponible",
   "2e3c5b8d59dc8455": "Remonter",
@@ -4478,7 +4532,6 @@
   "d9f6244b252d11f6": "Terminer la connexion",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "12ba9fa1445f92a2": "Travail des sous-agents",
-  "eaa6c91a05d95ce7": "Actualiser",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
   "5a0125dd9241cdec": "Chargement…",
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
@@ -4497,6 +4550,7 @@
   "3e5104c3e03c6a10": "Le serveur n’a pas pu préparer le tri.",
   "60f1e4428eca5eac": "Masquer les détails de connexion de {title}",
   "400667ed9c6be7f1": "Afficher les détails de connexion de {title}",
+  "5d60857bdfbf019a": "Next reconnect at {time}",
   "70a6342814614ba1": "Se reconnecter maintenant",
   "24ab73837f60e592": "Impossible de changer de branche",
   "ae508eab4195971a": "Le checkout de la branche a échoué.",
@@ -4509,14 +4563,6 @@
   "3deab0226b0b3ee7": "Chargement des branches…",
   "0c9fed0c55def2fe": "Aucune branche correspondante",
   "1f39846dc7b5bd36": "Aucune branche disponible",
-  "157aaccad29d0d5a": [
-    "Prochaine reconnexion à ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
   "bfb226487ee3e3da": "Fil joint indisponible",
   "3d047cec50a41e9f": "« {title} » est sur une autre machine. Revenez sur sa machine ou retirez-le du brouillon.",
@@ -5189,21 +5235,18 @@
     },
     ". Ouvrez ChatGPT avec le compte que vous avez connecté."
   ],
+  "595b706999ac7bd7": "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
   "d2d071e45a2d6b89": "Sélectionnez un environnement pour voir les limites.",
   "f411a8cef140a5ea": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
+  "47f3fc68d5df642f": "{computers} could not refresh limits. Showing saved limits.",
   "b29a752dd8ee9aa7": "Compte",
   "55a38e69338c54ee": "Masquer l’e-mail du compte",
   "0d3e9f1f27c0e780": "Afficher l’e-mail du compte",
+  "a78cd5e9ba29195c": "Resets at {time}",
+  "93a02d41b81ee933": "At a steady pace, {percent}% would be left now",
+  "5fe7ec1c88fb8151": "At reset, {percent}% of the total allowance becomes available again",
   "9217e0c91cee3cf8": "Connecté",
   "5f12a194d158f9b1": "Source",
-  "6af5e3cf03861f55": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
-  ],
   "726ece0c7139ce8a": "Ce compte ne signale plus de limites dans les environnements sélectionnés.",
   "412e3b93454812aa": [
     {
@@ -5212,33 +5255,6 @@
       "v": "v"
     },
     " % restant"
-  ],
-  "82d204e1a9e7da17": [
-    "Réinitialisation",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "23d0be01844d163c": [
-    "Rythme régulier : ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " % restant à ce stade"
-  ],
-  "a6ae2f414eb6349a": [
-    "Restaure ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " % du quota"
   ],
   "427c46cf712e8cb6": "Crédits de réinitialisation",
   "fb7be23247bbe5ec": "en avance",
@@ -5278,7 +5294,6 @@
   "621d60f9c3bddcf3": "Utilisation à jour",
   "9731ff4d8bd46087": "Utilisation",
   "f84a568a46203b5d": "Filtrer les environnements d’utilisation",
-  "67070d5478b6aeec": "Refresh limits",
   "93a3e5869ba37c86": "Refresh usage",
   "a9b664b4dc630ffa": "Connectez un environnement pour voir l’utilisation.",
   "c9180daea905a0a6": "Sélectionnez un environnement pour voir l’utilisation.",
@@ -5286,6 +5301,8 @@
   "ae86762909d453d2": "Tokens traités par heure",
   "66ab3e4edb2b4fe7": "Coût par jour",
   "08f867ac9eaa7508": "Tokens traités par jour",
+  "10050496ea6c05b3": "Used by {services}",
+  "8bce041b9818f876": "Third-party balances",
   "0b363b02a7e17bcb": "Coût brut des tokens",
   "ea4beda46b22b8b0": "Tokens traités",
   "212d974007cacf3f": "* si facturé au tarif API complet",
@@ -5766,6 +5783,5 @@
   "ad208e3e32c85029": "Tout masquer",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "e8e5feb6a9e5cee5": "Traduire maintenant"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

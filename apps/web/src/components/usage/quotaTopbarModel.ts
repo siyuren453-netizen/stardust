@@ -33,6 +33,7 @@ import {
   type CodexAccountAuthIssueKey,
   type CodexSwitchCopyKey,
 } from "../../custom/i18n/codexSwitchText";
+import { leastRemainingWindow } from "./usageQuotaPresentation";
 import { quotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { quotaReadingStale } from "./usageQuotaPresentation";
 
@@ -581,7 +582,11 @@ export function quotaWindow(
   const preferred =
     account.driver === "antigravity" ? windows.filter(isAntigravityGeminiWindow) : windows;
   const candidates = preferred.length > 0 ? preferred : windows;
-  return candidates.find((w) => w.kind === "weekly") ?? candidates[0] ?? null;
+  return (
+    leastRemainingWindow(candidates, (window) =>
+      Number.isFinite(window.usedPercent) ? remainingPercent(window) : null,
+    ) ?? null
+  );
 }
 export function quotaState(
   account: QuotaAccount,
@@ -879,6 +884,7 @@ export interface SidebarQuotaSummaryRow {
   readonly provider: ProviderDriverKind | "custom";
   readonly shortLabel: string;
   readonly remainingPercent: number | null;
+  readonly window?: ServerProviderUsageWindow | undefined;
   readonly health: SidebarQuotaHealthLevel;
   readonly accountCount?: number | undefined;
   readonly usableAccountCount?: number | undefined;
@@ -1082,6 +1088,7 @@ export function buildSidebarQuotaSummaryRows(input: {
         : undefined;
     const hasError = Boolean(statusMessage);
     const remaining = hasError ? null : card.minRemaining;
+    const tightestWindow = leastRemainingWindow(card.windows, (window) => window.remainingPercent);
     const accountCount =
       card.isCodexPool && card.totalCount !== undefined && card.totalCount > 1
         ? card.totalCount
@@ -1092,6 +1099,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       provider: card.driver,
       shortLabel,
       remainingPercent: remaining,
+      window: tightestWindow?.window,
       health: classifySidebarQuotaHealth(remaining, hasError),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(usableAccountCount !== undefined ? { usableAccountCount } : {}),
@@ -1143,6 +1151,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       provider: "custom",
       shortLabel: source.label,
       remainingPercent: remaining,
+      window: leastRemainingWindow(source.windows, remainingPercent),
       health: classifySidebarQuotaHealth(remaining, hasError),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(source.error !== undefined ? { statusMessage: source.error } : {}),

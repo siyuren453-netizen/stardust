@@ -6,9 +6,9 @@ import { isChineseLocale } from "~/i18n/customLocale";
 const SWARM_NATIVE_ZH_CN = {
   "Native board": "原生看板",
   "Classic view": "经典视图",
-  "Starting native board": "正在打开原生 Swarm 看板…",
+  "Starting native board": "正在打开原生协作看板…",
   "Native board title": "Antigravity Swarm 看板",
-  "Native board failed": "原生 Swarm 看板没能打开，先为你显示经典视图",
+  "Native board failed": "原生协作看板没能打开，先为你显示经典视图",
   "Retry native board": "重试原生看板",
   "Conversation ID copied": "已复制对话 ID",
   "Conversation ID copied hint": "这个成员的对话在 Antigravity 里，可以用这个 ID 找到它",

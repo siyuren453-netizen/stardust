@@ -1,4 +1,4 @@
-import { uiText } from "../../i18n";
+import { uiText, displayThreadTitle } from "../../i18n";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -113,7 +113,7 @@ export function SimilarThreadsHint({
               className={`size-1.5 shrink-0 rounded-full ${settled ? "bg-muted-foreground/50" : "bg-success"}`}
             />
             <div className="min-w-0 flex-1">
-              <div className="truncate">{thread.title}</div>
+              <div className="truncate">{displayThreadTitle(thread.title)}</div>
               <div className="truncate text-2xs text-muted-foreground">
                 {title} · {formatRelativeTimeLabel(thread.updatedAt, now)}
               </div>

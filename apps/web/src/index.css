@@ -584,9 +584,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@utility panoramic-graph {
-  background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
-  background-size: calc(var(--spacing) * 5) calc(var(--spacing) * 5);
+:where(h1, h2, h3, h4, p):lang(zh) {
+  text-wrap: pretty;
 }
 
 @keyframes panoramic-enter {
@@ -845,7 +844,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation: live-activity-focus 2.2s steps(30) 1;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -858,7 +857,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation: live-activity-focus-counter 2.2s steps(30) 1;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 

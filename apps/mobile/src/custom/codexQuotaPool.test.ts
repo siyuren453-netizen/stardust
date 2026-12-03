@@ -20,6 +20,7 @@ const { selectionAsyncMock, localeRef, mockPersistFn } = vi.hoisted(() => ({
 
 vi.mock("gt-react-native", () => ({
   useLocale: () => localeRef.current,
+  useMessages: () => (message: string) => message,
 }));
 
 vi.mock("expo-haptics", () => ({

@@ -1,3 +1,4 @@
+import { quotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { uiText } from "~/i18n";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import type { UsageChartMetric } from "./UsageProviderChart";
@@ -16,7 +17,7 @@ export const METRIC_OPTIONS = [
   {
     value: "tokens",
     get label() {
-      return uiText("Tokens");
+      return quotaPanelText("Tokens");
     },
     command: "usage.tokens",
   },

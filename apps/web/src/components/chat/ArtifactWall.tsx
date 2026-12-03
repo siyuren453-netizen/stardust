@@ -409,7 +409,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                   document: uiText("Documents"),
                 }[filter]
               }{" "}
-              {counts[filter]}
+              {filter !== "all" && counts[filter] > 0 ? counts[filter] : null}
               <ChevronDownIcon className="size-3" />
             </MenuTrigger>
             <MenuPopup>
@@ -425,7 +425,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                 <MenuItem key={value} onClick={() => setFilter(value)}>
                   {label}
                   <span className="ml-auto tabular-nums text-muted-foreground">
-                    {counts[value]}
+                    {value !== "all" && counts[value] > 0 ? counts[value] : null}
                   </span>
                   {filter === value ? <CheckIcon className="size-3" /> : null}
                 </MenuItem>
@@ -472,7 +472,8 @@ export const ArtifactWall = memo(function ArtifactWall({
                     aria-pressed={filter === value}
                     onClick={() => setFilter(value)}
                   >
-                    {label} {counts[value]}
+                    {label}
+                    {value === "all" ? "" : ` ${counts[value]}`}
                   </Button>
                 ))}
             </div>

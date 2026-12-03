@@ -4,24 +4,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
 import { applyThemePalette } from "../../themePalette";
-import {
-  UsageProviderRows,
-  UsageBreakdownCard,
-  V9CostDashboard,
-  V9TokensDashboard,
-  providerTotals,
-} from "./UsageAppleOverview";
+import { V9CostDashboard, V9TokensDashboard } from "./UsageAppleOverview";
 import { UsageProviderChart } from "./UsageProviderChart";
-import { UsageTokenChart } from "./UsageTokenChart";
 import { UsageModelDialog } from "./UsageModelDialog";
-import { UsageMotion } from "./UsageMotion";
 import { analysisFixture, analysisHours } from "./usageAnalysis.fixture";
-import {
-  mergeUsageEnvironments,
-  scopeUsageEnvironments,
-  tokenPeriodTotals,
-  toggleUsageFilter,
-} from "./usageAnalysis";
+import { mergeUsageEnvironments, scopeUsageEnvironments, tokenPeriodTotals } from "./usageAnalysis";
 import type { UsageProviderKind } from "@t3tools/contracts";
 import { EnvironmentId, UsageDay } from "@t3tools/contracts";
 import { useUsage } from "../../state/usage";
@@ -38,66 +25,6 @@ vi.mock(import("../../hooks/useTheme"), async (original) => ({
   useTheme: (() => ({ theme: "apple" })) as never,
 }));
 
-function AnalysisFixture() {
-  const [provider, setProvider] = useState<UsageProviderKind | null>(null);
-  const [hour, setHour] = useState<string | null>(null);
-  const all = analysisFixture();
-  const scoped = scopeUsageEnvironments(all, new Set(), provider);
-  const chart = mergeUsageEnvironments(scoped);
-  const detail = mergeUsageEnvironments(scopeUsageEnvironments(scoped, new Set(), null, hour));
-  return (
-    <div data-usage-page data-apple-dashboard>
-      <UsageProviderRows
-        rows={providerTotals(mergeUsageEnvironments(all), ["codex", "claude"], "tokens")}
-        metric="tokens"
-        loadingProviders={new Set()}
-        selectedProvider={provider}
-        onSelectProvider={(picked) => setProvider((current) => toggleUsageFilter(current, picked))}
-      />
-      <output aria-label="筛选总量">{chart.totalTokens}</output>
-      <UsageMotion replay={provider ?? "all"}>
-        <UsageTokenChart
-          periods={analysisHours}
-          totals={tokenPeriodTotals(scoped, analysisHours, true)}
-          formatPeriod={(period) => period.slice(11, 16)}
-          selectedHour={hour}
-          onSelectHour={(picked) => setHour((current) => toggleUsageFilter(current, picked))}
-          hourly
-        />
-      </UsageMotion>
-      <UsageBreakdownCard
-        merged={detail}
-        metric="tokens"
-        hourly
-        formatPeriod={(period) => period.slice(11, 16)}
-        onSelectModel={() => {}}
-        selectedHour={hour}
-        onClearHour={() => setHour(null)}
-      />
-    </div>
-  );
-}
-it("dims other providers, toggles off, shows real type tooltips, filters an hour and cancels", async () => {
-  using _locale = testUiLocale("zh-CN");
-  using _theme = appleTheme();
-  await using screen = await render(<AnalysisFixture />);
-  await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
-  await expect.element(screen.getByLabelText("筛选总量")).toHaveTextContent("2800");
-  await expect
-    .element(screen.getByRole("button", { name: /Claude Code/ }))
-    .toHaveAttribute("data-dim");
-  await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
-  await expect.element(screen.getByLabelText("筛选总量")).toHaveTextContent("5800");
-  const bar = screen.getByRole("button", { name: /13:52，/ });
-  await userEvent.hover(bar);
-  expect(screen.container.querySelector(".usage-readout")?.textContent).toContain("1.60K");
-  expect(screen.container.querySelector(".usage-readout")?.textContent).toContain("缓存写入");
-  await userEvent.click(bar);
-  await expect.element(screen.getByRole("button", { name: "取消小时筛选" })).toBeVisible();
-  expect(screen.container.querySelectorAll(".usage-breakdown-table tbody tr")).toHaveLength(2);
-  await userEvent.click(screen.getByRole("button", { name: "取消小时筛选" }));
-  expect(screen.container.querySelectorAll(".usage-breakdown-table tbody tr")).toHaveLength(4);
-});
 it("keeps long values in separate columns inside a 560 px sheet and inherits orange in both appearances", async () => {
   using _locale = testUiLocale("zh-CN");
   const root = document.documentElement,
@@ -155,32 +82,6 @@ it("keeps long values in separate columns inside a 560 px sheet and inherits ora
     else root.setAttribute("style", style);
     root.classList.toggle("dark", wasDark);
   }
-});
-it("opens a model from any cell or the keyboard and expands beyond six items", async () => {
-  using _locale = testUiLocale("zh-CN");
-  const merged = mergeUsageEnvironments(analysisFixture()),
-    onSelect = vi.fn();
-  const models = Array.from({ length: 8 }, (_, rank) => ({
-    ...merged.models[0]!,
-    model: `model-${rank}`,
-  }));
-  await using screen = await render(
-    <UsageBreakdownCard
-      merged={{ ...merged, models }}
-      metric="tokens"
-      hourly
-      formatPeriod={(value) => value}
-      onSelectModel={onSelect}
-    />,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /还有 2 项/ }));
-  expect(screen.container.querySelectorAll("tbody tr")).toHaveLength(8);
-  const row = screen.getByRole("row", { name: "查看 model-7 模型详情" });
-  await userEvent.click(row.getByRole("cell").last());
-  expect(onSelect).toHaveBeenCalledWith(`${models[7]!.provider}:model-7`);
-  (row.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(onSelect).toHaveBeenCalledTimes(2);
 });
 
 function appleTheme() {
@@ -262,7 +163,10 @@ it("draws the cost total as one bar per period in the V9 bar style", async () =>
   }
 });
 
-function V9CostFixture() {
+function V9CostFixture({
+  currentCost,
+  previousCost,
+}: { currentCost?: number; previousCost?: number } = {}) {
   const envs = analysisFixture();
   const merged = mergeUsageEnvironments(envs);
   const [style, setStyle] = useState<"bar" | "area">("bar");
@@ -270,8 +174,8 @@ function V9CostFixture() {
   const [period, setPeriod] = useState<string | null>(null);
   return (
     <V9CostDashboard
-      merged={merged}
-      previous={merged}
+      merged={currentCost === undefined ? merged : { ...merged, costUsd: currentCost }}
+      previous={previousCost === undefined ? merged : { ...merged, costUsd: previousCost }}
       selectedEnvironments={envs}
       priorEnvironments={envs}
       environmentIds={new Set([EnvironmentId.make("test")])}
@@ -506,4 +410,23 @@ it("shows overall and per-provider throughput rates on V9 tokens page when serve
   } finally {
     vi.mocked(useUsage).mockReset();
   }
+});
+
+it("keeps only the charge note when the period costs zero and hides comparisons to a small prior amount", async () => {
+  using _locale = testUiLocale("zh-CN");
+  using _theme = appleTheme();
+  vi.mocked(useUsage).mockReturnValue({
+    selectedEnvironments: [],
+  } as never);
+  await using screen = await render(<V9CostFixture currentCost={0} />);
+  expect(screen.container.textContent).toContain("这段时间没有记录到按量费用");
+  expect(screen.container.textContent).not.toContain("$0.00");
+  await screen.rerender(<V9CostFixture previousCost={0.1} />);
+  expect(screen.container.querySelector('[data-ctv9="hero-subline"]')!.textContent).not.toContain(
+    "较前",
+  );
+  await screen.rerender(<V9CostFixture previousCost={1} />);
+  expect(screen.container.querySelector('[data-ctv9="hero-subline"]')!.textContent).toContain(
+    "较前",
+  );
 });

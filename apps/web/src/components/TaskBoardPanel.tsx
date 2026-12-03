@@ -1,4 +1,4 @@
-import { uiText } from "../i18n";
+import { uiText, displayThreadTitle } from "../i18n";
 import {
   resolveSnoozePresets as defaultPresets,
   pickSnoozePreset as pickDefaultPreset,
@@ -487,7 +487,7 @@ export function TaskBoardPanel({
                     key={`${thread.environmentId}:${thread.id}`}
                     onClick={() => void linkSession(task, thread.id, thread.title)}
                   >
-                    {thread.title}
+                    {displayThreadTitle(thread.title)}
                   </MenuItem>
                 ))}
             </MenuPopup>
@@ -519,7 +519,7 @@ export function TaskBoardPanel({
           {linked.slice(0, 5).map((thread) => (
             <Fragment key={`${thread.environmentId}:${thread.id}`}>
               <MenuItem onClick={() => openThread(scopeThreadRef(thread.environmentId, thread.id))}>
-                {thread.title} · {thread.updatedAt.slice(0, 10)}
+                {displayThreadTitle(thread.title)} · {thread.updatedAt.slice(0, 10)}
               </MenuItem>
               <MenuItem onClick={() => void linkSession(task, thread.id, thread.title, "unlink")}>
                 {uiText("Unlink")}
@@ -751,7 +751,9 @@ export function TaskBoardPanel({
             {uiText("Task board service is offline")}
           </h2>
           <p>
-            {uiText("Task data is temporarily unavailable. Other Stardust features are still available.")}
+            {uiText(
+              "Task data is temporarily unavailable. Other Stardust features are still available.",
+            )}
           </p>
           <code className="my-3 block break-all rounded-md bg-accent px-2 py-1.5 text-left text-3xs">
             {TASK_BOARD_START_COMMAND}

@@ -1,9 +1,13 @@
 import { uiText } from "./i18n";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import { create } from "zustand";
 import type { BoardData } from "./taskBoard.logic";
 const TASK_BOARD_ORIGIN = "http://127.0.0.1:8765";
+function isTaskBoardLocalPage(): boolean {
+  return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+}
 export const TASK_BOARD_START_COMMAND =
   "launchctl kickstart -k gui/$(id -u)/com.xiaoxin.task-board";
 interface BoardState {
@@ -47,6 +51,10 @@ let refreshing: Promise<void> | null = null;
 let generation = 0;
 export function refreshTaskBoard(): Promise<void> {
   if (refreshing) return refreshing;
+  if (!isTaskBoardLocalPage()) {
+    if (useTaskBoard.getState().loading) useTaskBoard.setState({ loading: false });
+    return Promise.resolve();
+  }
   const revision = generation;
   const cwd = useTaskBoard.getState().cwd;
   controller = new AbortController();
@@ -100,6 +108,10 @@ export async function setTaskBoardCwd(cwd: string | null) {
   await refreshTaskBoard();
 }
 export function startTaskBoardPolling() {
+  if (!isTaskBoardLocalPage()) {
+    void refreshTaskBoard();
+    return () => {};
+  }
   let timer: ReturnType<typeof setInterval> | undefined;
   const configure = () => {
     clearInterval(timer);
@@ -109,7 +121,12 @@ export function startTaskBoardPolling() {
       return;
     }
     if (document.hasFocus()) void refreshTaskBoard();
-    timer = setInterval(() => void refreshTaskBoard(), document.hasFocus() ? 30000 : 120000);
+    timer = setInterval(
+      () => {
+        if (!useTaskBoard.getState().error) void refreshTaskBoard();
+      },
+      document.hasFocus() ? 30000 : 120000,
+    );
   };
   void refreshTaskBoard();
   configure();
@@ -140,6 +157,7 @@ export async function mutateTaskBoard(
     target?: string;
   },
 ) {
+  if (!isTaskBoardLocalPage()) return;
   if (
     action === "review" &&
     (!body.step || !body.decision || (body.decision === "reject" && !body.reason?.trim()))

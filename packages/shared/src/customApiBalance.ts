@@ -178,16 +178,9 @@ export function normalizeCustomApiSiteUrl(
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(/^[a-z][a-z\d+.-]*:\/\//iu.test(trimmed) ? trimmed : `https://${trimmed}`);
   } catch {
-    if (!/^[a-z0-9.-]+(?::\d+)?(?:\/.*)?$/iu.test(trimmed)) {
-      return null;
-    }
-    try {
-      parsed = new URL(`https://${trimmed}`);
-    } catch {
-      return null;
-    }
+    return null;
   }
 
   if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
@@ -195,7 +188,7 @@ export function normalizeCustomApiSiteUrl(
   }
 
   const protocol = parsed.protocol.toLowerCase();
-  const hostname = parsed.hostname.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/u, "");
   const isDefaultPort =
     parsed.port === "" ||
     (protocol === "https:" && parsed.port === "443") ||
@@ -403,7 +396,10 @@ function resolveCustomApiSiteName(
 function resolveCredentialKey(
   provider: Pick<CustomApiBalanceProviderMetadata, "secretRefKey">,
 ): string {
-  return provider.secretRefKey?.trim() || "default";
+  const key = provider.secretRefKey?.trim();
+  if (!key) return "default";
+  const reference = /^ref\s*:\s*([^:]+)\s*:\s*(.+)$/iu.exec(key);
+  return reference ? `ref:${reference[1]?.trim().toLowerCase()}:${reference[2]?.trim()}` : key;
 }
 
 function buildConfigGroupKey(provider: CustomApiBalanceProviderMetadata): {
@@ -600,7 +596,7 @@ export function summarizeCustomApiBalancesBySite<
     const result = item.result ?? null;
     const normalizedFromResult = normalizeCustomApiSiteUrl(result?.endpoint);
     const normalizedFromConfig = normalizeCustomApiSiteUrl(item.provider.baseUrl);
-    const normalizedSite = normalizedFromResult ?? normalizedFromConfig;
+    const normalizedSite = normalizedFromConfig ?? normalizedFromResult;
     const credentialKey = resolveCredentialKey(item.provider);
     const currency = result ? normalizeBalanceCurrencyKey(result.currency) : null;
 

@@ -65,7 +65,7 @@ describe("ArtifactWall video filter", () => {
       return found;
     });
     expect(chips.map((chip) => chip.textContent)).toEqual([
-      "全部 5",
+      "全部",
       "图片 1",
       "视频 2",
       "页面 1",

@@ -23,7 +23,7 @@ import {
   type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
-import { useLocale } from "gt-react-native";
+import { msg, useLocale, useMessages } from "gt-react-native";
 
 export const CODEX_QUOTA_POOL_GROUP_KEY = "__codex_quota_pool__";
 export const CODEX_QUOTA_POOL_THRESHOLDS = [80, 85, 90, 95, 100] as const;
@@ -69,8 +69,8 @@ const CODEX_POOL_ZH_CN = {
   "Other Models": "第三方模型",
   "Claude / GPT (shared)": "Claude / GPT 共享",
   "External source": "外部额度源",
-  "Running low": "偏紧",
-  "Almost out": "紧张",
+  "Running low": "偏少",
+  "Almost out": "快用完",
   "Antigravity (Gemini)": "Antigravity (Gemini)",
   "5h {percent}%": "5h {percent}%",
   "Wk {percent}%": "周 {percent}%",
@@ -82,7 +82,6 @@ const CODEX_POOL_ZH_CN = {
   "{hours}h": "{hours}小时",
   "{minutes}m": "{minutes}分钟",
   "<1m": "不到1分钟",
-  "Reset ×{count}": "重置 ×{count}",
   "Switched to {to}": "已自动切到 {to}",
   "{from} reached quota or rate limit": "{from} 额度用完或触发限流，已自动续接对话",
   "{from} reached switch threshold": "{from} 达到切号阈值，已自动换用额度更充足的账号",
@@ -175,7 +174,12 @@ export function codexQuotaPoolText(
 export function useCodexQuotaPoolText(): CodexQuotaPoolTranslator {
   const locale = useLocale();
   const zh = isChineseLocale(locale);
-  return (key, values) => codexQuotaPoolText(key, values, zh ? "zh-CN" : "en");
+  const resolve = useMessages();
+  return (key, values) => {
+    if (key === "Running low") return resolve(msg("Running low"));
+    if (key === "Almost out") return resolve(msg("Almost out"));
+    return codexQuotaPoolText(key, values, zh ? "zh-CN" : "en");
+  };
 }
 
 export function formatCodexResetDuration(ms: number, t: CodexQuotaPoolTranslator): string {

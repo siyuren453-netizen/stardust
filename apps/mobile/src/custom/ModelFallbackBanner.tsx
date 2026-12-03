@@ -1,3 +1,6 @@
+import { normalizeModelDisplayName } from "../lib/modelOptions";
+import { m, type MessageResolver } from "../i18n/messages";
+import { msg, useMessages } from "gt-react-native";
 import type { ModelSelection, ProviderInstanceId, RunId, ServerProvider } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
@@ -5,6 +8,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { extractLatestCodexQuotaSwitchNotice } from "./codexQuotaPool";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 
 export type ModelFallbackReason = "model_capacity" | "usage_limit" | "provider_fallback";
@@ -155,7 +159,7 @@ export function extractLatestModelFallbackNotice(
     const rootRun = findRootRun(latestRun, runById);
     const fromModel = rootRun.modelSelection.model;
     const toModel = latestRun.modelSelection.model;
-    if (fromModel === toModel) {
+    if (fromModel === toModel && rootRun.providerInstanceId === latestRun.providerInstanceId) {
       return null;
     }
     let rawMessage: string | undefined;
@@ -270,7 +274,7 @@ export function resolveMobileModelDisplayName(
       if (provider.instanceId !== preferredInstanceId) continue;
       for (const model of provider.models) {
         if (model.slug === slug && model.name.trim().length > 0) {
-          return model.name.trim();
+          return normalizeModelDisplayName(model.name.trim());
         }
       }
     }
@@ -278,39 +282,43 @@ export function resolveMobileModelDisplayName(
   for (const provider of providers) {
     for (const model of provider.models) {
       if (model.slug === slug && model.name.trim().length > 0) {
-        return model.name.trim();
+        return normalizeModelDisplayName(model.name.trim());
       }
     }
   }
   return slug;
 }
 
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile banner intentionally renders concise Chinese copy without modifying shared i18n catalogs */
 export function formatMobileModelFallbackCopy(
   notice: ModelFallbackNotice,
   providers?: ReadonlyArray<ServerProvider>,
+  resolve: MessageResolver = m,
 ): {
   readonly title: string;
-  readonly detail: string;
+  readonly detail: string | null;
   readonly switchBackLabel: string;
   readonly dismissLabel: string;
 } {
   const from = resolveMobileModelDisplayName(notice.fromModel, providers, notice.fromInstanceId);
   const to = resolveMobileModelDisplayName(notice.toModel, providers, notice.toInstanceId);
+  const sameModel = notice.fromModel === notice.toModel || from === to;
   const detail =
     notice.reason === "model_capacity"
-      ? "原模型当前满载或限流"
+      ? resolve(msg("The previous model is busy."))
       : notice.reason === "usage_limit"
-        ? "原通道额度已用完"
-        : "已自动切换到备用模型";
+        ? resolve(msg("The previous account is out of usage."))
+        : null;
   return {
-    title: `已从 ${from} 自动切换到 ${to}`,
+    title: sameModel
+      ? resolve(msg("Continuing with another account"))
+      : resolve(msg("Switched from {from} to {to}", { from, to })),
     detail,
-    switchBackLabel: "一键切回原模型",
-    dismissLabel: "关闭模型切换提示",
+    switchBackLabel: sameModel
+      ? resolve(msg("Switch back to the previous account"))
+      : resolve(msg("Switch back to the previous model")),
+    dismissLabel: resolve(msg("Dismiss model switch notice")),
   };
 }
-/* oxlint-enable t3code/no-untranslated-copy */
 
 export interface ModelFallbackBannerProps extends ExtractLatestModelFallbackInput {
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
@@ -320,6 +328,7 @@ export interface ModelFallbackBannerProps extends ExtractLatestModelFallbackInpu
 }
 
 export function ModelFallbackBanner(props: ModelFallbackBannerProps) {
+  const resolve = useMessages();
   const [dismissedNoticeId, setDismissedNoticeId] = useState<string | null>(null);
 
   const notice = extractLatestModelFallbackNotice({
@@ -333,7 +342,10 @@ export function ModelFallbackBanner(props: ModelFallbackBannerProps) {
     return null;
   }
 
-  const copy = formatMobileModelFallbackCopy(notice, props.providers);
+  if (notice.fromModel === notice.toModel && extractLatestCodexQuotaSwitchNotice(props))
+    return null;
+
+  const copy = formatMobileModelFallbackCopy(notice, props.providers, resolve);
   const fromSelection = notice.fromSelection;
 
   const handleSwitchBack = () => {
@@ -362,14 +374,16 @@ export function ModelFallbackBanner(props: ModelFallbackBannerProps) {
       <View className="min-w-0 flex-1 gap-0.5">
         <AppText
           textRole="caption"
-          numberOfLines={1}
+          numberOfLines={2}
           className="font-t3-medium text-warning-foreground"
         >
           {copy.title}
         </AppText>
-        <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
-          {copy.detail}
-        </AppText>
+        {copy.detail ? (
+          <AppText textRole="micro" className="text-foreground-muted">
+            {copy.detail}
+          </AppText>
+        ) : null}
       </View>
 
       {fromSelection ? (

@@ -307,6 +307,35 @@ describe("deduplication and site-named summaries", () => {
     expect(summary.totalAmountLabel).toBe("$25.94");
   });
 
+  it("groups equivalent host and credential reference spellings", () => {
+    const first = makeProvider({
+      instanceId: "custom-one",
+      displayName: "One",
+      driver: "customApi",
+      baseUrl: "https://API.example.test./v1/",
+      secretRefKey: "ref:vault:my-key",
+    });
+    const second = makeProvider({
+      instanceId: "codex-two",
+      displayName: "Two",
+      driver: "codex",
+      baseUrl: "api.example.test:443/v1/responses/",
+      secretRefKey: " REF : VAULT : my-key ",
+    });
+    const other = makeProvider({
+      instanceId: "claude-three",
+      displayName: "Three",
+      driver: "claudeAgent",
+      baseUrl: "https://api.example.test",
+      secretRefKey: "ref:vault:MY-KEY",
+    });
+    const groups = groupCustomApiBalanceProviders([first, second, other]);
+    expect(groups.map((group) => group.providers.map((provider) => provider.instanceId))).toEqual([
+      [first.instanceId, second.instanceId],
+      [other.instanceId],
+    ]);
+  });
+
   it("keeps distinct secretRef accounts on the same host separate while deduplicating shared secretRefs", () => {
     const accountA = makeProvider({
       instanceId: "or-a",

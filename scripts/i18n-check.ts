@@ -109,7 +109,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   console.error(
-    "\nSync the generated entries in every locale catalog and keep the web Chinese entries from src/i18n/catalog.ts.",
+    "\nSync the generated entries in every locale catalog, then run `vp run i18n:sync-web-custom` to write the web Chinese entries from src/i18n/catalog.ts back into zh.json.",
   );
   process.exitCode = 1;
 } else {

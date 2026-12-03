@@ -8,6 +8,7 @@ import type { ModelOption } from "../../lib/modelOptions";
 
 export type ModelRowProps = {
   readonly option: ModelOption;
+  readonly showDefaultBadge?: boolean;
   readonly selected: boolean;
   readonly onPress: () => void;
   readonly isFavorite: boolean;
@@ -72,7 +73,7 @@ export function ModelRowContent(
             >
               {props.option.label}
             </Text>
-            {props.option.isDefault ? (
+            {props.showDefaultBadge === true ? (
               <View className="rounded-md bg-subtle-strong px-1.5 py-0.5">
                 <Text className="text-3xs font-t3-bold text-foreground-muted">
                   {gt("Default", { $context: "badge on the default model" })}

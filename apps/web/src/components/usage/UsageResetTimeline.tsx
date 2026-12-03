@@ -536,9 +536,12 @@ export function UsageResetTimeline({
           }
         }}
         onClick={() =>
-          document
-            .getElementById(`usage-limit-${selected.laneId}`)
-            ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          document.getElementById(`usage-limit-${selected.laneId}`)?.scrollIntoView({
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+              ? "instant"
+              : "smooth",
+            block: "nearest",
+          })
         }
       >
         {gt("Show card above ↑")}
@@ -559,7 +562,7 @@ export function UsageResetTimeline({
           <span>{text("Resets this week")}</span>
           <span data-lv9="sub">{text("Dots show resets. Stripes show time without quota.")}</span>
         </div>
-        <div data-lv9="gantt-readout" role="status" data-usage-readout>
+        <div className="sr-only" role="status" data-usage-readout>
           {hint}
         </div>
         <div className="usage-timeline-chart">

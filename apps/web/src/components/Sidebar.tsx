@@ -3263,18 +3263,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
-  const focusThreadSearch = () => {
-    const input = threadSearchInputRef.current;
-    if (!chatSpaceActive && input) {
-      input.focus();
-      input.select();
-      return;
-    }
-    openCommandPalette();
-  };
+
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} onFocusSearch={focusThreadSearch} />
+      <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

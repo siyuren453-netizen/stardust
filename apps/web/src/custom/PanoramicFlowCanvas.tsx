@@ -637,7 +637,10 @@ function SessionFlowCard({
   readonly onToggleArchive: (thread: EnvironmentThreadShell) => void;
 }) {
   const { t } = useOverviewText();
-  const title = thread.title.trim() || t("Untitled thread");
+  const title =
+    thread.title === "New thread"
+      ? t("New conversation title")
+      : thread.title.trim() || t("Untitled thread");
   const modelText =
     providerDisplay.modelDisplayName ??
     shortModelName(thread.modelSelection?.model) ??
@@ -1182,8 +1185,8 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const mobileSummary = t("Col sessions {count}", { count: props.data.totalSessions });
 
   const outerGridClassName = hasSubagents
-    ? "grid grid-cols-[164px_minmax(260px,520px)_220px] gap-x-5 lg:grid-cols-[180px_minmax(300px,520px)_256px] lg:gap-x-6"
-    : "grid grid-cols-[168px_minmax(280px,560px)] gap-x-6";
+    ? "grid grid-cols-[164px_minmax(0,1fr)_220px] gap-x-5 lg:grid-cols-[180px_minmax(0,1fr)_256px] lg:gap-x-6"
+    : "grid grid-cols-[168px_minmax(0,1fr)] gap-x-6";
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
@@ -1304,10 +1307,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                 {hasSubagents ? <span className="pl-0.5">{t("Col subagents")}</span> : null}
               </div>
 
-              <div
-                ref={stageRef}
-                className="panoramic-graph relative flex-1 px-3.5 py-3 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-none"
-              >
+              <div ref={stageRef} className="relative flex-1 px-3.5 py-3 sm:px-4">
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}
@@ -1631,7 +1631,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             )}
           >
             <div className="relative flex min-h-full w-full min-w-[660px] flex-1 flex-col">
-              <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(260px,520px)] items-center gap-x-5 border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(300px,520px)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
+              <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(0,1fr)] items-center gap-x-5 border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(0,1fr)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
                 <span>{t("Col initiator")}</span>
                 <span className="pl-0.5">{t("Col assistants")}</span>
                 <span className="glimmer-num pl-0.5">
@@ -1639,10 +1639,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                 </span>
               </div>
 
-              <div
-                ref={stageRef}
-                className="panoramic-graph relative flex-1 px-3.5 py-3 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-none"
-              >
+              <div ref={stageRef} className="relative flex-1 px-3.5 py-3 sm:px-4">
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}
@@ -1652,7 +1649,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
                 <div
                   data-slot="panoramic-flow-content"
-                  className="relative z-10 grid grid-cols-[156px_204px_minmax(260px,520px)] items-start gap-x-5 lg:grid-cols-[176px_232px_minmax(300px,520px)] lg:gap-x-6"
+                  className="relative z-10 grid grid-cols-[156px_204px_minmax(0,1fr)] items-start gap-x-5 lg:grid-cols-[176px_232px_minmax(0,1fr)] lg:gap-x-6"
                 >
                   <div className="flex min-w-0 flex-col gap-2.5">
                     {props.data.initiators.map((initiator) => (

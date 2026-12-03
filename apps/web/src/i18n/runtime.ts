@@ -114,6 +114,10 @@ export function getI18nSnapshot(): I18nSnapshot {
   return snapshot;
 }
 
+export function getRequestedUiLocale(): string {
+  return requestedLocale.catalogLocale;
+}
+
 export function getFormattingLocale(): string | undefined {
   return snapshot.formattingLocale;
 }

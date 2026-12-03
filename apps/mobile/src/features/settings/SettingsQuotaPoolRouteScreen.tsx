@@ -1,3 +1,4 @@
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -149,7 +150,7 @@ function CodexPoolPreviewAccountRow(props: {
         {account.identity.plan ? (
           <View className="rounded bg-subtle px-1.5 py-0.5">
             <Text className="text-3xs font-t3-medium text-foreground-muted">
-              {account.identity.plan}
+              {formatProviderPlanName(account.identity.plan)}
             </Text>
           </View>
         ) : null}

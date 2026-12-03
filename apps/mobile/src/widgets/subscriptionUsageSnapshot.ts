@@ -12,6 +12,7 @@ import {
 import { msg } from "gt-react-native";
 
 import { isChineseLocale } from "../custom/codexQuotaPool";
+import { isLocalUsageAddress } from "../features/usage/usageSourceLabels";
 import { m, type MessageResolver } from "../i18n/messages";
 
 import { providerColors } from "../features/usage/providerColors";
@@ -55,6 +56,7 @@ export interface SubscriptionUsageSnapshot {
   url?: string;
   text?: SubscriptionUsageText;
   checkedAt: number;
+  locale?: string;
   providers: Array<{
     name: string;
     colors?: { light: string; dark: string };
@@ -105,17 +107,21 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
-function clockLabel(at: number, from: number) {
+function clockLabel(at: number, from: number, locale?: string) {
   const time = { hour: "numeric", minute: "2-digit" } as const;
   if (new Date(at).toDateString() === new Date(from).toDateString())
-    return new Date(at).toLocaleTimeString(undefined, time);
+    return new Date(at).toLocaleTimeString(locale, time);
   return new Date(at).toLocaleString(
-    undefined,
+    locale,
     at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
   );
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+function widgetAccounts(
+  window: LimitPoolWindow,
+  resolve: MessageResolver,
+  locale?: string,
+): WidgetLimitAccount[] {
   const seen = new Map<string, number>();
   return window.columns.map((column) => {
     // Redacted initials can collide, and the widget keys segments by name.
@@ -136,7 +142,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       refill: reset ? column.refillPercent : 0,
       ...(reset && {
         resetsAt,
-        reset: clockLabel(resetsAt, checkedAt),
+        reset: clockLabel(resetsAt, checkedAt, locale),
       }),
       ...(column.window.windowDurationMins && {
         durationMs: column.window.windowDurationMins * 60_000,
@@ -149,8 +155,8 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
+const resetTime = (at: number, locale?: string) =>
+  new Date(at).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -287,6 +293,7 @@ function buildHttpQuotaWidgetProviders(input: {
   readonly maxWindowsPerProvider: number;
   readonly resolve: MessageResolver;
   readonly appName: string;
+  readonly locale?: string | undefined;
 }): {
   readonly checkedTimes: readonly number[];
   readonly providers: SubscriptionUsageSnapshot["providers"];
@@ -353,7 +360,7 @@ function buildHttpQuotaWidgetProviders(input: {
           ...(upcoming
             ? {
                 resetsAt,
-                reset: clockLabel(resetsAt, checkedAt),
+                reset: clockLabel(resetsAt, checkedAt, input.locale),
               }
             : {}),
           ...(durationMins ? { durationMs: durationMins * 60_000 } : {}),
@@ -388,8 +395,10 @@ function buildHttpQuotaWidgetProviders(input: {
       const resetLabel =
         earliestReset !== null
           ? Number.isFinite(checkedAt) && earliestReset > checkedAt
-            ? input.resolve(msg("Next reset {time}", { time: resetTime(earliestReset) }))
-            : input.resolve(msg("Reset {time}", { time: resetTime(earliestReset) }))
+            ? input.resolve(
+                msg("Next reset {time}", { time: resetTime(earliestReset, input.locale) }),
+              )
+            : input.resolve(msg("Reset {time}", { time: resetTime(earliestReset, input.locale) }))
           : input.resolve(msg("Reset time unavailable"));
       return {
         kind: entry.kind,
@@ -418,7 +427,9 @@ function buildHttpQuotaWidgetProviders(input: {
     const fresh = Number.isFinite(expiresAt) && expiresAt > input.now;
 
     providers.push({
-      name: source.label,
+      name: isLocalUsageAddress(source.label)
+        ? input.resolve(msg("External limits source"))
+        : source.label,
       colors,
       detail: !fresh
         ? input.resolve(msg("Open {app} to refresh", { app: input.appName }))
@@ -447,6 +458,7 @@ function subscriptionUsageProps(
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
   appName: string,
+  locale?: string,
 ): SubscriptionUsageSnapshot {
   const normalizedAccounts = accounts.map(normalizeWidgetAccountWindows);
   const pools = collectLimitPools(normalizedAccounts, now);
@@ -456,6 +468,7 @@ function subscriptionUsageProps(
     maxWindowsPerProvider,
     resolve,
     appName,
+    locale,
   });
   const supportedSet = new Set<string>(SUPPORTED_WIDGET_DRIVERS);
   const checked = [
@@ -553,10 +566,12 @@ function subscriptionUsageProps(
             remaining: Math.round(window.remainingPercent),
             reset: window.resets[0]
               ? isUpcoming(window.resets[0])
-                ? resolve(msg("Next reset {time}", { time: resetTime(window.resets[0].at) }))
-                : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at) }))
+                ? resolve(
+                    msg("Next reset {time}", { time: resetTime(window.resets[0].at, locale) }),
+                  )
+                : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at, locale) }))
               : resolve(msg("Reset time unavailable")),
-            accounts: widgetAccounts(window, resolve),
+            accounts: widgetAccounts(window, resolve, locale),
           }))
         : [],
     };
@@ -598,9 +613,11 @@ export function buildSubscriptionUsageSnapshot(
     maxWindowsPerProvider,
     resolve,
     appName,
+    locale,
   );
   return {
     ...props,
+    ...(locale ? { locale } : {}),
     url,
     // The Android widget counts hidden rows across providers, a note row included.
     text: subscriptionUsageText(

@@ -1,6 +1,6 @@
 import { InboxQuickActions } from "./InboxQuickActions";
 import { inboxLabel } from "~/i18n/inboxLabel";
-import { uiText } from "../../i18n";
+import { uiText, displayThreadTitle } from "../../i18n";
 import { useUiText } from "~/i18n/useUiText";
 import { useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -208,7 +208,7 @@ export function ActiveWorkOverview({
           <InboxQuickActions
             mode={attention ? "needs-you" : "running"}
             threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-            title={thread.title}
+            title={displayThreadTitle(thread.title)}
             onOpen={() => go(thread)}
           />
         )}

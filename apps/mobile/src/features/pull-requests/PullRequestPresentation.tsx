@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@t3tools/contracts";
@@ -77,17 +78,18 @@ export function PullRequestDiffStats(props: {
   readonly deletions: number;
   readonly compact?: boolean;
 }) {
+  const formattingLocale = useFormattingLocale();
   const textSize = props.compact ? "text-2xs" : "text-xs";
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (
         <Text className={cn(textSize, "font-t3-medium tabular-nums text-adaptive-emerald-600-400")}>
-          +{props.additions.toLocaleString()}
+          +{props.additions.toLocaleString(formattingLocale)}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
         <Text className={cn(textSize, "font-t3-medium tabular-nums text-danger-foreground")}>
-          −{props.deletions.toLocaleString()}
+          −{props.deletions.toLocaleString(formattingLocale)}
         </Text>
       ) : null}
     </View>

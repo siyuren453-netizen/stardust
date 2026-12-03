@@ -1,3 +1,5 @@
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -163,11 +165,6 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
 
-const PRIMARY_PROVIDER_DRIVERS: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "antigravity",
-]);
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
 const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
   data: false,
@@ -327,6 +324,7 @@ type ThreadSettingsSessionProps = {
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
+  readonly defaultModel?: ModelSelection | null;
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
@@ -349,6 +347,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly effectiveDefaultModelKey: string | null;
   readonly codexPoolSummary: CodexQuotaPoolSummary | null;
   readonly quotaOverview: ThreadQuotaOverview;
   readonly codexPoolAccountsExpanded: boolean;
@@ -802,6 +801,20 @@ function ThreadSettingsSessionProvider(
     }
   };
 
+  const defaultModel =
+    props.defaultModel === undefined && settings
+      ? resolveProjectSettings(settings, props.projectId).settings.defaultModelSelection
+      : props.defaultModel;
+  const catalogModels = providerGroups
+    .flatMap((group) => group.models)
+    .filter((option) => !option.isUnavailable && !option.isHidden);
+  const effectiveDefaultModel = defaultModel
+    ? catalogModels.find(
+        (option) =>
+          option.selection.instanceId === defaultModel.instanceId &&
+          option.selection.model === defaultModel.model,
+      )
+    : (catalogModels.find((option) => option.isDefault) ?? catalogModels[0]);
   const environmentId = props.environmentId;
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
   const scannedInstanceId =
@@ -817,6 +830,7 @@ function ThreadSettingsSessionProvider(
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
+    effectiveDefaultModelKey: effectiveDefaultModel?.key ?? null,
     codexPoolSummary,
     quotaOverview,
     codexPoolAccountsExpanded,
@@ -1025,7 +1039,7 @@ function ThreadSettingsCodexPoolAccountRow(props: {
           {account.identity.plan ? (
             <View className="rounded-md bg-subtle px-1.5 py-0.5">
               <Text className="text-3xs font-t3-medium text-foreground-muted">
-                {account.identity.plan}
+                {formatProviderPlanName(account.identity.plan)}
               </Text>
             </View>
           ) : null}
@@ -1529,6 +1543,7 @@ function ThreadSettingsModelListRow(props: {
   readonly option: ModelOption;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  readonly showDefaultBadge?: boolean;
   readonly onSelectedAndClose: () => void;
 }) {
   const session = useThreadSettingsSession();
@@ -1553,6 +1568,9 @@ function ThreadSettingsModelListRow(props: {
       }
       hiddenUpdatePending={session.pendingHiddenKeys.has(props.option.key)}
       option={props.option}
+      showDefaultBadge={
+        props.showDefaultBadge === true && props.option.key === session.effectiveDefaultModelKey
+      }
       selected={session.isDisplayed(props.option)}
     />
   );
@@ -1694,7 +1712,6 @@ function buildThreadSettingsCatalogItems(
     if (visibleModels.length === 0 && !updateRequiredNotice) {
       return [];
     }
-    const isPrimary = driver !== undefined && PRIMARY_PROVIDER_DRIVERS.has(driver);
     const containsAppliedSelection = group.models.some(session.isApplied);
     const isNarrowed =
       session.favoritesOnly ||
@@ -1702,7 +1719,9 @@ function buildThreadSettingsCatalogItems(
       session.searchQuery.trim().length > 0;
     const collapsible = !isNarrowed;
     const collapsed = providerSectionIsCollapsed({
-      defaultExpanded: isPrimary || containsAppliedSelection,
+      defaultExpanded:
+        containsAppliedSelection ||
+        (session.displayedModel === null && group === session.providerGroups[0]),
       hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),
       isNarrowed,
     });
@@ -1932,6 +1951,7 @@ function ThreadSettingsMainContent(props: {
           isFirst={item.isFirst}
           isLast={item.isLast}
           option={item.option}
+          showDefaultBadge={!item.key.startsWith("fav-model:")}
           onSelectedAndClose={props.onSelectedAndClose}
         />
       );
@@ -2394,6 +2414,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       {...(flow.selectedModel ? { providerInstanceId: flow.selectedModel.instanceId } : {})}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
+      defaultModel={flow.defaultModelSelection}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
       onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}

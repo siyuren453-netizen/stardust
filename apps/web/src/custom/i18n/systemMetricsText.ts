@@ -13,7 +13,7 @@ const SYSTEM_METRICS_ZH_CN = {
   "Status connecting": "正在连接",
   "Status reconnecting": "正在重连",
   "Status paused": "已暂停采样",
-  "Status hidden": "后台已暂停",
+  "Status hidden": "暂时停止显示",
   Pause: "暂停",
   Resume: "继续",
   Refresh: "手动刷新",

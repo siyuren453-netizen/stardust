@@ -1,3 +1,4 @@
+import { isLocalUsageAddress } from "./usageSourceLabels";
 import { useAtomValue } from "@effect/atom-react";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
@@ -27,11 +28,15 @@ import {
   enumerateHourStarts,
   formatCount,
   formatPercent,
-  formatTokens,
+  formatTokensCompact,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatUsageContractMismatch,
+  formatUsageErrorForClient,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, View } from "react-native";
@@ -69,6 +74,7 @@ import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { environmentPresentations } from "../../state/presentation";
@@ -194,6 +200,8 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
+  const showEnvironmentNames =
+    environments.filter((environment) => environment.isConnected).length > 1;
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
     m,
@@ -453,8 +461,10 @@ function UsageScreen(props: {
                           className="text-center text-base text-foreground-muted"
                           style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
                         >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
+                          {showEnvironmentNames ? `${environment.label}: ` : null}
+                          {environment.error
+                            ? formatUsageErrorForClient(environment.error, m)
+                            : null}
                         </Text>
                       ))}
                     </View>
@@ -577,7 +587,6 @@ function UsageUpdating({
   );
 }
 
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party balance section intentionally renders concise Chinese copy */
 interface UsageCustomApiBalanceMember extends CustomApiBalanceProviderMetadata {
   readonly environmentLabel: string;
   readonly provider: ServerProvider;
@@ -627,8 +636,18 @@ function UsageCustomApiBalanceRow(props: {
   }, [props.active, connection, memberKey, primary.environmentId, primary.instanceId]);
 
   const showHost =
-    site.host !== null && site.host.toLowerCase() !== site.siteName.trim().toLowerCase();
+    site.host !== null &&
+    !isLocalUsageAddress(site.host) &&
+    site.host.toLowerCase() !== site.siteName.trim().toLowerCase();
+  const gt = useGT();
+  const siteName = isLocalUsageAddress(site.siteName) ? gt("Service balance") : site.siteName;
+  const serviceNames = [...new Set(site.providers.map((member) => member.displayName))].filter(
+    (name) => !isLocalUsageAddress(name),
+  );
   const subtitleParts = [
+    serviceNames.length > 1
+      ? gt("Used by {services}", { services: serviceNames.join(" · ") })
+      : null,
     showHost ? site.host : null,
     props.showEnvironmentLabel ? primary.environmentLabel : null,
   ].filter((part): part is string => Boolean(part));
@@ -663,12 +682,11 @@ function UsageCustomApiBalanceRow(props: {
               : undefined
           }
         >
-          {site.siteName}
+          {siteName}
         </Text>
       </View>
       {subtitleParts.length > 0 ? (
         <Text
-          numberOfLines={1}
           className={cn("pl-[23px] text-2xs", !isRainyWindow && "text-foreground-muted")}
           style={props.rainyT3 ? { fontSize: 12, lineHeight: 16, color: props.rainyT3 } : undefined}
         >
@@ -701,7 +719,7 @@ function UsageCustomApiBalanceRow(props: {
         connection={connection}
         queryInput={{ instanceId: primary.provider.instanceId }}
         memberInstanceIds={memberInstanceIds}
-        providerLabel={site.siteName}
+        providerLabel={siteName}
         header={header}
         flatRainySurface={isRainyWindow}
       />
@@ -714,6 +732,7 @@ function CustomApiBalancesSection(props: {
   readonly active: boolean;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const gt = useGT();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
@@ -749,7 +768,10 @@ function CustomApiBalancesSection(props: {
     if (envDiff !== 0) return envDiff;
     return left.siteName.localeCompare(right.siteName);
   });
-  const showEnvironmentLabel = selected.size > 1;
+  const showEnvironmentLabel =
+    [...presentations.values()].filter(
+      (presentation) => presentation.connection.phase === "connected",
+    ).length > 1;
 
   const rows = ordered.map((site, index) => (
     <UsageCustomApiBalanceRow
@@ -768,7 +790,7 @@ function CustomApiBalancesSection(props: {
   if (rainyTokens) {
     return (
       <View style={{ marginTop: 14 }}>
-        <RainyUsageFlatSection title="第三方接口余额" tokens={rainyTokens}>
+        <RainyUsageFlatSection title={gt("Third-party balances")} tokens={rainyTokens}>
           {rows}
         </RainyUsageFlatSection>
       </View>
@@ -777,7 +799,7 @@ function CustomApiBalancesSection(props: {
 
   return (
     <SettingsSection
-      title="第三方接口余额"
+      title={gt("Third-party balances")}
       titleIcon={
         <SymbolView
           name="cable.connector"
@@ -791,7 +813,6 @@ function CustomApiBalancesSection(props: {
     </SettingsSection>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */
 
 function RainyUsageFlatSection(props: {
   readonly title: string;
@@ -854,7 +875,7 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const colors = useProviderColors();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
@@ -970,6 +991,8 @@ function ChartCard(props: {
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const tokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
   return (
@@ -984,7 +1007,9 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         className="text-4xl font-t3-bold tabular-nums text-foreground"
         style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
       >
-        {metric === "cost" ? `${formatUsd(merged.costUsd)}*` : formatTokens(merged.totalTokens)}
+        {metric === "cost"
+          ? `${formatUsd(merged.costUsd, formattingLocale)}*`
+          : formatUsageTokens(merged.totalTokens)}
       </Text>
       <Text
         className="text-sm text-foreground-muted"
@@ -996,7 +1021,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
               "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
               {
                 count: merged.sessions,
-                sessions: formatCount(merged.sessions),
+                sessions: formatCount(merged.sessions, formattingLocale),
               },
             )}
       </Text>
@@ -1013,6 +1038,8 @@ function ProviderSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   if (merged.providers.length === 0) return null;
@@ -1069,8 +1096,8 @@ function ProviderSection(props: {
                   ]}
                 >
                   {metric === "cost"
-                    ? formatUsd(provider.costUsd)
-                    : formatTokens(provider.totalTokens)}
+                    ? formatUsd(provider.costUsd, formattingLocale)
+                    : formatUsageTokens(provider.totalTokens)}
                 </Text>
               </View>
               {props.compact ? null : (
@@ -1099,11 +1126,11 @@ function ProviderSection(props: {
                 {metric === "cost"
                   ? gt("{share} of cost · {tokens} tokens", {
                       share: formatPercent(share),
-                      tokens: formatTokens(provider.totalTokens),
+                      tokens: formatUsageTokens(provider.totalTokens),
                     })
                   : gt("{share} of tokens · {cost}", {
                       share: formatPercent(share),
-                      cost: formatUsd(provider.costUsd),
+                      cost: formatUsd(provider.costUsd, formattingLocale),
                     })}
               </Text>
             </View>
@@ -1147,8 +1174,8 @@ function ProviderSection(props: {
                 }
               >
                 {metric === "cost"
-                  ? formatUsd(provider.costUsd)
-                  : formatTokens(provider.totalTokens)}
+                  ? formatUsd(provider.costUsd, formattingLocale)
+                  : formatUsageTokens(provider.totalTokens)}
               </Text>
             </View>
             {props.compact ? null : (
@@ -1164,11 +1191,11 @@ function ProviderSection(props: {
               {metric === "cost"
                 ? gt("{share} of cost · {tokens} tokens", {
                     share: formatPercent(share),
-                    tokens: formatTokens(provider.totalTokens),
+                    tokens: formatUsageTokens(provider.totalTokens),
                   })
                 : gt("{share} of tokens · {cost}", {
                     share: formatPercent(share),
-                    cost: formatUsd(provider.costUsd),
+                    cost: formatUsd(provider.costUsd, formattingLocale),
                   })}
             </Text>
           </View>
@@ -1185,6 +1212,8 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
@@ -1202,17 +1231,17 @@ function TotalsSection(props: {
       <MetricCell
         columns={props.columns}
         label={gt("Processed tokens")}
-        value={formatTokens(merged.totalTokens)}
+        value={formatUsageTokens(merged.totalTokens)}
         detail={
           props.isPast24Hours
-            ? gt("{tokens} per active hour", { tokens: formatTokens(periodAverage) })
-            : gt("{tokens} per active day", { tokens: formatTokens(periodAverage) })
+            ? gt("{tokens} per active hour", { tokens: formatUsageTokens(periodAverage) })
+            : gt("{tokens} per active day", { tokens: formatUsageTokens(periodAverage) })
         }
       />
       <MetricCell
         columns={props.columns}
         label={gt("Cache savings")}
-        value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+        value={formatUsd(merged.costQuality.cacheSavingsUsd, formattingLocale)}
         detail={
           merged.costUsd > 0
             ? gt("{ratio}x the raw cost", {
@@ -1226,20 +1255,24 @@ function TotalsSection(props: {
       <MetricCell
         columns={props.columns}
         label={gt("Cached input")}
-        value={formatTokens(merged.cachedInputTokens)}
+        value={formatUsageTokens(merged.cachedInputTokens)}
         detail={gt("{share} of observed input", { share: formatPercent(cachedShare) })}
       />
       <MetricCell
         columns={props.columns}
         label={gt("Uncached input")}
-        value={formatTokens(merged.uncachedInputTokens)}
-        detail={gt("{tokens} cache writes", { tokens: formatTokens(merged.cacheCreationTokens) })}
+        value={formatUsageTokens(merged.uncachedInputTokens)}
+        detail={gt("{tokens} cache writes", {
+          tokens: formatUsageTokens(merged.cacheCreationTokens),
+        })}
       />
       <MetricCell
         columns={props.columns}
         label={gt("Output", { $context: "output tokens" })}
-        value={formatTokens(merged.outputTokens)}
-        detail={gt("incl. {tokens} reasoning", { tokens: formatTokens(merged.reasoningTokens) })}
+        value={formatUsageTokens(merged.outputTokens)}
+        detail={gt("incl. {tokens} reasoning", {
+          tokens: formatUsageTokens(merged.reasoningTokens),
+        })}
       />
       <MetricCell
         columns={props.columns}
@@ -1265,6 +1298,7 @@ function TotalsSection(props: {
 }
 
 function CostSection(props: { readonly merged: MergedUsage; readonly wide: boolean }) {
+  const locale = useFormattingLocale();
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
@@ -1334,7 +1368,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
           <ShareBar
             label={gt("By speed")}
             segments={bySpeed}
-            aside={gt("{cost} premium", { cost: formatUsd(speedCost.premium) })}
+            aside={gt("{cost} premium", { cost: formatUsd(speedCost.premium, locale) })}
           />
         </View>
       ) : null}
@@ -1359,6 +1393,7 @@ function ShareBar(props: {
   readonly segments: readonly { label: string; value: number; color: string }[];
   readonly aside?: string;
 }) {
+  const locale = useFormattingLocale();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const tokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
   const visible = props.segments.filter((segment) => segment.value > 0);
@@ -1419,7 +1454,7 @@ function ShareBar(props: {
                   : undefined
               }
             >
-              {formatUsd(segment.value)}
+              {formatUsd(segment.value, locale)}
             </Text>
           </View>
         ))}
@@ -1481,6 +1516,8 @@ function ModelsSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
@@ -1542,15 +1579,15 @@ function ModelsSection(props: {
                     })
                   : gt("{share} of tokens · {cost}", {
                       share: formatPercent(model.tokenShare),
-                      cost: formatUsd(model.costUsd),
+                      cost: formatUsd(model.costUsd, formattingLocale),
                     })
                 : isModelCostUnknown(model)
                   ? gt("no known rates · {tokens} tokens", {
-                      tokens: formatTokens(model.totalTokens),
+                      tokens: formatUsageTokens(model.totalTokens),
                     })
                   : gt("{share} of cost · {tokens} tokens", {
                       share: formatPercent(model.costShare),
-                      tokens: formatTokens(model.totalTokens),
+                      tokens: formatUsageTokens(model.totalTokens),
                     })}
             </Text>
           </View>
@@ -1566,10 +1603,10 @@ function ModelsSection(props: {
             }
           >
             {metric === "tokens"
-              ? formatTokens(model.totalTokens)
+              ? formatUsageTokens(model.totalTokens)
               : isModelCostUnknown(model)
                 ? gt("Unpriced", { $context: "model with no known price" })
-                : formatUsd(model.costUsd)}
+                : formatUsd(model.costUsd, formattingLocale)}
           </Text>
         </View>
       ))}
@@ -1609,8 +1646,12 @@ function usageEnvironmentStatus(
   }
   if (environment.error)
     return environment.summary
-      ? resolve(msg("{error} Showing saved totals.", { error: environment.error }))
-      : environment.error;
+      ? resolve(
+          msg("{error} Showing saved totals.", {
+            error: formatUsageErrorForClient(environment.error, resolve),
+          }),
+        )
+      : formatUsageErrorForClient(environment.error, resolve);
   if (!environment.isConnected)
     return environment.summary
       ? resolve(msg("Disconnected · showing saved usage"))

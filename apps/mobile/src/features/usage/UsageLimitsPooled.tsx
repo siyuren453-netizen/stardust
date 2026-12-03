@@ -1,3 +1,6 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { isLocalUsageAddress } from "./usageSourceLabels";
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, isCustomApiEndpointProvider } from "@t3tools/contracts";
@@ -157,12 +160,13 @@ function formatQuotaRefreshStatus(
   lastRefreshedAt: number | null,
   now: number,
   t: CodexQuotaPoolTranslator,
+  locale: string,
 ): string {
   if (refreshing) return t("Refreshing…");
   if (lastRefreshedAt !== null) {
     if (now - lastRefreshedAt < 60_000) return t("Updated just now");
     return t("Updated at {time}", {
-      time: new Date(lastRefreshedAt).toLocaleTimeString(undefined, {
+      time: new Date(lastRefreshedAt).toLocaleTimeString(locale, {
         hour: "2-digit",
         minute: "2-digit",
       }),
@@ -476,6 +480,7 @@ function UnifiedQuotaCard(props: {
   readonly wide: boolean;
 }) {
   const t = useCodexQuotaPoolText();
+  const gt = useGT();
   const locale = useLocale();
   const zh = isChineseLocale(locale);
   const navigation = useNavigation();
@@ -505,7 +510,10 @@ function UnifiedQuotaCard(props: {
     const hasCriticalBadge = card.badges.some((badge) => badge.tone === "critical");
     const resetCreditCopy =
       !collapsible && card.singleAccountResetCredits
-        ? t("Reset ×{count}", { count: card.singleAccountResetCredits })
+        ? gt(
+            "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
+            { count: card.singleAccountResetCredits },
+          )
         : null;
     const trailingCaption = [badgeSummary, resetCreditCopy].filter(Boolean).join(" · ");
 
@@ -701,9 +709,12 @@ function UnifiedQuotaCard(props: {
               const unusable = !account.usable;
               const canOpenDetail = account.detailTarget !== undefined;
               const metaParts = [
-                account.plan,
+                formatProviderPlanName(account.plan),
                 account.resetCredits && !unusable
-                  ? t("Reset ×{count}", { count: account.resetCredits })
+                  ? gt(
+                      "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
+                      { count: account.resetCredits },
+                    )
                   : null,
                 account.inPool === false ? t("Outside pool") : null,
               ].filter((part): part is string => Boolean(part));
@@ -889,7 +900,10 @@ function UnifiedQuotaCard(props: {
         {!collapsible && card.singleAccountResetCredits ? (
           <View className="rounded-full bg-subtle-strong px-2.5 py-0.5">
             <Text className="text-2xs font-t3-medium tabular-nums text-foreground">
-              {t("Reset ×{count}", { count: card.singleAccountResetCredits })}
+              {gt(
+                "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
+                { count: card.singleAccountResetCredits },
+              )}
             </Text>
           </View>
         ) : null}
@@ -998,14 +1012,17 @@ function UnifiedQuotaCard(props: {
                   {account.plan ? (
                     <View className="rounded-full bg-subtle px-2 py-0.5">
                       <Text className="text-3xs font-t3-medium text-foreground-muted">
-                        {account.plan}
+                        {formatProviderPlanName(account.plan)}
                       </Text>
                     </View>
                   ) : null}
                   {account.resetCredits && !unusable ? (
                     <View className="rounded-full bg-subtle-strong px-2 py-0.5">
                       <Text className="text-3xs font-t3-medium tabular-nums text-foreground">
-                        {t("Reset ×{count}", { count: account.resetCredits })}
+                        {gt(
+                          "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
+                          { count: account.resetCredits },
+                        )}
                       </Text>
                     </View>
                   ) : null}
@@ -1101,14 +1118,21 @@ export function UsageLimitsSection({
       activeDrivers.add(driver);
     }
   }
-  const limitAccounts = collectLimitAccounts(selected);
-  const pools = collectLimitPools(limitAccounts, now);
-  const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const t = useCodexQuotaPoolText();
-  const rawNotices = collectLimitNotices(selected, m);
-  const externalLinks = collectExternalUsageLinks(selected, m);
+  const locale = useFormattingLocale();
   const gt = useGT();
+  const showEnvironmentNames =
+    [...presentations.values()].filter(
+      (presentation) => presentation.connection.phase === "connected",
+    ).length > 1;
+  const limitAccounts = collectLimitAccounts(selected, showEnvironmentNames);
+  const pools = collectLimitPools(limitAccounts, now);
+  const quotaSources = collectHttpQuotaSources(selected, showEnvironmentNames);
+  const sourceName = (label: string) =>
+    isLocalUsageAddress(label) ? gt("External limits source") : label;
+  const rawNotices = collectLimitNotices(selected, m, showEnvironmentNames, sourceName);
+  const externalLinks = collectExternalUsageLinks(selected, m, showEnvironmentNames);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
@@ -1155,7 +1179,8 @@ export function UsageLimitsSection({
     ...codexPoolEntries.map((entry) =>
       buildCodexUnifiedQuotaCard({
         environmentId: entry.environmentId,
-        environmentLabel: codexPoolEntries.length > 1 ? entry.environmentLabel : null,
+        environmentLabel:
+          showEnvironmentNames && codexPoolEntries.length > 1 ? entry.environmentLabel : null,
         summary: entry.summary,
         limitAccountByInstanceId,
         codexPoolWindows: codexLimitWindows,
@@ -1179,7 +1204,7 @@ export function UsageLimitsSection({
       .map((source) =>
         buildHttpQuotaSourceUnifiedCard({
           key: source.key,
-          label: source.label,
+          label: sourceName(source.label),
           quotaAccounts: source.quotaAccounts ?? [],
           now,
           t,
@@ -1203,7 +1228,7 @@ export function UsageLimitsSection({
             numberOfLines={1}
             className="min-w-0 flex-1 text-xs tabular-nums text-foreground-muted"
           >
-            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t)}
+            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t, locale)}
           </Text>
           {refreshing ? (
             <AppActivityIndicator size="small" colorClassName="accent-primary" />
@@ -1340,10 +1365,11 @@ export function UsageLimitsSection({
                   rainyTokens ? { fontSize: 13, lineHeight: 18, color: rainyTokens.bad } : undefined
                 }
               >
-                <T>
-                  <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
-                  known values.
-                </T>
+                {showEnvironmentNames
+                  ? gt("{computers} could not refresh limits. Showing saved limits.", {
+                      computers: failedLabels.join(", "),
+                    })
+                  : gt("Could not refresh. Showing the last saved limits.")}
               </Text>
             ) : null}
           </View>
@@ -1367,7 +1393,7 @@ export function UsageLimitsSection({
               { flex: 1, fontSize: 12, lineHeight: 17, color: rainyTokens.t3 },
             ]}
           >
-            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t)}
+            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t, locale)}
           </Text>
           {refreshing ? <AppActivityIndicator size="small" color={rainyTokens.lampText} /> : null}
         </View>
@@ -1384,6 +1410,7 @@ type AccountScreenProps = StaticScreenProps<{
 }>;
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
+  const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
@@ -1399,8 +1426,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
+  const showEnvironmentNames =
+    [...presentations.values()].filter(
+      (presentation) => presentation.connection.phase === "connected",
+    ).length > 1;
+  const accounts = collectLimitAccounts(selected, showEnvironmentNames);
   const account = accounts.find((candidate) => candidate.key === accountKey);
+  const showSignedInComputers = showEnvironmentNames && Boolean(account?.environments.length);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
@@ -1497,7 +1529,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   className="text-sm text-foreground-muted"
                   style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
                 >
-                  {account.plan}
+                  {formatProviderPlanName(account.plan)}
                 </Text>
               ) : null}
             </View>
@@ -1573,15 +1605,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                     rainyTokens ? { marginTop: 6, fontSize: 13, color: rainyTokens.t3 } : undefined
                   }
                 >
-                  <T>
-                    Resets{" "}
-                    <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </Var>
-                  </T>
+                  {gt("Resets at {time}", {
+                    time: new Date(window.resetsAt).toLocaleString(locale, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }),
+                  })}
                 </Text>
               ) : null}
               {evenPace !== null ? (
@@ -1589,9 +1618,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   className="text-sm text-foreground-muted"
                   style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
                 >
-                  <T>
-                    Even pace: <Var>{evenPace}</Var>% left by now
-                  </T>
+                  {gt("At a steady pace, {percent}% would be left now", { percent: evenPace })}
                 </Text>
               ) : null}
               {reset && reset.restoresPercent > 0 ? (
@@ -1599,61 +1626,65 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   className="text-sm text-foreground-muted"
                   style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
                 >
-                  <T>
-                    Restores <Var>{reset.restoresPercent}</Var>% of the pool
-                  </T>
+                  {gt("At reset, {percent}% of the total allowance becomes available again", {
+                    percent: reset.restoresPercent,
+                  })}
                 </Text>
               ) : null}
             </View>
-            <View
-              className={cn(
-                !isRainyWindow && "gap-2 rounded-[20px] border-continuous bg-grouped-card p-4",
-              )}
-              style={
-                rainyTokens
-                  ? {
-                      ...rainyGlimmerCardSurface(rainyTokens),
-                      marginTop: 12,
-                      paddingHorizontal: 16,
-                      paddingVertical: 14,
-                      gap: 6,
-                    }
-                  : undefined
-              }
-            >
-              <Text
-                className="text-sm font-t3-medium text-foreground"
+            {showSignedInComputers || account.sourceLabel ? (
+              <View
+                className={cn(
+                  !isRainyWindow && "gap-2 rounded-[20px] border-continuous bg-grouped-card p-4",
+                )}
                 style={
                   rainyTokens
-                    ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
+                    ? {
+                        ...rainyGlimmerCardSurface(rainyTokens),
+                        marginTop: 12,
+                        paddingHorizontal: 16,
+                        paddingVertical: 14,
+                        gap: 6,
+                      }
                     : undefined
                 }
               >
-                {account.environments.length
-                  ? gt("Signed in", {
-                      $context: "heading for environments signed in to the account",
-                    })
-                  : gt("Source", { $context: "heading for where account limits come from" })}
-              </Text>
-              {account.environments.length ? (
-                account.environments.map((environment) => (
+                <Text
+                  className="text-sm font-t3-medium text-foreground"
+                  style={
+                    rainyTokens
+                      ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
+                      : undefined
+                  }
+                >
+                  {showSignedInComputers
+                    ? gt("Signed in", {
+                        $context: "heading for environments signed in to the account",
+                      })
+                    : gt("Source", { $context: "heading for where account limits come from" })}
+                </Text>
+                {showSignedInComputers ? (
+                  account.environments.map((environment) => (
+                    <Text
+                      key={environment.environmentId}
+                      className="text-sm text-foreground-muted"
+                      style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
+                    >
+                      {environment.label}
+                    </Text>
+                  ))
+                ) : (
                   <Text
-                    key={environment.environmentId}
                     className="text-sm text-foreground-muted"
                     style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
                   >
-                    {environment.label}
+                    {isLocalUsageAddress(account.sourceLabel)
+                      ? gt("External limits source")
+                      : account.sourceLabel}
                   </Text>
-                ))
-              ) : (
-                <Text
-                  className="text-sm text-foreground-muted"
-                  style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
-                >
-                  {account.sourceLabel}
-                </Text>
-              )}
-            </View>
+                )}
+              </View>
+            ) : null}
             {account.redeem && account.limits.resetCredits ? (
               <View
                 className={cn(

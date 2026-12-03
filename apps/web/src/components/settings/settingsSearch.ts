@@ -831,18 +831,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
-    id: "thread-notifications",
-    get title() {
-      return uiText("Thread notifications");
-    },
+    id: "notifications",
+    title: msg("Notifications"),
     to: "/settings/general",
-    searchTerms: [msg("notification sound alert completion input approval desktop")],
-  },
-  {
-    id: "in-app-notifications",
-    title: msg("In-app notifications"),
-    to: "/settings/general",
-    searchTerms: [msg("notification toast popup completion input approval failure")],
+    searchTerms: [
+      msg("notification sound alert completion input approval desktop"),
+      msg("notification toast popup completion input approval failure"),
+    ],
   },
   {
     id: "language",

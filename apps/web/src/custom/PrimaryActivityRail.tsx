@@ -10,12 +10,10 @@ import {
   LayoutGridIcon,
   MessagesSquareIcon,
   PanelLeftOpenIcon,
-  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import { memo } from "react";
 
-import { openCommandPalette } from "../commandPaletteBus";
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { StardustMark } from "../components/sidebar/StardustMark";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -72,10 +70,6 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
   const hasPendingMemoryProposal = environments.some(
     (environment) => (environment.serverConfig?.settings.memory?.pending?.length ?? 0) > 0,
   );
-
-  const searchShortcut = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
-  const searchBaseLabel = uiText("Search");
-  const searchTooltip = searchShortcut ? `${searchBaseLabel} (${searchShortcut})` : searchBaseLabel;
 
   const toggleShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen: isUsage },
@@ -307,22 +301,6 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
             }
           />
         ) : null}
-
-        <SharedTooltipTrigger
-          side="right"
-          label={searchTooltip}
-          render={
-            <button
-              type="button"
-              aria-label={searchTooltip}
-              data-activity-rail-item="search"
-              onClick={() => openCommandPalette()}
-              className={utilityRailItemClass()}
-            >
-              <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
-            </button>
-          }
-        />
 
         <QuickPromptsPopover
           side="right"

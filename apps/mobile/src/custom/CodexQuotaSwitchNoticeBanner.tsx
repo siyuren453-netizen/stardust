@@ -61,7 +61,7 @@ export function CodexQuotaSwitchNoticeBanner(props: CodexQuotaSwitchNoticeBanner
       <View className="min-w-0 flex-1 gap-0.5">
         <AppText
           textRole="caption"
-          numberOfLines={1}
+          numberOfLines={2}
           className={
             isLimitTriggered
               ? "font-t3-medium text-warning-foreground"

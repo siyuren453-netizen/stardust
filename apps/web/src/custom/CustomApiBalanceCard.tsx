@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CustomApiProtocol, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
+import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import { RefreshCwIcon, WalletIcon } from "lucide-react";
 
 import { readUiLocale } from "~/i18n";
@@ -225,9 +226,9 @@ export function CustomApiBalanceResultPanel({
           <strong className="text-sm font-semibold text-foreground tabular-nums">
             {primaryValue}
           </strong>
-          {result.planName ? (
+          {formatProviderPlanName(result.planName) ? (
             <Badge size="sm" variant="secondary">
-              {result.planName}
+              {formatProviderPlanName(result.planName)}
             </Badge>
           ) : null}
         </div>

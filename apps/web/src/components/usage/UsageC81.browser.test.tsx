@@ -1,7 +1,4 @@
 import { Profiler } from "react";
-import { limitSlotCandidates } from "./UsageLimitSlots";
-import { providerClients } from "../settings/providerDriverMeta";
-import { LIMIT_SLOTS_KEY, LimitSlotsToggle, UsageLimitSlots } from "./UsageLimitSlots";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { ProviderDriverKind } from "@t3tools/contracts";
@@ -11,12 +8,11 @@ import { testUiLocale } from "../../../test/uiLocale";
 import { applyThemePalette } from "../../themePalette";
 import { UsageLimitRings } from "./UsageLimitRings";
 import { UsageResetTimeline, resetTimelineGeometry } from "./UsageResetTimeline";
-import { UsageTokenChart } from "./UsageTokenChart";
 import { UsageSkeleton } from "./UsageLoadingLayout";
 import { UsageDetailsSheet } from "./UsageDetailsSheet";
 import { UsageModelBars } from "./UsageModelBars";
 import { analysisFixture, analysisHours } from "./usageAnalysis.fixture";
-import { mergeUsageEnvironments, tokenPeriodTotals } from "./usageAnalysis";
+import { mergeUsageEnvironments } from "./usageAnalysis";
 import "~/index.css";
 import "./usagePresentation.css";
 import "./limitsV9.css";
@@ -62,7 +58,7 @@ function pools() {
     now,
   );
 }
-it("aligns four quota-card sections and locates reset dots at actual instants", async () => {
+it("keeps quota-card sections in order and locates reset dots at actual instants", async () => {
   using _theme = theme();
   const data = pools();
   await using screen = await render(
@@ -89,9 +85,11 @@ it("aligns four quota-card sections and locates reset dots at actual instants", 
     "[data-usage-limit-windows]",
     ".usage-limit-action-slot",
   ]) {
-    expect(cards[0]!.querySelector(selector)!.getBoundingClientRect().height).toBe(
-      cards[1]!.querySelector(selector)!.getBoundingClientRect().height,
-    );
+    for (const card of cards) {
+      const bounds = card.querySelector(selector)!.getBoundingClientRect();
+      expect(bounds.top).toBeGreaterThanOrEqual(card.getBoundingClientRect().top);
+      expect(bounds.bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom);
+    }
   }
   const geometry = resetTimelineGeometry(now);
   for (const dot of screen.container.querySelectorAll("[data-reset-at]")) {
@@ -201,31 +199,6 @@ it.each([false, true])(
   },
 );
 
-it("keeps the token readout above hovered bars without fading other bars", async () => {
-  using _locale = testUiLocale("zh-CN");
-  using _theme = theme();
-  const data = analysisFixture();
-  await using screen = await render(
-    <div style={{ width: 700 }}>
-      <UsageTokenChart
-        periods={analysisHours}
-        totals={tokenPeriodTotals(data, analysisHours, true)}
-        formatPeriod={(p) => p.slice(11, 16)}
-        selectedHour={null}
-        onSelectHour={() => {}}
-        hourly
-      />
-    </div>,
-  );
-  await userEvent.hover(screen.getByRole("button", { name: /13:52，/ }));
-  const bar = screen.container.querySelector<HTMLElement>("[data-hovered] [data-usage-bar]")!,
-    read = screen.container.querySelector<HTMLElement>("[data-usage-readout]")!;
-  const a = bar.getBoundingClientRect(),
-    b = read.getBoundingClientRect();
-  expect(b.bottom).toBeLessThanOrEqual(a.top);
-  expect(screen.container.querySelectorAll("[data-dim]")).toHaveLength(0);
-  expect(read.textContent).toContain("1.60K");
-});
 it("fits 720 and 560 analysis panels without horizontal scrolling and keeps model readouts above data", async () => {
   using _theme = theme();
   const usage = mergeUsageEnvironments(analysisFixture());
@@ -254,7 +227,7 @@ it("fits 720 and 560 analysis panels without horizontal scrolling and keeps mode
       ...panel.querySelectorAll<HTMLElement>(".usage-sheet-content,.usage-model-bars"),
     ])
       expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-    const target = page.getByRole("dialog").getByRole("img", { name: /13:52 ·/ });
+    const target = page.getByRole("dialog").getByRole("img", { name: / · \$/ }).first();
     await userEvent.hover(target);
     const read = panel.querySelector("[data-usage-readout]")!.getBoundingClientRect(),
       svg = panel.querySelector("svg")!.getBoundingClientRect();
@@ -274,48 +247,6 @@ it("uses the new card and chart layout without a legacy loading skeleton", async
   expect(
     screen.container.querySelectorAll("[data-usage-bottom-row] [data-usage-card]"),
   ).toHaveLength(2);
-});
-
-it("fills only the final quota row, flips by keyboard with focus isolation and persists the slot toggle", async () => {
-  using _theme = theme();
-  const view = (n: number, width: number) => (
-    <div data-usage-limit-page style={{ width }}>
-      <LimitSlotsToggle />
-      <div data-usage-limit-grid>
-        {Array.from({ length: n }, (_, i) => (
-          <div key={i} className="usage-limit-ring-card" />
-        ))}
-        <UsageLimitSlots realCount={n} connected={new Set(["codex"])} hidden={false} />
-      </div>
-    </div>
-  );
-  await using screen = await render(view(1, 1280));
-  for (const n of [1, 2, 3, 4, 5, 6])
-    for (const width of [1280, 860]) {
-      await screen.rerender(view(n, width));
-      await vi.waitFor(() =>
-        expect(screen.container.querySelectorAll("[data-limit-slot]")).toHaveLength(
-          Math.ceil(n / (width < 1100 ? 2 : 4)) * (width < 1100 ? 2 : 4) - n,
-        ),
-      );
-    }
-  await screen.rerender(view(1, 1280));
-  const back = screen.getByRole("button", { name: /Empty slot 02, flip/ });
-  await userEvent.click(back); // opens and moves focus to the front's close button
-  await expect
-    .element(screen.getByRole("button", { name: "Collapse recommendation" }).first())
-    .toHaveFocus();
-  await userEvent.keyboard("{Enter}"); // native button closes
-  await expect.element(back).toHaveFocus();
-  await userEvent.keyboard(" ");
-  await expect
-    .element(screen.getByRole("button", { name: "Collapse recommendation" }).first())
-    .toHaveFocus();
-  await userEvent.click(screen.getByRole("button", { name: "Empty slots: shown" }));
-  expect(localStorage.getItem(LIMIT_SLOTS_KEY)).toBe("true");
-  await userEvent.click(screen.getByRole("button", { name: "Empty slots: off" }));
-  expect(localStorage.getItem(LIMIT_SLOTS_KEY)).toBe("false");
-  localStorage.removeItem(LIMIT_SLOTS_KEY);
 });
 
 it("shows unknown Gemini allowance and keeps unused shared details static", async () => {
@@ -354,62 +285,4 @@ it("shows unknown Gemini allowance and keeps unused shared details static", asyn
   expect(detail?.textContent).toContain("微光未使用");
   expect(detail?.querySelector(".usage-analysis-panel svg")).toBeNull();
   expect(detail?.textContent).not.toContain("预测");
-});
-
-it("fills every n5 and n6 final-row position from the runtime registry then custom then leaves space", async () => {
-  const supported = providerClients.definitions.map((d) => d.driverKind);
-  const view = (n: number, connected: ReadonlySet<string>) => (
-    <div style={{ width: 1280 }}>
-      <UsageLimitSlots realCount={n} connected={connected} hidden={false} />
-    </div>
-  );
-  await using screen = await render(view(5, new Set(supported.slice(0, 5))));
-  for (const n of [5, 6]) {
-    const connected = new Set(supported.slice(0, n));
-    const expected = [
-      ...supported.filter((id) => id !== "openaiCompatible" && !connected.has(id)),
-      "custom",
-    ].slice(0, 8 - n);
-    expect(limitSlotCandidates(connected).slice(0, 8 - n)).toEqual(expected);
-    await screen.rerender(view(n, connected));
-    await vi.waitFor(() =>
-      expect(screen.container.querySelectorAll("[data-limit-slot]")).toHaveLength(8 - n),
-    );
-    const cards = Array.from(screen.container.querySelectorAll("[data-limit-slot]"));
-    expected.forEach((id, i) =>
-      expect(cards[i]?.textContent).toContain(
-        id === "custom"
-          ? "Custom model / API"
-          : providerClients.get(ProviderDriverKind.make(id))!.label,
-      ),
-    );
-    const allButOne = new Set(supported.slice(0, -1));
-    await screen.rerender(view(n, allButOne));
-    expect(
-      Array.from(screen.container.querySelectorAll(".usage-slot-front h4")).map(
-        (el) => el.textContent,
-      ),
-    ).toEqual([providerClients.definitions.at(-1)!.label, "Custom model / API"].slice(0, 8 - n));
-    await screen.rerender(view(n, new Set(supported)));
-    expect(screen.container.querySelectorAll("[data-limit-slot]")).toHaveLength(1);
-    expect(screen.container.textContent).toContain("Custom model / API");
-  }
-});
-
-it("fills the entire first row when no provider reports quota", async () => {
-  using _theme = theme();
-  await using screen = await render(
-    <div style={{ width: 1200 }}>
-      <div data-usage-limit-grid>
-        <UsageLimitSlots realCount={0} connected={new Set()} hidden={false} />
-      </div>
-    </div>,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelectorAll("[data-limit-slot]")).toHaveLength(4),
-  );
-  await userEvent.click(screen.getByRole("button", { name: /Empty slot 01, flip/ }));
-  await expect
-    .element(screen.getByRole("button", { name: "Collapse recommendation" }))
-    .toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -19,7 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
@@ -65,6 +66,7 @@ function EnvironmentPickerRow(props: {
   onPress: () => void;
 }) {
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
@@ -132,9 +134,12 @@ function EnvironmentPickerRow(props: {
           )}
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
-              <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
-              </T>
+              {gt("Next reconnect at {time}", {
+                time: new Date(state.retryAt).toLocaleTimeString(formattingLocale, {
+                  hour: "numeric",
+                  minute: "2-digit",
+                }),
+              })}
             </Text>
           ) : null}
           {connection?.phase !== "connected" ? (

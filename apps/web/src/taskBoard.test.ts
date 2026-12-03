@@ -1,5 +1,5 @@
 import { testUiLocale } from "../test/uiLocale";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   boardTaskMatchesFilter,
   boardSummaryDay,
@@ -35,6 +35,8 @@ const task: BoardTask = {
   total: 1,
 };
 const counts = { active: 1, user: 1, blocked: 0, agent: 0, stale: 0, done_week: 0, badge: 1 };
+beforeEach(() => vi.stubGlobal("window", { location: { hostname: "localhost" } }));
+afterEach(() => vi.unstubAllGlobals());
 describe("task board attention", () => {
   it("keeps folder boundary matching and the service longest-folder rule", () => {
     using _locale = testUiLocale("zh-CN");
@@ -101,6 +103,19 @@ describe("daily summary persistence", () => {
   });
 });
 describe("task board HTTP snapshot", () => {
+  it("skips local service calls for a remotely hosted page", async () => {
+    vi.stubGlobal("window", { location: { hostname: "workspace.example" } });
+    const { refreshTaskBoard, mutateTaskBoard, startTaskBoardPolling, useTaskBoard } =
+      await import("./taskBoard");
+    useTaskBoard.setState({ data: null, error: null, loading: true });
+    using request = vi.spyOn(globalThis, "fetch");
+    const stop = startTaskBoardPolling();
+    await refreshTaskBoard();
+    await mutateTaskBoard("toggle", { folder: task.folder, step: "review" });
+    stop();
+    expect(request).not.toHaveBeenCalled();
+    expect(useTaskBoard.getState()).toMatchObject({ loading: false, error: null });
+  });
   it("preserves identity across generated timestamps and shares concurrent requests", async () => {
     using _locale = testUiLocale("zh-CN");
     const { refreshTaskBoard, useTaskBoard } = await import("./taskBoard");

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread quota pill and sheet intentionally render concise Chinese UI copy */
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type {
@@ -32,6 +33,7 @@ import {
   type UnifiedQuotaWindowItem,
 } from "./codexQuotaPool";
 import { buildThreadQuotaOverview, type ThreadQuotaProviderCard } from "./threadQuota";
+import { useFormattingLocale } from "../i18n/I18nProvider";
 
 export interface ThreadQuotaPillProps {
   readonly environmentId: EnvironmentId;
@@ -237,6 +239,8 @@ function QuotaProviderOverviewRow(props: {
 }
 
 export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
+  const formattingLocale = useFormattingLocale();
+  const gt = useGT();
   const registry = use(RegistryContext);
   const nowMs = useNowMinuteMs();
   const tPool = useCodexQuotaPoolText();
@@ -282,16 +286,18 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
   };
 
   const refreshStatusText = refreshing
-    ? "正在向主机刷新各渠道额度…"
+    ? gt("Refreshing limits…")
     : refreshFailed
-      ? "刷新失败，当前显示上次缓存"
+      ? gt("Could not refresh. Showing the last saved limits.")
       : lastRefreshedAt !== null
         ? nowMs - lastRefreshedAt < 60_000
-          ? "刚刚更新"
-          : `更新于 ${new Date(lastRefreshedAt).toLocaleTimeString(undefined, {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}`
+          ? gt("Updated just now")
+          : gt("Updated at {time}", {
+              time: new Date(lastRefreshedAt).toLocaleTimeString(formattingLocale, {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            })
         : null;
 
   const activeCard = overview.activeCard;
@@ -333,7 +339,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
 
       {sheetOpen ? (
         <Sheet
-          title="剩余额度"
+          title={gt("Remaining allowance")}
           onClose={() => {
             setSheetOpen(false);
             setCodexAccountsExpanded(false);
@@ -376,7 +382,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="刷新剩余额度"
+                accessibilityLabel={gt("Refresh limits")}
                 disabled={refreshing}
                 onPress={() => void handleManualRefresh()}
                 hitSlop={6}
@@ -396,7 +402,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                   />
                 )}
                 <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                  {refreshing ? "刷新中" : "刷新"}
+                  {refreshing ? gt("Refreshing…") : gt("Refresh")}
                 </AppText>
               </Pressable>
             </View>
@@ -430,7 +436,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                             textRole="micro"
                             className="font-t3-medium text-foreground-muted"
                           >
-                            当前会话
+                            {gt("This conversation")}
                           </AppText>
                         </View>
                       </View>
@@ -470,14 +476,14 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                   </View>
                 ) : (
                   <AppText textRole="caption" className="text-foreground-muted">
-                    暂无窗口额度数据，点右上角刷新试试。
+                    {gt("No limits yet. Tap Refresh to try again.")}
                   </AppText>
                 )}
 
                 {activeCard.secondaryWindows.length > 0 ? (
                   <View className="gap-2 border-t border-border-subtle pt-2.5">
                     <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                      同账号其他模型配额
+                      {gt("Other model limits on this account")}
                     </AppText>
                     {activeCard.secondaryWindows.map((window) => (
                       <QuotaWindowProgressRow
@@ -576,10 +582,10 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                 style={{ borderWidth: StyleSheet.hairlineWidth }}
               >
                 <AppText textRole="caption" className="font-t3-semibold text-foreground">
-                  当前通道无订阅限额统计
+                  {gt("This service doesn’t report subscription limits.")}
                 </AppText>
                 <AppText textRole="micro" className="text-foreground-muted">
-                  下方展示主机已登录通道的实时剩余额度，方便随时对比切换。
+                  {gt("See remaining limits for your other services below.")}
                 </AppText>
               </View>
             )}
@@ -590,7 +596,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                   textRole="caption"
                   className="px-0.5 font-t3-semibold text-foreground-muted"
                 >
-                  {activeCard ? "其他通道额度" : "全部通道额度"}
+                  {activeCard ? gt("Other service limits") : gt("All service limits")}
                 </AppText>
                 {otherCards.map((card) => (
                   <QuotaProviderOverviewRow
@@ -605,7 +611,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
             {props.onOpenModelPicker ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="切换模型或调整思考强度"
+                accessibilityLabel={gt("Switch model or change reasoning effort")}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setSheetOpen(false);
@@ -623,7 +629,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                   textRole="body"
                   className="font-t3-semibold text-sm text-primary-foreground"
                 >
-                  切换模型 / 思考强度
+                  {gt("Model and reasoning effort")}
                 </AppText>
               </Pressable>
             ) : null}

@@ -210,6 +210,10 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
       "62%",
     ]);
 
+    expect(items.map((el) => el.querySelector("[data-quota-capsule-window]")?.textContent)).toEqual(
+      ["Weekly", "Weekly", "Weekly"],
+    );
+
     capsuleBtn.click();
     const popup = await vi.waitFor(() => {
       const node = document.querySelector<HTMLElement>("[data-liquid-quota-popup]");
@@ -329,6 +333,9 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
       await screen.rerender(<div />);
       await screen.rerender(<Persisted />);
       expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("72%");
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
+      await page.getByRole("button", { name: "Customize", exact: true }).click();
+      await expect.element(shortWindow).toHaveAttribute("aria-pressed", "true");
     } finally {
       localStorage.removeItem(QUOTA_PREFERENCES_KEY);
     }
@@ -820,6 +827,10 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-count]')
           ?.textContent,
       ).toBe("2");
+      expect(
+        summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-window]')
+          ?.textContent,
+      ).toBe("Weekly");
       expect(
         summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-value]')
           ?.textContent,

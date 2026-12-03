@@ -12616,5 +12616,9 @@
   "653ed31c4cc9f72b": "Codex pool ({count, plural, one {{count} account} other {{count} accounts}})",
   "207851790958caf9": "{provider} · {window} window",
   "3cd201c29fc602f4": "Relay balance (custom API)",
-  "8a3c9854d8c970eb": "Subscription quota"
+  "8a3c9854d8c970eb": "Subscription quota",
+  "530b6ab2540984ff": "{source}: {error}",
+  "f83c91fa0a36216a": "Could not load the limits from this source. We’ll retry automatically.",
+  "b13344e916103672": "Check the address of this limits source.",
+  "0d5e0a0a70dc7d2c": "Check the sign-in details for this limits source."
 }

@@ -6,7 +6,6 @@ import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
 import { applyThemePalette } from "../../themePalette";
 import { useUsage } from "../../state/usage";
-import { UsageActivityHeatmap } from "./UsageAppleOverview";
 import { UsageBusiestHour } from "./UsageBusiestHour";
 import { UsageLimitRings } from "./UsageLimitRings";
 import { quotaForecast } from "./usageQuotaPresentation";
@@ -36,46 +35,6 @@ function appleTheme() {
     },
   };
 }
-it("opens real activity details, switches between heatmap and distributions, and closes with Escape", async () => {
-  using _locale = testUiLocale("zh-CN");
-  using _theme = appleTheme();
-  try {
-    const environments = analysisFixture();
-    vi.mocked(useUsage).mockReturnValue({
-      merged: mergeUsageEnvironments(environments),
-      environments,
-      selectedEnvironments: environments,
-      isPending: false,
-      isPartial: false,
-      shown: null,
-      refresh: vi.fn(async () => {}),
-    });
-    await using screen = await render(
-      <UsageActivityHeatmap
-        environmentIds={new Set(environments.map((env) => env.environmentId))}
-        hiddenProviders={new Set()}
-        referenceTime="2026-11-17T16:00:00Z"
-        metric="tokens"
-      />,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "展开" }));
-    const dialog = page.getByRole("dialog");
-    await expect
-      .element(dialog.getByRole("img", { name: "最近 7 天真实每小时用量热力格" }))
-      .toBeVisible();
-    await expect.element(dialog.getByText("5.80K", { exact: true }).first()).toBeVisible();
-    await userEvent.click(dialog.getByRole("button", { name: "按星期", exact: true }));
-    await expect
-      .element(dialog.getByRole("img", { name: "最近 7 天真实每小时用量热力格", exact: true }))
-      .toBeVisible();
-    await expect.element(dialog.getByText("按星期", { exact: true })).toBeVisible();
-    await expect.element(dialog.getByText("一天节奏", { exact: true })).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(dialog).not.toBeInTheDocument();
-  } finally {
-    vi.mocked(useUsage).mockReset();
-  }
-});
 it("opens the whole quota card without intercepting child actions and shows every real window", async () => {
   using _locale = testUiLocale("zh-CN");
   using _theme = appleTheme();

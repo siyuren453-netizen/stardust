@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -1338,6 +1339,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
+  const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
@@ -1389,7 +1391,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   Dialog.alert(
                     gt("Quote is too long"),
                     gt("Select up to {max} characters to cite.", {
-                      max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(),
+                      max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(formattingLocale),
                     }),
                   );
                   return;

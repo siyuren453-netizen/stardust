@@ -1,5 +1,5 @@
 import { zhCN } from "./catalog";
-import { readCustomLocale } from "./customLocale";
+import { isChineseLocale, readCustomLocale } from "./customLocale";
 export type UiLocale = "zh-CN" | "en";
 export function readUiLocale(): UiLocale {
   return readCustomLocale();
@@ -15,4 +15,10 @@ export function uiText(
   return translated.replace(/\{([A-Za-z0-9_]+)\}/g, (placeholder, name: string) =>
     Object.hasOwn(values, name) ? String(values[name]) : placeholder,
   );
+}
+
+export function displayThreadTitle(title: string, locale: string = readUiLocale()): string {
+  return title === "New thread" && isChineseLocale(locale)
+    ? uiText("New thread title", undefined, "zh-CN")
+    : title;
 }

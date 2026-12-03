@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "../i18n";
 import { RegistryContext } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
@@ -11,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  type AssistantPreset,
   type AssistantProfile,
   type ModelSelection,
   type ScopedThreadRef,
@@ -40,7 +42,6 @@ import { isElectron } from "../env";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
-import { useStableCallback } from "../hooks/useStableCallback";
 import { cn, newThreadId } from "../lib/utils";
 import { useThreadShells } from "../state/entities";
 import {
@@ -518,7 +519,7 @@ function SidebarDelegatedTaskRow({
       <span className="min-w-0">
         <span className="flex items-center gap-1.5">
           <span className="truncate text-stardust-body leading-snug font-medium text-foreground">
-            {thread.title}
+            {displayThreadTitle(thread.title)}
           </span>
           {unread ? (
             <span
@@ -600,7 +601,7 @@ function DelegatedTaskFeedRow({
       <span className="min-w-0">
         <span className="flex items-center gap-1.5">
           <span className="truncate text-sm leading-5 font-medium text-foreground">
-            {thread.title}
+            {displayThreadTitle(thread.title)}
           </span>
           {unread ? (
             <span
@@ -642,12 +643,12 @@ function QuickAddPresetRow({
   disabled,
   onAdd,
 }: {
-  preset: (typeof SPECIALIST_PRESETS)[number];
+  preset: AssistantPreset;
   name: string;
   role: string;
   added: boolean;
   disabled: boolean;
-  onAdd: (preset: (typeof SPECIALIST_PRESETS)[number]) => void;
+  onAdd: (preset: AssistantPreset) => void;
 }) {
   const t = useAssistantText();
   const rowRef = useRef<HTMLButtonElement | null>(null);
@@ -754,20 +755,29 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const supported =
     environment?.serverConfig?.environment.capabilities.assistantConversations === true;
   const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
-  const canCreate =
-    canOperate &&
-    environment?.serverConfig?.environment.capabilities.assistants === true &&
-    scratchWorkspaceRootFor(environmentId) !== null;
   const canEdit = canOperate && environment?.connection.phase === "connected";
   const { defaultModel, runtimeMode } = useAssistantModels(environmentId);
-  const hasDefaultModel = defaultModel !== undefined;
+  const createBlockedReason =
+    environment?.connection.phase !== "connected"
+      ? t("Connect a computer to add assistants.")
+      : !canOperate
+        ? t("You do not have permission to add assistants.")
+        : !supported ||
+            environment.serverConfig?.environment.capabilities.assistants !== true ||
+            scratchWorkspaceRootFor(environmentId) === null
+          ? t("This computer does not support adding assistants. Update Glimmer on it.")
+          : !defaultModel
+            ? t("Set up a model before adding assistants.")
+            : shellStatus !== "live"
+              ? t("Loading assistants…")
+              : null;
+  const canCreate = createBlockedReason === null;
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [showDelegated, setShowDelegated] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const quickAdding = useRef(false);
-  const attemptedButlers = useRef(new Set<EnvironmentId>());
   const hubStatus = summarizeAssistantHubStatus({
     threads,
     environmentId: canRead ? environmentId : null,
@@ -816,7 +826,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const createAssistant = async (
     target: EnvironmentId,
     draft: { name: string; profile: AssistantProfile; model: ModelSelection },
-    reportFailure = true,
   ) => {
     const failureTitle = t("Could not create assistant");
     const project = await openScratchProject(target, failureTitle);
@@ -837,49 +846,13 @@ const AssistantHubContent = memo(function AssistantHubContent({
       },
     });
     if (result._tag === "Success") return scopeThreadRef(target, threadId);
-    if (reportFailure)
-      toastManager.add({
-        type: "error",
-        title: failureTitle,
-        description: String(squashAtomCommandFailure(result)),
-      });
+    toastManager.add({
+      type: "error",
+      title: failureTitle,
+      description: String(squashAtomCommandFailure(result)),
+    });
     return null;
   };
-
-  const ensureButler = useStableCallback((target: EnvironmentId) => {
-    if (attemptedButlers.current.has(target) || !defaultModel) return;
-    attemptedButlers.current.add(target);
-    void createAssistant(
-      target,
-      { ...createAssistantPreset("butler", locale), model: defaultModel.selection },
-      false,
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provisions the default assistant only while visible and after the server shell confirms there is no existing butler
-  useEffect(() => {
-    if (hidden) return;
-    if (
-      environmentId &&
-      canRead &&
-      canCreate &&
-      supported &&
-      shellStatus === "live" &&
-      hasDefaultModel &&
-      !butler
-    ) {
-      ensureButler(environmentId);
-    }
-  }, [
-    hidden,
-    environmentId,
-    canRead,
-    canCreate,
-    supported,
-    shellStatus,
-    hasDefaultModel,
-    butler,
-    ensureButler,
-  ]);
 
   const goToAssistant = (ref: ScopedThreadRef) => {
     const location = router.state.location;
@@ -895,14 +868,15 @@ const AssistantHubContent = memo(function AssistantHubContent({
       replace: search.create === true,
     });
   };
-  const quickAdd = async (preset: (typeof SPECIALIST_PRESETS)[number]) => {
+  const quickAdd = async (preset: AssistantPreset) => {
     if (
       !environmentId ||
       !defaultModel ||
       !canCreate ||
       !supported ||
       quickAdding.current ||
-      installed.has(preset)
+      installed.has(preset) ||
+      (preset === "butler" && !!butler)
     )
       return;
     quickAdding.current = true;
@@ -918,6 +892,22 @@ const AssistantHubContent = memo(function AssistantHubContent({
       goToAssistant(ref);
     }
   };
+  const presetRows = (presets: readonly AssistantPreset[]) =>
+    presets.map((preset) => {
+      const { name, profile } = createAssistantPreset(preset, locale);
+      const added = preset === "butler" ? !!butler : installed.has(preset);
+      return (
+        <QuickAddPresetRow
+          key={preset}
+          preset={preset}
+          name={name}
+          role={profile.role}
+          added={added}
+          disabled={added || !canCreate || creating}
+          onAdd={(selectedPreset) => void quickAdd(selectedPreset)}
+        />
+      );
+    });
   const closeCreate = () => {
     void navigate({
       to: "/bots",
@@ -1026,7 +1016,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
             </InputGroup>
 
             <SharedTooltipTrigger
-              label={t("New assistant")}
+              label={createBlockedReason ?? t("New assistant")}
               render={
                 <button
                   type="button"
@@ -1042,6 +1032,12 @@ const AssistantHubContent = memo(function AssistantHubContent({
               }
             />
           </div>
+
+          {createBlockedReason ? (
+            <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
+              {createBlockedReason}
+            </p>
+          ) : null}
 
           {showDelegated && singlePane && !hasQuery ? (
             <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-1">
@@ -1155,21 +1151,31 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 {t("No matching assistants or tasks")}
               </p>
             ) : !showDelegated && !hasQuery && groups.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                {t("No assistants yet")}
-              </p>
+              <div className="flex flex-col gap-2 px-2 py-5">
+                <div className="px-1 text-center">
+                  <p className="text-sm font-medium text-foreground">{t("No assistants yet")}</p>
+                  {canCreate ? (
+                    <p className="mt-1 text-xs text-pretty text-muted-foreground">
+                      {t("Choose a preset assistant to get started.")}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {presetRows(["butler", ...SPECIALIST_PRESETS])}
+                </div>
+              </div>
             ) : null}
           </div>
 
           {/* Bottom add specialist & delegated flow footer */}
           <div className="pb-safe flex shrink-0 items-center justify-between gap-1 border-t border-(--glimmer-line) px-2 py-2 lg:pb-2">
-            {supported ? (
+            {supported && groups.length > 0 ? (
               <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
                 <PopoverTrigger
                   render={
                     <button
                       type="button"
-                      aria-label={t("Quick-add specialist assistants")}
+                      aria-label={t("Add specialist")}
                       className={cn(
                         "inline-flex h-7.5 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-stardust-body font-medium text-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
@@ -1183,28 +1189,9 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
                   <div className="space-y-1">
                     <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                      {availablePresetCount > 0
-                        ? t("Quick-add specialist assistants")
-                        : t("All specialists added")}
+                      {availablePresetCount > 0 ? t("Add specialist") : t("All specialists added")}
                     </div>
-                    <div className="flex flex-col gap-0.5">
-                      {SPECIALIST_PRESETS.map((preset) => {
-                        const { name, profile } = createAssistantPreset(preset, locale);
-                        const added = installed.has(preset);
-                        const disabled = added || !canCreate || !defaultModel || creating;
-                        return (
-                          <QuickAddPresetRow
-                            key={preset}
-                            preset={preset}
-                            name={name}
-                            role={profile.role}
-                            added={added}
-                            disabled={disabled}
-                            onAdd={(selectedPreset) => void quickAdd(selectedPreset)}
-                          />
-                        );
-                      })}
-                    </div>
+                    <div className="flex flex-col gap-0.5">{presetRows(SPECIALIST_PRESETS)}</div>
                   </div>
                 </PopoverPopup>
               </Popover>

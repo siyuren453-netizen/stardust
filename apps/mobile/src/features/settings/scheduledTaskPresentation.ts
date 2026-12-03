@@ -59,6 +59,7 @@ export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
   resolve: MessageResolver = m,
+  locale?: string,
 ): string {
   const next = new Date(nextRunAt);
   const current = new Date(now);
@@ -85,7 +86,7 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   if (days === 1) return resolve(msg("Next run tomorrow at {time}", { time }));
   if (days <= 7) {
     return resolve(
@@ -95,7 +96,7 @@ export function formatNextScheduledTaskRun(
       ),
     );
   }
-  const date = next.toLocaleDateString([], {
+  const date = next.toLocaleDateString(locale, {
     month: "short",
     day: "numeric",
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),

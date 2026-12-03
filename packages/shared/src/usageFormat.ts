@@ -108,6 +108,27 @@ export function formatTokens(value: number): string {
   return `${trim(scaled)}${TOKEN_SUFFIXES[unit]}`;
 }
 
+/** Formats token counts with language-appropriate compact units. */
+export function formatTokensCompact(value: number, locale?: string): string {
+  if (locale === undefined || !locale.toLowerCase().startsWith("zh")) {
+    return formatTokens(value);
+  }
+  const absolute = Math.abs(value);
+  if (!Number.isFinite(value) || absolute < 10_000) return formatCount(value, locale);
+  const units = [
+    [100_000_000, "亿"],
+    [10_000, "万"],
+  ] as const;
+  const unit = units.find(([threshold]) => absolute >= threshold) ?? units[1];
+  const scaled = value / unit[0];
+  const digits = Math.abs(scaled) >= 100 ? 0 : Math.abs(scaled) >= 10 ? 1 : 2;
+  return `${new Intl.NumberFormat(locale, {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 0,
+    useGrouping: false,
+  }).format(scaled)}${unit[1]}`;
+}
+
 function trim(value: number): string {
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;

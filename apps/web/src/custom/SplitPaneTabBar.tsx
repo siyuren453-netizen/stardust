@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import { Button } from "../components/ui/button";
+import { displayThreadTitle } from "../i18n";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
@@ -110,10 +111,11 @@ export function SplitPaneTabBar({
   const activeShell = activeTab
     ? (threadByKey.get(`${activeTab.environmentId}:${activeTab.threadId}`) ?? null)
     : null;
-  const paneDragLabel =
+  const paneDragLabel = displayThreadTitle(
     activeShell?.title.trim() ||
-    activeTab?.title?.trim() ||
-    (activeTab?.draftId ? t("New thread") : t("Select a thread"));
+      activeTab?.title?.trim() ||
+      (activeTab?.draftId ? t("New thread") : t("Select a thread")),
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the custom tab context menu on outside click, blur, or Escape
   useEffect(() => {
@@ -199,10 +201,11 @@ export function SplitPaneTabBar({
                 const shell = threadByKey.get(`${tab.environmentId}:${tab.threadId}`) ?? null;
                 const isDraft = tab.draftId !== undefined && shell === null;
                 const statusKind = resolvePaneThreadStatus(shell);
-                const title =
+                const title = displayThreadTitle(
                   shell?.title.trim() ||
-                  tab.title?.trim() ||
-                  (isDraft ? t("New thread") : t("Untitled thread"));
+                    tab.title?.trim() ||
+                    (isDraft ? t("New thread") : t("Untitled thread")),
+                );
                 const projectTitle = shell
                   ? (projectTitleByKey.get(`${shell.environmentId}:${shell.projectId}`) ?? null)
                   : null;

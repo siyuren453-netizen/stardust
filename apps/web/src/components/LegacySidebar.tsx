@@ -7,7 +7,7 @@ import { useSidebarCategories } from "~/hooks/useSidebarCategories";
 import type { SidebarCategorySettings } from "@t3tools/contracts/settings";
 import { useUiText } from "~/i18n/useUiText";
 import { TaskBoardDot } from "./TaskBoardPanel";
-import { uiText } from "~/i18n";
+import { uiText, displayThreadTitle } from "~/i18n";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { pendingSidebarRouteReveal, completeSidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -965,13 +965,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     data-testid={`thread-title-${thread.id}`}
                   >
                     {thread.archivedAt ? uiText("[Archived] ") : ""}
-                    {thread.title}
+                    {displayThreadTitle(thread.title)}
                   </span>
                 }
               />
               <TooltipPopup side="top">
                 <span className="flex flex-col gap-0.5">
-                  <span>{thread.title}</span>
+                  <span>{displayThreadTitle(thread.title)}</span>
                   {providerChipLabel ? (
                     <span className="text-2xs text-muted-foreground">
                       {providerChipLabel.label}
@@ -3490,7 +3490,6 @@ interface SidebarProjectsContentProps {
   routeThreadKey: string | null;
   openPullRequestsInRightPanel: boolean;
   newThreadShortcutLabel: string | null;
-  commandPaletteShortcutLabel: string | null;
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   attachThreadListAutoAnimateRef: (node: HTMLElement | null) => void;
   expandThreadListForProject: (projectKey: string) => void;
@@ -3744,7 +3743,6 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     routeThreadKey,
     openPullRequestsInRightPanel,
     newThreadShortcutLabel,
-    commandPaletteShortcutLabel,
     threadJumpLabelByKey,
     attachThreadListAutoAnimateRef,
     expandThreadListForProject,
@@ -3849,9 +3847,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                         />
                         <span className="truncate">{uiText("New thread")}</span>
                       </span>
-                      {commandPaletteShortcutLabel ? (
-                        <Kbd>{commandPaletteShortcutLabel}</Kbd>
-                      ) : null}
+                      {newThreadShortcutLabel ? <Kbd>{newThreadShortcutLabel}</Kbd> : null}
                     </button>
                     <CommandDialogTrigger
                       render={
@@ -4348,9 +4344,11 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       terminalOpen: false,
     },
   }))();
-  const newThreadShortcutLabel =
-    shortcutLabelForCommand(keybindings, "chat.newLocal", newThreadShortcutLabelOptions) ??
-    shortcutLabelForCommand(keybindings, "chat.new", newThreadShortcutLabelOptions);
+  const newThreadShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "chat.new",
+    newThreadShortcutLabelOptions,
+  );
   const navigateToThread = (threadRef: ScopedThreadRef) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
@@ -4793,9 +4791,6 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     desktopUpdateState && showArm64IntelBuildWarning
       ? getArm64IntelBuildWarningDescription(desktopUpdateState)
       : null;
-  const commandPaletteShortcutLabel = isMobile
-    ? null
-    : shortcutLabelForCommand(keybindings, "commandPalette.toggle", newThreadShortcutLabelOptions);
   const handleDesktopUpdateButtonClick = async () => {
     const bridge = window.desktopBridge;
     if (!bridge || !desktopUpdateState) return;
@@ -5093,7 +5088,6 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
               routeThreadKey={routeThreadKey}
               openPullRequestsInRightPanel={routeThreadRef !== null}
               newThreadShortcutLabel={newThreadShortcutLabel}
-              commandPaletteShortcutLabel={commandPaletteShortcutLabel}
               threadJumpLabelByKey={visibleThreadJumpLabelByKey}
               attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
               expandThreadListForProject={expandThreadListForProject}

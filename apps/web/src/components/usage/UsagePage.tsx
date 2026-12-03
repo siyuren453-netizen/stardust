@@ -1,3 +1,4 @@
+import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { useGT, useLocale } from "gt-react";
 import { uiText as copy } from "~/i18n";
 import { UsageSkeleton } from "./UsageLoadingLayout";
@@ -64,11 +65,11 @@ import {
   enumerateHourStarts,
   formatCount,
   formatPercent,
-  formatTokens,
   formatUsd,
   makeWindow,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormat";
+import { formatTokens } from "./usageTokenFormat";
 import { formatUsageContractMismatch } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -86,12 +87,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Toggle } from "../ui/toggle-group";
 import { UsageSegments as ToggleGroup } from "./UsageSegments";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { UsageDiskChip } from "./UsageDiskChip";
@@ -395,16 +391,17 @@ export function UsagePage() {
       ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12)} ${uiText("to")} ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12)}`
       : `${formatDayShort(shownWindow.sinceDay)} ${uiText("to")} ${formatDayShort(shownWindow.untilDay)}`;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb
         ariaLabel={copy("Usage breadcrumb")}
         className="usage-breadcrumb min-w-0"
       >
-        <WorkspaceBreadcrumbItem>
+        <li aria-current="page" className="shrink-0 font-medium">
           <h1>{uiText("Usage")}</h1>
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem className="min-w-10 shrink">
+        </li>
+      </WorkspaceBreadcrumb>
+      <div className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="min-w-0">
           <UsageEnvironmentFilter
             environments={environments}
             selectedEnvironments={selectedEnvironments}
@@ -417,15 +414,14 @@ export function UsagePage() {
             contractMismatches={merged.contractMismatches}
             onOpenModelPrices={() => setPriceDialog({})}
           />
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        </div>
+        <div className="min-w-0">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
+        </div>
+      </div>
       {!showingLimits ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
@@ -498,7 +494,7 @@ export function UsagePage() {
           </Button>
         )}
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+      <div className="col-start-2 row-start-1 ms-auto flex flex-wrap items-center justify-end gap-2 @4xl/usage-header:hidden">
         {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
@@ -555,6 +551,7 @@ export function UsagePage() {
         </Select>
         {apple ? (
           <UsageRefreshButton
+            iconOnly
             busy={isRefreshing}
             disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
             onClick={refreshWindow}
@@ -583,7 +580,7 @@ export function UsagePage() {
         data-usage-page
         className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
       >
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+        <header className="@container/usage-header flex min-h-12 shrink-0 items-start gap-1 border-b ps-3 pe-2 @sm/usage-header:ps-5 [&>[data-slot=button]]:mt-2">
           {topbarContent}
           {isRefreshing || showingKept || (shown !== null && isPartial) ? (
             <span className="usage-updating" role="status">
@@ -728,6 +725,7 @@ function UsageOverview({
   const apple = useAppleMaterialTheme();
   const { formatDayShort, formatHourShort } = useUsageDateFormat();
   const [selectedProvider, setSelectedProvider] = useState<UsageProviderKind | null>(null);
+  const { t: qt } = useQuotaPanelText();
   const [selectedHour, setSelectedHour] = useState<string | null>(null);
   // A picked day or hour belongs to the period it was picked in; drop it when another period is shown.
   const periodKey = `${shownWindow.sinceDay}:${shownWindow.untilDay}:${shownWindow.sinceTime ?? ""}`;
@@ -813,6 +811,15 @@ function UsageOverview({
       `color-mix(in srgb, var(--primary) ${[100, 72, 46, 24][Math.min(index, 3)]}%, var(--card))`,
     ]),
   );
+  if (!apple && metric === "cost" && !loadingPartial && merged.costUsd === 0) {
+    return (
+      <p className="py-4 text-sm text-muted-foreground">
+        {qt(
+          "No usage-based charges were recorded for this period. See your provider's bill for subscription charges.",
+        )}
+      </p>
+    );
+  }
   if (apple) {
     const scopedEnvironments = scopeUsageEnvironments(
       selectedEnvironments,
@@ -1093,11 +1100,11 @@ function UsageOverview({
                     )}
                   >
                     {metric === "cost"
-                      ? uiText("{share} of cost · {tokens} tokens", {
+                      ? qt("{share} of cost · {tokens} tokens", {
                           share: formatPercent(share),
                           tokens: formatTokens(totals?.totalTokens ?? 0),
                         })
-                      : uiText("{share} of tokens · {cost}", {
+                      : qt("{share} of tokens · {cost}", {
                           share: formatPercent(share),
                           cost: formatUsd(totals?.costUsd ?? 0),
                         })}
@@ -1124,10 +1131,10 @@ function UsageOverview({
               {uiText(
                 shownHourly
                   ? metric === "tokens"
-                    ? "Hourly processed tokens"
+                    ? qt("Hourly processed tokens")
                     : "Hourly cost"
                   : metric === "tokens"
-                    ? "Daily processed tokens"
+                    ? qt("Daily processed tokens")
                     : "Daily cost",
               )}
             </h2>
@@ -1176,7 +1183,7 @@ function UsageOverview({
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-6">
           <Metric
             loading={loadingPartial}
-            label={uiText("Processed tokens")}
+            label={qt("Total tokens processed")}
             value={formatTokens(merged.totalTokens)}
           />
           <Metric
@@ -1216,7 +1223,7 @@ function UsageOverview({
           {apple ? (
             <>
               <UsageShareBar
-                label={metric === "cost" ? copy("Cost breakdown") : copy("Token breakdown")}
+                label={metric === "cost" ? copy("Cost breakdown") : qt("Token breakdown")}
                 segments={(metric === "cost"
                   ? costTypeSegments(merged.categoryCost)
                   : tokenTypeSegments(merged)
@@ -1234,7 +1241,7 @@ function UsageOverview({
             </>
           ) : metric === "tokens" ? (
             <UsageTypeRows
-              label={uiText("Tokens by type")}
+              label={qt("Tokens by type")}
               hitRate={cacheInputRate(merged)}
               rows={tokenTypeSegments(merged)}
               format={formatTokens}
@@ -1668,12 +1675,13 @@ function UsageEnvironmentFilter({
   readonly onOpenModelPrices: () => void;
 }) {
   const uiText = useUiText();
+  const { t: qt } = useQuotaPanelText();
   const allSelected = selectedEnvironmentIds === null;
   const label = allSelected
     ? uiText("All environments")
     : selectedEnvironments.length === 1
       ? selectedEnvironments[0]!.label
-      : `${selectedEnvironments.length} environments`;
+      : qt("{count} environments", { count: selectedEnvironments.length });
   const hasIssue =
     selectedEnvironments.some((environment) => environment.error !== null) ||
     contractMismatches.length > 0;
@@ -1789,6 +1797,7 @@ function UsageProviderFilter({
   readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
 }) {
   const uiText = useUiText();
+  const { t: qt } = useQuotaPanelText();
   const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
   const label =
     visible.length === PROVIDER_ORDER.length
@@ -1797,7 +1806,7 @@ function UsageProviderFilter({
         ? uiText("No providers")
         : visible.length === 1
           ? PROVIDER_PRESENTATION[visible[0]!].label
-          : `${visible.length} providers`;
+          : qt("{count} providers", { count: visible.length });
   return (
     <Menu>
       <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">

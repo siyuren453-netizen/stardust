@@ -179,6 +179,7 @@ type NewTaskFlowContextValue = {
     readonly environmentLabel: string;
   }>;
   readonly selectedProject: EnvironmentProject | null;
+  readonly defaultModelSelection: ModelSelection | null;
   /** The machines the selected project's environment links to, whose threads it can read. */
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly isScratchDraft: boolean;
@@ -480,7 +481,7 @@ export function NewTaskFlowProvider(
   );
 
   const selectedDefaultModel = resolveNewTaskModelSelection({
-    draftSelection: draftModelSelection,
+    draftSelection: null,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
     modelOptions,
@@ -951,6 +952,7 @@ export function NewTaskFlowProvider(
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
+    defaultModelSelection: projectDefaultModelSelection,
     setProject,
     getSelectedProjectKey: () => readFlow().projectKey,
     unopenableRouteDraft:

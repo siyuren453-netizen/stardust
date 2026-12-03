@@ -1,3 +1,4 @@
+import { formatProviderPlanName, formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   isCodexQuotaPoolEligibleProvider,
@@ -7,7 +8,7 @@ import {
   type ServerSettings,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -120,7 +121,7 @@ function PooledCodexAccountCompactRow(props: {
         {account.identity.plan ? (
           <View className="rounded bg-subtle px-1.5 py-0.5">
             <Text className="text-3xs font-t3-medium text-foreground-muted">
-              {account.identity.plan}
+              {formatProviderPlanName(account.identity.plan)}
             </Text>
           </View>
         ) : null}
@@ -313,6 +314,7 @@ export function ComposerUsageLimits({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const now = Date.parse(report.createdAt);
   const close = (
     <Pressable
@@ -391,7 +393,7 @@ export function ComposerUsageLimits({
                       : driverLabel)
                   : account.label
               }
-              detail={account.plan}
+              detail={formatProviderPlanName(account.plan) ?? undefined}
               limits={account.limits}
               now={now}
               trailing={!showPooledCodex && index === 0 ? close : undefined}
@@ -426,7 +428,7 @@ export function ComposerUsageLimits({
                 : "border-t border-border-subtle px-4 py-3 text-xs text-foreground-muted"
             }
           >
-            {notice}
+            {formatUsageErrorForClient(notice, resolve)}
           </Text>
         ))}
       </ScrollView>

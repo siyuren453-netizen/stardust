@@ -1,3 +1,4 @@
+import { isLocalUsageAddress } from "../features/usage/usageSourceLabels";
 import {
   DEFAULT_SERVER_SETTINGS,
   isCustomApiEndpointProvider,
@@ -467,15 +468,14 @@ export function buildThreadQuotaOverview(input: {
       resetsInMs: group.soonestResetMs,
     }));
     const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
-    const shortLabel = inferredDriver
-      ? shortProviderLabel(inferredDriver, source.label)
-      : source.label;
+    const sourceName = isLocalUsageAddress(source.label) ? t("External source") : source.label;
+    const shortLabel = inferredDriver ? shortProviderLabel(inferredDriver, sourceName) : sourceName;
     const httpCard: ThreadQuotaProviderCard = {
       id: `http:${source.id}`,
       providerKey: `http:${source.id}`,
       driver: inferredDriver,
       instanceIds: coveredInstanceIds,
-      title: source.label,
+      title: sourceName,
       shortLabel,
       accountCount: accounts.length,
       usableCount: accounts.length,

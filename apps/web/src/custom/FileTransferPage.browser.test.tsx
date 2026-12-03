@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
@@ -8,7 +9,9 @@ import type {
   FileTransferItem,
   FileTransferSendTextResult,
   FileTransferUploadResult,
+  HostFsEntry,
 } from "./fileTransferClient";
+import { fetchHostFsRoots, listHostFsDirectory } from "./fileTransferClient";
 import type { MultiHostEnvironmentsResult } from "./multiHostEnvironments";
 
 interface Deferred<T> {
@@ -147,6 +150,48 @@ function pressCtrlEnter(textarea: HTMLTextAreaElement): void {
     }),
   );
 }
+
+it("keeps long names above metadata and actions at 393px while hiding system files", async () => {
+  const root = "C:\\";
+  const filename = "meeting-notes-and-actions-for-next-week.txt";
+  const entries: HostFsEntry[] = [filename, "Desktop.ini", "Thumbs.db", ".DS_Store"].map(
+    (name) => ({ name, path: root + name, kind: "file", size: 2048, mtimeMs: 0, isImage: false }),
+  );
+  vi.mocked(fetchHostFsRoots).mockResolvedValueOnce({
+    ok: true,
+    data: { defaultPath: root, roots: [{ id: "drive-c", label: "C:", path: root, kind: "drive" }] },
+  });
+  vi.mocked(listHostFsDirectory).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      path: root,
+      parentPath: null,
+      breadcrumbs: [{ name: "C:", path: root }],
+      entries,
+      totalCount: entries.length,
+      skippedCount: 0,
+      effectiveSort: "mtime",
+    },
+  });
+  await page.viewport(393, 852);
+  try {
+    await using screen = await render(<FileTransferPage />, { router: false });
+    await screen.getByRole("tab", { name: /Host files|主机文件|电脑文件/ }).click();
+    const name = screen.getByText(filename, { exact: true });
+    await expect.element(name).toBeVisible();
+    const nameRect = name.element().getBoundingClientRect();
+    const preview = screen.getByRole("button", {
+      name: new RegExp(`^(Preview|预览) ${filename}$`),
+    });
+    const previewRect = preview.element().getBoundingClientRect();
+    expect(nameRect.bottom).toBeLessThanOrEqual(previewRect.top + 1);
+    expect(previewRect.right).toBeLessThanOrEqual(393);
+    expect(screen.container.textContent).not.toMatch(/desktop\.ini|thumbs\.db|\.ds_store/i);
+    expect(screen.getByText("C:", { exact: true }).elements()).toHaveLength(1);
+  } finally {
+    await page.viewport(1280, 800);
+  }
+});
 
 describe("FileTransferPage handleSendText draft preservation", () => {
   it("restores failed draft only when the user has not entered new text", () => {

@@ -1,7 +1,7 @@
 import { QuotaNextRefill } from "./QuotaNextRefill";
 import "./limitsV9.css";
 import { CornerUpLeftIcon, RotateCwIcon } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   displayLimitWindows,
   paceRemainingPercent,
@@ -12,17 +12,20 @@ import { readUiLocale, uiText as copy } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { gapText } from "./UsageLimitsHealth";
 import { type QuotaTone, windowTone, worstTone } from "./limitsHealthModel";
 import { UsageCount } from "./UsageMotion";
 import { UsageDetailsSheet } from "./UsageDetailsSheet";
 import {
+  leastRemainingWindow,
   pooledForecastWindow,
   pooledQuotaForecastState,
   quotaForecast,
   quotaReadingLabel,
   quotaReadingStale,
   quotaWindowLabel,
+  summaryQuotaWindowLabel,
   t3LimitWindows,
 } from "./usageQuotaPresentation";
 
@@ -130,8 +133,7 @@ export function UsageLimitRings({
   readonly children: ReactNode;
 }) {
   const text = useUiText();
-  const outerRef = useRef<HTMLDivElement>(null);
-  const tiltRef = useRef<HTMLDivElement>(null);
+  const { t: qt } = useQuotaPanelText();
   const windows = displayLimitWindows(pool);
   const usable = t3LimitWindows(pool);
   const shared =
@@ -166,7 +168,8 @@ export function UsageLimitRings({
       : pooledQuotaForecastState(usable, now);
   const [open, setOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
-  const remaining = usable.length ? Math.min(...usable.map((w) => w.remainingPercent)) : null;
+  const tightest = leastRemainingWindow(usable, (window) => window.remainingPercent);
+  const remaining = tightest?.remainingPercent ?? null;
   const hasOnlyBlockedAccounts = Boolean(blockedAccounts) && all.length === 0;
   // Prefer the weekly window for the back-face burn curve; fall back to the first window.
   const primaryWindow =
@@ -180,7 +183,6 @@ export function UsageLimitRings({
     ? null
     : worstTone(pooledWindows.map((window) => windowTone(window, now)));
   const toneColor = tone === null ? "var(--fg-3)" : TONE_COLOR[tone];
-  const tightest = usable.toSorted((a, b) => a.remainingPercent - b.remainingPercent)[0];
   const tightestWindow = tightest?.members[0]?.window;
   const primaryForecast = primaryWindow && !staleLabel ? quotaForecast(primaryWindow, now) : null;
   const primaryResetAt = primaryWindow?.resetsAt ? Date.parse(primaryWindow.resetsAt) : Number.NaN;
@@ -237,59 +239,35 @@ export function UsageLimitRings({
     }
     if (runsOutToday) {
       return gapMs !== null
-        ? text("Runs out today · {gap}", { gap: gapText(text, gapMs) })
+        ? text("Runs out today · {gap}", { gap: gapText(qt, gapMs) })
         : text("Runs out today");
     }
     if (gapMs !== null) {
-      return text("Burning faster than time · {gap}", { gap: gapText(text, gapMs) });
+      return text("Burning faster than time · {gap}", { gap: gapText(qt, gapMs) });
     }
-    return tone === "warn" ? text("Burning faster than time") : text("Lasts until reset");
+    if (tone === null) return text("Forecast unavailable");
+    return tone === "ok" ? text("Lasts until reset") : qt("Running low");
   })();
   const tightestLabel = tightest
-    ? quotaWindowLabel(tightest.label, readUiLocale() === "zh-CN")
+    ? summaryQuotaWindowLabel(
+        { ...tightest, windowDurationMins: tightestWindow?.windowDurationMins },
+        qt,
+      )
     : null;
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const outer = outerRef.current;
-    const tilt = tiltRef.current;
-    if (!outer || !tilt) return;
-    const rect = outer.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
-    outer.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
-    outer.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
-    if (
-      event.pointerType === "mouse" &&
-      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    ) {
-      tilt.style.setProperty("--rx", `${((0.5 - y) * 7).toFixed(2)}deg`);
-      tilt.style.setProperty("--ry", `${((x - 0.5) * 8).toFixed(2)}deg`);
-    }
-  };
-  const handlePointerLeave = () => {
-    const tilt = tiltRef.current;
-    if (tilt) {
-      tilt.style.setProperty("--rx", "0deg");
-      tilt.style.setProperty("--ry", "0deg");
-    }
-    onHoverEnd?.();
-  };
 
   return (
     <div
-      ref={outerRef}
       data-lv9-root=""
       data-lv9="vessel-outer"
       data-vid={poolId}
+      data-quota-vessel=""
       data-flipped={flipped || undefined}
       data-flash={flashHighlighted || undefined}
       data-state={state}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
+      onPointerLeave={onHoverEnd}
       onPointerEnter={() => onHoverStart?.()}
     >
-      <div ref={tiltRef} data-lv9="vessel-tilt">
+      <div data-lv9="vessel-tilt">
         <div data-lv9="vessel-flip">
           <div data-lv9="vessel-face" aria-hidden={flipped || undefined}>
             <div data-lv9="vessel-sheen" aria-hidden="true" />
@@ -343,7 +321,7 @@ export function UsageLimitRings({
                   )}
                 </b>
                 {tightestLabel ? (
-                  <span>{copy("{window} remaining", { window: tightestLabel })}</span>
+                  <span>{qt("{window} remaining", { window: tightestLabel })}</span>
                 ) : null}
               </button>
               <div data-lv9="v13-verdict" data-tone={tone ?? undefined} data-usage-verdict>
@@ -388,7 +366,10 @@ export function UsageLimitRings({
                     >
                       <div data-lv9="cap-row-head">
                         <span data-lv9="cap-row-name">
-                          {quotaWindowLabel(w.label, readUiLocale() === "zh-CN")}
+                          {summaryQuotaWindowLabel(
+                            { ...w, windowDurationMins: memberWindow?.windowDurationMins },
+                            qt,
+                          )}
                           {isUnused ? (
                             <span data-lv9="cap-row-reset">
                               {" · "}
@@ -397,7 +378,7 @@ export function UsageLimitRings({
                           ) : winGapMs !== null ? (
                             <span data-lv9="cap-row-reset">
                               {" · "}
-                              {gapText(text, winGapMs)}
+                              {gapText(qt, winGapMs)}
                             </span>
                           ) : null}
                         </span>
@@ -435,7 +416,7 @@ export function UsageLimitRings({
               <div data-lv9="cap-foot" className="usage-limit-action-slot">
                 <span data-limit-countdown>
                   <QuotaNextRefill
-                    window={usable.find((window) => window.kind === "weekly") ?? usable[0]}
+                    window={tightest}
                     now={now}
                     fallback={
                       primaryResetShort ? text("Resets {time}", { time: primaryResetShort }) : null
@@ -524,7 +505,6 @@ export function UsageLimitRings({
                 {buildBurndownSpark(primaryWindow, now, Boolean(staleLabel), toneColor)}
               </div>
               <div data-lv9="cap-foot" style={{ marginTop: 8 }}>
-                <span data-lv9="back-hint">{text("Hover swimlane to inspect gaps")}</span>
                 <button
                   type="button"
                   data-lv9="chip-btn active"

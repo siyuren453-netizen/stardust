@@ -347,7 +347,7 @@ describe("PanoramicOverviewPage", () => {
     ).toBeNull();
   });
 
-  it("caps Mirasim column widths on ultra-wide viewports and collapses >6 subagents with an expand/collapse toggle", async () => {
+  it("fills the available canvas width and collapses more than six subagents", async () => {
     const longSession = makeThread({
       id: ThreadId.make("sess-long"),
       title: `Long session title ${"A".repeat(220)}`,
@@ -384,7 +384,7 @@ describe("PanoramicOverviewPage", () => {
     const sessionNode = screen.container.querySelector<HTMLElement>(
       `[data-flow-node-id="session:${ENV_ID}:${longSession.id}"]`,
     )!;
-    expect(sessionNode.getBoundingClientRect().width).toBeLessThanOrEqual(580);
+    expect(sessionNode.getBoundingClientRect().width).toBeGreaterThan(580);
     expect(canvas.scrollWidth).toBeLessThanOrEqual(canvas.clientWidth + 4);
 
     // Only 6 subagent capsules are rendered initially, plus the "还有 6 个" toggle button.
@@ -1001,7 +1001,12 @@ describe("PanoramicOverviewPage", () => {
       assertHitTargetAndNoDrag(sessionsTab);
       assertHitTargetAndNoDrag(assistantsTab);
       assertHitTargetAndNoDrag(swarmTab);
-      assertHitTargetAndNoDrag(refreshButton);
+      await expect
+        .element(screen.getByRole("button", { name: overviewText("Swarm refresh"), exact: true }))
+        .toBeVisible();
+      expect(
+        screen.container.querySelector('header button[aria-label="Refresh board"]'),
+      ).toBeNull();
 
       await userEvent.click(assistantsTab);
       expect(assistantsTab.getAttribute("aria-selected")).toBe("true");

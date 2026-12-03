@@ -1,4 +1,5 @@
 import { readUiLocale } from "~/i18n";
+import { quotaPanelText, type QuotaPanelTranslator } from "../../custom/i18n/quotaPanelText";
 import { uiText as copy } from "~/i18n";
 import type { LimitPool, LimitPoolWindow } from "@t3tools/shared/usageLimits";
 import { displayLimitWindows, quotaReadingStale } from "@t3tools/shared/usageLimits";
@@ -60,7 +61,9 @@ export function pooledForecastWindow(
     if (quotaReadingStale(only.account.limits, now)) return null;
     return only.window;
   }
-  const hasFreshMember = group.members.some((member) => !quotaReadingStale(member.account.limits, now));
+  const hasFreshMember = group.members.some(
+    (member) => !quotaReadingStale(member.account.limits, now),
+  );
   if (!hasFreshMember) return null;
   const anchor = selectPoolAnchorReset(group, now, { ignoreStale: true });
   return {
@@ -127,4 +130,36 @@ export function t3LimitWindows(pool: LimitPool) {
   return displayLimitWindows(pool).filter(
     (w) => pool.driver !== "antigravity" || w.id.startsWith("gemini-"),
   );
+}
+
+export function leastRemainingWindow<
+  T extends { readonly kind: ServerProviderUsageWindow["kind"] },
+>(windows: readonly T[], remaining: (window: T) => number | null): T | undefined {
+  let best: T | undefined;
+  let lowest = Infinity;
+  for (const window of windows) {
+    const left = remaining(window);
+    if (left === null || !Number.isFinite(left)) continue;
+    if (
+      left < lowest ||
+      (left === lowest && window.kind === "session" && best?.kind !== "session")
+    ) {
+      best = window;
+      lowest = left;
+    }
+  }
+  return best;
+}
+
+export function summaryQuotaWindowLabel(
+  window: Pick<ServerProviderUsageWindow, "kind" | "label" | "windowDurationMins">,
+  text: QuotaPanelTranslator = quotaPanelText,
+): string {
+  if (window.kind === "weekly") return text("Weekly");
+  if (window.kind === "monthly") return text("Monthly");
+  if (window.kind === "session") {
+    const hours = (window.windowDurationMins ?? 300) / 60;
+    return hours === 5 ? text("5 hours") : text("{count} hours", { count: hours });
+  }
+  return quotaWindowLabel(window.label, text("Weekly") !== "Weekly");
 }
