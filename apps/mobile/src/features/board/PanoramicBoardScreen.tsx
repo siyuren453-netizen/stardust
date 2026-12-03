@@ -1,5 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board screen intentionally renders concise Chinese UI copy */
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -106,6 +105,7 @@ import {
   splitSearchHighlightSegments,
   type BoardKpiTile,
   type BoardScreenState,
+  panoramicBoardSegmentAtom,
   type BoardSegment,
   type BoardSurface,
   type BoardSwarmHostSnapshot,
@@ -165,12 +165,13 @@ function BoardSegmentedControl(props: {
   readonly surface: BoardSurface;
   readonly onSelect: (next: BoardSegment) => void;
 }) {
+  const gt = useGT();
   const { surface } = props;
   const { tokens } = surface;
   return (
     <View
       accessibilityRole="tablist"
-      accessibilityLabel="看板分段"
+      accessibilityLabel={gt("Board view")}
       style={surface.segmentedTrackStyle}
     >
       {props.options.map((option) => {
@@ -220,6 +221,7 @@ function BoardKpiGrid(props: {
   readonly surface: BoardSurface;
   readonly onSelectBucket: (bucket: BoardBucket) => void;
 }) {
+  const gt = useGT();
   const { tiles, activeBucket, surface } = props;
   const { tokens } = surface;
   const hasFilter = activeBucket !== "all";
@@ -269,7 +271,15 @@ function BoardKpiGrid(props: {
               <Pressable
                 key={tile.bucket}
                 accessibilityRole="button"
-                accessibilityLabel={`${tile.label} ${tile.count} 项${tile.totalCount !== undefined ? `，共 ${tile.totalCount} 项` : ""}${selected ? "，已筛选，再次点击查看全部" : ""}`}
+                accessibilityLabel={
+                  tile.totalCount === undefined
+                    ? gt("{status}: {count} tasks", { status: tile.label, count: tile.count })
+                    : gt("{status}: {count} of {total} tasks", {
+                        status: tile.label,
+                        count: tile.count,
+                        total: tile.totalCount,
+                      })
+                }
                 accessibilityState={{ selected }}
                 onPress={() => {
                   triggerLightSelectionHaptic();
@@ -525,6 +535,7 @@ function BoardHostAndProjectStrip(props: {
   readonly onSelectEnvironmentId: (envId: string | null) => void;
   readonly onSelectProjectKey: (projectKey: string | null) => void;
 }) {
+  const gt = useGT();
   const showRow = shouldShowProjectFilterRow(
     props.projectOptions.length,
     props.selectedProjectKey,
@@ -550,7 +561,7 @@ function BoardHostAndProjectStrip(props: {
       {showHosts ? (
         <>
           <TouchSafeFilterChip
-            label="全部主机"
+            label={gt("All hosts")}
             selected={props.selectedEnvironmentId === null}
             surface={props.surface}
             onPress={() => props.onSelectEnvironmentId(null)}
@@ -579,7 +590,7 @@ function BoardHostAndProjectStrip(props: {
       {showProjects ? (
         <>
           <TouchSafeFilterChip
-            label="全部项目"
+            label={gt("All projects")}
             selected={props.selectedProjectKey === null}
             surface={props.surface}
             onPress={() => props.onSelectProjectKey(null)}
@@ -610,6 +621,7 @@ function OfflineCachedBanner(props: {
   readonly surface: BoardSurface;
   readonly onRetry: () => void;
 }) {
+  const gt = useGT();
   const { tokens } = props.surface;
   return (
     <View
@@ -640,7 +652,7 @@ function OfflineCachedBanner(props: {
             includeFontPadding: false,
           }}
         >
-          主机离线 · 展示缓存（计时已冻结）
+          {gt("Host offline. Showing the last synced data.")}
         </AppText>
         {props.lastSyncLabel ? (
           <AppText
@@ -652,13 +664,13 @@ function OfflineCachedBanner(props: {
               includeFontPadding: false,
             }}
           >
-            上次同步：{props.lastSyncLabel}
+            {gt("Last synced {time}", { time: props.lastSyncLabel })}
           </AppText>
         ) : null}
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="重试连接主机"
+        accessibilityLabel={gt("Retry host connection")}
         onPress={() => {
           triggerLightSelectionHaptic();
           props.onRetry();
@@ -683,7 +695,7 @@ function OfflineCachedBanner(props: {
               includeFontPadding: false,
             }}
           >
-            重试
+            {gt("Retry")}
           </AppText>
         )}
       </Pressable>
@@ -697,6 +709,7 @@ function BoardSearchHitBanner(props: {
   readonly surface: BoardSurface;
   readonly onClear: () => void;
 }) {
+  const gt = useGT();
   const { tokens } = props.surface;
   return (
     <View
@@ -726,11 +739,11 @@ function BoardSearchHitBanner(props: {
           includeFontPadding: false,
         }}
       >
-        搜索“{props.query.trim()}”命中 {props.hitCount} 项任务
+        {gt("{count} tasks match {query}", { query: props.query.trim(), count: props.hitCount })}
       </AppText>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="清空搜索关键词"
+        accessibilityLabel={gt("Clear search")}
         onPress={() => {
           triggerLightSelectionHaptic();
           props.onClear();
@@ -751,7 +764,7 @@ function BoardSearchHitBanner(props: {
             includeFontPadding: false,
           }}
         >
-          清空
+          {gt("Clear")}
         </AppText>
       </Pressable>
     </View>
@@ -805,6 +818,7 @@ function BoardStateEmptyCard(props: {
   readonly onRetryConnect: () => void;
   readonly onResetFilters: () => void;
 }) {
+  const gt = useGT();
   const { surface, state } = props;
   const { tokens } = surface;
 
@@ -816,36 +830,38 @@ function BoardStateEmptyCard(props: {
     state === "unpaired"
       ? {
           icon: "desktopcomputer" as const,
-          title: "未连接任何环境",
-          description:
-            "添加一台运行微光的电脑作为环境后，全部任务状态、委派树与团队协作会同步到这里。",
-          actionLabel: "添加环境",
+          title: gt("No environments connected"),
+          description: gt(
+            "Connect a computer running Glimmer to see tasks, delegations, and collaboration.",
+          ),
+          actionLabel: gt("Add environment"),
           onAction: props.onPairHost,
         }
       : state === "offline_empty"
         ? {
             icon: "wifi.slash" as const,
-            title: "主机暂未在线",
-            description: "当前没有可用的本地任务缓存，连接恢复后会自动同步最新任务。",
-            actionLabel: "重新连接",
+            title: gt("Host offline"),
+            description: gt("Tasks will appear when the host reconnects."),
+            actionLabel: gt("Reconnect"),
             onAction: props.onRetryConnect,
           }
         : state === "filtered_empty"
           ? {
               icon: "line.3.horizontal.decrease.circle" as const,
-              title: "当前筛选条件下没有匹配项",
+              title: gt("No matches for these filters"),
               description:
                 props.activeFilterLabels.length > 0
-                  ? `已生效：${props.activeFilterLabels.join(" · ")}`
-                  : "试试放宽时间范围、切换状态或清空搜索关键词。",
-              actionLabel: "一键重置筛选",
+                  ? gt("Filters: {filters}", { filters: props.activeFilterLabels.join(" · ") })
+                  : gt("Try a wider time range, another status, or a different search."),
+              actionLabel: gt("Reset filters"),
               onAction: props.onResetFilters,
             }
           : {
               icon: "square.grid.2x2" as const,
-              title: props.emptyTitle ?? "暂无任务记录",
+              title: props.emptyTitle ?? gt("No tasks yet"),
               description:
-                props.emptyDescription ?? "发起一次对话或任务后，实时进度与状态会汇总在这里。",
+                props.emptyDescription ??
+                gt("Start a conversation or task to see its progress here."),
               actionLabel: undefined,
               onAction: undefined,
             };
@@ -982,6 +998,7 @@ function SwarmBoardCard(props: {
   readonly onOpenDetail: (swarm: BoardSwarmSummary) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
+  const gt = useGT();
   const { swarm, surface } = props;
   const { tokens } = surface;
   const isActive = swarm.status === "active";
@@ -994,17 +1011,21 @@ function SwarmBoardCard(props: {
 
   const menuActions = useMemo<MenuAction[]>(() => {
     const list: MenuAction[] = [
-      { id: "detail", title: "查看协作详情", image: "doc.text.magnifyingglass" },
+      { id: "detail", title: gt("View collaboration details"), image: "doc.text.magnifyingglass" },
     ];
     if (props.matchedThread) {
-      list.push({ id: "open-thread", title: "打开关联对话", image: "arrow.up.right.square" });
+      list.push({
+        id: "open-thread",
+        title: gt("Open linked conversation"),
+        image: "arrow.up.right.square",
+      });
     }
-    list.push({ id: "copy-swarm-id", title: "复制协作 ID", image: "doc.on.doc" });
+    list.push({ id: "copy-swarm-id", title: gt("Copy collaboration ID"), image: "doc.on.doc" });
     if (swarm.conversationId) {
-      list.push({ id: "copy-conv-id", title: "复制会话 ID", image: "link" });
+      list.push({ id: "copy-conv-id", title: gt("Copy conversation ID"), image: "link" });
     }
     return list;
-  }, [props.matchedThread, swarm.conversationId]);
+  }, [gt, props.matchedThread, swarm.conversationId]);
 
   return (
     <Menu
@@ -1026,7 +1047,10 @@ function SwarmBoardCard(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`查看协作团队 ${swarm.title}，${summaryText}`}
+        accessibilityLabel={gt("View team {title}, {summary}", {
+          title: swarm.title,
+          summary: summaryText,
+        })}
         onPress={() => {
           triggerLightSelectionHaptic();
           props.onOpenDetail(swarm);
@@ -1080,7 +1104,11 @@ function SwarmBoardCard(props: {
                 },
               ]}
             >
-              {hasRunning ? `${swarm.runningMembers} 运行中` : isActive ? "待命中" : "已完成"}
+              {hasRunning
+                ? gt("{count} running", { count: swarm.runningMembers })
+                : isActive
+                  ? gt("Idle")
+                  : gt("Completed")}
             </RNText>
           </View>
           <SymbolView name="chevron.right" size={11} tintColor={tokens.t3} />
@@ -1113,8 +1141,8 @@ function SwarmBoardCard(props: {
         >
           {[
             summaryText,
-            swarm.tasks.length > 0 ? `${swarm.tasks.length} 项任务` : null,
-            swarm.messageCount > 0 ? `${swarm.messageCount} 条消息` : null,
+            swarm.tasks.length > 0 ? gt("{count} tasks", { count: swarm.tasks.length }) : null,
+            swarm.messageCount > 0 ? gt("{count} messages", { count: swarm.messageCount }) : null,
             props.showHost && swarm.environmentLabel ? swarm.environmentLabel : null,
             updatedLabel || null,
           ]
@@ -1240,7 +1268,7 @@ export function PanoramicBoardScreen() {
 
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate();
 
-  const [segment, setSegment] = useState<BoardSegment>("overview");
+  const [segment, setSegment] = useAtom(panoramicBoardSegmentAtom);
   const [overviewFilters, setOverviewFilters] =
     useState<BoardTabFilters>(DEFAULT_BOARD_TAB_FILTERS);
   const [treesFilters, setTreesFilters] = useState<BoardTabFilters>(DEFAULT_BOARD_TAB_FILTERS);
@@ -1468,14 +1496,17 @@ export function PanoramicBoardScreen() {
     readonly { readonly value: BoardSegment; readonly label: string }[]
   >(
     () => [
-      { value: "overview", label: "总览" },
-      { value: "trees", label: "委派树" },
+      { value: "overview", label: gt("Overview") },
+      { value: "trees", label: gt("Delegation trees") },
       {
         value: "collaboration",
-        label: allActiveSwarms.length > 0 ? `协作 (${allActiveSwarms.length})` : "协作",
+        label:
+          allActiveSwarms.length > 0
+            ? gt("Collaboration ({count})", { count: allActiveSwarms.length })
+            : gt("Collaboration"),
       },
     ],
-    [allActiveSwarms.length],
+    [allActiveSwarms.length, gt],
   );
 
   const activeFilters = segment === "trees" ? treesFilters : overviewFilters;
@@ -1507,10 +1538,15 @@ export function PanoramicBoardScreen() {
     query: overviewFilters.query,
   });
 
-  const treesItems = useMemo(
-    () => treesBoard.delegationTrees.map((tree) => tree.root),
-    [treesBoard.delegationTrees],
-  );
+  const treesItems = useMemo(() => {
+    const groups = new Map<string, BoardItem[]>();
+    for (const { root } of treesBoard.delegationTrees) {
+      const group = groups.get(root.projectKey);
+      if (group) group.push(root);
+      else groups.set(root.projectKey, [root]);
+    }
+    return Array.from(groups.values()).flat();
+  }, [treesBoard.delegationTrees]);
 
   const treesScreenState = resolveBoardScreenState({
     catalogReady,
@@ -1574,9 +1610,9 @@ export function PanoramicBoardScreen() {
       return;
     }
     Dialog.confirm({
-      title: "停止运行任务？",
-      message: `将中断“${thread.title}”当前正在执行的轮次。`,
-      confirmText: "停止",
+      title: gt("Stop this task?"),
+      message: gt("This will interrupt the current turn in {title}.", { title: thread.title }),
+      confirmText: gt("Stop"),
       destructive: true,
       onConfirm: () => {
         void interruptTurn({
@@ -1668,7 +1704,7 @@ export function PanoramicBoardScreen() {
     const items: AppBarMenuItem[] = [
       {
         id: "range-group",
-        title: "时间范围",
+        title: gt("Time range"),
         inline: true,
         items: RANGE_OPTIONS.map((option) => ({
           id: `range:${option.value}`,
@@ -1683,7 +1719,7 @@ export function PanoramicBoardScreen() {
       },
       {
         id: "open-filter-sheet",
-        title: "更多筛选条件…",
+        title: gt("More filters…"),
         icon: "slider.horizontal.3",
         onPress: () => {
           triggerLightSelectionHaptic();
@@ -1695,7 +1731,7 @@ export function PanoramicBoardScreen() {
         ? [
             {
               id: "reset-filters",
-              title: "重置全部筛选",
+              title: gt("Reset all filters"),
               icon: "arrow.counterclockwise",
               destructive: true,
               onPress: () => {
@@ -1707,39 +1743,39 @@ export function PanoramicBoardScreen() {
         : []),
     ];
     return {
-      title: `筛选 · ${currentRangeOption.shortLabel}`,
+      title: gt("Filters · {range}", { range: currentRangeOption.shortLabel }),
       icon: customized
         ? "line.3.horizontal.decrease.circle.fill"
         : "line.3.horizontal.decrease.circle",
       items,
     };
-  }, [activeFilters, currentRangeOption.shortLabel, setActiveFilters]);
+  }, [activeFilters, currentRangeOption.shortLabel, gt, setActiveFilters]);
 
   const collabHostMenu: AppBarMenu | null = useMemo(() => {
     if (hostOptions.length <= 1) return null;
     const customized = collabHostId !== null;
     return {
-      title: "筛选主机",
+      title: gt("Filter hosts"),
       icon: customized
         ? "line.3.horizontal.decrease.circle.fill"
         : "line.3.horizontal.decrease.circle",
       items: [
         {
           id: "collab-host:all",
-          title: "全部在线主机",
+          title: gt("All online hosts"),
           selected: collabHostId === null,
           onPress: () => setCollabHostId(null),
         },
         ...hostOptions.map((host) => ({
           id: `collab-host:${host.environmentId}`,
           title: host.label,
-          subtitle: host.online ? "在线" : "离线",
+          subtitle: host.online ? gt("Online") : gt("Offline"),
           selected: collabHostId === host.environmentId,
           onPress: () => setCollabHostId(host.environmentId),
         })),
       ],
     };
-  }, [collabHostId, hostOptions]);
+  }, [collabHostId, gt, hostOptions]);
 
   const activeSearchValue = segment === "collaboration" ? collabQuery : activeFilters.query;
   const handleActiveSearchChange = (value: string) => {
@@ -1770,16 +1806,16 @@ export function PanoramicBoardScreen() {
 
   const emptySwarmTitle =
     onlineSwarmTargets.length === 0
-      ? "当前没有在线主机"
+      ? gt("No hosts online")
       : collabQuery.trim().length > 0 || collabHostId !== null
-        ? "当前条件下没有协作团队"
-        : "当前没有运行中的协作团队";
+        ? gt("No teams match these filters")
+        : gt("No active teams");
   const emptySwarmDetail =
     onlineSwarmTargets.length === 0
-      ? "连接主机后即可实时追踪多智能体协作动态。"
+      ? gt("Connect a host to see agents working together.")
       : collabQuery.trim().length > 0 || collabHostId !== null
-        ? "试试切换主机或清空搜索关键词。"
-        : "发起多智能体协作时，活跃成员与实时进展会自动出现在这里。";
+        ? gt("Try another host or clear the search.")
+        : gt("Active members and progress appear here when agents work together.");
 
   const iosTopContentInset = Platform.OS === "ios" ? { top: contentTopInset } : undefined;
 
@@ -1788,23 +1824,25 @@ export function PanoramicBoardScreen() {
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
 
       <AppBar
-        title="看板"
+        title={gt("Board")}
         titleContent={
           isRainyWindow ? (
-            <GlimmerHeaderTitle title="看板" appearance={themeAppearance} fit />
+            <GlimmerHeaderTitle title={gt("Board")} appearance={themeAppearance} fit />
           ) : undefined
         }
         iosTitleContent={
           isRainyWindow ? (
-            <GlimmerHeaderTitle title="看板" appearance={themeAppearance} fit />
+            <GlimmerHeaderTitle title={gt("Board")} appearance={themeAppearance} fit />
           ) : undefined
         }
         search={{
           value: activeSearchValue,
           onChangeText: handleActiveSearchChange,
           placeholder:
-            segment === "collaboration" ? "搜索协作团队或成员" : "搜索任务、项目、分支或模型",
-          accessibilityLabel: segment === "collaboration" ? "搜索协作团队" : "搜索任务",
+            segment === "collaboration"
+              ? gt("Search teams or members")
+              : gt("Search tasks, projects, branches, or models"),
+          accessibilityLabel: segment === "collaboration" ? gt("Search teams") : gt("Search tasks"),
           mode: "collapsible",
           compactToolbar: false,
         }}
@@ -1819,7 +1857,7 @@ export function PanoramicBoardScreen() {
           segment === "collaboration"
             ? [
                 {
-                  accessibilityLabel: "刷新协作动态",
+                  accessibilityLabel: gt("Refresh collaboration"),
                   icon: "arrow.clockwise",
                   loading: swarmRefreshing,
                   onPress: handleSwarmRefresh,
@@ -1951,11 +1989,11 @@ export function PanoramicBoardScreen() {
                         includeFontPadding: false,
                       }}
                     >
-                      任务列表 ({overviewBoard.items.length})
+                      {gt("Tasks ({count})", { count: overviewBoard.items.length })}
                     </AppText>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="打开筛选条件"
+                      accessibilityLabel={gt("Open filters")}
                       onPress={() => {
                         triggerLightSelectionHaptic();
                         setFilterSheetOpen(true);
@@ -2119,7 +2157,7 @@ export function PanoramicBoardScreen() {
                         includeFontPadding: false,
                       }}
                     >
-                      委派树筛选：
+                      {gt("Delegation filters")}
                       {describeActiveBoardFilters({
                         filters: treesFilters,
                         environmentLabelById,
@@ -2148,7 +2186,7 @@ export function PanoramicBoardScreen() {
                           includeFontPadding: false,
                         }}
                       >
-                        重置
+                        {gt("Reset")}
                       </AppText>
                     </Pressable>
                   </View>
@@ -2172,7 +2210,7 @@ export function PanoramicBoardScreen() {
                       includeFontPadding: false,
                     }}
                   >
-                    多级委派树 ({treesBoard.delegationTrees.length})
+                    {gt("Delegation trees ({count})", { count: treesBoard.delegationTrees.length })}
                   </AppText>
                   <RNText
                     style={[
@@ -2186,8 +2224,8 @@ export function PanoramicBoardScreen() {
                     ]}
                   >
                     {treesBoard.totalActiveSubagents > 0
-                      ? `${treesBoard.totalActiveSubagents} 个子任务运行中`
-                      : "按父子前序排列"}
+                      ? gt("{count} subtasks running", { count: treesBoard.totalActiveSubagents })
+                      : gt("Grouped by parent conversation")}
                   </RNText>
                 </View>
               </View>
@@ -2200,34 +2238,41 @@ export function PanoramicBoardScreen() {
                   environmentLabelById,
                   projectNameByKey: activeProjectNameByKey,
                 })}
-                emptyTitle="当前没有多级委派任务"
-                emptyDescription="当主任务派生子代理、跨环境交办或流程步骤时，完整层级树会展示在这里。"
+                emptyTitle={gt("No delegation trees yet")}
+                emptyDescription={gt("Delegated work appears here under its parent conversation.")}
                 surface={surface}
                 onPairHost={handlePairHost}
                 onRetryConnect={handleTaskRefresh}
                 onResetFilters={() => setTreesFilters(DEFAULT_BOARD_TAB_FILTERS)}
               />
             }
-            renderItem={({ item }) => (
-              <BoardTaskCard
-                item={item}
-                hostLabel={environmentLabelById.get(String(item.thread.environmentId)) ?? null}
-                showHost={showHostMeta}
-                isHostOnline={onlineEnvironmentIds.has(String(item.thread.environmentId))}
-                serverConfigs={serverConfigs}
-                onlineEnvironmentIds={onlineEnvironmentIds}
-                nowMs={effectiveNowMs}
-                timerActive={screenVisible}
-                query={treesFilters.query}
-                fullSwipeWidth={fullSwipeWidth}
-                expandAllChildrenByDefault
-                errorExpanded={expandedErrorKeySet.has(item.threadKey)}
-                childrenExpanded
-                surface={surface}
-                onToggleErrorDetail={handleToggleErrorDetail}
-                onToggleExpandChildren={handleToggleExpandChildren}
-                actions={threadActions}
-              />
+            renderItem={({ item, index }) => (
+              <View>
+                {treesItems[index - 1]?.projectKey !== item.projectKey ? (
+                  <AppText className="mx-4 mb-1 mt-3 font-t3-semibold text-foreground">
+                    {item.thread.projectId === null ? gt("No project") : item.projectName}
+                  </AppText>
+                ) : null}
+                <BoardTaskCard
+                  item={item}
+                  hostLabel={environmentLabelById.get(String(item.thread.environmentId)) ?? null}
+                  showHost={showHostMeta}
+                  isHostOnline={onlineEnvironmentIds.has(String(item.thread.environmentId))}
+                  serverConfigs={serverConfigs}
+                  onlineEnvironmentIds={onlineEnvironmentIds}
+                  nowMs={effectiveNowMs}
+                  timerActive={screenVisible}
+                  query={treesFilters.query}
+                  fullSwipeWidth={fullSwipeWidth}
+                  expandAllChildrenByDefault
+                  errorExpanded={expandedErrorKeySet.has(item.threadKey)}
+                  childrenExpanded
+                  surface={surface}
+                  onToggleErrorDetail={handleToggleErrorDetail}
+                  onToggleExpandChildren={handleToggleExpandChildren}
+                  actions={threadActions}
+                />
+              </View>
             )}
           />
         </SwipeableScrollGateProvider>
@@ -2269,7 +2314,7 @@ export function PanoramicBoardScreen() {
               }}
             >
               <TouchSafeFilterChip
-                label={`全部主机 (${onlineSwarmTargets.length} 在线)`}
+                label={gt("All hosts ({count} online)", { count: onlineSwarmTargets.length })}
                 selected={collabHostId === null}
                 surface={surface}
                 onPress={() => setCollabHostId(null)}
@@ -2311,7 +2356,7 @@ export function PanoramicBoardScreen() {
                   includeFontPadding: false,
                 }}
               >
-                进行中的协作
+                {gt("Active collaboration")}
               </AppText>
               {activeSwarms.length > 0 ? (
                 <RNText
@@ -2331,7 +2376,7 @@ export function PanoramicBoardScreen() {
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="刷新协作动态"
+              accessibilityLabel={gt("Refresh collaboration")}
               onPress={() => {
                 triggerLightSelectionHaptic();
                 handleSwarmRefresh();
@@ -2359,7 +2404,7 @@ export function PanoramicBoardScreen() {
                   includeFontPadding: false,
                 }}
               >
-                刷新
+                {gt("Refresh")}
               </AppText>
             </Pressable>
           </View>
@@ -2443,7 +2488,9 @@ export function PanoramicBoardScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: historyExpanded }}
-                accessibilityLabel={`历史协作 ${completedSwarms.length} 项`}
+                accessibilityLabel={gt("Past collaborations ({count})", {
+                  count: completedSwarms.length,
+                })}
                 onPress={() => {
                   triggerLightSelectionHaptic();
                   setHistoryExpanded((current) => !current);
@@ -2466,7 +2513,7 @@ export function PanoramicBoardScreen() {
                     includeFontPadding: false,
                   }}
                 >
-                  历史协作 ({completedSwarms.length})
+                  {gt("Past collaborations ({count})", { count: completedSwarms.length })}
                 </AppText>
                 <SymbolView
                   name={historyExpanded ? "chevron.down" : "chevron.right"}

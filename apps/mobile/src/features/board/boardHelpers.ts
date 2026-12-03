@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board helpers intentionally use concise Chinese UI copy */
 import {
   resolveThreadWorkingStartedAt,
@@ -27,6 +28,8 @@ import {
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 
 export type BoardSegment = "overview" | "trees" | "collaboration";
+
+export const panoramicBoardSegmentAtom = Atom.make<BoardSegment>("overview");
 
 export type BoardScreenState =
   | "unpaired"

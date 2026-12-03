@@ -5,6 +5,7 @@ import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
 import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
+import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
 import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
 import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
@@ -65,17 +66,14 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
+  const hasUnreadTransfers = useFileTransferBadge(listFocused);
   const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
   const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
-  const activeTransferBadge =
-    activeFileTransfer === null
-      ? undefined
-      : activeFileTransfer.percent !== null
-        ? `${activeFileTransfer.percent}%`
-        : "···";
   const fileTransferLabel =
     activeFileTransfer === null
-      ? gt("File Transfer")
+      ? hasUnreadTransfers
+        ? gt("File Transfer, new items")
+        : gt("File Transfer")
       : activeFileTransfer.percent !== null
         ? gt("File Transfer, {percent}% complete", { percent: activeFileTransfer.percent })
         : gt("File Transfer, transferring");
@@ -86,7 +84,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           icon: "arrow.left.arrow.right" as const,
           accessibilityLabel: fileTransferLabel,
           tintColor: rainyTokens?.accent,
-          badgeText: activeTransferBadge,
+          badgeDot: activeFileTransfer !== null || hasUnreadTransfers,
           selected: activeFileTransfer !== null,
           onPress: props.onOpenFileTransfer,
         },

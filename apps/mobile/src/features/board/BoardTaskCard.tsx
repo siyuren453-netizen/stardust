@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board task card intentionally uses concise Chinese UI copy */
 import type { MenuAction } from "@react-native-menu/menu";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -30,7 +31,6 @@ import {
   MIN_TOUCH_TARGET_HEIGHT,
   TABULAR_NUM_TEXT_STYLE,
   buildBoardSnoozePresets,
-  formatBoardChildSourceLabel,
   formatBoardMetaLine,
   formatBoardSubtaskProgress,
   resolveBoardChildIndentMetrics,
@@ -267,6 +267,7 @@ function BoardChildRow(props: {
   readonly surface: BoardSurface;
   readonly actions: BoardThreadActionHandlers;
 }) {
+  const gt = useGT();
   const { child, surface } = props;
   const { tokens } = surface;
   const indent = resolveBoardChildIndentMetrics(child.depth);
@@ -274,10 +275,20 @@ function BoardChildRow(props: {
   const isNeedsYou = child.status === "needs_you";
   const isError = child.status === "error";
   const isDone = child.status === "done";
+  const statusLabel = isRunning
+    ? gt("Running")
+    : isNeedsYou
+      ? gt("Needs your input")
+      : isError
+        ? gt("Error", { $context: "task status" })
+        : gt("Completed");
+  const providerName = child.thread.runtime?.providerName || child.modelLabel;
+  const metadata = [providerName, indent.showParentHint ? child.parentShortTitle : null]
+    .filter(Boolean)
+    .join(" ? ");
   const providerVisual = resolveBoardThreadProviderVisual(props.serverConfig, child.thread);
   const startedAt = isRunning ? resolveThreadRunningStartedAt(child.thread) : null;
   const frozenRefMs = resolveThreadFrozenReferenceMs(child.thread);
-  const sourceLabel = formatBoardChildSourceLabel(child);
   const menuActions = useMemo(
     () => buildThreadContextMenuActions(child.thread, isRunning, props.nowMs),
     [child.thread, isRunning, props.nowMs],
@@ -293,13 +304,19 @@ function BoardChildRow(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`打开子任务 ${child.thread.title}，状态 ${child.statusLabel}`}
+        accessibilityLabel={gt("Open subtask {title}, {status}", {
+          title: child.thread.title,
+          status: statusLabel,
+        })}
         onPress={() => {
           void Haptics.selectionAsync().catch(() => undefined);
           props.actions.onOpenThread(child.thread.environmentId, child.thread.id);
         }}
         style={{
           position: "relative",
+          backgroundColor: tokens.sheet2,
+          borderTopWidth: 1,
+          borderTopColor: tokens.line,
           minHeight: MIN_TOUCH_TARGET_HEIGHT,
           paddingLeft: indent.indentLeft,
           paddingRight: 14,
@@ -318,7 +335,7 @@ function BoardChildRow(props: {
               bottom: 6,
               width: indent.guideRailWidth,
               borderRadius: 1,
-              backgroundColor: tokens.t4,
+              backgroundColor: tokens.line,
             }}
           />
         ) : null}
@@ -383,7 +400,7 @@ function BoardChildRow(props: {
                 }}
               />
             </View>
-            {indent.showParentHint ? (
+            {metadata ? (
               <AppText
                 numberOfLines={1}
                 style={{
@@ -393,7 +410,7 @@ function BoardChildRow(props: {
                   includeFontPadding: false,
                 }}
               >
-                ↳ {child.parentShortTitle}
+                {metadata}
               </AppText>
             ) : null}
           </View>
@@ -424,7 +441,7 @@ function BoardChildRow(props: {
                 frozenReferenceMs={frozenRefMs}
                 online={props.isHostOnline}
                 enabled={props.timerActive}
-                fallback={child.statusLabel}
+                fallback={statusLabel}
                 style={{
                   fontSize: 12,
                   lineHeight: 16,
@@ -453,7 +470,7 @@ function BoardChildRow(props: {
                   includeFontPadding: false,
                 }}
               >
-                {child.statusLabel}
+                {statusLabel}
               </AppText>
             </View>
           ) : isError ? (
@@ -476,7 +493,7 @@ function BoardChildRow(props: {
                   includeFontPadding: false,
                 }}
               >
-                {child.statusLabel}
+                {statusLabel}
               </AppText>
             </View>
           ) : (
@@ -491,7 +508,7 @@ function BoardChildRow(props: {
                 includeFontPadding: false,
               }}
             >
-              {sourceLabel}
+              {statusLabel}
             </AppText>
           )}
         </View>

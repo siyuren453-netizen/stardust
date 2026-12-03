@@ -303,7 +303,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
               }}
             >
               {trailingActions.map((action) => {
-                const highlighted = Boolean(action.selected || action.badgeText);
+                const highlighted = Boolean(action.selected || action.badgeText || action.badgeDot);
+                const badge = action.badgeDot ? (
+                  <View
+                    pointerEvents="none"
+                    className="absolute right-1 top-1 size-2 rounded-full bg-primary"
+                  />
+                ) : null;
                 return action.loading ? (
                   <View
                     key={action.accessibilityLabel}
@@ -367,6 +373,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
                         type="monochrome"
                         weight="semibold"
                       />
+                      {badge}
                       {action.badgeText ? (
                         <AppText
                           textRole="micro"
@@ -387,15 +394,17 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
                     </View>
                   </Pressable>
                 ) : (
-                  <AndroidHeaderIconButton
-                    key={action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    disabled={action.disabled}
-                    selected={action.selected}
-                    icon={action.icon}
-                    iconScale={action.iconScale}
-                    onPress={action.onPress}
-                  />
+                  <View key={action.accessibilityLabel}>
+                    <AndroidHeaderIconButton
+                      accessibilityLabel={action.accessibilityLabel}
+                      disabled={action.disabled}
+                      selected={action.selected}
+                      icon={action.icon}
+                      iconScale={action.iconScale}
+                      onPress={action.onPress}
+                    />
+                    {badge}
+                  </View>
                 );
               })}
             </View>

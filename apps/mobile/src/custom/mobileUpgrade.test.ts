@@ -457,9 +457,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     );
 
     expect(detailSource).toContain("{props.draftMode || showContent ? (");
-    expect(detailSource).toContain(
-      "{!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (",
-    );
+    expect(detailSource).toContain('isKeyboardVisible || composerSlotHidden ? "none" : "flex"');
     expect(draftSource).toContain(
       'const headingFirstLine = headingBreak < 0 ? "" : headingBefore.slice(0, headingBreak);',
     );

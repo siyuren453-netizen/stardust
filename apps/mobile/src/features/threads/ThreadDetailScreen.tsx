@@ -2,6 +2,7 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   isAtomCommandInterrupted,
@@ -112,6 +113,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { Menu } from "../../components/ui/Menu";
 import { useGT, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import {
@@ -119,7 +121,6 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -257,17 +258,12 @@ import {
   ContextUsagePill,
   ConversationOutlineSheet,
   deriveMobileContextLiquidState,
-  deriveMobilePetSessionStatus,
   extractConversationOutlineItems,
   extractMobileThreadFailure,
   FailureDiagnosticCard,
   ModelFallbackBanner,
-  PixelPetStage,
-  PixelPetTogglePill,
   QuickPromptsSheet,
-  ThreadQuotaPill,
   ThreadSwarmPill,
-  usePetPreferences,
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -479,6 +475,7 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
+  const selectWorkspaceTab = useSelectWorkspaceTab();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -1544,7 +1541,7 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
-  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
+  const { themeAppearance, themeId } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const isRainyWindow = themeId === "rainy-window";
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
@@ -1754,8 +1751,6 @@ function ThreadDetailBody(
         borderWidth: StyleSheet.hairlineWidth,
       }
     : { borderWidth: StyleSheet.hairlineWidth };
-  const petPreferences = usePetPreferences();
-  const petModelSelection = reportedModelSelection ?? props.selectedThread.modelSelection;
   const activeThreadProvider =
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
@@ -1787,54 +1782,6 @@ function ThreadDetailBody(
       } satisfies ExistingThreadSettingsRouteParams),
     );
   };
-  const petProvider =
-    props.serverConfig?.providers.find(
-      (provider) => provider.instanceId === petModelSelection.instanceId,
-    )?.driver ?? null;
-  const petLatestRunStatus =
-    props.activityRun?.status ?? props.selectedThread.latestRun?.status ?? null;
-  const latestFeedEntry = selectedThreadFeed[selectedThreadFeed.length - 1];
-  const petIsThinking =
-    props.activeThreadBusy &&
-    (latestFeedEntry?.type === "thinking" ||
-      (latestFeedEntry?.type === "activity-group" &&
-        latestFeedEntry.activities.some(
-          (activity) => activity.live === true && activity.projectedItem.item.type === "reasoning",
-        )));
-  const petIsStreaming = selectedThreadFeed.some(
-    (entry) => entry.type === "message" && entry.message.streaming,
-  );
-  const petSessionStatus = deriveMobilePetSessionStatus({
-    phase: props.selectedThread.runtime?.status ?? null,
-    isThinking: petIsThinking,
-    isRunning:
-      props.activeThreadBusy ||
-      props.activeWorkStartedAt !== null ||
-      props.runlessWorkActive === true ||
-      props.isCompacting ||
-      props.creationState?.kind === "preparing",
-    isStreaming: petIsStreaming,
-    hasPendingApproval:
-      props.activePendingApproval !== null ||
-      props.activePendingApprovals.length > 0 ||
-      props.selectedThread.hasPendingApprovals,
-    hasPendingUserInput:
-      props.activePendingUserInput !== null || props.selectedThread.hasPendingUserInput,
-    hasError:
-      composerError !== null ||
-      props.creationState?.kind === "failed" ||
-      props.selectedThread.runtime?.status === "failed",
-    latestRunStatus: petLatestRunStatus,
-  });
-
-  const quickPillsCollapsed = isKeyboardVisible || composerSlotHidden;
-  const quickPillsContainerStyle = quickPillsCollapsed
-    ? { maxWidth: contentMaxWidth, height: 0, opacity: 0, overflow: "hidden" as const }
-    : { maxWidth: contentMaxWidth };
-  const quickPillsRowClassName = quickPillsCollapsed
-    ? "flex-row items-center justify-between gap-2"
-    : "flex-row items-center justify-between gap-2 pt-1 pb-2";
-
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
@@ -2388,170 +2335,127 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (
-                        petPreferences.enabled ? (
-                          <View
-                            className="w-full self-center px-3"
-                            style={{ maxWidth: contentMaxWidth }}
-                            pointerEvents="box-none"
-                          >
-                            <PixelPetStage
-                              status={petSessionStatus}
-                              provider={petProvider}
-                              model={petModelSelection.model}
-                              instanceId={petModelSelection.instanceId}
-                              threadKey={selectedThreadKey}
-                              latestRunStatus={petLatestRunStatus}
-                              appearance={themeAppearance}
-                              themeVariables={themeVariables}
-                              active={isScreenActive}
-                              obscured={!showContent || isKeyboardVisible || composerSlotHidden}
-                            />
-                          </View>
-                        ) : null
-                      ) : null}
                       {!props.draftMode ? (
                         <View
-                          className="w-full self-center px-3.5"
-                          style={quickPillsContainerStyle}
-                          pointerEvents={quickPillsCollapsed ? "none" : "box-none"}
-                          accessibilityElementsHidden={quickPillsCollapsed}
-                          importantForAccessibility={
-                            quickPillsCollapsed ? "no-hide-descendants" : "auto"
-                          }
+                          className="w-full flex-row items-center gap-2 self-center px-3.5 pb-1"
+                          style={{
+                            maxWidth: contentMaxWidth,
+                            display: isKeyboardVisible || composerSlotHidden ? "none" : "flex",
+                          }}
                         >
-                          <View
-                            className={quickPillsRowClassName}
-                            pointerEvents={quickPillsCollapsed ? "none" : "box-none"}
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt("Quick switch model: {model}", {
+                              model: activeModelCompactPillLabel,
+                            })}
+                            disabled={!props.canOperateThread}
+                            onPress={handleOpenQuickModelPicker}
+                            hitSlop={4}
+                            className="h-[30px] max-w-[55%] min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
+                            style={toolPillStyle}
                           >
-                            <ScrollView
-                              horizontal
-                              scrollEnabled={!quickPillsCollapsed}
-                              showsHorizontalScrollIndicator={false}
-                              keyboardShouldPersistTaps="handled"
-                              contentContainerStyle={{
-                                alignItems: "center",
-                                gap: 8,
-                                paddingRight: 10,
-                              }}
-                              className="min-w-0 flex-1"
+                            <ProviderIcon
+                              iconUrl={activeThreadProvider?.iconUrl}
+                              provider={activeThreadProvider?.driver}
+                              size={12}
+                            />
+                            <AppText
+                              textRole="micro"
+                              numberOfLines={1}
+                              className="shrink font-t3-semibold text-foreground"
                             >
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={gt("Quick switch model: {model}", {
-                                  model: activeModelCompactPillLabel,
-                                })}
-                                disabled={!props.canOperateThread}
-                                onPress={handleOpenQuickModelPicker}
-                                hitSlop={4}
-                                className="h-[30px] max-w-[168px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                                style={toolPillStyle}
-                              >
-                                <ProviderIcon
-                                  iconUrl={activeThreadProvider?.iconUrl}
-                                  provider={activeThreadProvider?.driver}
-                                  size={12}
-                                />
-                                <AppText
-                                  textRole="micro"
-                                  numberOfLines={1}
-                                  className="shrink font-t3-semibold text-foreground"
+                              {activeModelCompactPillLabel}
+                            </AppText>
+                            <SymbolView
+                              name="chevron.down"
+                              size={9}
+                              tintColorClassName="accent-icon-muted"
+                            />
+                          </Pressable>
+                          <ContextUsagePill
+                            state={contextLiquidState}
+                            appearance={themeAppearance}
+                            canCompact={
+                              props.canOperateThread &&
+                              hasCompactableConversation &&
+                              !props.isCompacting &&
+                              !props.activeThreadBusy
+                            }
+                            isCompacting={props.isCompacting}
+                            onCompact={() => props.onSendCommand("/compact")}
+                          />
+                          <View className="ml-auto">
+                            <ThreadSwarmPill
+                              environmentId={props.environmentId}
+                              threadId={props.selectedThread.id}
+                              appearance={themeAppearance}
+                              enabled={showContent}
+                              active={isScreenActive}
+                              renderTrigger={(openCollaboration) => (
+                                <Menu
+                                  title={gt("Conversation tools")}
+                                  actions={[
+                                    {
+                                      id: "outline",
+                                      title: gt("Open conversation outline"),
+                                      image: "list.number",
+                                    },
+                                    {
+                                      id: "prompts",
+                                      title: gt("Open quick prompts"),
+                                      image: "bolt.circle",
+                                    },
+                                    ...(activeThreadProvider
+                                      ? [{ id: "quota", title: gt("Usage limits"), image: "gauge" }]
+                                      : []),
+                                    {
+                                      id: "collaboration",
+                                      title: gt("Collaboration"),
+                                      image: "person.2",
+                                    },
+                                  ]}
+                                  onPressAction={({ nativeEvent }) => {
+                                    Keyboard.dismiss();
+                                    switch (nativeEvent.event) {
+                                      case "outline":
+                                        setOutlineOpen(true);
+                                        break;
+                                      case "prompts":
+                                        handleOpenQuickPrompts();
+                                        break;
+                                      case "quota": {
+                                        const report = collectProviderUsageLimits(
+                                          props.selectedThread.modelSelection.instanceId,
+                                          props.serverConfig?.providers ?? [],
+                                          props.serverConfig?.usageLimitSources ?? [],
+                                          Date.now(),
+                                          props.selectedThread.modelSelection.model,
+                                        );
+                                        if (report) showUsageLimits(report);
+                                        else selectWorkspaceTab("usage");
+                                        break;
+                                      }
+                                      case "collaboration":
+                                        openCollaboration();
+                                        break;
+                                    }
+                                  }}
                                 >
-                                  {activeModelCompactPillLabel}
-                                </AppText>
-                                <SymbolView
-                                  name="chevron.down"
-                                  size={9}
-                                  tintColorClassName="accent-icon-muted"
-                                />
-                              </Pressable>
-                              <ThreadQuotaPill
-                                environmentId={props.environmentId}
-                                serverConfig={props.serverConfig}
-                                activeSelection={props.selectedThread.modelSelection}
-                                activeModelLabel={activeModelCompactPillLabel}
-                                connected={props.connectionStateLabel === "connected"}
-                                appearance={themeAppearance}
-                                onOpenModelPicker={
-                                  props.canOperateThread ? handleOpenQuickModelPicker : undefined
-                                }
-                              />
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={
-                                  outlineItems.length > 0
-                                    ? gt("Open conversation outline ({count} turns)", {
-                                        count: outlineItems.length,
-                                      })
-                                    : gt("Open conversation outline")
-                                }
-                                onPress={() => {
-                                  void Haptics.selectionAsync();
-                                  Keyboard.dismiss();
-                                  setOutlineOpen(true);
-                                }}
-                                hitSlop={4}
-                                className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                                style={toolPillStyle}
-                              >
-                                <SymbolView
-                                  name="list.number"
-                                  size={12}
-                                  tintColorClassName="accent-icon-muted"
-                                />
-                                <AppText
-                                  textRole="micro"
-                                  className="font-t3-medium tabular-nums text-foreground-muted"
-                                >
-                                  {outlineItems.length > 0
-                                    ? gt("Outline · {count}", { count: outlineItems.length })
-                                    : gt("Outline", {
-                                        $context: "short label for conversation outline",
-                                      })}
-                                </AppText>
-                              </Pressable>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={gt("Open quick prompts")}
-                                onPress={handleOpenQuickPrompts}
-                                hitSlop={4}
-                                className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                                style={toolPillStyle}
-                              >
-                                <SymbolView
-                                  name="bolt.circle"
-                                  size={12}
-                                  tintColorClassName="accent-icon-muted"
-                                />
-                                <AppText
-                                  textRole="micro"
-                                  className="font-t3-medium text-foreground-muted"
-                                >
-                                  {gt("Prompts", { $context: "short label for quick prompts" })}
-                                </AppText>
-                              </Pressable>
-                              <ContextUsagePill
-                                state={contextLiquidState}
-                                appearance={themeAppearance}
-                                canCompact={
-                                  props.canOperateThread &&
-                                  !props.draftMode &&
-                                  hasCompactableConversation &&
-                                  !props.isCompacting &&
-                                  !props.activeThreadBusy
-                                }
-                                isCompacting={props.isCompacting}
-                                onCompact={() => props.onSendCommand("/compact")}
-                              />
-                              <ThreadSwarmPill
-                                environmentId={props.environmentId}
-                                threadId={props.selectedThread.id}
-                                appearance={themeAppearance}
-                                enabled={showContent}
-                                active={isScreenActive}
-                              />
-                            </ScrollView>
-                            {!petPreferences.enabled ? <PixelPetTogglePill /> : null}
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={gt("Conversation tools")}
+                                    className="h-[36px] w-[42px] items-center justify-center rounded-full active:opacity-70"
+                                    hitSlop={4}
+                                  >
+                                    <SymbolView
+                                      name="plus"
+                                      size={17}
+                                      tintColorClassName="accent-icon"
+                                    />
+                                  </Pressable>
+                                </Menu>
+                              )}
+                            />
                           </View>
                         </View>
                       ) : null}

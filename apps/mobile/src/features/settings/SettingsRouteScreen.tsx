@@ -180,6 +180,7 @@ function ConfiguredSettingsRouteScreen() {
   return (
     <SettingsList
       connections={[
+        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
         {
           id: "account",
           icon: "person.crop.circle",
@@ -189,7 +190,6 @@ function ConfiguredSettingsRouteScreen() {
           onPress: () => navigation.navigate("SettingsAuth"),
         },
         environments,
-        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
         systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",
@@ -209,8 +209,8 @@ function LocalSettingsRouteScreen() {
   return (
     <SettingsList
       connections={[
-        environments,
         fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
+        environments,
         systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",

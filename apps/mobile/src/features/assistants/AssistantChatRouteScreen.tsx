@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { EnvironmentId, ThreadId, type AssistantPreset } from "@t3tools/contracts";
 import {
   CommonActions,
@@ -37,6 +38,7 @@ export type AssistantChatRouteParams = {
 };
 
 export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantChatRouteParams>) {
+  const gt = useGT();
   const navigation = useNavigation();
   const barOverlap = useBarOverlap();
   const { themeId, themeAppearance } = useAppearancePreferences();
@@ -66,7 +68,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
     environmentId,
     assistantThreadId,
     conversationThreadId,
-    name: assistantShell?.title ?? route.params.name ?? "助手",
+    name: assistantShell?.title ?? route.params.name ?? gt("Assistant"),
     role: profile?.role ?? route.params.role ?? "",
     preset,
     isButler,
