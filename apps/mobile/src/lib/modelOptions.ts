@@ -79,6 +79,7 @@ export type ProviderGroup = {
   readonly models: ReadonlyArray<ModelOption>;
   readonly updateRequired?: ProviderUpdateRequired;
   readonly subProviders?: ModelOption["providerSubProviders"];
+  readonly providerSnapshot?: T3ServerConfig["providers"][number];
 };
 
 function providerDisplayLabel(provider: {
@@ -539,6 +540,39 @@ export function isCodexQuotaPoolActiveForConfig(
     }
   }
   return false;
+}
+
+export function modelPickerProviderGroups(
+  config: T3ServerConfig | null | undefined,
+  groups: ReadonlyArray<ProviderGroup>,
+  projectId: ProjectId | null,
+  pooledInstanceIds: ReadonlySet<ModelSelection["instanceId"]>,
+): ReadonlyArray<ProviderGroup> {
+  if (!config) return groups;
+  const snapshots = new Map(
+    config.providers
+      .filter((provider) => !pooledInstanceIds.has(provider.instanceId))
+      .map((provider) => [provider.instanceId, provider]),
+  );
+  const enabled = (provider: T3ServerConfig["providers"][number]) =>
+    isProviderEnabledForProject(config, provider, projectId);
+  const catalog = groups.flatMap((group) => {
+    const id = group.models[0]?.selection.instanceId;
+    const snapshot = id && group.providerKey === id ? snapshots.get(id) : undefined;
+    if (!snapshot) return [group];
+    snapshots.delete(snapshot.instanceId);
+    return enabled(snapshot) ? [{ ...group, providerSnapshot: snapshot }] : [];
+  });
+  return [
+    ...catalog,
+    ...[...snapshots.values()].filter(enabled).map((provider) => ({
+      providerKey: provider.instanceId,
+      providerLabel: providerDisplayLabel(provider),
+      providerSnapshot: provider,
+      subProviders: provider.subProviders,
+      models: [],
+    })),
+  ];
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

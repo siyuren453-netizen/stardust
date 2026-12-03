@@ -4,6 +4,7 @@ import { vi } from "vite-plus/test";
 import { ProviderInstanceId, type ProviderOptionSelection } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 
+import { CODEX_QUOTA_POOL_GROUP_KEY } from "../../custom/codexQuotaPool";
 import type { ModelOption } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { modelOptionMemoryAtom } from "../../state/use-composer-drafts";
@@ -14,6 +15,8 @@ import {
 import {
   canCommitPendingModel,
   pendingModelAfterPress,
+  singleAvailableThreadModelAgent,
+  threadModelAgents,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
 
@@ -73,6 +76,31 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
+  it("lists the active channel first and retains all pooled Codex models in one agent", () => {
+    const poolModels = [modelOption("gpt-primary"), modelOption("gpt-backup")];
+    const active = { ...modelOption("second-model"), subtitle: "Second" };
+    const groups = [
+      { providerKey: CODEX_QUOTA_POOL_GROUP_KEY, providerLabel: "Codex", models: poolModels },
+      {
+        providerKey: "other",
+        providerLabel: "Other",
+        models: [active],
+        subProviders: [{ name: "First", unavailableReason: "Sign in" }, { name: "Second" }],
+      },
+    ];
+    const agents = threadModelAgents(groups, (option) => option === active);
+    expect(agents.map(({ label, selected, disabled }) => [label, selected, disabled])).toEqual([
+      ["Other ? Second", true, false],
+      ["Codex", false, false],
+      ["Other ? First", false, true],
+    ]);
+    expect(agents[1]?.group.models).toEqual(poolModels);
+    expect(singleAvailableThreadModelAgent(agents)).toBeUndefined();
+    expect(
+      singleAvailableThreadModelAgent(threadModelAgents(groups.slice(1), () => false))?.model,
+    ).toBe(active);
+  });
+
   it("preserves in-progress edits when the staged model is pressed again", () => {
     rememberModelOptions("codex", "gpt-next", [{ id: "effort", value: "medium" }]);
     const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);
