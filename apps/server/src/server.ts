@@ -70,6 +70,7 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
+import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -307,7 +308,21 @@ const layerProviderEventLoggers = Layer.effect(
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig.ServerConfig;
     const attribution = yield* ResourceAttribution.ResourceAttribution;
+    const runtime = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const activeThreads = runtime.list({ excludeStopped: true }).pipe(
+      Effect.map((sessions) =>
+        sessions
+          .filter((session) => session.status === "running" || session.status === "starting")
+          .map((session) => session.threadId),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not check active provider sessions", { cause }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
+      activeThreads,
       attribution,
     }).pipe(
       Effect.catch((error) =>
@@ -321,6 +336,8 @@ const layerProviderEventLoggers = Layer.effect(
     yield* Effect.addFinalizer(() => store.close());
     return { native: store.logger("native"), canonical: store.logger("canonical") };
   }),
+).pipe(
+  Layer.provide(ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerConfig))),
 );
 
 const layerPtyAdapter = NodePtyAdapter.layer;
