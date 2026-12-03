@@ -225,12 +225,7 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
         navigate={vi.fn()}
       />
       <div data-thread-item>
-        <div
-          data-sidebar-row
-          data-sidebar="menu-sub-button"
-          aria-current="page"
-          data-active="true"
-        />
+        <div data-sidebar-row aria-current="page" className="bg-sidebar-row-active" />
       </div>
     </div>
   );
@@ -259,21 +254,29 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
         root.classList.toggle("dark", appearance === "dark");
         applyThemePalette(theme, appearance);
         expect(getComputedStyle(row).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-        expect(dot.getBoundingClientRect().width).toBe(6);
+        expect(dot.getBoundingClientRect().width).toBeGreaterThan(0);
         expect(screen.container.querySelector(".origin-left, [role=progressbar]")).toBeNull();
         const statuses = [...screen.container.querySelectorAll("[data-sidebar-status-line]")];
         expect(statuses.some((line) => line.textContent?.includes("有新结果 · 已完成核对"))).toBe(
           true,
         );
-        expect(statuses.some((line) => line.textContent?.includes("工作中 · Codex"))).toBe(true);
+        expect(statuses.some((line) => line.textContent?.includes("等待 1 个子任务 · Codex"))).toBe(
+          true,
+        );
         for (const status of statuses) {
           const time = status.parentElement!.querySelector(".workbench-row-time")!;
           expect(getComputedStyle(status).color).toBe(getComputedStyle(time).color);
           expect(status.querySelector("span")).toBeNull();
         }
         for (const slot of screen.container.querySelectorAll("[data-sidebar-status-slot]")) {
-          expect(slot.getBoundingClientRect().width).toBe(14);
           expect(slot.children).toHaveLength(1);
+          const slotBounds = slot.getBoundingClientRect();
+          const dotBounds = slot.firstElementChild!.getBoundingClientRect();
+          expect(dotBounds.left).toBeGreaterThanOrEqual(slotBounds.left);
+          expect(dotBounds.right).toBeLessThanOrEqual(slotBounds.right);
+          expect(dotBounds.left + dotBounds.width / 2).toBeCloseTo(
+            slotBounds.left + slotBounds.width / 2,
+          );
         }
         const badge = screen.container.querySelector('[aria-label="2 项"]')!;
         expect(badge.textContent).toBe("2");

@@ -92,7 +92,9 @@ export const ChatHeader = memo(function ChatHeader({
   swarmBoardControl,
 }: ChatHeaderProps) {
   const gt = useGT();
-  const localizedThreadTitle = displayThreadTitle(activeThreadTitle, useLocale());
+  const localizedThreadTitle = stardustDisplayText(
+    displayThreadTitle(activeThreadTitle, useLocale()),
+  );
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);

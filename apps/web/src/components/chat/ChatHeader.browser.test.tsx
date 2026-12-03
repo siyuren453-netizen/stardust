@@ -48,9 +48,11 @@ it.each(["blur", "Enter"] as const)(
   async (finish) => {
     persisted.title = "T3 workspace";
     await using screen = await render(header(persisted.title));
-    await screen.getByRole("button", { name: "Thread actions for Stardust workspace" }).dblClick();
+    const displayTitle = "Glimmer workspace";
+    await screen.getByRole("button", { name: `Thread actions for ${displayTitle}` }).dblClick();
     const input = screen.getByRole("textbox", { name: "Thread title" });
-    await expect.element(input).toHaveValue("Stardust workspace");
+    await expect.element(input).toHaveValue(displayTitle);
+    expect(persisted.title).toBe("T3 workspace");
 
     persisted.title = "Fix login redirect";
     await screen.rerender(header(persisted.title));

@@ -45,7 +45,8 @@ it.each([
     width === 1280
       ? shortTitle
       : shortTitle +
-        "：重新构建安装包、核对数字签名和校验值，验证升级、卸载与回滚流程，再汇总所有平台的发布验收结果。";
+        "：重新构建安装包、核对数字签名和校验值，验证升级、卸载与回滚流程，再汇总所有平台的发布验收结果。" +
+        "逐项记录各系统上的首次安装、覆盖安装和卸载结果，对照发布说明核实每项修复，登记仍需处理的问题。";
   const child = threadWithHistory("windows-build", 1);
   using _environment = installFakeEnvironment([
     {
@@ -132,6 +133,8 @@ it.each([
   if (width === 1440) {
     const clipped = capsule.element().querySelector<HTMLElement>(".plan-title-in")!;
     expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
+    const waitingTitle = waiting.element();
+    expect(waitingTitle.scrollWidth).toBeGreaterThan(waitingTitle.clientWidth);
     await userEvent.hover(waiting);
     await expect
       .element(page.getByRole("tooltip"), { timeout: 2500 })

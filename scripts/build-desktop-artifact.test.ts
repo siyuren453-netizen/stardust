@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
+import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 
 import {
   buildDesktopBundles,
@@ -573,11 +574,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.nestedPropertyVal(
-        linux,
-        "linux.desktop.entry.StartupWMClass",
-        "com.opensourcexiaoxin.stardust",
-      );
+      assert.equal(linux.appId, STARDUST_WINDOWS_BRAND.appId);
+      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", linux.appId);
     }),
   );
 
@@ -1604,7 +1602,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.opensourcexiaoxin.stardust",
+      appId: STARDUST_WINDOWS_BRAND.appId,
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -1627,7 +1625,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.opensourcexiaoxin.stardust</string>");
+    assert.include(entitlements, `<string>ABC1234567.${STARDUST_WINDOWS_BRAND.appId}</string>`);
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");

@@ -143,7 +143,7 @@ export function ActiveWorkOverview({
     );
     const detailParts = attention
       ? [projectName, status ? inboxLabel(status) : null, provider]
-      : [projectName, fallback ?? null, provider];
+      : [projectName, fallback ?? status, provider];
     const detail = detailParts.filter(Boolean).join(" · ");
     const tooltip = [provider, projectName, status ? inboxLabel(status) : status]
       .filter(Boolean)
@@ -178,7 +178,7 @@ export function ActiveWorkOverview({
                   <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
                     {thread.title || uiText("Untitled thread")}
                   </span>
-                  <span className="workbench-row-time ms-1.5 shrink-0">
+                  <span className="workbench-row-time ms-1.5 shrink-0 text-sidebar-muted-foreground">
                     {attention ? (
                       <span className={ATTENTION_PILL_CLASS}>{text("Handle")}</span>
                     ) : (

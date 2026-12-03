@@ -3166,12 +3166,6 @@ html:not([data-theme-id])
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
   }
-  .chat-markdown table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
   .chat-markdown pre {
     max-width: 100%;
     overflow-x: auto;

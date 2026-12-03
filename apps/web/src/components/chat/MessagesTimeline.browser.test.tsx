@@ -493,7 +493,9 @@ describe("MessagesTimeline work rows", () => {
         expect(screen.text()).toContain("Final implementation report");
         expect(screen.text()).toContain("Follow-up explanation");
         expect(screen.text()).not.toContain("Old interrupted progress");
-        await click(screen.buttons("Open Simplify delivery")[0]!);
+        const openName =
+          variant === "delegated-zh" ? "打开 Simplify delivery" : "Open Simplify delivery";
+        await screen.getByRole("button", { name: openName, exact: true }).first().click();
         // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
         expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
       } else if (source === "legacy") {
@@ -2404,8 +2406,13 @@ describe("MessagesTimeline thread find", () => {
     expect(sibling.scrollLeft).toBe(siblingOffset);
   });
 
-  it("reveals a match in a nested table clipped by the outer table", async () => {
+  it.each([720, 1024])("reveals a match in a nested table at viewport width %i", async (width) => {
     setup();
+    const pageSize = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(width, pageSize.height);
+    await using _pageSize = {
+      [Symbol.asyncDispose]: () => page.viewport(pageSize.width, pageSize.height),
+    };
     const columns = Array.from({ length: 12 }, (_, index) => `<td>DiagnosticsColumn${index}</td>`);
     const entry = message(
       `<table><tbody><tr>${columns.join("")}<td><table><tbody><tr><td>needle</td></tr></tbody></table></td></tr></tbody></table>`,

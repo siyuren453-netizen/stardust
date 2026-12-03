@@ -85,11 +85,6 @@ it("the new-thread project picker follows the manual sidebar project order", asy
         .getByRole("option")
         .elements()
         .map((option) => option.textContent),
-    ).toEqual([
-      expect.stringMatching(/render$/),
-      expect.stringMatching(/beta$/),
-      expect.stringMatching(/星尘 源码$/),
-      "Add project",
-    ]);
+    ).toEqual(["render", "beta", "微光 源码", "Add project"]);
   });
 });

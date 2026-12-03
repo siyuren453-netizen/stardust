@@ -23,7 +23,7 @@ const authorizationUrl = () => {
 };
 const input = {
   authorizationUrl: authorizationUrl(),
-  returnUrl: "https://app.t3.codes/welcome#agents:remote-environment",
+  returnUrl: "t3code://app/welcome#agents:remote-environment",
   environmentId: EnvironmentId.make("remote-environment"),
   instanceId: ProviderInstanceId.make("work-codex"),
   flowId: "flow-one",
@@ -31,29 +31,35 @@ const input = {
 const callbackUrl = `http://127.0.0.1:54213/auth/callback?state=${"a".repeat(43)}&code=one-time-code&client_id=oaiapp_test`;
 
 describe("Codex desktop handoff", () => {
-  it("keeps the hosted return route, account, and environment with the code in a fragment", () => {
-    expect(readCodexAuthHandoff(codexAuthHandoffUrl(input), false)).toEqual(input);
-    const delivery = codexAuthDeliveryUrl(input, callbackUrl);
-    expect(new URL(delivery).search).toBe("");
-    expect(readCodexAuthDelivery(delivery)).toEqual({
-      callbackUrl,
-      environmentId: input.environmentId,
-      instanceId: input.instanceId,
-      flowId: input.flowId,
-      returnHash: "#agents:remote-environment",
-      returnUrl: input.returnUrl,
-    });
-  });
+  it.each(["t3code://app", "http://127.0.0.1:3773"])(
+    "keeps the return route on %s with the code in a fragment",
+    (origin) => {
+      const request = { ...input, returnUrl: `${origin}/welcome#agents:remote-environment` };
+      expect(readCodexAuthHandoff(codexAuthHandoffUrl(request), false)).toEqual(request);
+      const delivery = codexAuthDeliveryUrl(request, callbackUrl);
+      expect(new URL(delivery).search).toBe("");
+      expect(readCodexAuthDelivery(delivery)).toEqual({
+        callbackUrl,
+        environmentId: input.environmentId,
+        instanceId: input.instanceId,
+        flowId: input.flowId,
+        returnHash: "#agents:remote-environment",
+        returnUrl: request.returnUrl,
+      });
+    },
+  );
   it("rejects other handlers, schemes, arbitrary return sites, and non-OpenAI authorization", () => {
     const link = codexAuthHandoffUrl(input);
     expect(readCodexAuthHandoff(link, true)).toBeUndefined();
     expect(readCodexAuthHandoff(link.replace("auth/codex", "auth/other"), false)).toBeUndefined();
-    expect(
-      readCodexAuthHandoff(
-        codexAuthHandoffUrl({ ...input, returnUrl: "https://attacker.example/welcome" }),
-        false,
-      ),
-    ).toBeUndefined();
+    for (const origin of ["https://app.t3.codes", "https://attacker.example"]) {
+      expect(
+        readCodexAuthHandoff(
+          codexAuthHandoffUrl({ ...input, returnUrl: `${origin}/welcome` }),
+          false,
+        ),
+      ).toBeUndefined();
+    }
     expect(
       readCodexAuthHandoff(
         codexAuthHandoffUrl({

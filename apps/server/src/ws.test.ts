@@ -3066,7 +3066,10 @@ it.effect("model refresh checks later accounts after an earlier sign-in failure"
       Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
         listInstances: Effect.succeed(instances as unknown as ProviderInstance[]),
       }),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({ refresh: Effect.void }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        refresh: Effect.void,
+        current: Effect.succeed([]),
+      }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
