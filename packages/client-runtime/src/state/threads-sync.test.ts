@@ -921,24 +921,12 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect("keeps asking a mounted thread over HTTP after a miss until it exists", () =>
+  it.effect("does not retry a missing HTTP snapshot without a creation signal", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        httpSnapshots: [
-          { _tag: "missing" },
-          { _tag: "missing" },
-          {
-            _tag: "present",
-            snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
-          },
-        ],
-      });
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "missing" } });
       yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
-      yield* TestClock.adjust("250 millis");
-      yield* TestClock.adjust("500 millis");
-      const state = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
-      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(3);
+      yield* TestClock.adjust("40 seconds");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
     }),
   );
 
