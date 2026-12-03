@@ -446,7 +446,6 @@ export {
 } from "./fileTransfer";
 
 export {
-  FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA,
   FILE_TRANSFER_PROGRESS_THROTTLE_MS,
   __resetFileTransferManagerForTests,
   __setFileTransferManagerClockForTests,

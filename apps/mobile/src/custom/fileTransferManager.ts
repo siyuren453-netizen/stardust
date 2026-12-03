@@ -111,7 +111,6 @@ export interface FileTransferLifecycleSnapshot {
 }
 
 export const FILE_TRANSFER_PROGRESS_THROTTLE_MS = TRANSFER_PROGRESS_THROTTLE_MS;
-export { TRANSFER_PROGRESS_MIN_PERCENT_DELTA as FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA } from "@t3tools/client-runtime/file-transfer/queue";
 
 export interface FileTransferDownloadedFilePayload {
   readonly localUri: string;

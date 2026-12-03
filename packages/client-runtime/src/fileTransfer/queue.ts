@@ -1,5 +1,5 @@
 export const TRANSFER_PROGRESS_THROTTLE_MS = 120;
-export const TRANSFER_PROGRESS_MIN_PERCENT_DELTA = 1;
+const TRANSFER_PROGRESS_MIN_PERCENT_DELTA = 1;
 
 export function hasTransferProgressChanged(previous: number | null, next: number | null): boolean {
   return (
