@@ -29,7 +29,8 @@ it("uses forecast and remaining quota, with no prediction during the first twelv
   expect(quotaForecastState([window(40, 0.8)], now)).toBe("ample");
   expect(quotaForecastState([window(74, 0.8)], now)).toBe("tight");
   expect(quotaForecastState([window(20, 0.1)], now)).toBe("ample");
-  expect(quotaForecastState([window(91, 0.95)], now)).toBe("early");
+  expect(quotaForecastState([window(18, 0.13)], now)).toBe("tight");
+  expect(quotaForecastState([window(91, 0.95)], now)).toBe("tight");
 });
 it("translates compound quota windows without losing the model name", () => {
   using _locale = testUiLocale("zh-CN");
@@ -132,4 +133,10 @@ it("evaluates multi-account pools by aggregated pool window instead of a single 
     now,
   )[0]!;
   expect(pooledQuotaForecastState(t3LimitWindows(depletedPool), now)).toBe("early");
+});
+
+it("translates quota windows expressed in days", () => {
+  expect(quotaWindowLabel("7 days", true)).toBe("7 天");
+  expect(quotaWindowLabel("Gemini · 30-day", true)).toBe("Gemini · 30 天");
+  expect(quotaWindowLabel("7 days", false)).toBe("7 days");
 });

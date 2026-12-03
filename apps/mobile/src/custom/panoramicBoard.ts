@@ -1,3 +1,4 @@
+import type { ServerProvider } from "@t3tools/contracts";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board logic intentionally uses concise Chinese status and relative-time labels */
 import {
   threadRuntimeIsActive,
@@ -91,12 +92,20 @@ export interface PanoramicBoardResult {
   readonly totalActiveSubagents: number;
 }
 
+type BoardProviderCatalog = ReadonlyArray<{
+  readonly instanceId: ServerProvider["instanceId"];
+  readonly models: ReadonlyArray<
+    Pick<ServerProvider["models"][number], "slug" | "aliases" | "name">
+  >;
+}>;
+
 export interface BuildPanoramicBoardInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly projects: readonly Pick<
     EnvironmentProject,
     "environmentId" | "id" | "title" | "isScratch"
   >[];
+  readonly providersByEnvironment?: ReadonlyMap<string, BoardProviderCatalog> | undefined;
   readonly range: BoardRange;
   readonly bucket: BoardBucket;
   readonly environmentId?: string | null | undefined;
@@ -131,6 +140,19 @@ export function boardShortModelName(raw: string | null | undefined): string | nu
   if (trimmed.length === 0) return null;
   const segments = trimmed.split("/");
   return segments.at(-1) ?? trimmed;
+}
+
+export function boardThreadModelName(
+  thread: EnvironmentThreadShell,
+  providers: BoardProviderCatalog = [],
+): string | null {
+  const selection = thread.modelSelection;
+  if (!selection) return null;
+  const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
+  const model = provider?.models.find(
+    ({ slug, aliases }) => slug === selection.model || aliases?.includes(selection.model),
+  );
+  return model?.name ?? boardShortModelName(selection.model);
 }
 
 export function projectDisplayName(name: string | null | undefined, isScratch?: boolean): string {
@@ -530,7 +552,10 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
           statusLabel: entry.ownStatus.label,
           projectKey: entry.projectKey,
           projectName: entry.projectName,
-          modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
+          modelLabel: boardThreadModelName(
+            entry.thread,
+            input.providersByEnvironment?.get(entry.thread.environmentId),
+          ),
           updatedAtMs: entry.updatedAtMs,
         });
         visitChildren(entry.threadKey, depth + 1);
@@ -593,7 +618,10 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       statusLabel: effective.label,
       projectKey: entry.projectKey,
       projectName: entry.projectName,
-      modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
+      modelLabel: boardThreadModelName(
+        entry.thread,
+        input.providersByEnvironment?.get(entry.thread.environmentId),
+      ),
       updatedAtMs: entry.updatedAtMs,
       effectiveUpdatedAtMs,
       children: matchingChildren.map((child) => child.thread),

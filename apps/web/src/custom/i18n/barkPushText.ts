@@ -10,6 +10,8 @@ const BARK_PUSH_ZH_CN = {
   "Send task completed, failed, approval, and reply-needed alerts to your phone lock screen via Bark. Tap a notification to open Glimmer.":
     "通过 Bark 将任务完成、执行失败、需要审批和等待回复通知推送到手机锁屏，点击通知可直接打开微光。",
   "Enable Bark lock-screen push": "启用 Bark 锁屏推送",
+  "Show Bark push URL": "显示 Bark 推送地址",
+  "Hide Bark push URL": "隐藏 Bark 推送地址",
   "Bark push URL": "Bark 推送地址",
   "Bark URL placeholder": "https://api.day.app/你的设备Key",
   Save: "保存",

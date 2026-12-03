@@ -75,6 +75,7 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const MAX_HTTP_MISS_RETRIES = 3;
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -1205,8 +1206,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount.
+              // A 404 also means "not created yet", which settles within a few retries.
+              // After that only a creation signal wakes the thread, so deleted ones stop polling.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              if (httpMisses >= MAX_HTTP_MISS_RETRIES) return yield* Effect.never;
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );

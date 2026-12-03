@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   skillFrequency,
+  continueWorkShortcut,
+  matchesContinueWorkShortcut,
   recentProjectThreads,
   startThreadStatus,
+  startThreadStatusTone,
   startRelativeTime,
 } from "./stardustStartModel";
 describe("recent project starters", () => {
@@ -90,4 +93,25 @@ it("formats the same elapsed time through the app translation rather than host E
   expect(startRelativeTime(start, Date.parse(start) + 52 * 60000, text)).toBe("52 分钟前");
   expect(startRelativeTime(start, Date.parse(start) + 10 * 3600000, text)).toBe("10 小时前");
   expect(startRelativeTime(start, Date.parse(start) + 86400000, text)).toBe("1 天前");
+});
+
+it.each([
+  ["MacIntel", true, false, false],
+  ["Win32", false, true, true],
+  ["Linux x86_64", false, true, true],
+] as const)(
+  "matches the displayed continuation shortcut on %s",
+  (platform, metaKey, ctrlKey, altKey) => {
+    const event = { key: "1", code: "Digit1", metaKey, ctrlKey, altKey, shiftKey: false };
+    expect(matchesContinueWorkShortcut(event, 0, platform)).toBe(true);
+    expect(matchesContinueWorkShortcut({ ...event, altKey: !altKey }, 0, platform)).toBe(false);
+    expect(continueWorkShortcut(2, platform)).toMatchObject({ key: "3", modKey: true, altKey });
+  },
+);
+
+it("uses warning only for work that needs attention", () => {
+  expect(startThreadStatusTone("running")).toBe("neutral");
+  expect(startThreadStatusTone("有新结果")).toBe("neutral");
+  expect(startThreadStatusTone("待授权")).toBe("warning");
+  expect(startThreadStatusTone("运行失败")).toBe("destructive");
 });

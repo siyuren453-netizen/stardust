@@ -4,6 +4,7 @@ import { refreshTaskBoard, startTaskBoardPolling, useTaskBoard } from "./taskBoa
 
 it("does not publish identical polls, slows blurred windows and stops hidden timers", async () => {
   using _timers = fakeTimers();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   {
     using visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);

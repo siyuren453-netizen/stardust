@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../test-fixtures";
@@ -10,6 +10,7 @@ import {
   boardShortTitle,
   boardStatus,
   buildPanoramicBoard,
+  boardThreadModelName,
   classifyBoardStatus,
   classifySwarmMemberState,
   deriveSwarmBoardStatus,
@@ -980,4 +981,16 @@ describe("panoramic board", () => {
     expect(matchSwarmThreadTarget("provider-thread-xyz", threads)).toBe(otherHostThread);
     expect(matchSwarmThreadTarget("brain-conv-unmatched", [t1, t2], "env-a")).toBeNull();
   });
+});
+
+it("uses the full catalog model name on board cards", () => {
+  const selection = { instanceId: ProviderInstanceId.make("codex"), model: "astra-alias" };
+  const thread = makeThreadShellFixture({ modelSelection: selection });
+  const providers = [
+    {
+      instanceId: selection.instanceId,
+      models: [{ slug: "gpt-6.2-astra", aliases: [selection.model], name: "GPT 6.2 Astra" }],
+    },
+  ];
+  expect(boardThreadModelName(thread, providers)).toBe("GPT 6.2 Astra");
 });

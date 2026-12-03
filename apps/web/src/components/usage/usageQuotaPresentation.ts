@@ -2,30 +2,24 @@ import { readUiLocale } from "~/i18n";
 import { quotaPanelText, type QuotaPanelTranslator } from "../../custom/i18n/quotaPanelText";
 import { uiText as copy } from "~/i18n";
 import type { LimitPool, LimitPoolWindow } from "@t3tools/shared/usageLimits";
-import { displayLimitWindows, quotaReadingStale } from "@t3tools/shared/usageLimits";
+import {
+  displayLimitWindows,
+  quotaEarlyRunout,
+  quotaForecast,
+  quotaReadingStale,
+} from "@t3tools/shared/usageLimits";
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-
-export function quotaForecast(window: ServerProviderUsageWindow, now: number) {
-  const resetAt = Date.parse(window.resetsAt ?? "");
-  const duration = (window.windowDurationMins ?? 0) * 60_000;
-  const startAt = resetAt - duration;
-  const elapsed =
-    duration > 0 && Number.isFinite(resetAt) && now >= startAt && now < resetAt
-      ? (now - startAt) / duration
-      : null;
-  const used = Math.max(0, Math.min(100, window.usedPercent));
-  const remaining = 100 - used;
-  const projected = elapsed !== null && elapsed > 0.12 && used > 0 ? used / elapsed : null;
-  const runOutAt = projected === null ? null : startAt + (duration * 100) / projected;
-  return { elapsed, remaining, projected, runOutAt };
-}
 
 export function quotaForecastState(windows: readonly ServerProviderUsageWindow[], now: number) {
   const active = windows.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > now);
   const forecasts = active.map((w) => quotaForecast(w, now));
   const projected = Math.max(0, ...forecasts.map((f) => f.projected ?? 0));
   const left = Math.min(100, ...forecasts.map((f) => f.remaining));
-  return projected >= 130 || left < 10 ? "early" : projected >= 95 || left < 30 ? "tight" : "ample";
+  return active.some((window) => quotaEarlyRunout(window, now) !== null)
+    ? "early"
+    : projected >= 95 || left < 30
+      ? "tight"
+      : "ample";
 }
 
 /**
@@ -100,10 +94,13 @@ export function quotaWindowLabel(label: string, chinese: boolean): string {
     .replace(/\bMonthly\b/gi, copy("Monthly", undefined, "zh-CN"))
     .replace(/\bDaily\b/gi, copy("Today", undefined, "zh-CN"))
     .replace(/\b(\d+)[ -]hours?\b/gi, copy("$1 hours", undefined, "zh-CN"))
+    .replace(/\b(\d+)[ -]days?\b/gi, (_, count: string) =>
+      quotaPanelText("{count} days", { count }, "zh-CN"),
+    )
     .replace(/\bSession\b/gi, copy("Current window", undefined, "zh-CN"));
 }
 
-export { quotaReadingStale } from "@t3tools/shared/usageLimits";
+export { quotaForecast, quotaReadingStale } from "@t3tools/shared/usageLimits";
 export function quotaReadingLabel(limits: ServerProviderUsageLimits | undefined) {
   const checked = Date.parse(limits?.checkedAt ?? "");
   const stamp = Number.isFinite(checked)

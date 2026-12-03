@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -9,6 +10,7 @@ import {
   classifyPanoramicThreadStatus,
   dispatchOpenInSplitEvent,
   extractModelEffort,
+  panoramicModelPresentation,
   formatCanvasTimestamp,
   formatCompactRelativeTime,
   isPanoramicSwarmBoardActive,
@@ -655,5 +657,37 @@ describe("panoramicDashboard.logic", () => {
     });
     expect(needsYouOnly.totalSessions).toBe(1);
     expect(needsYouOnly.groups[0]?.sessions.map((s) => s.thread.id)).toEqual([waitingSession.id]);
+  });
+});
+
+it("uses the full picker model name and its effort option label", () => {
+  const selection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "astra-alias",
+    options: [{ id: "reasoningEffort", value: "xhigh" }],
+  };
+  const models = [
+    {
+      slug: "gpt-6.2-astra",
+      aliases: ["astra-alias"],
+      name: "GPT 6.2 Astra",
+      shortName: "6.2 Astra",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            role: "reasoning",
+            options: [{ id: "xhigh", label: "Extra High" }],
+          },
+        ],
+      }),
+    },
+  ];
+  expect(panoramicModelPresentation(selection, models)).toEqual({
+    modelDisplayName: "GPT 6.2 Astra",
+    effortLabel: "Extra High",
   });
 });

@@ -27,7 +27,6 @@ import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { useOverviewText } from "./i18n/overviewText";
 import {
   buildOrthogonalEdgePath,
-  extractModelEffort,
   formatCanvasTimestamp,
   resolveHoverChain,
   shortModelName,
@@ -52,6 +51,7 @@ export interface PanoramicProviderDisplay {
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
   readonly modelDisplayName: string | null;
+  readonly effortLabel?: string | null | undefined;
 }
 
 interface MeasuredEdge {
@@ -645,7 +645,8 @@ function SessionFlowCard({
     providerDisplay.modelDisplayName ??
     shortModelName(thread.modelSelection?.model) ??
     providerDisplay.displayName;
-  const effort = extractModelEffort(thread.modelSelection);
+  const text = useUiText();
+  const effort = providerDisplay.effortLabel ? text(providerDisplay.effortLabel) : null;
   const turns = estimateTurns(thread);
   const startLabel = formatCanvasTimestamp(startedAt, nowMs);
   const recentLabel = formatCanvasTimestamp(updatedAt, nowMs);

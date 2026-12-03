@@ -1,3 +1,4 @@
+import { latestAssistantReplyText } from "@t3tools/shared/markdownPlainText";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
@@ -187,16 +188,7 @@ function classifyAssistantThreadWorkState(
 export function latestAssistantReplyPreview(
   history: ReadonlyArray<Pick<HubThread, "assistantReply">>,
 ): string | null {
-  let latest: { text: string; updatedAt: string } | null = null;
-  for (const thread of history) {
-    const reply = thread.assistantReply;
-    const cleaned = reply?.text.replace(/\s+/g, " ").trim();
-    if (!reply || !cleaned) continue;
-    if (latest === null || reply.updatedAt > latest.updatedAt) {
-      latest = { text: cleaned, updatedAt: reply.updatedAt };
-    }
-  }
-  return latest?.text ?? null;
+  return latestAssistantReplyText(history);
 }
 
 const normalizeSearch = (text: string) => text.normalize("NFKC").toLocaleLowerCase();

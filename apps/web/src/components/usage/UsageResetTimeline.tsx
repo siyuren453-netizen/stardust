@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useGT } from "gt-react";
-import { limitPoolId, type LimitAccount, type LimitPool } from "@t3tools/shared/usageLimits";
+import {
+  limitPoolId,
+  quotaEarlyRunout,
+  type LimitAccount,
+  type LimitPool,
+} from "@t3tools/shared/usageLimits";
 import { readUiLocale, type UiLocale } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
 import {
@@ -16,7 +21,6 @@ import {
 } from "./quotaPanelPresentation";
 import {
   pooledForecastWindow,
-  quotaForecast,
   quotaReadingStale,
   selectPoolAnchorReset,
   t3LimitWindows,
@@ -74,7 +78,9 @@ export function buildResetTimelineEvents(
   for (const group of groups) {
     const label = quotaWindowDisplayTitle(group, undefined, locale, qt) ?? group.label;
     const poolForecastWindow = multiAccount ? pooledForecastWindow(group, now) : null;
-    const poolRunOut = poolForecastWindow ? quotaForecast(poolForecastWindow, now).runOutAt : null;
+    const poolRunOut = poolForecastWindow
+      ? (quotaEarlyRunout(poolForecastWindow, now)?.runOutAt ?? null)
+      : null;
 
     const groupMemberEvents: TimelineEvent[] = [];
     for (const member of group.members) {
@@ -84,7 +90,7 @@ export function buildResetTimelineEvents(
         ? poolRunOut
         : quotaReadingStale(member.account.limits, now)
           ? null
-          : quotaForecast(member.window, now).runOutAt;
+          : (quotaEarlyRunout(member.window, now)?.runOutAt ?? null);
       const event: TimelineEvent = {
         key: `${group.id}:${member.account.key}`,
         at,

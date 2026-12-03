@@ -942,6 +942,15 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("stops asking for a missing thread after a few misses until it is created", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "missing" } });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      for (let tick = 0; tick < 20; tick++) yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(4);
+    }),
+  );
+
   it.effect.each([
     // The HTTP retry decides, so a missing thread never flashes an error.
     {

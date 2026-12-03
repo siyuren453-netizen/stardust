@@ -892,6 +892,45 @@ export function paceRemainingPercent(
   return elapsed === null ? null : Math.round((1 - elapsed) * 100);
 }
 
+export function quotaForecast(window: ServerProviderUsageWindow, now: number) {
+  const resetAt = Date.parse(window.resetsAt ?? "");
+  const duration = (window.windowDurationMins ?? 0) * 60_000;
+  const startAt = resetAt - duration;
+  const elapsed =
+    duration > 0 && Number.isFinite(resetAt) && now >= startAt && now < resetAt
+      ? (now - startAt) / duration
+      : null;
+  const used = Math.max(0, Math.min(100, window.usedPercent));
+  const remaining = 100 - used;
+  const projected =
+    elapsed !== null && elapsed > MIN_QUOTA_FORECAST_ELAPSED_SHARE && used > 0
+      ? used / elapsed
+      : null;
+  const runOutAt = projected === null ? null : startAt + (duration * 100) / projected;
+  return { elapsed, remaining, projected, runOutAt };
+}
+
+const QUOTA_WARNING_GAP_PERCENT = 10;
+const MIN_QUOTA_FORECAST_ELAPSED_SHARE = 0.12;
+
+export function quotaEarlyRunout(
+  window: ServerProviderUsageWindow,
+  now: number,
+): { readonly ahead: number; readonly runOutAt: number } | null {
+  const { elapsed, runOutAt } = quotaForecast(window, now);
+  const resetAt = resetMillis(window);
+  if (
+    elapsed === null ||
+    runOutAt === null ||
+    resetAt === null ||
+    runOutAt >= resetAt ||
+    window.usedPercent >= 100
+  )
+    return null;
+  const ahead = window.usedPercent - elapsed * 100;
+  return ahead >= QUOTA_WARNING_GAP_PERCENT ? { ahead, runOutAt } : null;
+}
+
 export type LimitPace = "ahead" | "on" | "under";
 
 export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
@@ -901,7 +940,8 @@ export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPac
 
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
   const gap = usedPercent - elapsed * 100;
-  if (gap > 5) return "ahead";
+  if (elapsed > MIN_QUOTA_FORECAST_ELAPSED_SHARE && gap >= QUOTA_WARNING_GAP_PERCENT)
+    return "ahead";
   if (gap < -5) return "under";
   return "on";
 }

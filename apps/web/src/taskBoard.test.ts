@@ -35,7 +35,10 @@ const task: BoardTask = {
   total: 1,
 };
 const counts = { active: 1, user: 1, blocked: 0, agent: 0, stale: 0, done_week: 0, badge: 1 };
-beforeEach(() => vi.stubGlobal("window", { location: { hostname: "localhost" } }));
+beforeEach(() => {
+  vi.stubGlobal("window", { location: { hostname: "localhost" } });
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+});
 afterEach(() => vi.unstubAllGlobals());
 describe("task board attention", () => {
   it("keeps folder boundary matching and the service longest-folder rule", () => {
@@ -266,3 +269,20 @@ describe("schema 2 task inbox", () => {
     expect(useTaskBoard.getState().error).toBeNull();
   });
 });
+
+it.each(["Win32", "Linux x86_64"])(
+  "does not connect to the local task board on %s",
+  async (platform) => {
+    vi.stubGlobal("navigator", { platform });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const { isTaskBoardLocalPage, refreshTaskBoard, startTaskBoardPolling, mutateTaskBoard } =
+      await import("./taskBoard");
+    const stop = startTaskBoardPolling();
+    await refreshTaskBoard();
+    await mutateTaskBoard("toggle", { folder: "/task" });
+    stop();
+    expect(isTaskBoardLocalPage()).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

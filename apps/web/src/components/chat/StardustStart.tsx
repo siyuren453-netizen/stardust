@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { CommandIcon, BotIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { environmentThreadDetails } from "~/state/threads";
@@ -23,12 +23,17 @@ import {
 import { useResumeCardStore } from "~/resumeCardStore";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { BoardTask } from "~/taskBoard.logic";
+import { formatShortcutLabel } from "~/keybindings";
+import { platformProfile } from "~/lib/PlatformProfile";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import {
+  continueWorkShortcut,
+  matchesContinueWorkShortcut,
   recentProjectThreads,
   skillFrequency,
   startThreadStatus,
+  startThreadStatusTone,
   startThreadBoard,
   startRelativeTime,
 } from "./stardustStartModel";
@@ -75,6 +80,7 @@ function ResumeTile({
     undefined,
     board,
   );
+  const tone = startThreadStatusTone(status);
   const total = model.steps.length;
   const done = model.steps.filter((step) => step.status === "completed").length;
   return (
@@ -94,13 +100,15 @@ function ResumeTile({
       </small>
       <span className="mt-2 flex items-center gap-2">
         <span
-          className={
-            status === "运行失败"
-              ? "rounded-full bg-destructive/10 px-2 py-0.5 text-3xs font-medium text-destructive"
-              : "rounded-full bg-warning/10 px-2 py-0.5 text-3xs font-medium text-warning"
-          }
+          className={`rounded-full px-2 py-0.5 text-3xs font-medium ${
+            tone === "destructive"
+              ? "bg-destructive/10 text-destructive"
+              : tone === "warning"
+                ? "bg-warning/10 text-warning"
+                : "bg-muted text-muted-foreground"
+          }`}
         >
-          {inboxLabel(status)}
+          {status === "running" ? uiText("In progress") : inboxLabel(status)}
         </span>
         {total > 0 ? (
           <span
@@ -114,14 +122,13 @@ function ResumeTile({
             {model.steps.map((step, index) => (
               <span
                 key={step.id}
-                className={`h-full flex-1 ${step.status === "completed" ? "bg-sidebar-foreground" : index === model.currentIndex ? "bg-warning" : "bg-sidebar-border"}`}
+                className={`h-full flex-1 ${step.status === "completed" ? "bg-sidebar-foreground" : index === model.currentIndex ? "bg-sidebar-foreground/50" : "bg-sidebar-border"}`}
               />
             ))}
           </span>
         ) : null}
         <kbd className="ml-auto flex items-center text-3xs text-muted-foreground">
-          <CommandIcon className="size-2.5" strokeWidth={1.6} />
-          {index + 1}
+          {formatShortcutLabel(continueWorkShortcut(index, platformProfile.platform))}
         </kbd>
       </span>
     </button>
@@ -177,7 +184,7 @@ export function StardustStart({
   const frequent = skillFrequency(messages, new Set(skills.map((s) => s.name)));
   const open = (thread: EnvironmentThreadShell) => {
     const candidate = candidates.find((item) => item.thread.id === thread.id);
-    if (candidate && candidate.status !== uiText("In progress")) {
+    if (candidate && candidate.status !== "running") {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
       useResumeCardStore.getState().open({
         key: candidate.board ? `board:${candidate.board.folder}` : scopedThreadKey(ref),
@@ -196,17 +203,10 @@ export function StardustStart({
     });
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.repeat ||
-      !event.metaKey ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.shiftKey
-    )
-      return;
-    const candidate = candidates[Number(event.key) - 1];
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    const candidate = candidates.find((_, index) =>
+      matchesContinueWorkShortcut(event, index, platformProfile.platform),
+    );
     if (!candidate) return;
     event.preventDefault();
     event.stopPropagation();

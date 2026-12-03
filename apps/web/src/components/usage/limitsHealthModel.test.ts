@@ -153,6 +153,9 @@ describe("V13 window tone", () => {
   it("calls 27% left green when the week resets tomorrow", () => {
     expect(windowTone(window(73, 24), now)).toBe("ok");
   });
+  it("keeps a small usage lead green even if a linear projection crosses the cap", () => {
+    expect(windowTone(window(18, 146), now)).toBe("ok");
+  });
   it("calls 52% left orange when it is used faster than time passes", () => {
     // 108h of 168h left (64% of the time) but only 52% of the quota.
     expect(windowTone(window(48, 108), now)).toBe("warn");

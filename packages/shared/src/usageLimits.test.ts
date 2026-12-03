@@ -28,6 +28,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  quotaEarlyRunout,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -2175,4 +2176,24 @@ describe("suppressHttpQuotaCoveredProviders", () => {
     expect(isCodexQuotaPoolEligibleProvider(offlineShaped[0]!)).toBe(false);
     expect(offlineShaped[1]).toEqual(bbCodex);
   });
+});
+
+it("warns only when a meaningful usage lead predicts depletion before reset", () => {
+  const start = Date.parse("2026-12-04T00:00:00Z");
+  const window = {
+    id: "session",
+    kind: "session" as const,
+    label: "5 hours",
+    resetsAt: "2026-12-04T05:00:00.000Z",
+    windowDurationMins: 300,
+    usedPercent: 5,
+  };
+  expect(quotaEarlyRunout(window, start + 5 * 60_000)).toBeNull();
+  const mid = start + 150 * 60_000;
+  expect(quotaEarlyRunout({ ...window, usedPercent: 59 }, mid)).toBeNull();
+  expect(quotaEarlyRunout({ ...window, usedPercent: 60 }, mid)).toEqual({
+    ahead: 10,
+    runOutAt: start + 250 * 60_000,
+  });
+  expect(quotaEarlyRunout({ ...window, usedPercent: 100 }, mid)).toBeNull();
 });

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import {
   displayLimitWindows,
   paceRemainingPercent,
+  quotaEarlyRunout,
   type LimitPool,
 } from "@t3tools/shared/usageLimits";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
@@ -185,11 +186,8 @@ export function UsageLimitRings({
   const toneColor = tone === null ? "var(--fg-3)" : TONE_COLOR[tone];
   const tightestWindow = tightest?.members[0]?.window;
   const primaryForecast = primaryWindow && !staleLabel ? quotaForecast(primaryWindow, now) : null;
-  const primaryResetAt = primaryWindow?.resetsAt ? Date.parse(primaryWindow.resetsAt) : Number.NaN;
-  const primaryRunsOut =
-    primaryForecast?.runOutAt != null &&
-    Number.isFinite(primaryResetAt) &&
-    primaryForecast.runOutAt < primaryResetAt;
+  const primaryRunOutAt =
+    primaryWindow && !staleLabel ? (quotaEarlyRunout(primaryWindow, now)?.runOutAt ?? null) : null;
   const primaryResetShort = formatShortReset(primaryWindow?.resetsAt, now);
 
   // Real average burn rate over elapsed window duration.
@@ -213,8 +211,8 @@ export function UsageLimitRings({
   }
 
   let backEtaText = text("Forecast unavailable");
-  if (primaryRunsOut && primaryForecast?.runOutAt != null) {
-    const hoursLeft = Math.max(0.1, (primaryForecast.runOutAt - now) / 3_600_000);
+  if (primaryRunOutAt !== null) {
+    const hoursLeft = Math.max(0.1, (primaryRunOutAt - now) / 3_600_000);
     backEtaText =
       hoursLeft < 48
         ? text("Est. full in {hours}h", { hours: hoursLeft.toFixed(1) })
@@ -335,21 +333,14 @@ export function UsageLimitRings({
                   const pct = Math.round(w.remainingPercent);
                   const isUnused = pool.driver === "antigravity" && !w.id.startsWith("gemini-");
                   const memberWindow = w.members[0]?.window;
-                  const winForecast =
+                  const winRunOutAt =
                     memberWindow && !staleLabel && !isUnused
-                      ? quotaForecast(memberWindow, now)
+                      ? (quotaEarlyRunout(memberWindow, now)?.runOutAt ?? null)
                       : null;
-                  const winResetAt = memberWindow?.resetsAt
-                    ? Date.parse(memberWindow.resetsAt)
-                    : Number.NaN;
-                  const winRunsOut =
-                    winForecast?.runOutAt != null &&
-                    Number.isFinite(winResetAt) &&
-                    winForecast.runOutAt < winResetAt;
                   const winGapMs =
-                    winRunsOut && winForecast?.runOutAt != null
-                      ? winResetAt - Math.max(now, winForecast.runOutAt)
-                      : null;
+                    winRunOutAt === null
+                      ? null
+                      : Date.parse(memberWindow?.resetsAt ?? "") - Math.max(now, winRunOutAt);
                   const winTone =
                     isUnused || staleLabel || !memberWindow ? null : windowTone(memberWindow, now);
                   const isPreviewRefill = Boolean(previewAffectedWindowIds?.has(w.id)) && pct < 100;
@@ -574,17 +565,16 @@ function UsageBurndown({
 }) {
   const forecast = quotaForecast(window, now);
   const elapsed = stale ? null : forecast.elapsed;
-  const runOutAt = stale ? null : forecast.runOutAt;
-  const resetAt = Date.parse(window.resetsAt ?? "");
+  const runOutAt = stale ? null : (quotaEarlyRunout(window, now)?.runOutAt ?? null);
   const used = 100 - forecast.remaining;
   const x = (value: number) => 36 + value * 464;
   const y = (value: number) => 190 - value * 1.6;
-  const runsOut = runOutAt !== null && runOutAt < resetAt;
+  const runsOut = runOutAt !== null;
   const endTime = runsOut && forecast.projected !== null ? 100 / forecast.projected : 1;
   const projectedUsed = forecast.projected === null ? null : Math.min(100, forecast.projected);
   return (
     <div className="usage-burndown">
-      <h3>{quotaWindowLabel(window.label, true)}</h3>
+      <h3>{quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}</h3>
       <div className="usage-mega">
         <UsageCount value={forecast.remaining} format={formatNumber} />
         <small>{copy("% left")}</small>

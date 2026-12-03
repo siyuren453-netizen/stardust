@@ -1,4 +1,9 @@
-import { uiText } from "../../i18n";
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  type ShortcutEventLike,
+} from "@t3tools/shared/keybindings";
+import { inboxReasonSource } from "~/i18n/inboxLabel";
 import { inboxReason } from "~/workbenchInbox";
 import { boardResumeReason, linkedBoardThread } from "~/resumeCard";
 import type { InboxThreadRequest } from "~/taskBoard";
@@ -24,7 +29,7 @@ export function startThreadStatus(
   if (
     ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime?.status ?? "")
   )
-    return uiText("In progress");
+    return "running";
   return null;
 }
 export function startThreadBoard(
@@ -79,4 +84,35 @@ export function skillFrequency(
     }
   }
   return [...counts].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
+}
+
+export function continueWorkShortcut(index: number, platform: string) {
+  return {
+    key: String(index + 1),
+    modKey: true,
+    altKey: !isMacPlatform(platform),
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+  };
+}
+
+export function matchesContinueWorkShortcut(
+  event: ShortcutEventLike,
+  index: number,
+  platform: string,
+) {
+  return matchesKeybindingShortcut(event, continueWorkShortcut(index, platform), platform);
+}
+
+export function startThreadStatusTone(status: string): "neutral" | "warning" | "destructive" {
+  switch (inboxReasonSource(status)) {
+    case "running":
+    case "New results":
+      return "neutral";
+    case "Run failed":
+      return "destructive";
+    default:
+      return "warning";
+  }
 }

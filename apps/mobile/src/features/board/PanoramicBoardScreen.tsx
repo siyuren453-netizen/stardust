@@ -1369,11 +1369,17 @@ export function PanoramicBoardScreen() {
     }
   }, [onlineSwarmTargets, screenVisible, segment, swarmController]);
 
+  const providersByEnvironment = useMemo(
+    () =>
+      new Map([...serverConfigs].map(([id, config]) => [id as string, config.providers] as const)),
+    [serverConfigs],
+  );
   const overviewBoard = useMemo(
     () =>
       buildPanoramicBoard({
         threads,
         projects,
+        providersByEnvironment,
         range: overviewFilters.range,
         bucket: overviewFilters.bucket,
         environmentId: overviewFilters.environmentId,
@@ -1382,7 +1388,14 @@ export function PanoramicBoardScreen() {
         query: overviewFilters.query,
         now: effectiveNowMs,
       }),
-    [effectiveNowMs, environmentLabelById, overviewFilters, projects, threads],
+    [
+      effectiveNowMs,
+      environmentLabelById,
+      overviewFilters,
+      projects,
+      providersByEnvironment,
+      threads,
+    ],
   );
 
   const treesBoard = useMemo(
@@ -1390,6 +1403,7 @@ export function PanoramicBoardScreen() {
       buildPanoramicBoard({
         threads,
         projects,
+        providersByEnvironment,
         range: treesFilters.range,
         bucket: treesFilters.bucket,
         environmentId: treesFilters.environmentId,
@@ -1398,7 +1412,7 @@ export function PanoramicBoardScreen() {
         query: treesFilters.query,
         now: effectiveNowMs,
       }),
-    [effectiveNowMs, environmentLabelById, projects, threads, treesFilters],
+    [effectiveNowMs, environmentLabelById, projects, providersByEnvironment, threads, treesFilters],
   );
 
   const {

@@ -1124,3 +1124,15 @@ describe("unified quota card builders for mobile providers", () => {
     expect(httpCard.accounts).toHaveLength(2);
   });
 });
+
+it("localizes numeric window durations, including prefixed labels", () => {
+  expect(
+    formatUnifiedQuotaWindowLabel({ id: "weekly", kind: "weekly", label: "7 days" }, "codex"),
+  ).toBe("7 天");
+  expect(
+    formatUnifiedQuotaWindowLabel(
+      { id: "gemini-monthly", kind: "monthly", label: "Gemini · 30-day" },
+      "antigravity",
+    ),
+  ).toBe("Gemini · 30 天");
+});

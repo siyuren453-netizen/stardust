@@ -21,6 +21,7 @@ const QUOTA_PANEL_ZH_CN = {
   "No usage-based charges were recorded for this period. See your provider's bill for subscription charges.":
     "这段时间没有记录到按量费用，订阅费用请查看服务商账单。",
   "5 hours": "5 小时",
+  "{count} days": "{count} 天",
   "{count} hours": "{count} 小时",
   "{window} remaining": "{window}剩余",
   "{count} environments": "{count} 个环境",

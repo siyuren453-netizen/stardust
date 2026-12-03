@@ -15,7 +15,7 @@ const CAPTION_WIDTH = 138;
 const CAPTION_HEIGHT = 40;
 const WIDTH_PROPERTY = "--workspace-titlebar-controls-width";
 
-type Geometry = "right" | "left" | "empty" | "hidden";
+type Geometry = "right" | "left" | "empty" | "full-width" | "hidden";
 
 /**
  * Windows desktop markers plus a stub caption overlay. Chromium leaves the titlebar-area env()
@@ -37,6 +37,7 @@ function windowsDesktop(themeId: string, initial: Geometry = "right") {
     getTitlebarAreaRect: () => {
       const width = window.innerWidth - CAPTION_WIDTH;
       if (geometry === "left") return new DOMRect(CAPTION_WIDTH, 0, width, CAPTION_HEIGHT);
+      if (geometry === "full-width") return new DOMRect(0, 0, window.innerWidth, CAPTION_HEIGHT);
       if (geometry === "right") return new DOMRect(0, 0, width, CAPTION_HEIGHT);
       return new DOMRect(0, 0, 0, 0);
     },
@@ -194,6 +195,13 @@ describe("Windows titlebar", () => {
     windows.setGeometry("hidden");
     expect(document.documentElement.classList.contains("wco")).toBe(false);
     expect(document.documentElement.style.getPropertyValue("--wco-caption-right")).toBe("0px");
+  });
+
+  it("reserves the caption width at 906px when Chromium reports a full-width titlebar", async () => {
+    await page.viewport(906, 812);
+    using _windows = windowsDesktop("stardust", "full-width");
+    await using _screen = await render(<Titlebar rightPanelOpen reserveLayoutControls />);
+    expectClearOfRightCaption();
   });
 
   it("moves the left controls past a caption drawn on the left", async () => {
