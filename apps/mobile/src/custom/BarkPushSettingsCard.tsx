@@ -9,6 +9,7 @@ import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { ListSection } from "../components/ui/ListSection";
 import { ListToggleRow } from "../components/ui/ListToggleRow";
+import { SecretRevealButton } from "../components/ui/SecretRevealButton";
 import { Notice } from "../components/ui/Notice";
 import { usePreparedConnection } from "../state/session";
 import {
@@ -55,6 +56,8 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
     ? `${resolvedConnection.httpBaseUrl}\0${resolvedConnection.authorizationHeader ?? resolvedConnection.bearerToken ?? ""}`
     : null;
 
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const revealed = connectionKey !== null && revealedKey === connectionKey;
   const [enabled, setEnabled] = useState(false);
   const [serverUrl, setServerUrl] = useState("");
   const [savedSnapshot, setSavedSnapshot] = useState<{
@@ -206,6 +209,10 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
               Bark 推送地址
             </AppText>
             <View className="flex-row items-center gap-2">
+              <SecretRevealButton
+                revealed={revealed}
+                onPress={() => setRevealedKey(revealed ? null : connectionKey)}
+              />
               {serverUrl.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
@@ -250,7 +257,8 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="off"
-            keyboardType="url"
+            keyboardType={revealed ? "url" : "default"}
+            secureTextEntry={!revealed}
             returnKeyType="done"
             editable={isConnected && !isBusy}
             onSubmitEditing={() => void handleSave()}

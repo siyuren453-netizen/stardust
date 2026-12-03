@@ -36,6 +36,8 @@ export function BarkPushSettings() {
     readonly enabled: boolean | null;
     readonly serverUrl: string | null;
   } | null>(null);
+  const [revealedEnvKey, setRevealedEnvKey] = useState<string | null>(null);
+  const revealed = revealedEnvKey === envKey;
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [retryingBarkEnvKey, setRetryingBarkEnvKey] = useState<string | null>(null);
@@ -248,7 +250,9 @@ export function BarkPushSettings() {
           <Input
             size="sm"
             font="mono"
-            type="url"
+            type={revealed ? "text" : "password"}
+            inputMode="url"
+            spellCheck={false}
             autoComplete="off"
             disabled={busy}
             aria-label={t("Bark push URL")}
@@ -271,6 +275,14 @@ export function BarkPushSettings() {
             className="min-w-0 flex-1"
           />
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setRevealedEnvKey(revealed ? null : envKey)}
+            >
+              {revealed ? t("Hide Bark push URL") : t("Show Bark push URL")}
+            </Button>
             <Button
               size="sm"
               variant={hasUnsavedChanges ? "default" : "outline"}
