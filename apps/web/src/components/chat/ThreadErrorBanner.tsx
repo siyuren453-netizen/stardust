@@ -107,7 +107,11 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
     labelTranslated === message
       ? translateSessionError(message, isChineseLocale(locale) ? "zh-CN" : "en")
       : null;
-  const localized = mentionsInternalBrand(message) ? uiText("Provider error") : sessionTranslated?.translated ? sessionTranslated.summary : labelTranslated;
+  const localized = mentionsInternalBrand(message)
+    ? uiText("Provider error")
+    : sessionTranslated?.translated
+      ? sessionTranslated.summary
+      : labelTranslated;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";

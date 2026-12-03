@@ -127,5 +127,10 @@
   "8af79268f2349f4c": "Copier l’adresse e-mail",
   "a9f9254d458e49fe": "Copier l’image",
   "9c1b20fbc881de5d": "Configuration du bureau",
-  "1b14230874f19eb9": "Images"
+  "1b14230874f19eb9": "Images",
+  "f7746bb94e46a7d4": "Stardust",
+  "bec77695b9afcb0d": "Stardust is still waiting for the macOS Keychain.",
+  "7385b979332bb820": "Stardust could not access the macOS Keychain.",
+  "3bfd417161488a19": "Your saved login information is preserved. If a system prompt is still open, respond to it first. Restart Stardust to try again, then choose Allow when macOS requests access.",
+  "a873207f8485c1f7": "Restart and retry"
 }

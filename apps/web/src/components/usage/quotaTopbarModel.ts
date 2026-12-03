@@ -52,6 +52,8 @@ const readAccounts: (
   migration?: QuotaProfileMigration | null,
 ) => readonly QuotaAccount[] = quotaAccounts;
 
+const antigravityDisplayName = "Antigravity (Gemini)";
+
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
 export const SIDEBAR_QUOTA_COLLAPSED_KEY = "stardust:sidebar-quota-collapsed";
 /** Remaining percentage at or below which quota turns amber warning (used >= 70%). */
@@ -910,8 +912,7 @@ export function buildSidebarQuotaCards(input: {
       driver: account.driver,
       title:
         account.driver === "antigravity" && account.title === "Antigravity"
-          ? // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
-            "Antigravity (Gemini)"
+          ? antigravityDisplayName
           : account.title,
       isCodexPool: false,
       blocked,

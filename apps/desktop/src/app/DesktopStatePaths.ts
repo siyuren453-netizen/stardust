@@ -1,3 +1,4 @@
+import { sharesDesktopHostScope } from "@t3tools/shared/stardustProfileMigration";
 import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 import * as Option from "effect/Option";
 
@@ -50,9 +51,9 @@ export function resolveLegacyDesktopStateDir(input: {
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
 }): Option.Option<string> {
-  return Option.isSome(normalizeConfiguredBaseDir(input.t3Home))
-    ? Option.none()
-    : Option.some(
-        input.joinPath(input.homeDirectory, ".t3", input.isDevelopment ? "dev" : "userdata"),
-      );
+  if (Option.isSome(normalizeConfiguredBaseDir(input.t3Home))) return Option.none();
+  const stateName = input.isDevelopment ? "dev" : "userdata";
+  const source = input.joinPath(input.homeDirectory, ".t3", stateName);
+  const destination = input.joinPath(resolveDesktopBaseDir(input), stateName);
+  return sharesDesktopHostScope(destination, source) ? Option.some(source) : Option.none();
 }

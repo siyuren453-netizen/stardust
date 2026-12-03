@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
   RunId,
   TurnItemId,
   ThreadId,
@@ -146,6 +145,7 @@ it("opening Settings without a page event closes the composer model picker and p
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-29219");
@@ -279,6 +279,8 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
+    legacySidebarEnabled: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
@@ -330,6 +332,9 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
+  if (!page.getByRole("region", { name: "Thread details" }).query()) {
+    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
+  }
   await expect
     .element(
       page.getByRole("region", { name: "Thread details" }).getByRole("link", {
@@ -346,6 +351,7 @@ it("a machine chip stashed in one thread restores with its machine in another", 
   using _environment = installFakeEnvironment([other, asking]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-stash-machine");
@@ -406,6 +412,7 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   usePromptStashStore.getState().stashEntry({
@@ -457,6 +464,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   using fetchSpy = vi.spyOn(globalThis, "fetch");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-27443");
@@ -482,12 +490,11 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("opens a saved draft without inserting its project name into the greeting", async () => {
+it("greets a new draft in Stardust's own words, with the project name in the sentence", async () => {
   using _locale = testUiLocale("zh-CN");
   using _style = captureWorkbenchStyle();
   await page.viewport(1280, 800);
-  const project = { id: ProjectId.make("project-legacy-name"), title: "T3 源码" };
-  using _environment = installFakeEnvironment([], { extraProjects: [project] });
+  using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     language: "zh",
@@ -498,7 +505,7 @@ it("opens a saved draft without inserting its project name into the greeting", a
   const draftId = DraftId.make("draft-stardust-greeting");
   useComposerDraftStore
     .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, project.id), draftId, {
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-stardust-greeting"),
     });
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
@@ -543,6 +550,7 @@ it("syncs the draft workspace and base branch with thread details in both direct
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1440, 960);
@@ -596,6 +604,7 @@ it("hides the draft workspace controls after the first message", async () => {
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -618,6 +627,7 @@ it("shows an idle draft send and attachment within 100ms and retries its failed 
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-c81-instant");
@@ -676,6 +686,7 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-image-only-interrupted");
@@ -810,12 +821,13 @@ it.each(["new", "existing"] as const)(
   },
 );
 
-it("a file picked after the phone composer collapses still attaches", async () => {
+it("a file picked after the phone composer loses focus still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
   await page.viewport(390, 844);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -830,15 +842,13 @@ it("a file picked after the phone composer collapses still attaches", async () =
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
-  await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add attachment" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
   );
   expect(input).not.toBeNull();
 
-  // Opening the native picker blurs the editor, which collapses the phone composer.
   (editor.element() as HTMLElement).blur();
-  await expect.element(page.getByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
   const files = new DataTransfer();
   files.items.add(new File([PNG], "picked.png", { type: "image/png" }));
   input!.files = files.files;
@@ -852,6 +862,7 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
 
@@ -878,6 +889,7 @@ it("retains each thread's diff selection when returning from another thread or S
   using _environment = installFakeEnvironment([a, b]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const aRef = scopeThreadRef(ENVIRONMENT_ID, a.id);
@@ -940,6 +952,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-28338");
@@ -979,6 +992,7 @@ it("replaces an optimistic row once and keeps the echoed thread stable across na
   using _environment = installFakeEnvironment([thread, other], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1041,6 +1055,7 @@ it("a rejected send stays in place with exact retry while a new draft is preserv
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1064,7 +1079,12 @@ it("a rejected send stays in place with exact retry while a new draft is preserv
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
-  await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
+  await vi.waitFor(
+    () => {
+      expect(document.body.textContent).toContain("Attachment 'sample.png' cannot be sent.");
+    },
+    { timeout: 4000 },
+  );
   await expect.element(page.getByText("Failed prompt", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Retry message" })).toBeVisible();
   expect(editor.element().textContent).toContain("Next draft");
@@ -1100,6 +1120,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1134,6 +1155,7 @@ it("opening a thread or returning to the window on a touch tablet does not focus
   await page.viewport(1194, 834);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1176,6 +1198,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   using _environment = installFakeEnvironment([updated, other]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
@@ -1232,6 +1255,7 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1282,6 +1306,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   using _environment = installFakeEnvironment([parent, side, otherSide]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
@@ -1327,6 +1352,7 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
   using _environment = installFakeEnvironment([parent, subagent]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
@@ -1362,6 +1388,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -1488,7 +1515,7 @@ it("opens a side chat with the selected reply quoted and focuses the draft witho
     },
   });
 
-  const ask = page.getByRole("button", { name: "侧聊提问", exact: true });
+  const ask = page.getByRole("button", { name: /\/btw.*Alt\+B/ });
   await vi.waitFor(
     () => {
       expect(

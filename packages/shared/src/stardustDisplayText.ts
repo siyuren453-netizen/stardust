@@ -2,7 +2,7 @@
 export function stardustDisplayText(text: string, locale?: string): string {
   if (!/t3/i.test(text)) return text;
   const chinese = locale ? /^zh(?:-|$)/i.test(locale) : /\p{Script=Han}/u.test(text);
-  const brand = chinese ? "星尘" : "Stardust";
+  const brand = chinese ? "微光" : "Glimmer";
   return text.replace(
     /(?<![a-z0-9_])t3(?:[ \t-]*(?:stardust|code|星尘版?|connect|chat|tools(?:,? inc\.?)?))?(?![a-z0-9_])/gi,
     (match) => {

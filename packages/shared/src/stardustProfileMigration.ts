@@ -204,6 +204,11 @@ function readIdentityFile(directory: string, name: string): string | null {
   }
 }
 
+export function sharesDesktopHostScope(destination: string, source: string): boolean {
+  const scope = readIdentityFile(destination, "desktop-host-scope");
+  return scope !== null && scope === readIdentityFile(source, "desktop-host-scope");
+}
+
 // Older migrations copied the host scope but deliberately generated a new environment ID.
 export function readQuotaProfileMigration(destination: string, source: string) {
   if (readIdentityFile(destination, MIGRATION_MARKER) !== "copied") return null;

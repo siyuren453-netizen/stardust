@@ -55,17 +55,24 @@ const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJso
 const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
   trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
 
+function earlyConfiguredHome(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly isPackaged?: boolean;
+}) {
+  return resolveConfiguredDesktopHome({
+    isPackaged: input.isPackaged ?? false,
+    customHome: Option.fromUndefinedOr(input.env[STARDUST_WINDOWS_BRAND.homeEnvVar]),
+    t3Home: Option.fromUndefinedOr(input.env.T3CODE_HOME),
+  });
+}
+
 function resolveEarlyDesktopSettingsPath(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
   readonly isPackaged?: boolean;
   readonly joinPath: JoinPath;
 }): string {
-  const configuredHome = resolveConfiguredDesktopHome({
-    isPackaged: input.isPackaged ?? false,
-    customHome: Option.fromUndefinedOr(input.env[STARDUST_WINDOWS_BRAND.homeEnvVar]),
-    t3Home: Option.fromUndefinedOr(input.env.T3CODE_HOME),
-  });
+  const configuredHome = earlyConfiguredHome(input);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
@@ -90,7 +97,7 @@ export function resolveEarlyLinuxPasswordStorePreference(
   } catch (error) {
     const legacyStateDir = resolveLegacyDesktopStateDir({
       ...input,
-      t3Home: Option.fromUndefinedOr(input.env.T3CODE_HOME),
+      t3Home: earlyConfiguredHome(input),
       isDevelopment: isDevelopmentEnvironment(input.env),
     });
     if ((error as NodeJS.ErrnoException)?.code !== "ENOENT" || Option.isNone(legacyStateDir)) {
@@ -257,7 +264,7 @@ export function restoreEarlyLinuxDeviceScaleFactor(
   // that document, and Chromium needs the value before that service is available.
   const filename = "linux-device-scale-factor";
   const statePath = input.joinPath(resolveEarlyDesktopSettingsPath(input), "..", filename);
-  const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+  const t3Home = earlyConfiguredHome(input);
   const legacyState = resolveLegacyDesktopStateDir({
     ...input,
     t3Home,

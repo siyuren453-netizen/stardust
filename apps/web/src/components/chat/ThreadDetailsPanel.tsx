@@ -2,7 +2,12 @@ import { uiText } from "../../i18n";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { RunInspector } from "./RunInspector";
-import { useQuietThreadProjection, useThreadShells } from "../../state/entities";
+import { ThreadDetailsIssueRows } from "./ThreadDetailsIssueRows";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useThreadShells,
+} from "../../state/entities";
 import { deriveThreadTurnSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { availableInspectorTabs, hasContinuationRecords } from "./threadDetailsTabs";
 import { ContinuationHistoryPanel } from "./ContinuationHistoryPanel";
@@ -127,6 +132,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const artifactRevisionEnabled = useClientSettings((settings) => settings.artifactRevisionEnabled);
   const structure =
     useQuietThreadProjection(!props.draftId ? activeThreadRef : null)?.projection ?? null;
+  const linkedIssues = useQuietThreadShell(activeThreadRef)?.issues ?? [];
   const shells = useThreadShells();
   const archived = useArchivedThreadSnapshots(
     !props.draftId && props.continuation ? [props.environmentId] : [],
@@ -366,6 +372,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                           project={project}
                           composerTarget={props.composerDraftTarget}
                         />
+                      ) : null}
+                      {show.pullRequests ? (
+                        <ThreadDetailsIssueRows links={linkedIssues} threadRef={activeThreadRef} />
                       ) : null}
                       {show.git && props.gitCwd ? (
                         <GitActionsControl

@@ -6,7 +6,8 @@ import {
   type SignalExport,
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import { migrateProfile } from "@t3tools/shared/stardustProfileMigration";
+import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
+import { migrateProfile, sharesDesktopHostScope } from "@t3tools/shared/stardustProfileMigration";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { DesktopBackendBootstrap, PortSchema } from "@t3tools/contracts";
 import * as Config from "effect/Config";
@@ -332,7 +333,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     Option.isNone(configuredBase) &&
     (yield* Config.Boolean("STARDUST_WSL_DEFAULT_HOME").pipe(Config.withDefault(false)));
   const baseDir = yield* resolveBaseDir(
-    useStardustWslHome ? "~/.stardust" : Option.getOrUndefined(configuredBase),
+    useStardustWslHome
+      ? `~/${STARDUST_WINDOWS_BRAND.homeDirName}`
+      : Option.getOrUndefined(configuredBase),
   );
   const rawCwd = Option.getOrElse(normalizedFlags.cwd, () => process.cwd());
   const cwd = path.resolve(yield* expandHomePath(rawCwd.trim()));
@@ -367,8 +370,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   if (useStardustWslHome) {
     const legacy = path.join(path.dirname(baseDir), ".t3", path.basename(derivedPaths.stateDir));
     yield* Effect.try({
-      try: () =>
-        migrateProfile({ kind: "server", source: legacy, destination: derivedPaths.stateDir }),
+      try: () => {
+        if (sharesDesktopHostScope(derivedPaths.stateDir, legacy)) {
+          migrateProfile({ kind: "server", source: legacy, destination: derivedPaths.stateDir });
+        }
+      },
       catch: (cause) =>
         new CliError.UserError({
           cause,

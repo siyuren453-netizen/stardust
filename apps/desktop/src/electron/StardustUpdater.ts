@@ -517,16 +517,28 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
     const versionDir = await createDownloadDirectory(installer, release.version, runningVersion);
     const assetPath = NodePath.join(versionDir, release.asset.name);
     const entries = await NodeFS.promises.readdir(installer.cacheRoot, { withFileTypes: true });
+    const attemptPrefix = NodePath.basename(versionDir).slice(0, -6);
     for (const entry of entries.reverse()) {
-      if (!entry.isDirectory() || !(entry.name === release.version || entry.name.startsWith(`${NodePath.basename(versionDir).slice(0, -6)}`))) continue;
+      if (
+        !entry.isDirectory() ||
+        !(entry.name === release.version || entry.name.startsWith(attemptPrefix))
+      )
+        continue;
       const previous = NodePath.join(installer.cacheRoot, entry.name, release.asset.name);
       if (previous === assetPath) continue;
       if (await hasVerifiedAsset(previous, release)) {
-        await NodeFS.promises.copyFile(previous, assetPath);
-        break;
+        try {
+          await NodeFS.promises.copyFile(previous, assetPath);
+          break;
+        } catch {
+          continue;
+        }
       }
       const meta = await readPartialMeta(`${previous}.part.meta.json`);
-      if (matchesPartialMeta(meta, release) && await readExistingFileSize(`${previous}.part`) > 0) {
+      if (
+        matchesPartialMeta(meta, release) &&
+        (await readExistingFileSize(`${previous}.part`)) > 0
+      ) {
         try {
           await NodeFS.promises.copyFile(`${previous}.part`, `${assetPath}.part`);
           await writePartialMeta(`${assetPath}.part.meta.json`, release);

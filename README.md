@@ -124,7 +124,6 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 
 <p align="center"><a href="assets/community/v1.2.6/zh-artifacts.webp"><img src="assets/community/v1.2.6/zh-artifacts.webp" alt="会话产物" width="880"></a></p>
 
-
 ---
 
 <a id="workshop"></a>
@@ -139,13 +138,13 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
   <img src="assets/community/v1.2.0/demo-slider-gallery.gif" alt="星尘积木工坊：V18 流体星舰 / V16 星尘观测站 / V19 像素星舰 / V19 赛博机甲 HUD" width="94%" />
 </p>
 
-| 积木方案 | 视觉风格 | 仓库目录 | 在线体验 |
-| --- | --- | --- | --- |
-| **V18 流体写实星舰** | 工坊可试玩 · 连续飞行 + 离屏贴图 + 2s 自动休眠 | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/) | [demo.html](stardust-kit/v18-starship-fluid/demo.html) |
-| **V16 星尘观测站** | 治愈像素叙事 · 小机器人夜间逐件点亮观测站与流星 | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
-| **V19-A 16-Bit 像素星舰** | 复古街机高精像素火箭与圆润火焰烟球 | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/) | [demo.html](stardust-kit/v19-pixel-starship/demo.html) |
-| **V19-B 赛博机甲 HUD** | 高达 / EVA 遥测网格、流体光带尾迹与曲速护盾 | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/) | [demo.html](stardust-kit/v19-cyber-hud/demo.html) |
-| **V17 高对比实验 4 套** | 星舰 / 聚变核心超频 / 日食引力弹弓 / 星钢淬火 | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/) | [demo.html](stardust-kit/v17-thrill-experiments/demo.html) |
+| 积木方案                  | 视觉风格                                        | 仓库目录                                                                          | 在线体验                                                     |
+| ------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **V18 流体写实星舰**      | 工坊可试玩 · 连续飞行 + 离屏贴图 + 2s 自动休眠  | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/)             | [demo.html](stardust-kit/v18-starship-fluid/demo.html)       |
+| **V16 星尘观测站**        | 治愈像素叙事 · 小机器人夜间逐件点亮观测站与流星 | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
+| **V19-A 16-Bit 像素星舰** | 复古街机高精像素火箭与圆润火焰烟球              | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/)             | [demo.html](stardust-kit/v19-pixel-starship/demo.html)       |
+| **V19-B 赛博机甲 HUD**    | 高达 / EVA 遥测网格、流体光带尾迹与曲速护盾     | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/)                       | [demo.html](stardust-kit/v19-cyber-hud/demo.html)            |
+| **V17 高对比实验 4 套**   | 星舰 / 聚变核心超频 / 日食引力弹弓 / 星钢淬火   | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/)     | [demo.html](stardust-kit/v17-thrill-experiments/demo.html)   |
 
 ---
 
@@ -162,6 +161,7 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 若安装方式不支持应用内更新，更新卡会引导你到发行页下载。
 
 ### 使用统计与隐私
+
 - **星尘活跃人数（v1.2.1 起，默认开启）**：为了知道有多少人在用，应用每天最多发送一次：随机安装 ID、星尘版本号、系统和芯片类型，发到 `xiaoxin666.cn/api/stardust`。不发送聊天、账号、项目或文件路径；统计库不保存 IP，安装 ID 再次哈希后按天去重，写入时清理超过 90 天的记录。
 - 第一次启动新版本会弹出说明，可以直接点「关闭统计」；之后在 **设置 → 关于 →「计入星尘活跃用户」** 随时开关。关闭后不再发送。
 - 网站 [xiaoxin666.cn/stardust](https://www.xiaoxin666.cn/stardust) 只公开「近 7 天活跃设备数」一个数字。

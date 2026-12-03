@@ -1,4 +1,3 @@
-import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText, displayThreadTitle } from "../../i18n";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";

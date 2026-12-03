@@ -5,12 +5,12 @@
 四个可发布的技能（Skill），帮助任何人或 AI 助手保持界面设计一致。内容是纯 Markdown 加少量脚本，不绑定任何厂商：
 Claude Code、Codex、Gemini / Antigravity 都能用，也可以直接当文档读。随 Stardust（星尘，MIT 许可）开源，动效规范由星尘项目撰写。
 
-| 技能 | 一句话 | 通用性 | 内容 |
-|---|---|---|---|
-| [`stardust-motion-audit/`](stardust-motion-audit/SKILL.md) | 按「状态变化」审计并统一动效：出现/消失、移动、尺寸、内容/图标/数字变化、按下/悬停、加载/完成/出错。含 7 个动效 token、状态清单模板、曲线统计、慢放、性能（长任务/掉帧/CLS）脚本。 | 通用，任何 Web UI | `SKILL.md` · `references/` · `scripts/` |
-| [`ui-screenshot-matrix/`](ui-screenshot-matrix/SKILL.md) | 验收截图：中英 × 深浅 × 桌面 1440/窄屏 900/手机 390，整页与关键状态，滚动录屏，改前改后对比，与原稿的等比例核对。 | 通用 | `SKILL.md` · `references/` · `scripts/` |
-| [`stardust-visual-style/`](stardust-visual-style/SKILL.md) | 星尘视觉：配色、星宝吉祥物规则、柔光风格、稿件必须画在真实星尘界面里、官网仅深色，以及主题 v2 实际发布的内容。 | 星尘专用 | `SKILL.md` · `references/` · `assets/`（品牌 SVG） |
-| [`stardust-kit-component/`](stardust-kit-component/SKILL.md) | 如何给积木工坊新增组件：目录格式、`demo.html`、中英安装提示词、关键词、诚实的状态标注。 | 星尘专用 | `SKILL.md` · `references/` · `templates/` |
+| 技能                                                         | 一句话                                                                                                                                                                             | 通用性            | 内容                                               |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | -------------------------------------------------- |
+| [`stardust-motion-audit/`](stardust-motion-audit/SKILL.md)   | 按「状态变化」审计并统一动效：出现/消失、移动、尺寸、内容/图标/数字变化、按下/悬停、加载/完成/出错。含 7 个动效 token、状态清单模板、曲线统计、慢放、性能（长任务/掉帧/CLS）脚本。 | 通用，任何 Web UI | `SKILL.md` · `references/` · `scripts/`            |
+| [`ui-screenshot-matrix/`](ui-screenshot-matrix/SKILL.md)     | 验收截图：中英 × 深浅 × 桌面 1440/窄屏 900/手机 390，整页与关键状态，滚动录屏，改前改后对比，与原稿的等比例核对。                                                                  | 通用              | `SKILL.md` · `references/` · `scripts/`            |
+| [`stardust-visual-style/`](stardust-visual-style/SKILL.md)   | 星尘视觉：配色、星宝吉祥物规则、柔光风格、稿件必须画在真实星尘界面里、官网仅深色，以及主题 v2 实际发布的内容。                                                                     | 星尘专用          | `SKILL.md` · `references/` · `assets/`（品牌 SVG） |
+| [`stardust-kit-component/`](stardust-kit-component/SKILL.md) | 如何给积木工坊新增组件：目录格式、`demo.html`、中英安装提示词、关键词、诚实的状态标注。                                                                                            | 星尘专用          | `SKILL.md` · `references/` · `templates/`          |
 
 ## 安装
 
@@ -50,12 +50,12 @@ Four publishable skills that help anyone, human or AI agent, keep interface desi
 small scripts with no vendor lock-in: they work in Claude Code, Codex and Gemini / Antigravity, and read fine as documents.
 Shipped inside the open-source Stardust project (MIT). The motion standards were authored by the Stardust project.
 
-| Skill | What it is | Scope | Contains |
-|---|---|---|---|
-| [`stardust-motion-audit/`](stardust-motion-audit/SKILL.md) | Audit and unify motion by **state change**: appear/disappear, move, resize, content/icon/number swap, press/hover, load/complete/error. Seven motion tokens, an inventory template, a curve/duration counter, slow motion, and a performance script (long tasks, frames, CLS). | Generic, any web UI | `SKILL.md` · `references/` · `scripts/` |
-| [`ui-screenshot-matrix/`](ui-screenshot-matrix/SKILL.md) | Acceptance captures: zh/en x dark/light x desktop 1440 / narrow 900 / mobile 390, full page and key states, scroll recording, before/after comparison, proportion check against an original (uniform scale only). | Generic | `SKILL.md` · `references/` · `scripts/` |
-| [`stardust-visual-style/`](stardust-visual-style/SKILL.md) | Stardust look: palette, the 星宝 mascot rules, soft self-glow style, mockups drawn in the real Stardust shell, dark-only website, and what Theme v2 actually ships. | Stardust-specific | `SKILL.md` · `references/` · `assets/` (brand SVGs) |
-| [`stardust-kit-component/`](stardust-kit-component/SKILL.md) | How to add a component to the Block Workshop (积木工坊): folder format, `demo.html`, bilingual install prompts, keywords, honest status badges. | Stardust-specific | `SKILL.md` · `references/` · `templates/` |
+| Skill                                                        | What it is                                                                                                                                                                                                                                                                     | Scope               | Contains                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- | --------------------------------------------------- |
+| [`stardust-motion-audit/`](stardust-motion-audit/SKILL.md)   | Audit and unify motion by **state change**: appear/disappear, move, resize, content/icon/number swap, press/hover, load/complete/error. Seven motion tokens, an inventory template, a curve/duration counter, slow motion, and a performance script (long tasks, frames, CLS). | Generic, any web UI | `SKILL.md` · `references/` · `scripts/`             |
+| [`ui-screenshot-matrix/`](ui-screenshot-matrix/SKILL.md)     | Acceptance captures: zh/en x dark/light x desktop 1440 / narrow 900 / mobile 390, full page and key states, scroll recording, before/after comparison, proportion check against an original (uniform scale only).                                                              | Generic             | `SKILL.md` · `references/` · `scripts/`             |
+| [`stardust-visual-style/`](stardust-visual-style/SKILL.md)   | Stardust look: palette, the 星宝 mascot rules, soft self-glow style, mockups drawn in the real Stardust shell, dark-only website, and what Theme v2 actually ships.                                                                                                            | Stardust-specific   | `SKILL.md` · `references/` · `assets/` (brand SVGs) |
+| [`stardust-kit-component/`](stardust-kit-component/SKILL.md) | How to add a component to the Block Workshop (积木工坊): folder format, `demo.html`, bilingual install prompts, keywords, honest status badges.                                                                                                                                | Stardust-specific   | `SKILL.md` · `references/` · `templates/`           |
 
 ### Install
 

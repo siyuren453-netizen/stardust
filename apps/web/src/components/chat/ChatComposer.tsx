@@ -3863,20 +3863,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
         />
       ) : null}
-      {activeThreadId ? (
-        <InboxStrip
-          threadRef={routeThreadRef}
-          prompt={prompt}
-          suppressed={pendingUserInputs.length > 0 || pendingApprovals.length > 0}
-          disabled={
-            !canOperateThread ||
-            Boolean(environmentUnavailable) ||
-            isSendBusy ||
-            isRevertingCheckpoint
-          }
-          onContinue={props.onInboxContinue ?? onResume}
-        />
-      ) : null}
       {activeThreadId ? <ThreadArtifactAttention threadRef={routeThreadRef} /> : null}
       <DraftPersistenceNotice />
       <ComposerBanner.Dock>
@@ -4170,15 +4156,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
                               ? uiText("Enable a provider in Settings to send a message")
-                              : inboxRequest
-                                ? uiText(
-                                    inboxStripCopy[inboxStripState(inboxRequest.reason)]
-                                      .placeholder,
-                                  )
-                                : (offeredPromptSuggestion ??
-                                  (isMobileViewport
-                                    ? gt("Tell Stardust your idea...")
-                                    : uiText(DEFAULT_COMPOSER_PLACEHOLDER)))
+                              : (offeredPromptSuggestion ??
+                                (isMobileViewport
+                                  ? gt("Tell Stardust your idea...")
+                                  : uiText(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

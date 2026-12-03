@@ -2724,16 +2724,7 @@ export default function ChatView(props: ChatViewProps) {
         : onToggleThreadPanelRequest(toggleThreadPanelStable),
     [backgroundThread, embedded, toggleThreadPanelStable],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Explicit artifact links reveal the inspector without closing an already visible one.
-  useEffect(
-    () =>
-      embedded || backgroundThread
-        ? undefined
-        : onOpenThreadPanelRequest(() => {
-            if (!threadPanelOpen) toggleThreadPanelStable();
-          }),
-    [backgroundThread, embedded, threadPanelOpen, toggleThreadPanelStable],
-  );
+
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,

@@ -178,14 +178,14 @@ describe("DesktopClerk", () => {
       );
 
       assert.deepEqual(events, [
-        `setPath:userData:${NodePath.normalize(userData)}`,
+        `setPath:userData:${userData}`,
         "requestSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
         "createClerkBridge",
       ]);
       assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
+        [{ path: NodePath.posix.resolve(clerkStateDir, "clerk") }],
       ]);
       assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
     },
@@ -197,7 +197,7 @@ describe("DesktopClerk", () => {
 
     return Effect.sync(() => {
       assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.resolve("relative-state", "clerk") }],
+        [{ path: NodePath.posix.resolve("relative-state", "clerk") }],
       ]);
     }).pipe(
       Effect.provide(
@@ -331,7 +331,7 @@ describe("DesktopClerk", () => {
         assert.equal(events.includes("startup-log"), !primaryReachable);
         const dialog = events.find((value) => value.startsWith("dialog:"));
         if (primaryReachable) assert.isUndefined(dialog);
-        else assert.match(dialog ?? "", /^dialog:星尘无法启动:星尘无法锁定数据目录/);
+        else assert.match(dialog ?? "", /^dialog:微光无法启动:微光无法锁定数据目录/);
         assert.equal(createClerkBridgeMock.mock.calls.length, 0);
         assert.equal(storageMock.mock.calls.length, 0);
         assert.notInclude(events, "initializeApplicationRuntime");

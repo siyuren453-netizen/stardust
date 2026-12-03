@@ -62,10 +62,10 @@ it.effect.each(["win32", "darwin", "linux"] as const)(
     Effect.gen(function* () {
       const input = profile("/app-data", platform);
       const path = yield* Path.Path;
-      assert.equal(yield* resolveUserDataPath(input), path.join("/app-data", "stardust"));
+      assert.equal(yield* resolveUserDataPath(input), path.join("/app-data", "stardust-custom"));
       assert.equal(
         yield* resolveUserDataPath({ ...input, isDevelopment: true }),
-        path.join("/app-data", "stardust-dev"),
+        path.join("/app-data", "stardust-custom-dev"),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -72,10 +72,7 @@ describe("DesktopEnvironment", () => {
       assert.equal(development.stateDir, "/Users/alice/.stardust-custom/dev");
       assert.equal(production.stateDir, "/Users/alice/.stardust-custom/userdata");
       assert.equal(explicitHome.stateDir, "/custom/home/userdata");
-      assert.equal(
-        production.legacyStateDir._tag === "Some" && production.legacyStateDir.value,
-        "/Users/alice/.t3/userdata",
-      );
+      assert.equal(production.legacyStateDir._tag, "None");
     }),
   );
 

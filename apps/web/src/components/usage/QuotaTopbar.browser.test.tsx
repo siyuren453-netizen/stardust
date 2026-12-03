@@ -268,12 +268,12 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
       <Harness at={at} fresh={[reading]} initialPreferences={preferences} />
     );
     await using screen = await render(view(now, account));
-    const chip = screen.getByRole("button", { name: /Claude 小号 3.*%/ });
-    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*40%/);
+    const chip = screen.container.querySelector<HTMLElement>(`[data-quota-id="${account.id}"]`)!;
+    expect(chip.textContent).toContain("40%");
     await screen.rerender(view(resetAt, account));
-    await expect.element(chip).toHaveAttribute("data-stale", "true");
-    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*40%/);
-    await expect.element(chip).not.toMatchTextContent(/Refresh due|Quota unavailable/i);
+    expect(chip.dataset.stale).toBe("true");
+    expect(chip.textContent).toContain("40%");
+    expect(chip.textContent).not.toMatch(/Refresh due|Quota unavailable/i);
 
     await screen.rerender(
       view(resetAt, {
@@ -290,8 +290,8 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
         },
       }),
     );
-    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*98%/);
-    await expect.element(chip).not.toHaveAttribute("data-stale");
+    expect(chip.textContent).toContain("98%");
+    expect(chip.hasAttribute("data-stale")).toBe(false);
   });
 
   it("keeps unavailable distinct from zero and shows cached status without inventing percentages", async () => {

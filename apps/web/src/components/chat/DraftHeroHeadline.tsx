@@ -12,7 +12,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -57,6 +57,19 @@ const ADD_PROJECT_VALUE = "add-project";
 interface PickerItem {
   readonly value: string;
   readonly label: string;
+}
+
+const PROJECT_SLOT = "\u0000project\u0000";
+
+function withProjectNode(sentence: string, project: ReactNode): ReactNode {
+  const [before = "", after = ""] = sentence.split(PROJECT_SLOT);
+  return (
+    <>
+      {before}
+      {project}
+      {after}
+    </>
+  );
 }
 
 interface DraftHeroHeadlineProps {
@@ -247,7 +260,9 @@ export function DraftHeroHeadline({
         data-draft-project-trigger=""
         className="pointer-events-auto min-w-0 max-w-full"
       >
-        {hasResolvedProject && !isScratchDraft ? uiText("Switch project") : gt("Choose a project")}
+        {hasResolvedProject && !isScratchDraft
+          ? stardustDisplayText(activeProjectTitle)
+          : gt("Choose a project")}
       </ComboboxTrigger>
       <ComboboxPopup
         align="center"

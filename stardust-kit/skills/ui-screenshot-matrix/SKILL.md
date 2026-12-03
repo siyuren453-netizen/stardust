@@ -30,12 +30,12 @@ aborted offline. Passing an explicit `--url` accesses that live URL.
 
 ## The matrix
 
-| Axis | Values |
-|---|---|
-| Language | zh, en (or any set: `--entries zh=/,en=/en/`) |
-| Theme | dark, light (`--themes`; sets `colorScheme` and `html[data-theme]`; override with `--theme-attr`, `--theme-key`) |
-| Viewport | desktop 1440x900, narrow 900x800, mobile 390x844 @2x touch |
-| Capture | `full` (full page), `fold` (first screen), then each key state from `states.json` |
+| Axis     | Values                                                                                                           |
+| -------- | ---------------------------------------------------------------------------------------------------------------- |
+| Language | zh, en (or any set: `--entries zh=/,en=/en/`)                                                                    |
+| Theme    | dark, light (`--themes`; sets `colorScheme` and `html[data-theme]`; override with `--theme-attr`, `--theme-key`) |
+| Viewport | desktop 1440x900, narrow 900x800, mobile 390x844 @2x touch                                                       |
+| Capture  | `full` (full page), `fold` (first screen), then each key state from `states.json`                                |
 
 If the product is dark-only (e.g. the Stardust site), still run both themes once to prove it stays dark/consistent.
 

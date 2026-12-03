@@ -1,4 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
+
+const { readFile, writeFile } = NodeFSP;
 
 const root = new URL("../../", import.meta.url);
 const components = "apps/web/src/components/usage/";
@@ -19,6 +21,7 @@ for (const source of files) {
   const name = source.split("/").at(-1);
   const output = new URL(destination + name, root);
   let expected = await readFile(new URL(source, root), "utf8");
+  expected = expected.replace(/^ *\/\/ oxlint-disable-next-line .*\r?\n/gm, "");
   if (name === "usageQuotaPresentation.ts") {
     // A workshop installation may target a host with the old four-argument function.
     const from = 'export { quotaReadingStale } from "@t3tools/shared/usageLimits";';

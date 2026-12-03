@@ -5,7 +5,28 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { expect, it, onTestFinished } from "vite-plus/test";
 
-import { MIGRATION_MARKER, migrateProfile } from "./stardustProfileMigration.ts";
+import {
+  MIGRATION_MARKER,
+  migrateProfile,
+  sharesDesktopHostScope,
+} from "./stardustProfileMigration.ts";
+
+it("only restores another data directory when both installations identify the same host", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "glimmer-scope-"));
+  onTestFinished(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+  const source = NodePath.join(root, ".t3");
+  const destination = NodePath.join(root, ".stardust-custom");
+  NodeFS.mkdirSync(source);
+  NodeFS.mkdirSync(destination);
+  const writeScope = (dir: string, value: string) =>
+    NodeFS.writeFileSync(NodePath.join(dir, "desktop-host-scope"), value);
+  expect(sharesDesktopHostScope(destination, source)).toBe(false);
+  writeScope(source, "other-installation");
+  writeScope(destination, "custom-installation");
+  expect(sharesDesktopHostScope(destination, source)).toBe(false);
+  writeScope(source, "custom-installation");
+  expect(sharesDesktopHostScope(destination, source)).toBe(true);
+});
 
 it.each(["empty", "previously failed", "scaffolded"])(
   "restores the full legacy profile into a %s destination on startup",

@@ -1,7 +1,8 @@
 import { readUiLocale } from "~/i18n";
+import { quotaPanelText, type QuotaPanelTranslator } from "../../custom/i18n/quotaPanelText";
 import { uiText as copy } from "~/i18n";
-import type { LimitPool } from "@t3tools/shared/usageLimits";
-import { displayLimitWindows } from "@t3tools/shared/usageLimits";
+import type { LimitPool, LimitPoolWindow } from "@t3tools/shared/usageLimits";
+import { displayLimitWindows, quotaReadingStale } from "@t3tools/shared/usageLimits";
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
 
 export function quotaForecast(window: ServerProviderUsageWindow, now: number) {
@@ -25,6 +26,69 @@ export function quotaForecastState(windows: readonly ServerProviderUsageWindow[]
   const projected = Math.max(0, ...forecasts.map((f) => f.projected ?? 0));
   const left = Math.min(100, ...forecasts.map((f) => f.remaining));
   return projected >= 130 || left < 10 ? "early" : projected >= 95 || left < 30 ? "tight" : "ample";
+}
+
+/**
+ * Selects the upcoming reset anchor for a pooled window: prefers the earliest future
+ * reset that actually restores quota, falling back to any future reset.
+ */
+export function selectPoolAnchorReset(
+  group: LimitPoolWindow,
+  now: number,
+  options?: { readonly ignoreStale?: boolean },
+): LimitPoolWindow["resets"][number] | undefined {
+  const upcoming = group.resets.filter((reset) => {
+    if (!(reset.at > now)) return false;
+    if (options?.ignoreStale && quotaReadingStale(reset.member.account.limits, now)) return false;
+    return true;
+  });
+  return upcoming.find((reset) => reset.restoresPercent > 0) ?? upcoming[0];
+}
+
+/**
+ * Produces one forecast window representing an aggregated pool window.
+ * Single-account pools keep their exact member window; multi-account pools use
+ * the pooled usage anchored to the earliest upcoming refill/reset so one low
+ * account does not mark a healthy multi-account pool as running out early.
+ */
+export function pooledForecastWindow(
+  group: LimitPoolWindow,
+  now: number,
+): ServerProviderUsageWindow | null {
+  if (group.members.length === 0) return null;
+  if (group.members.length === 1) {
+    const only = group.members[0]!;
+    if (quotaReadingStale(only.account.limits, now)) return null;
+    return only.window;
+  }
+  const hasFreshMember = group.members.some(
+    (member) => !quotaReadingStale(member.account.limits, now),
+  );
+  if (!hasFreshMember) return null;
+  const anchor = selectPoolAnchorReset(group, now, { ignoreStale: true });
+  return {
+    id: group.id,
+    kind: group.kind,
+    label: group.label,
+    usedPercent: group.usedPercent,
+    ...(anchor?.member.window.resetsAt !== undefined
+      ? { resetsAt: anchor.member.window.resetsAt }
+      : {}),
+    ...(anchor?.member.window.windowDurationMins !== undefined
+      ? { windowDurationMins: anchor.member.window.windowDurationMins }
+      : {}),
+  };
+}
+
+export function pooledQuotaForecastState(
+  windows: readonly LimitPoolWindow[],
+  now: number,
+): ReturnType<typeof quotaForecastState> {
+  const aggregated = windows.flatMap((group) => {
+    const forecastWindow = pooledForecastWindow(group, now);
+    return forecastWindow ? [forecastWindow] : [];
+  });
+  return quotaForecastState(aggregated, now);
 }
 
 export function quotaWindowLabel(label: string, chinese: boolean): string {
@@ -66,4 +130,36 @@ export function t3LimitWindows(pool: LimitPool) {
   return displayLimitWindows(pool).filter(
     (w) => pool.driver !== "antigravity" || w.id.startsWith("gemini-"),
   );
+}
+
+export function leastRemainingWindow<
+  T extends { readonly kind: ServerProviderUsageWindow["kind"] },
+>(windows: readonly T[], remaining: (window: T) => number | null): T | undefined {
+  let best: T | undefined;
+  let lowest = Infinity;
+  for (const window of windows) {
+    const left = remaining(window);
+    if (left === null || !Number.isFinite(left)) continue;
+    if (
+      left < lowest ||
+      (left === lowest && window.kind === "session" && best?.kind !== "session")
+    ) {
+      best = window;
+      lowest = left;
+    }
+  }
+  return best;
+}
+
+export function summaryQuotaWindowLabel(
+  window: Pick<ServerProviderUsageWindow, "kind" | "label" | "windowDurationMins">,
+  text: QuotaPanelTranslator = quotaPanelText,
+): string {
+  if (window.kind === "weekly") return text("Weekly");
+  if (window.kind === "monthly") return text("Monthly");
+  if (window.kind === "session") {
+    const hours = (window.windowDurationMins ?? 300) / 60;
+    return hours === 5 ? text("5 hours") : text("{count} hours", { count: hours });
+  }
+  return quotaWindowLabel(window.label, text("Weekly") !== "Weekly");
 }

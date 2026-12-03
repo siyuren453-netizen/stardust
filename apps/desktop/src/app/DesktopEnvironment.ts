@@ -228,7 +228,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       homeDirectory,
       isDevelopment,
       joinPath: path.join,
-      t3Home: config.t3Home,
+      t3Home: configuredHome,
     }),
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, "client-settings.json"),
