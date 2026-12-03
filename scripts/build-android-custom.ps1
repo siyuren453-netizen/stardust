@@ -654,8 +654,14 @@ const syncHookPath = path.join(__dirname, "sync-bundle-write.cjs");
 const isEmbed = childArgs.includes("export:embed");
 const spawnArgs = isEmbed ? ["-r", syncHookPath, ...childArgs] : childArgs;
 const startMs = Date.now() - 1000;
-const res = spawnSync(process.execPath, spawnArgs, { stdio: "inherit" });
-const code = res.status;
+const crashed = (status) => status === 3221225477 || status === -1073741819;
+let code = spawnSync(process.execPath, spawnArgs, { stdio: "inherit" }).status;
+// The crash can land while assets are still copying. Gradle always passes --reset-cache; a rerun
+// on the cache the first pass just warmed takes seconds and exits cleanly.
+if (isEmbed && crashed(code)) {
+  console.warn("[node-guard] export:embed crashed on exit; rerunning on the warm bundler cache");
+  code = spawnSync(process.execPath, spawnArgs.filter((arg) => arg !== "--reset-cache"), { stdio: "inherit" }).status;
+}
 if (code === 0) process.exit(0);
 
 function readTail(filePath, bytes = 256) {
@@ -686,7 +692,7 @@ function hasZeroByteFile(dirPath) {
 }
 
 // Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing outputs completely.
-if (code === 3221225477 || code === -1073741819) {
+if (crashed(code)) {
   const scriptArg = childArgs[0] || "";
   const assetDir = childArgs[3] || "";
   if (scriptArg.includes("createUpdatesResources") && assetDir) {
