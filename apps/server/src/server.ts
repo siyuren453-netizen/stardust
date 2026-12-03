@@ -12,6 +12,7 @@ import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import * as RetentionMaintenance from "./custom/retentionMaintenance.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -776,7 +777,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   DiskSpace.layer.pipe(Layer.provide(ProcessRunner.layer)),
   StorageManagement.layer.pipe(Layer.provide(layerStorageCleanup)),
   StorageTidy.layer.pipe(Layer.provide(layerStorageCleanup)),
-  DatabaseStorage.layer.pipe(
+  RetentionMaintenance.layer.pipe(
+    Layer.provideMerge(DatabaseStorage.layer),
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
   ),
