@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
 import { decodeOptions, gtFallback } from "gt-i18n";
@@ -29,6 +30,14 @@ let activeLocale = DEFAULT_LOCALE;
 let activeCatalog: Catalog = {};
 let requestedLocale = DEFAULT_LOCALE;
 
+function desktopDisplayCopy(template: string, locale: string): string {
+  // CLI commands, URLs and environment-variable names in recovery instructions are literal.
+  return template
+    .split(/(`[^`]*`|https?:\/\/[^\s]+)/g)
+    .map((part, index) => (index % 2 === 0 ? stardustDisplayText(part, locale) : part))
+    .join("");
+}
+
 /**
  * Resolves a `msg()` string in the active UI language at call time. Variables are strings so
  * ICU never reformats a number (a PID of 12345 would print "12,345").
@@ -43,8 +52,12 @@ export function m(message: string, variables: Readonly<Record<string, string>> =
       : activeCatalog[hashMessage(source, { ...options, $format: "ICU" })];
   // Untranslated text is English, so it takes English plural rules.
   return target === undefined
-    ? gtFallback(source, { ...options, $locale: DEFAULT_LOCALE })
-    : gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source });
+    ? gtFallback(desktopDisplayCopy(source, "en"), { ...options, $locale: DEFAULT_LOCALE })
+    : gtFallback(desktopDisplayCopy(target, activeLocale), {
+        ...options,
+        $locale: activeLocale,
+        $_fallback: desktopDisplayCopy(source, "en"),
+      });
 }
 
 /** Runs `listener` after each switch to a different UI language. */

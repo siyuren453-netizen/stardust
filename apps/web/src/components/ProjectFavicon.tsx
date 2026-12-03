@@ -1,3 +1,5 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { StardustMark } from "./sidebar/StardustMark";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   getProjectFaviconResourceKey,
@@ -73,6 +75,9 @@ export function ProjectFavicon(input: {
         </Suspense>
       </span>
     );
+  }
+  if (!project.faviconPath && stardustDisplayText(project.title) !== project.title) {
+    return <StardustMark className={cn("size-4 shrink-0", input.className)} />;
   }
   return <AutomaticProjectFavicon {...input} />;
 }

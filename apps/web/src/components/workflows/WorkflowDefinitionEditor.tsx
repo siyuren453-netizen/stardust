@@ -327,15 +327,16 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
-
-workflow(
-  "my-workflow",
-  { version: 1, payload: Schema.Struct({}) },
-  Effect.fn(function* () {
-    // yield* agent("first", { project: "/path/to/project", brief: "What to do." });
-  }),
-);
+const NEW_FILE = `export default {
+  name: "my-workflow",
+  version: 1,
+  payload: Schema.Struct({}),
+  returns: Schema.String,
+  triggers: [],
+  asks: {},
+  resumeAfter: ["5 minutes", "20 minutes", "80 minutes"],
+  body: () => Effect.succeed("Hello from Stardust!"),
+};
 `;
 
 /**

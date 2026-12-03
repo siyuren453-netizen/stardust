@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText, displayThreadTitle } from "../../i18n";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -335,7 +336,7 @@ export function WorkbenchInbox({
             }}
           >
             <span className="block break-words text-sm font-medium">
-              {thread.title || uiText("Untitled thread")}
+              {stardustDisplayText(thread.title) || uiText("Untitled thread")}
             </span>
             <span className="mt-1 block text-xs text-muted-foreground">
               {project?.displayName ?? uiText("Project")} ·{" "}
@@ -582,7 +583,7 @@ export function WorkbenchInbox({
                               data-actions={isResult || failed ? undefined : "needs-you"}
                             >
                               <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
-                                {label.title}
+                                {stardustDisplayText(label.title)}
                               </span>
                               <span
                                 className={cn(
@@ -617,7 +618,7 @@ export function WorkbenchInbox({
                             <InboxQuickActions
                               mode={isResult || failed ? "finished" : "needs-you"}
                               threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-                              title={label.title}
+                              title={stardustDisplayText(label.title)}
                               doneLabel={failed ? uiText("Acknowledged") : uiText("Mark done")}
                               onDone={
                                 isResult || failed
@@ -695,7 +696,7 @@ export function WorkbenchInbox({
                         >
                           <span className="workbench-row-fade flex min-w-0 items-baseline gap-2">
                             <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
-                              {thread.title || uiText("Untitled thread")}
+                              {stardustDisplayText(thread.title) || uiText("Untitled thread")}
                             </span>
                             <span className="workbench-row-time shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
                               {sidebarRelativeTime(thread.settledAt ?? thread.updatedAt)}

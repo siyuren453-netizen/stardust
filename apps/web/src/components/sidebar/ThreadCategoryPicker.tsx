@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useUiText } from "~/i18n/useUiText";
 import { useSidebarCategories } from "~/hooks/useSidebarCategories";
 import { XIcon } from "lucide-react";
@@ -32,7 +33,9 @@ export function ThreadCategoryPickerDialog() {
           <div className="mb-3 flex items-start justify-between gap-2">
             <div className="min-w-0">
               <DialogTitle>{text("Change category")}</DialogTitle>
-              <p className="mt-1 truncate text-xs text-muted-foreground">{target?.title}</p>
+              <p className="mt-1 truncate text-xs text-muted-foreground">
+                {stardustDisplayText(target?.title ?? "")}
+              </p>
             </div>
             <DialogClose render={<Button variant="ghost" size="icon" aria-label={text("Close")} />}>
               <XIcon />
@@ -55,7 +58,7 @@ export function ThreadCategoryPickerDialog() {
                         aria-pressed={current === category.id}
                         onClick={() => choose(category.id)}
                       >
-                        {category.label}
+                        {stardustDisplayText(category.label)}
                       </Button>
                     ))}
                 </div>

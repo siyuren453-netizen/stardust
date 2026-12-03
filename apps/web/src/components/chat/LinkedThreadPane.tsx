@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -181,9 +182,11 @@ export function LinkedThread(props: {
       className="flex h-full min-h-0 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
     >
       {props.renderHeader?.(
-        linkedThreadTitle(
-          { title: projection?.thread.title || surface.title },
-          gt("Thread on {label}", { label }),
+        stardustDisplayText(
+          linkedThreadTitle(
+            { title: projection?.thread.title || surface.title },
+            gt("Thread on {label}", { label }),
+          ),
         ),
       )}
       {projection === null ? (

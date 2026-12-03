@@ -24,7 +24,9 @@ export function HistorySyncButton() {
     setProgress(uiText("Scanning…."));
     await (async () => {
       let totalReconciled = 0;
+      let totalUpdated = 0;
       let totalSkipped = 0;
+      let totalConflicts = 0;
       let totalFailed = 0;
       let newProjectsCount = 0;
       const failureReasons: string[] = [];
@@ -87,9 +89,16 @@ export function HistorySyncButton() {
             continue;
           }
 
-          const { importedCount, skippedCount } = imported.value;
+          const {
+            importedCount,
+            updatedCount = 0,
+            skippedCount,
+            conflictCount = 0,
+          } = imported.value;
           totalReconciled += importedCount;
+          totalUpdated += updatedCount;
           totalSkipped += skippedCount;
+          totalConflicts += conflictCount;
         }
 
         const hasFailures = failureReasons.length > 0;
@@ -101,10 +110,15 @@ export function HistorySyncButton() {
             count: candidates.length,
             created:
               newProjectsCount > 0 ? uiText(" ({newProjectsCount} new)", { newProjectsCount }) : "",
-            total: totalReconciled,
+            total: totalReconciled + totalUpdated,
           },
         );
+        if (totalUpdated > 0)
+          desc += uiText(" Updated {totalUpdated} from earlier imports.", { totalUpdated });
         if (totalSkipped > 0) desc += uiText(" Skipped {totalSkipped}.", { totalSkipped });
+        if (totalConflicts > 0) {
+          desc += uiText(" {totalConflicts} conflicted; local history kept.", { totalConflicts });
+        }
         if (totalFailed > 0) desc += uiText(" Couldn’t import {totalFailed}.", { totalFailed });
         if (isTruncated) {
           desc += uiText(" Scan limit reached. Results are incomplete.");
@@ -117,15 +131,22 @@ export function HistorySyncButton() {
         }
 
         toastManager.add({
-          type: hasFailures || isTruncated ? "warning" : "success",
+          type:
+            hasFailures || isTruncated || totalConflicts > 0 || totalSkipped > 0
+              ? "warning"
+              : "success",
           title:
-            hasFailures && totalReconciled === 0
+            hasFailures && totalReconciled + totalUpdated === 0
               ? uiText("History sync failed")
               : isTruncated
                 ? uiText("History partially synced (scan limit reached)")
                 : hasFailures
                   ? uiText("History partially synced (some failures)")
-                  : uiText("History synced"),
+                  : totalConflicts > 0
+                    ? uiText("History sync found conflicts")
+                    : totalSkipped > 0
+                      ? uiText("History sync skipped some conversations")
+                      : uiText("History synced"),
           description: desc,
         });
       } catch (error) {

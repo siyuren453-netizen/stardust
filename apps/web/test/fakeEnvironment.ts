@@ -437,7 +437,7 @@ let pendingDispatches: Array<{
 }> = [];
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
-let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
+const vcsStatusSubscribers = new Set<Queue.Queue<VcsStatusStreamEvent>>();
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -497,19 +497,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
     subscribe<OrchestrationV2ShellStreamItem>(
-      [
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: sequence,
-            projects,
-            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
-            archivedThreads: [],
-          },
-        },
-        { kind: "synchronized" },
-      ],
+      [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
         shellSubscriber = queue;
         return () => {
@@ -545,15 +533,22 @@ const handlers: Record<string, (input: never) => unknown> = {
         : [],
     });
   },
+  [WS_METHODS.vcsListRefs]: () =>
+    Effect.succeed({
+      isRepo: false,
+      hasPrimaryRemote: false,
+      totalCount: 0,
+      nextCursor: null,
+      refs: [],
+    }),
   [WS_METHODS.subscribeVcsStatus]: () =>
     subscribe<VcsStatusStreamEvent>([], (queue) => {
-      vcsStatusSubscriber = queue;
+      vcsStatusSubscribers.add(queue);
       return () => {
-        if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
+        vcsStatusSubscribers.delete(queue);
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  [WS_METHODS.subscribeServerConfig]: subscribeConfig,
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -566,11 +561,36 @@ const client = new Proxy(handlers, {
     }),
 });
 
+function shellSnapshot(): OrchestrationV2ShellStreamItem {
+  return {
+    kind: "snapshot",
+    snapshot: {
+      schemaVersion: 1,
+      snapshotSequence: sequence,
+      projects,
+      threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+      archivedThreads: [],
+    },
+  };
+}
+
+function configSnapshot() {
+  return { version: 1 as const, type: "snapshot" as const, config: serverConfig() };
+}
+const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
+function subscribeConfig() {
+  return subscribe([configSnapshot()], (queue) => {
+    configSubscribers.add(queue);
+    return () => {
+      configSubscribers.delete(queue);
+    };
+  });
+}
+
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  subscribeServerConfig: subscribeConfig,
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -610,6 +630,7 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
+    readonly workspaceRoot?: string;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
@@ -627,13 +648,16 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    options?.workspaceRoot ? { ...project, workspaceRoot: options.workspaceRoot } : project,
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
       workspaceRoot: `/workspace/${extra.title}`,
     })),
   ];
+  sequence += 1;
+  if (shellSubscriber) Queue.offerUnsafe(shellSubscriber, shellSnapshot());
+  for (const queue of configSubscribers) Queue.offerUnsafe(queue, configSnapshot());
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
@@ -754,6 +778,6 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
 }
 
 export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
-  if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
-  await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
+  if (!vcsStatusSubscribers.size) throw new Error("No VCS status subscription");
+  for (const queue of vcsStatusSubscribers) await Effect.runPromise(Queue.offer(queue, event));
 }

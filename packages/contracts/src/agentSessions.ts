@@ -74,6 +74,8 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
 
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
+  updatedCount: Schema.optional(NonNegativeInt),
+  conflictCount: Schema.optional(NonNegativeInt),
   skippedCount: NonNegativeInt,
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;

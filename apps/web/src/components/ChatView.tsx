@@ -32,7 +32,7 @@ import { TaskTrailHost } from "./chat/TaskTrailHost";
 import { TaskPlanSummary } from "./chat/TaskPlanSummary";
 import { liveActivityTrailSnapshot, taskTrailDetails } from "./chat/taskTrailModel";
 import { taskProgressSnapshot } from "../taskProgress";
-import { onToggleThreadPanelRequest, onOpenThreadPanelRequest } from "../threadPanelBus";
+import { onToggleThreadPanelRequest } from "../threadPanelBus";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useLocale, useMessages } from "gt-react";
@@ -2724,16 +2724,7 @@ export default function ChatView(props: ChatViewProps) {
         : onToggleThreadPanelRequest(toggleThreadPanelStable),
     [backgroundThread, embedded, toggleThreadPanelStable],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Explicit artifact links reveal the inspector without closing an already visible one.
-  useEffect(
-    () =>
-      embedded || backgroundThread
-        ? undefined
-        : onOpenThreadPanelRequest(() => {
-            if (!threadPanelOpen) toggleThreadPanelStable();
-          }),
-    [backgroundThread, embedded, threadPanelOpen, toggleThreadPanelStable],
-  );
+
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -3456,16 +3447,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
-  const onInboxContinue = useStableCallback(async () => {
-    if (currentRouteThreadKeyRef.current !== routeThreadKey)
-      throw new Error(uiText("Return to the original conversation to continue."));
-    if (canResume) {
-      if (!(await onResume()))
-        throw new Error(uiText("The task hasn’t resumed. Check the conversation and try again."));
-    } else {
-      await sendAppMessage(uiText("I’ve taken care of it. Please continue."));
-    }
-  });
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   const resolvedWebFallbackModel = resolveWebFallbackModelCandidate({
     currentModelSelection: activeRuntimeModelSelection,
@@ -4851,7 +4832,6 @@ export default function ChatView(props: ChatViewProps) {
                                 onSend={onComposerSendStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}
-                                onInboxContinue={onInboxContinue}
                                 onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={
                                   onSelectActivePendingUserInputOptionStable

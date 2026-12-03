@@ -14,9 +14,9 @@
 
 <p align="center">
   <a href="https://www.xiaoxin666.cn/stardust/en/"><strong>Website & Interactive Workshop</strong></a> ·
-  <a href="#download">Download v1.2.6</a> ·
+  <a href="#download">Download v1.2.9</a> ·
   <a href="https://github.com/zds-xiaoxin/stardust-legacy/releases">历史版本 / Older releases</a> ·
-  <a href="#release-highlights">v1.2.6</a> ·
+  <a href="#release-highlights">v1.2.9</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#workshop">Stardust Kit</a> ·
   <a href="#updates-privacy">Updates & Privacy</a> ·
@@ -27,7 +27,15 @@
 
 <a id="release-highlights"></a>
 
-## Inside Stardust v1.2.6
+## In-app update fixes in v1.2.9
+
+macOS and Windows download updates into a fresh staging directory so a busy or unremovable cache does not interrupt the download.
+
+## Stability fixes in v1.2.8
+
+Retrying a Codex rewind retains imported history and the intended turns. Imported sessions keep their saved titles. Antigravity tasks can complete when the provider goes silent after its final reply. A first send can wait for its worktree to be ready.
+
+## Inside Stardust v1.2.7
 
 ### Choose a workspace before sending
 
@@ -116,7 +124,6 @@ Switch reasoning effort across 5 high-contrast stages of a continuous Starship l
 
 <p align="center"><a href="assets/community/v1.2.6/en-artifacts.webp"><img src="assets/community/v1.2.6/en-artifacts.webp" alt="Thread artifacts" width="880"></a></p>
 
-
 ---
 
 <a id="workshop"></a>
@@ -131,13 +138,13 @@ Try every engine live in the **[Stardust Interactive Workshop](https://www.xiaox
   <img src="assets/community/v1.2.0/demo-slider-gallery.gif" alt="Stardust Kit slider engines running side-by-side" width="94%" />
 </p>
 
-| Kit Module | Visual Style | Directory | Live Demo |
-| --- | --- | --- | --- |
-| **V18 Fluid Starship** | Workshop demo · 5-stage launch + sprite atlas + 2s auto-sleep | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/) | [demo.html](stardust-kit/v18-starship-fluid/demo.html) |
-| **V16 Stardust Observatory** | Cozy pixel narrative · Midnight robot waking observatory props | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
-| **V19-A 16-Bit Pixel Starship** | Retro hi-bit arcade pixel rocket & fireball plumes | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/) | [demo.html](stardust-kit/v19-pixel-starship/demo.html) |
-| **V19-B Cyber Mecha HUD** | Telemetry grid, luminous ribbon contrails & warp shield | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/) | [demo.html](stardust-kit/v19-cyber-hud/demo.html) |
-| **V17 Experiments (4 Themes)** | Starship / Fusion Reactor / Solar Eclipse / Starsteel Forge | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/) | [demo.html](stardust-kit/v17-thrill-experiments/demo.html) |
+| Kit Module                      | Visual Style                                                   | Directory                                                                         | Live Demo                                                    |
+| ------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **V18 Fluid Starship**          | Workshop demo · 5-stage launch + sprite atlas + 2s auto-sleep  | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/)             | [demo.html](stardust-kit/v18-starship-fluid/demo.html)       |
+| **V16 Stardust Observatory**    | Cozy pixel narrative · Midnight robot waking observatory props | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
+| **V19-A 16-Bit Pixel Starship** | Retro hi-bit arcade pixel rocket & fireball plumes             | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/)             | [demo.html](stardust-kit/v19-pixel-starship/demo.html)       |
+| **V19-B Cyber Mecha HUD**       | Telemetry grid, luminous ribbon contrails & warp shield        | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/)                       | [demo.html](stardust-kit/v19-cyber-hud/demo.html)            |
+| **V17 Experiments (4 Themes)**  | Starship / Fusion Reactor / Solar Eclipse / Starsteel Forge    | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/)     | [demo.html](stardust-kit/v17-thrill-experiments/demo.html)   |
 
 ---
 
@@ -154,6 +161,7 @@ Open Settings → About. Supported standard installs offer Update and restart, w
 When the install cannot self-update, the card links to the GitHub release instead.
 
 ### Usage Counting & Privacy
+
 - **Stardust active-user count (v1.2.1+, on by default)**: so the author knows how many people use it, the app sends at most once a day a random install ID, the Stardust version, and the OS and CPU type to `xiaoxin666.cn/api/stardust`. No conversations, accounts, projects or file paths. The counter database stores no IP addresses. It hashes the ID again, counts it once per day and removes records older than 90 days on each write.
 - The first launch of the new version shows a notice with a **Turn off** button; you can switch it any time under **Settings → About → "Count me as an active Stardust user"**. Off means nothing is sent.
 - [xiaoxin666.cn/stardust](https://www.xiaoxin666.cn/stardust) publishes a single number: devices active in the last 7 days.
@@ -165,7 +173,7 @@ When the install cannot self-update, the card links to the GitHub release instea
 
 ## Download & Install
 
-[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.6/Stardust-v1.2.6-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.6/Stardust-v1.2.6-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
+[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
 
 ### macOS · Apple Silicon
 
@@ -176,7 +184,7 @@ Requires macOS 13 or later. Match the ZIP’s SHA-256 to the same release, then 
 Run this in the download folder and match the result against the 64-character digest for the ZIP in the release checksum file.
 
 ```sh
-shasum -a 256 Stardust-v1.2.6-macOS-arm64.zip
+shasum -a 256 Stardust-v1.2.9-macOS-arm64.zip
 ```
 
 Before replacing an existing install, let running tasks finish, quit the desktop app and back up your local data. On first launch, connect your signed-in agent CLI.
@@ -190,7 +198,7 @@ Windows 10/11 x64 beta. Verify the SHA-256 before running Setup. If SmartScreen 
 In the download folder, compute the digest with PowerShell and compare it with the EXE entry in the same checksum file.
 
 ```powershell
-(Get-FileHash Stardust-v1.2.6-Windows-x64-Setup.exe -Algorithm SHA256).Hash
+(Get-FileHash Stardust-v1.2.9-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 ```
 
 [Windows installation and verification guide](docs/user/stardust-windows-install.md)

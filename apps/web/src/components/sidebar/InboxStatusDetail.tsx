@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { approvalPresentation } from "../../approvalPresentation";
@@ -67,7 +68,7 @@ export function InboxStatusDetail({
   return (
     <span data-sidebar-status-line className="block truncate text-xs text-sidebar-muted-foreground">
       {inboxLabel(reason)}
-      {description ? ` · ${description}` : ""}
+      {description ? ` · ${stardustDisplayText(description)}` : ""}
     </span>
   );
 }

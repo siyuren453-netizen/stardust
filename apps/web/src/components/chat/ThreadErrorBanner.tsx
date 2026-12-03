@@ -1,3 +1,4 @@
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { conversationLabel } from "~/i18n/conversationLabel";
 import { isChineseLocale } from "~/i18n/customLocale";
 import { translateSessionError } from "~/i18n/sessionErrorTranslation";
@@ -106,7 +107,11 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
     labelTranslated === message
       ? translateSessionError(message, isChineseLocale(locale) ? "zh-CN" : "en")
       : null;
-  const localized = sessionTranslated?.translated ? sessionTranslated.summary : labelTranslated;
+  const localized = mentionsInternalBrand(message)
+    ? uiText("Provider error")
+    : sessionTranslated?.translated
+      ? sessionTranslated.summary
+      : labelTranslated;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
@@ -132,7 +137,9 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
                 </p>
               ) : null}
             </div>
-          ) : localized !== message && /MCP server requires OAuth/.test(message) ? (
+          ) : !mentionsInternalBrand(message) &&
+            localized !== message &&
+            /MCP server requires OAuth/.test(message) ? (
             <Tooltip>
               <TooltipTrigger render={<span />}>{localized}</TooltipTrigger>
               <TooltipPopup>{message}</TooltipPopup>

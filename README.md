@@ -14,9 +14,9 @@
 
 <p align="center">
   <a href="https://www.xiaoxin666.cn/stardust"><strong>产品官网与积木工坊</strong></a> ·
-  <a href="#download">下载 v1.2.6</a> ·
+  <a href="#download">下载 v1.2.9</a> ·
   <a href="https://github.com/zds-xiaoxin/stardust-legacy/releases">历史版本 / Older releases</a> ·
-  <a href="#release-highlights">v1.2.6</a> ·
+  <a href="#release-highlights">v1.2.9</a> ·
   <a href="#highlights">核心亮点</a> ·
   <a href="#workshop">星尘积木工坊</a> ·
   <a href="#updates-privacy">更新与隐私</a> ·
@@ -27,7 +27,15 @@
 
 <a id="release-highlights"></a>
 
-## v1.2.6 新版工作台实录
+## v1.2.9 应用内更新修复
+
+macOS 和 Windows 下载更新时会使用新的暂存目录，避免旧缓存被占用或无法清理时中断下载。
+
+## v1.2.8 稳定性更新
+
+重试回退 Codex 会话时保留导入历史和应保留的轮次。导入会话时保留已保存的标题。Antigravity 回复结束后即使提供方停止输出，任务也能完成。在工作树绑定前发送第一条消息时，任务会等工作树就绪。
+
+## v1.2.7 新版工作台实录
 
 ### 在第一条消息前选好工作区
 
@@ -116,7 +124,6 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 
 <p align="center"><a href="assets/community/v1.2.6/zh-artifacts.webp"><img src="assets/community/v1.2.6/zh-artifacts.webp" alt="会话产物" width="880"></a></p>
 
-
 ---
 
 <a id="workshop"></a>
@@ -131,13 +138,13 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
   <img src="assets/community/v1.2.0/demo-slider-gallery.gif" alt="星尘积木工坊：V18 流体星舰 / V16 星尘观测站 / V19 像素星舰 / V19 赛博机甲 HUD" width="94%" />
 </p>
 
-| 积木方案 | 视觉风格 | 仓库目录 | 在线体验 |
-| --- | --- | --- | --- |
-| **V18 流体写实星舰** | 工坊可试玩 · 连续飞行 + 离屏贴图 + 2s 自动休眠 | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/) | [demo.html](stardust-kit/v18-starship-fluid/demo.html) |
-| **V16 星尘观测站** | 治愈像素叙事 · 小机器人夜间逐件点亮观测站与流星 | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
-| **V19-A 16-Bit 像素星舰** | 复古街机高精像素火箭与圆润火焰烟球 | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/) | [demo.html](stardust-kit/v19-pixel-starship/demo.html) |
-| **V19-B 赛博机甲 HUD** | 高达 / EVA 遥测网格、流体光带尾迹与曲速护盾 | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/) | [demo.html](stardust-kit/v19-cyber-hud/demo.html) |
-| **V17 高对比实验 4 套** | 星舰 / 聚变核心超频 / 日食引力弹弓 / 星钢淬火 | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/) | [demo.html](stardust-kit/v17-thrill-experiments/demo.html) |
+| 积木方案                  | 视觉风格                                        | 仓库目录                                                                          | 在线体验                                                     |
+| ------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **V18 流体写实星舰**      | 工坊可试玩 · 连续飞行 + 离屏贴图 + 2s 自动休眠  | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/)             | [demo.html](stardust-kit/v18-starship-fluid/demo.html)       |
+| **V16 星尘观测站**        | 治愈像素叙事 · 小机器人夜间逐件点亮观测站与流星 | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
+| **V19-A 16-Bit 像素星舰** | 复古街机高精像素火箭与圆润火焰烟球              | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/)             | [demo.html](stardust-kit/v19-pixel-starship/demo.html)       |
+| **V19-B 赛博机甲 HUD**    | 高达 / EVA 遥测网格、流体光带尾迹与曲速护盾     | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/)                       | [demo.html](stardust-kit/v19-cyber-hud/demo.html)            |
+| **V17 高对比实验 4 套**   | 星舰 / 聚变核心超频 / 日食引力弹弓 / 星钢淬火   | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/)     | [demo.html](stardust-kit/v17-thrill-experiments/demo.html)   |
 
 ---
 
@@ -154,6 +161,7 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 若安装方式不支持应用内更新，更新卡会引导你到发行页下载。
 
 ### 使用统计与隐私
+
 - **星尘活跃人数（v1.2.1 起，默认开启）**：为了知道有多少人在用，应用每天最多发送一次：随机安装 ID、星尘版本号、系统和芯片类型，发到 `xiaoxin666.cn/api/stardust`。不发送聊天、账号、项目或文件路径；统计库不保存 IP，安装 ID 再次哈希后按天去重，写入时清理超过 90 天的记录。
 - 第一次启动新版本会弹出说明，可以直接点「关闭统计」；之后在 **设置 → 关于 →「计入星尘活跃用户」** 随时开关。关闭后不再发送。
 - 网站 [xiaoxin666.cn/stardust](https://www.xiaoxin666.cn/stardust) 只公开「近 7 天活跃设备数」一个数字。
@@ -165,7 +173,7 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 
 ## 下载与安装
 
-[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.6/Stardust-v1.2.6-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.6/Stardust-v1.2.6-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
+[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
 
 ### macOS · Apple Silicon
 
@@ -176,7 +184,7 @@ macOS 13 及以上。将 ZIP 的 SHA-256 与同一发行页的校验值对照后
 在下载目录运行以下命令，把结果与同一发行页中 ZIP 对应的 64 位校验值逐字对照。
 
 ```sh
-shasum -a 256 Stardust-v1.2.6-macOS-arm64.zip
+shasum -a 256 Stardust-v1.2.9-macOS-arm64.zip
 ```
 
 切换已有安装前，等运行中的任务结束，退出桌面应用并备份本地数据。首次启动后连接已登录的智能体 CLI。
@@ -190,7 +198,7 @@ Windows 10/11 x64 测试版。核对 SHA-256 后运行安装程序。如遇 Smar
 在下载目录用 PowerShell 计算校验值，对照同一份清单中的 EXE 条目。
 
 ```powershell
-(Get-FileHash Stardust-v1.2.6-Windows-x64-Setup.exe -Algorithm SHA256).Hash
+(Get-FileHash Stardust-v1.2.9-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 ```
 
 [Windows 安装与校验说明](docs/user/stardust-windows-install.md)

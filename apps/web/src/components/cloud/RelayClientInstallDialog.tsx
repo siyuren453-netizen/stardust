@@ -1,4 +1,3 @@
-
 import { uiText } from "~/i18n";
 import { DownloadIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -110,9 +109,11 @@ export function RelayClientInstallDialog() {
           </DialogTitle>
           <DialogDescription>
             {isInstalling
-              ? gt("Stardust is preparing this environment for secure access through T3 Connect.")
+              ? gt(
+                  "Stardust is preparing this environment for secure access through Remote Connect.",
+                )
               : gt(
-                  "Stardust needs the relay client to make this environment available through T3 Connect.",
+                  "Stardust needs the relay client to make this environment available through Remote Connect.",
                 )}
           </DialogDescription>
         </DialogHeader>

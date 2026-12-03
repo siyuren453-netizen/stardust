@@ -4,6 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import { assert, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -124,6 +125,62 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         }),
     );
   });
+
+  it.effect("retries WSL history migration without copying the old runtime owner", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const legacy = path.join(root, ".t3", "userdata");
+      yield* fs.makeDirectory(legacy, { recursive: true });
+      yield* fs.writeFileString(path.join(legacy, "keybindings.json"), "[]");
+      yield* fs.writeFileString(path.join(legacy, "server-runtime.json"), "old ownership");
+      const destination = path.join(root, ".stardust-custom", "userdata");
+      yield* fs.makeDirectory(destination, { recursive: true });
+      for (const directory of [destination, legacy]) {
+        yield* fs.writeFileString(path.join(directory, "desktop-host-scope"), "same-host");
+      }
+      const database = path.join(legacy, "statev2.sqlite");
+      yield* fs.writeFileString(database, "invalid sqlite");
+      const resolve = resolveServerConfig(
+        {
+          ...minimalWebFlags(root),
+          baseDir: Option.none(),
+          cwd: Option.some(root),
+          mode: Option.some("desktop"),
+          port: Option.some(3780),
+        },
+        Option.none(),
+      ).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, root),
+        Effect.provide(
+          Layer.merge(
+            NetService.layer,
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { STARDUST_WSL_DEFAULT_HOME: "true" } }),
+            ),
+          ),
+        ),
+      );
+      const error = yield* Effect.flip(resolve);
+      assert.equal(error._tag, "UserError");
+      assert.include(error.message, "retry automatically");
+      assert.equal(yield* fs.readFileString(database), "invalid sqlite");
+      assert.isFalse(yield* fs.exists(path.join(destination, "statev2.sqlite")));
+
+      yield* fs.remove(database);
+      using recovered = new NodeSqlite.DatabaseSync(database);
+      recovered.exec("CREATE TABLE recovered (id INTEGER PRIMARY KEY)");
+      const config = yield* resolve;
+      assert.equal(config.baseDir, path.join(root, ".stardust-custom"));
+      assert.equal(yield* fs.readFileString(config.keybindingsConfigPath), "[]");
+      assert.isFalse(yield* fs.exists(config.serverRuntimeStatePath));
+      assert.equal(
+        yield* fs.readFileString(path.join(legacy, "server-runtime.json")),
+        "old ownership",
+      );
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("keeps stale records and supervised startup out of the manual launch preflight", () =>
     Effect.gen(function* () {

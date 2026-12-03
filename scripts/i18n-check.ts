@@ -5,6 +5,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeUtil from "node:util";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { zhCN } from "../apps/web/src/i18n/catalog.ts";
@@ -22,7 +23,6 @@ const GENERATE: Record<string, readonly [string, ...string[]]> = {
 };
 const APPS = Object.keys(GENERATE);
 
-// JSX entries (`<T>`) are arrays and objects, so values compare by their JSON text.
 type Catalog = Record<string, unknown>;
 const readJson = (file: string) => JSON.parse(NodeFS.readFileSync(file, "utf8"));
 const missingFrom = (from: Catalog, catalog: Catalog) =>
@@ -69,7 +69,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
     for (const [key, text] of Object.entries(generated)) {
       if (!Object.hasOwn(source, key)) {
         problems.push(`${app}: ${key} ${JSON.stringify(text)} is missing from en.json`);
-      } else if (JSON.stringify(source[key]) !== JSON.stringify(text)) {
+      } else if (!NodeUtil.isDeepStrictEqual(source[key], text)) {
         problems.push(
           `${app}: en.json has ${key} ${JSON.stringify(source[key])}, source says ${JSON.stringify(text)}`,
         );

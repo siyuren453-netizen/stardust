@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useSidebarCategories } from "~/hooks/useSidebarCategories";
 import { useUiText } from "~/i18n/useUiText";
 
@@ -291,7 +292,7 @@ export function DraftWorkspaceNotice({
                             className="rounded-md border px-2 py-0.5 text-xs hover:bg-accent aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                             onClick={() => chooseCategory(category.id)}
                           >
-                            {category.label}
+                            {stardustDisplayText(category.label)}
                           </button>
                         ))}
                     </div>

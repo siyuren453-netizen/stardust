@@ -542,7 +542,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Could not write a review guide": "无法生成审阅指南",
   "Side chat": "侧聊",
   "Side chats": "旁聊",
-  "It's no longer on your T3 Connect account.": "它已不在你的 T3 Connect 账号中。",
+  "It's no longer on your T3 Connect account.": "它已不在你的第三方远程连接账号中。",
   "This doesn't change your T3 Connect account. To deregister it there, use":
     "此操作不会更改你的 T3 Connect 账号。如需在账号中注销，请使用",
   "On the computer with your code, start T3 Code or run": "在存放代码的电脑上启动微光，或运行",
@@ -1885,28 +1885,28 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Exposed on all interfaces. Pairing links use {host}.":
     "已在所有网络接口上开放。配对链接使用 {host}。",
   "Add environment": "添加环境",
-  "Sign in to T3 Connect to manage this environment.": "请登录 T3 Connect 以管理此环境。",
+  "Sign in to T3 Connect to manage this environment.": "请登录第三方远程连接以管理此环境。",
   "Your session does not have permission to manage T3 Connect access.":
-    "当前会话无权管理 T3 Connect 访问权限。",
-  "T3 Connect linked": "已连接 T3 Connect",
-  "T3 Connect tunnel disabled": "已停用 T3 Connect 隧道",
-  "T3 Connect unlinked": "已断开 T3 Connect",
-  "This environment is available through T3 Connect.": "此环境现可通过 T3 Connect 访问。",
+    "当前会话无权管理第三方远程连接访问权限。",
+  "T3 Connect linked": "已连接第三方远程连接",
+  "T3 Connect tunnel disabled": "已停用第三方远程连接隧道",
+  "T3 Connect unlinked": "已断开第三方远程连接",
+  "This environment is available through T3 Connect.": "此环境现可通过第三方远程连接访问。",
   "The managed tunnel was removed. Agent activity publishing stays on.":
     "托管隧道已移除，Agent 动态发布仍保持开启。",
   "This environment is no longer available through T3 Connect.":
-    "此环境已无法通过 T3 Connect 访问。",
+    "此环境已无法通过第三方远程连接访问。",
   "Agent activity enabled": "已启用 Agent 动态",
   "Agent activity disabled": "已停用 Agent 动态",
   "This environment publishes agent activity to your mobile clients.":
     "此环境会向移动客户端发布 Agent 活动。",
   "This environment will stop publishing agent activity.": "此环境将停止发布 Agent 动态。",
   "This environment is available to your other devices through T3 Connect.":
-    "其他设备现在可以通过 T3 Connect 访问此环境。",
+    "其他设备现在可以通过第三方远程连接访问此环境。",
   "Make this environment available to your other devices through T3 Connect.":
-    "让其他设备可通过 T3 Connect 访问此环境。",
+    "让其他设备可通过第三方远程连接访问此环境。",
   "Send activity to mobile notifications and Live Activities without T3 Connect.":
-    "无需 T3 Connect，即可将动态发送到移动端通知和实时活动。",
+    "无需第三方远程连接，即可将动态发送到移动端通知和实时活动。",
   "Publish agent activity to mobile clients": "向移动客户端发布 Agent 动态",
   "SSH host or alias": "SSH 主机或别名",
   "Search hosts or type devbox": "搜索主机或输入 devbox",
@@ -1927,7 +1927,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Removing...": "正在移除...",
   "No saved remote environments": "暂无已保存的远程环境",
   "Click “Add environment” to pair another environment, or connect one from T3 Connect.":
-    "点击“添加环境”以配对其他环境，也可以从 T3 Connect 连接环境。",
+    "点击“添加环境”以配对其他环境，也可以从第三方远程连接连接环境。",
   "Click “Add environment” to pair another environment.": "点击“添加环境”以配对其他环境。",
   "Enable network access": "启用网络访问",
   "Enable network access?": "启用网络访问？",
@@ -2612,7 +2612,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Add a project to start your first thread.": "添加项目以开始第一个任务。",
   "Connect an environment to get started": "连接环境以开始使用",
   "Sign in to T3 Connect to connect a linked environment through its managed tunnel, or add a reachable backend manually.":
-    "登录 T3 Connect，通过托管隧道连接已关联的环境，或手动添加可访问的后端。",
+    "登录第三方远程连接，通过托管隧道连接已关联的环境，或手动添加可访问的后端。",
   "Add a reachable backend manually to start working from this browser.":
     "手动添加可访问的后端，即可在此浏览器中开始工作。",
   "Open Connections": "打开连接设置",
@@ -2623,7 +2623,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "This browser connects to Stardust running on your computer or a server. Start the Stardust desktop app or command-line server on that machine and keep it running.":
     "此浏览器会连接到电脑或服务器上运行的微光。请在该设备上启动微光桌面客户端或命令行服务器，并保持其运行。",
   "Enable T3 Connect on that machine, then open Connections here to sign in with the same account. You can also add the machine using a pairing link.":
-    "请在该设备上启用 T3 Connect，再在此处打开“连接”并使用同一账号登录；也可以使用配对链接添加设备。",
+    "请在该设备上启用第三方远程连接，再在此处打开“连接”并使用同一账号登录；也可以使用配对链接添加设备。",
   "Open Connections and add that machine using its pairing link. This browser must be able to reach it.":
     "请打开“连接”，使用该设备的配对链接进行添加。此浏览器必须能够访问该设备。",
   "Command palette": "命令面板",
@@ -3271,10 +3271,10 @@ export const zhCN: Readonly<Record<string, string>> = {
   "SSH password prompt failed.": "SSH 密码请求失败。",
   "Use SSH keys to avoid repeated password prompts on new SSH sessions.":
     "使用 SSH 密钥可避免在新的 SSH 会话中重复输入密码。",
-  "Set up T3 Connect": "设置 T3 Connect",
+  "Set up T3 Connect": "设置第三方远程连接",
   "Mesh your devices together - publish this environment and connect the rest, all in one place.":
     "发布当前环境并连接其他设备，在一个位置完成设备互联。",
-  "T3 Connect enabled": "已启用 T3 Connect",
+  "T3 Connect enabled": "已启用第三方远程连接",
   "Don't show this again": "不再显示",
   "Not now": "暂不设置",
   "Step {index}": "第 {index} 步",
@@ -3287,12 +3287,12 @@ export const zhCN: Readonly<Record<string, string>> = {
   "No other environments are published to your account yet. Publish one from another device and it will show up here.":
     "你的账号还没有发布其他环境。请从另一台设备发布环境，随后会显示在这里。",
   "Environment added": "已添加环境",
-  "Connecting to {environment} through T3 Connect.": "正在通过 T3 Connect 连接到 {environment}。",
+  "Connecting to {environment} through T3 Connect.": "正在通过第三方远程连接连接到 {environment}。",
   "Could not connect environment": "无法连接环境",
-  "Could not connect the T3 Connect environment.": "无法连接 T3 Connect 环境。",
+  "Could not connect the T3 Connect environment.": "无法连接第三方远程连接环境。",
   "Copy trace ID": "复制跟踪 ID",
   "You appear to be offline.": "当前似乎处于离线状态。",
-  "Could not load T3 Connect environments": "无法加载 T3 Connect 环境",
+  "Could not load T3 Connect environments": "无法加载第三方远程连接环境",
   "Available - Relay online": "可用 - 中继在线",
   "Available - Relay offline": "可用 - 中继离线",
   "Available - Checking relay status...": "可用 - 正在检查中继状态...",
@@ -3697,11 +3697,11 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Ready to code.": "可以开始编程了。",
   "Summarize your review (required to request changes)": "总结评审意见（要求修改时必填）",
   "Refreshing pull request": "正在刷新拉取请求",
-  "T3 Connect · Not added · Client not supported": "T3 Connect · 未添加 · 不支持此客户端",
-  "T3 Connect · Not added · Relay online": "T3 Connect · 未添加 · 中继在线",
-  "T3 Connect · Not added · Relay offline": "T3 Connect · 未添加 · 中继离线",
-  "T3 Connect · Not added · Checking relay status…": "T3 Connect · 未添加 · 正在检查中继状态…",
-  "T3 Connect · Not added · Relay status unavailable": "T3 Connect · 未添加 · 中继状态不可用",
+  "T3 Connect · Not added · Client not supported": "第三方远程连接 · 未添加 · 不支持此客户端",
+  "T3 Connect · Not added · Relay online": "第三方远程连接 · 未添加 · 中继在线",
+  "T3 Connect · Not added · Relay offline": "第三方远程连接 · 未添加 · 中继离线",
+  "T3 Connect · Not added · Checking relay status…": "第三方远程连接 · 未添加 · 正在检查中继状态…",
+  "T3 Connect · Not added · Relay status unavailable": "第三方远程连接 · 未添加 · 中继状态不可用",
   "Awaiting review": "待验收",
   "Use template": "使用模板",
   "Copy as Markdown": "复制为 Markdown",
@@ -4372,7 +4372,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   Accept: "接受",
   "Take control to respond.": "取得控制后再回复。",
   "Browser connection was refused.": "浏览器连接被拒绝。",
-  "Could not update T3 Connect": "无法更新 T3 Connect",
+  "Could not update T3 Connect": "无法更新第三方远程连接",
   Threads: "会话",
   "Message matches": "消息内容匹配",
   "Search refs...": "搜索引用…",
@@ -4953,37 +4953,38 @@ export const zhCN: Readonly<Record<string, string>> = {
   "This forgets its pairing, credentials, and cached threads here.":
     "这将忘记它在这里的配对、凭据和缓存的会话。",
   "It stays on your T3 Connect account and keeps its host space. Deregister it in":
-    "它仍留在你的 T3 Connect 账户中，并保留其主机名额。请在",
-  "T3 Connect settings": "T3 Connect 设置",
+    "它仍留在你的第三方远程连接账户中，并保留其主机名额。请在",
+  "T3 Connect settings": "第三方远程连接设置",
   "to free it.": "中解除登记以释放名额。",
   "Remove from this device": "从此设备移除",
-  "T3 Connect": "T3 Connect",
-  "Sign in to T3 Connect": "登录 T3 Connect",
+  "T3 Connect": "第三方远程连接",
+  "Sign in to T3 Connect": "登录第三方远程连接",
   Deregister: "解除登记",
   "Deregister server": "解除服务器登记",
   "” will be removed from this account.": "”将从此账户中移除。",
   "T3 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.":
-    "T3 Connect 访问将被撤销，所有托管隧道都会移除，并空出一个主机名额。你设备上的本地连接不会改变。",
+    "第三方远程连接访问将被撤销，所有托管隧道都会移除，并空出一个主机名额。你设备上的本地连接不会改变。",
   "Deregistering…": "正在解除登记…",
   "Server deregistered": "服务器已解除登记",
   "T3 Connect access was revoked and a host space is now available.":
-    "T3 Connect 访问已撤销，现在有一个可用的主机名额。",
+    "第三方远程连接访问已撤销，现在有一个可用的主机名额。",
   "Could not deregister server": "无法解除服务器登记",
   "Environments registered to your account. Connections on this device are managed in Settings.":
     "已登记到你账户的环境。此设备上的连接在设置中管理。",
   "Loading environments…": "正在加载环境…",
-  "No T3 Connect environments": "没有 T3 Connect 环境",
+  "No T3 Connect environments": "没有第三方远程连接环境",
   "Link an environment from its local Settings to make it available through T3 Connect.":
-    "从环境的本地设置中关联它，即可通过 T3 Connect 使用。",
+    "从环境的本地设置中关联它，即可通过第三方远程连接使用。",
   "Client not supported": "不支持此客户端",
   "Add route": "添加路由",
   "This connect link is incomplete": "此连接链接不完整",
   "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.":
     "链接缺少授权请求。请在终端重新运行 `t3 connect`，并打开刚打印出的 URL。",
   "Connecting your terminal": "正在连接你的终端",
-  "Redirecting to authorize T3 Connect for your CLI…": "正在跳转，以便为你的 CLI 授权 T3 Connect…",
+  "Redirecting to authorize T3 Connect for your CLI…":
+    "正在跳转，以便为你的 CLI 授权第三方远程连接…",
   "Sign in to continue authorizing T3 Connect for your CLI.":
-    "请登录以继续为你的 CLI 授权 T3 Connect。",
+    "请登录以继续为你的 CLI 授权第三方远程连接。",
   "Sign in": "去登录",
   "Don&apos;t show this again": "不再显示",
   "Enabling…": "正在启用…",
@@ -5694,13 +5695,13 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Copy MCP URL": "复制 MCP URL",
   "Remove from this device…": "从此设备移除…",
   "This environment was removed from T3 Connect. Turn it on to link it again.":
-    "此环境已从 T3 Connect 移除。打开它即可重新关联。",
+    "此环境已从第三方远程连接移除。打开它即可重新关联。",
   "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.":
-    "T3 Connect 已不同步。此环境的关联只用于发布智能体活动，因此其他设备无法连接。请打开 T3 Connect 以修复。",
+    "第三方远程连接已不同步。此环境的关联只用于发布智能体活动，因此其他设备无法连接。请打开第三方远程连接以修复。",
   "This environment was removed from T3 Connect. Run `t3 connect link` on the host to link it again.":
-    "此环境已从 T3 Connect 移除。请在主机上运行 `t3 connect link` 重新关联。",
+    "此环境已从第三方远程连接移除。请在主机上运行 `t3 connect link` 重新关联。",
   "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.":
-    "此环境离线时，最多保留 Webhook 请求 24 小时，然后再投递。关闭后：T3 Connect 只转发请求，不保存任何内容。",
+    "此环境离线时，最多保留 Webhook 请求 24 小时，然后再投递。关闭后：第三方远程连接只转发请求，不保存任何内容。",
   "To edit these settings, pair this connection with both View relay and Manage relay permissions.":
     "要编辑这些设置，此连接需要同时具备查看中继和管理中继权限。",
   "Could not update network access": "无法更新网络访问",
@@ -5718,8 +5719,8 @@ export const zhCN: Readonly<Record<string, string>> = {
     "环境已保存，应用启动时会重新连接。",
   "Could not remove backend": "无法移除后端",
   "This machine is on your T3 Connect account. Use it as a fallback route.":
-    "此机器在你的 T3 Connect 账户中。可把它用作备用路由。",
-  "Add T3 Connect": "添加 T3 Connect",
+    "此机器在你的第三方远程连接账户中。可把它用作备用路由。",
+  "Add T3 Connect": "添加第三方远程连接",
   'No hosts match "': '没有匹配的主机 "',
   root: "root",
   "Could not change WSL backend": "无法更改 WSL 后端",
@@ -6324,7 +6325,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Open GNOME Extensions and turn on extensions, then check again.":
     "打开 GNOME Extensions 并打开扩展，然后再次检查。",
   "Enable the extension": "启用扩展",
-  "Enable T3 Code SnapShots to start capturing windows.": "启用 T3 Code SnapShots 以开始捕获窗口。",
+  "Enable T3 Code SnapShots to start capturing windows.": "启用星尘 SnapShots 以开始捕获窗口。",
   "Capture is ready": "捕获已就绪",
   "Next, choose your shortcut.": "接下来，选择你的快捷键。",
   "Automatic capture isn't available": "自动捕获不可用",
@@ -6332,7 +6333,7 @@ export const zhCN: Readonly<Record<string, string>> = {
     "请从命令面板使用「拍摄快照」来选择窗口。",
   "Couldn't set up the extension": "无法设置扩展",
   "Check T3 Code SnapShots in GNOME Extensions, then try again.":
-    "请在 GNOME Extensions 中检查 T3 Code SnapShots，然后重试。",
+    "请在 GNOME Extensions 中检查星尘 SnapShots，然后重试。",
   "Let's try that again": "再试一次",
   "Couldn't check snapshots. Try again to continue.": "无法检查快照。请重试以继续。",
   "Check capture access": "检查捕获访问权限",
@@ -6986,7 +6987,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "backend.example.com": "backend.example.com",
   PAIRCODE: "PAIRCODE",
   "{0} falls back to T3 Connect when its other routes are unreachable.":
-    "当其他路由都不可达时，{0} 会回退到 T3 Connect。",
+    "当其他路由都不可达时，{0} 会回退到第三方远程连接。",
   "Update to {0}": "更新到 {0}",
   "Add a route to {0}": "为 {0} 添加一条路由",
   "Remove option {0}": "移除选项 {0}",
@@ -7348,7 +7349,7 @@ export const zhCN: Readonly<Record<string, string>> = {
     "在简洁侧栏中以两行显示会话：第一行是标题，第二行是分支、拉取请求和智能体。",
   "Two-line folder rows": "文件夹内会话显示两行",
   "Share a thread with a guest who watches it live in their browser and sends messages you approve. Sign in to T3 Connect to use guest links.":
-    "将会话分享给访客；访客可在浏览器实时查看，并发送需要你批准的消息。登录 T3 Connect 后可使用访客链接。",
+    "将会话分享给访客；访客可在浏览器实时查看，并发送需要你批准的消息。登录第三方远程连接后可使用访客链接。",
   "Sharing & access": "共享与访问",
   "Guest links": "访客链接",
   "Linked environments": "关联环境",
@@ -7501,7 +7502,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "{0}{1}. The link will be kept.": "{0}{1}。链接将保留。",
   "attempt {0}": "第 {0} 次尝试",
   "Share a thread with a guest who watches it live in their browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in {0}. While it is off, every guest link stops working.":
-    "将会话分享给访客；访客可在浏览器实时查看，并发送需要你批准的消息。需登录 T3 Connect，并在{0}中关联本机。关闭后，所有访客链接都会失效。",
+    "将会话分享给访客；访客可在浏览器实时查看，并发送需要你批准的消息。需登录第三方远程连接，并在{0}中关联本机。关闭后，所有访客链接都会失效。",
   "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in {0}. While it is off, nothing new starts over a link; tasks already running finish.":
     "允许本机智能体在其他机器上工作，也允许对方在本机工作。请在各机器开启，再前往{0}进行关联。关闭后，不再通过关联启动新任务；已运行的任务会继续完成。",
   "Let the Device panel lease simulators and emulators from your own {0} pool, added in {1}. An alpha that may change or break. T3 Code never installs Simlock.":
@@ -7571,7 +7572,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Signed in as {0} with {1}.": "已通过 {1} 登录为 {0}。",
   "failed: {0}.": "失败：{0}。",
   'Forget {0}? Agents here stop working there. Revoke "T3 Code · …" in {1}\'s Connections to end the session there too.':
-    "要取消关联 {0} 吗？本机智能体将停止在对方工作。要同时结束对方的授权会话，请在 {1} 的连接设置中撤销“T3 Code · …”。",
+    "要取消关联 {0} 吗？本机智能体将停止在对方工作。要同时结束对方的授权会话，请在 {1} 的连接设置中撤销“星尘 · …”。",
   "Expires in {0} {1}. Link it again to renew.": "将在 {0} {1}后过期。再次关联即可续期。",
   "Linked {0}": "已关联 {0}",
   "{0} link": "{0} 链接",
@@ -8013,13 +8014,13 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Your phone can reach this computer. Sign in to the app with the same account.":
     "手机可以连接这台电脑。请在手机应用中登录同一账号。",
   "T3 Connect is on for this computer. Sign in to the app with the same account.":
-    "这台电脑已开启 T3 Connect。请在手机应用中登录同一账号。",
+    "这台电脑已开启第三方远程连接。请在手机应用中登录同一账号。",
   "T3 Connect is on, but the app cannot reach this computer.":
-    "T3 Connect 已开启，但应用暂时连不上这台电脑。",
+    "第三方远程连接已开启，但应用暂时连不上这台电脑。",
   "Signed in. Share this computer so the app can reach it.":
     "已登录。共享这台电脑后，手机应用才能连接。",
   "Sign in to T3 Connect here, then in the app with the same account.":
-    "先在这里登录 T3 Connect，再用同一账号登录手机应用。",
+    "先在这里登录第三方远程连接，再用同一账号登录手机应用。",
   "Run {command} in this terminal.": "请在此终端运行 {command}。",
   "Added to {file}. Open a new terminal to use t3.": "已添加到 {file}。请打开新终端使用 t3。",
   "Use t3 from any terminal. Adds one line to {file}.":
@@ -8715,6 +8716,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Scanned {count} project folders{total} and checked {totalReconciled} existing or imported conversations.":
     "已扫描 {count} 个项目目录{total}，核对处理 {totalReconciled} 个已有/导入会话。",
   " ({newProjectsCount} new)": "（其中新建 {newProjectsCount} 个）",
+  " Updated {totalUpdated} from earlier imports.": " 已更新 {totalUpdated} 个先前导入的会话。",
   " Skipped {totalSkipped}.": " 已跳过 {totalSkipped} 个。",
   " Couldn’t import {totalFailed}.": " 导入失败 {totalFailed} 个。",
   " Scan limit reached. Results are incomplete.": " 扫描达到上限，结果尚不完整。",
@@ -8723,6 +8725,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "History sync failed": "历史同步未成功",
   "History partially synced (scan limit reached)": "历史同步部分完成（扫描达到上限）",
   "History partially synced (some failures)": "历史同步部分完成（存在失败）",
+  "History sync skipped some conversations": "历史同步跳过了部分会话",
+  " {totalConflicts} conflicted; local history kept.": " {totalConflicts} 个冲突，已保留本地历史。",
+  "History sync found conflicts": "历史同步发现冲突",
   "History synced": "历史同步完成",
   "History sync incomplete": "历史同步未完成",
   "Scan and import external conversations": "手动扫描导入外部历史会话",
@@ -10191,7 +10196,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "{count} folders untouched for a day or more": "{count} 个目录超过一天没动过",
   "Scratch folders that agents and test browsers leave in /tmp.":
     "智能体和测试浏览器留在 /tmp 里的临时目录。",
-  "Codex, Claude Code, T3 and test browsers": "Codex、Claude Code、T3 和测试浏览器",
+  "Codex, Claude Code, T3 and test browsers": "Codex、Claude Code、星尘和测试浏览器",
   "Nothing has written to them for 24 hours, and /tmp is scratch space by design.":
     "24 小时内没有任何写入，而且 /tmp 本来就是临时空间。",
   "Nothing to restore. The tool recreates its scratch folder the next time it runs.":
@@ -10312,8 +10317,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Open run": "打开运行",
   "Open workflows": "打开工作流",
   "Projects: {projects}": "项目：{projects}",
-  "Feedback for the T3 team": "给 T3 团队的反馈",
-  "Send this report to the T3 team?": "将这份报告发送给 T3 团队？",
+  "Feedback for the T3 team": "给 上游团队的反馈",
+  "Send this report to the T3 team?": "将这份报告发送给 上游团队？",
   "This is everything that leaves your machine. Nothing is sent unless you press Send.":
     "只有这些内容会从你的机器发送出去。点击“发送”前，不会发送任何内容。",
   "Include the conversation": "包含对话",
@@ -10324,13 +10329,13 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Don't send": "不发送",
   "The file is still loading. Try again in a moment.": "文件仍在加载中。请稍后重试。",
   "When I ask": "当我要求时",
-  "Agents send no feedback to the T3 team.": "智能体不会向 T3 团队发送反馈。",
+  "Agents send no feedback to the T3 team.": "智能体不会向 上游团队发送反馈。",
   "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.":
     "当你要求时，智能体会向你展示一份关于微光的简短报告，经你批准后发送给 T3 团队。",
   "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.":
     "智能体还会主动报告自己遇到的微光问题，例如 T3 工具运行失败。",
   "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.":
-    "从此服务器 T3 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
+    "从此服务器星尘主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
   Workflows: "工作流",
   "The selected machines use different agent feedback modes.": "所选机器使用的智能体反馈模式不同。",
   "Agent feedback": "智能体反馈",
@@ -10338,7 +10343,7 @@ export const zhCN: Readonly<Record<string, string>> = {
     "忘记 {label}？此处的代理将不再在那里工作；如果 {label} 有响应，它们在那里的会话也会结束。",
   "{label} did not answer": "{label} 没有响应",
   "Revoke \"T3 Code · …\" in {label}''s Sharing & access to end the session there too.":
-    "在 {label} 的“共享与访问”中撤销“T3 Code · …”，以同时结束那里的连接。",
+    "在 {label} 的“共享与访问”中撤销“星尘 · …”，以同时结束那里的连接。",
   "beta workflow durable runs automation steps schedule webhook folder":
     "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
   "report bug problem t3 team send feedback agents tools automatic when i ask":
@@ -10503,4 +10508,79 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Open host performance ({summary})": "打开电脑性能（{summary}）",
   "Toggle code changes panel": "切换代码改动面板",
   "Toggle code diff (+{additions} -{deletions})": "切换代码改动面板（+{additions} -{deletions}）",
+  "Could not check Remote Connect.": "无法检查第三方远程连接。",
+  "Could not update Remote Connect": "无法更新第三方远程连接",
+  "Remote Connect": "第三方远程连接",
+  "Feedback for the upstream team": "给 上游团队的反馈",
+  "Remote Connect settings": "第三方远程连接设置",
+  "It's no longer on your Remote Connect account.": "它已不在你的第三方远程连接账号中。",
+  "Remote Connect (third-party service operated by the upstream project)":
+    "第三方远程连接（上游项目提供的第三方服务）",
+  "Remote Connect access was revoked and a host space is now available.":
+    "第三方远程连接访问已撤销，现在有一个可用的主机名额。",
+  "Connecting to {environment} through Remote Connect.":
+    "正在通过第三方远程连接连接到 {environment}。",
+  "Could not connect the Remote Connect environment.": "无法连接第三方远程连接环境。",
+  "Redirecting to authorize Remote Connect for your CLI…":
+    "正在跳转，以便为你的 CLI 授权第三方远程连接…",
+  "Sign in to continue authorizing Remote Connect for your CLI.":
+    "请登录以继续为你的 CLI 授权第三方远程连接。",
+  "Remote Connect enabled": "已启用第三方远程连接",
+  "This environment is available to your other devices through Remote Connect.":
+    "其他设备现在可以通过第三方远程连接访问此环境。",
+  "Make this environment available to your other devices through Remote Connect.":
+    "让其他设备可通过第三方远程连接访问此环境。",
+  "Stardust is preparing this environment for secure access through Remote Connect.":
+    "星尘正在为此环境配置通过第三方远程连接的安全访问。",
+  "Stardust needs the relay client to make this environment available through Remote Connect.":
+    "星尘需要安装中继客户端，才能通过第三方远程连接访问此环境。",
+  "Check Remote Connect": "检查第三方远程连接",
+  "Remote Connect is on, but the app cannot reach this computer.":
+    "第三方远程连接已开启，但应用暂时连不上这台电脑。",
+  "Set up Remote Connect": "设置第三方远程连接",
+  "Devices connected over your local network will disconnect. Existing tunnels, such as Remote Connect or Tailscale HTTPS, keep working. Stardust will restart.":
+    "通过本地网络连接的设备将会断开。现有隧道（如第三方远程连接或 Tailscale HTTPS）会继续工作。星尘将会重启。",
+  "Run multi-step workflows from files in the workflows folder of this server's Stardust home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.":
+    "从此服务器星尘主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
+  "Agents send no feedback to the upstream team.": "智能体不会向 上游团队发送反馈。",
+  "When you ask, agents show you a short report about Stardust and send it to the upstream team if you approve.":
+    "当你要求时，智能体会向你展示一份关于星尘的简短报告，经你批准后发送给 上游团队。",
+  "Agents also report Stardust problems they hit on their own, such as a Stardust tool that failed.":
+    "智能体还会主动报告自己遇到的星尘问题，例如星尘工具运行失败。",
+  "Revoke the linked session in {label}''s Sharing & access to end the session there too.":
+    "在 {label} 的“共享与访问”中撤销已关联的会话，即可结束对方的连接。",
+  "Your session does not have permission to manage Remote Connect access.":
+    "当前会话无权管理第三方远程连接访问权限。",
+  "Remote Connect linked": "已连接第三方远程连接",
+  "Remote Connect tunnel disabled": "已停用第三方远程连接隧道",
+  "Remote Connect unlinked": "已断开第三方远程连接",
+  "This environment is available through Remote Connect.": "此环境现可通过第三方远程连接访问。",
+  "This environment is no longer available through Remote Connect.":
+    "此环境已无法通过第三方远程连接访问。",
+  "This environment was removed from Remote Connect. Turn it on to link it again.":
+    "此环境已从第三方远程连接移除。打开它即可重新关联。",
+  "Remote Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Remote Connect on to repair it.":
+    "第三方远程连接已不同步。此环境的关联只用于发布智能体活动，因此其他设备无法连接。请打开第三方远程连接以修复。",
+  "This environment was removed from Remote Connect. Run `t3 connect link` on the host to link it again.":
+    "此环境已从第三方远程连接移除。请在主机上运行 `t3 connect link` 重新关联。",
+  "Send activity to mobile notifications and Live Activities without Remote Connect.":
+    "无需第三方远程连接，即可将动态发送到移动端通知和实时活动。",
+  "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: Remote Connect only forwards requests and stores nothing.":
+    "此环境离线时，最多保留 Webhook 请求 24 小时，然后再投递。关闭后：第三方远程连接只转发请求，不保存任何内容。",
+  "Remote Connect is not configured in this build.": "此版本未配置第三方远程连接。",
+  "Click “Add environment” to pair another environment, or connect one from Remote Connect.":
+    "点击“添加环境”以配对其他环境，也可以从第三方远程连接连接环境。",
+  "The Stardust GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.":
+    "星尘的 GNOME 扩展可以捕获其他窗口并带入草稿。安装后请退出登录一次。",
+  "Enable Stardust SnapShots to start capturing windows.": "启用星尘 SnapShots 以开始捕获窗口。",
+  "Check Stardust SnapShots in GNOME Extensions, then try again.":
+    "请在 GNOME Extensions 中检查星尘 SnapShots，然后重试。",
+  "Show original source": "查看源码原文",
+  "Activity details": "活动详情",
+  "Provider error": "模型服务错误",
+  "Provider turn failed.": "这次模型调用失败，服务未提供具体原因。",
+  "Claude Code closed the connection before returning a final result.":
+    "Claude Code 在返回最终结果前关闭了连接。",
+  "External Chat": "第三方聊天服务",
+  "Show original message": "查看消息原文",
 };

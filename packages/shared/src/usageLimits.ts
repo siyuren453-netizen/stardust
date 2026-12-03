@@ -23,6 +23,8 @@ import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
+export { quotaReadingStale } from "./quotaFreshness.ts";
+
 const MINUTE = 60_000;
 
 export function antigravityQuotaPool(model: string): "gemini" | "third-party" | undefined {
@@ -148,7 +150,7 @@ export const CHATGPT_WORKSPACE_USAGE_LIMIT_CODE =
   "subscription_sharing_workplace_individual_usage_limit_exceeded";
 /** OpenAI's partner guidelines fix this wording; the user sends it to their admin themselves. */
 export const CHATGPT_WORKSPACE_ADMIN_REQUEST =
-  "I've reached the limit for using my ChatGPT plan in T3 Code. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!";
+  "I've reached the limit for using my ChatGPT plan in Stardust. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!";
 
 export function usesChatGptSharing(provider: ServerProvider | null | undefined): boolean {
   return provider?.auth.status === "authenticated" && provider.auth.subscriptionSharing === true;
@@ -1268,6 +1270,8 @@ export function collectProviderUsageLimits(
 
 export interface QuotaAccount {
   readonly id: string;
+  readonly equivalentIds?: readonly string[];
+  readonly migratedIds?: ReadonlyArray<{ readonly previous: string; readonly current: string }>;
   readonly driver: ProviderDriverKind;
   readonly label: string;
   readonly alias: string;
@@ -1311,7 +1315,32 @@ function preferenceId(value: string): string {
     hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
   return hash.toString(36);
 }
-export function quotaAccounts(presentations: Presentations): readonly QuotaAccount[] {
+export function quotaAccounts(
+  presentations: Presentations,
+  migration?: { readonly previous: string; readonly current: string } | null,
+): readonly QuotaAccount[] {
+  function preferenceIds(key: string, instances: QuotaAccount["instances"] = []) {
+    // A pooled login can appear through several machines. Its first reporting row can change.
+    const keys = new Set([
+      key,
+      ...instances.map((instance) => `${instance.environmentId}:${instance.instanceId}`),
+    ]);
+    const equivalentIds = [...keys].filter((other) => other !== key).map(preferenceId);
+    const localKeys = migration
+      ? [...keys].filter((candidate) => candidate.startsWith(`${migration.current}:`))
+      : [];
+    const migratedIds = migration
+      ? localKeys.map((candidate) => ({
+          previous: preferenceId(migration.previous + candidate.slice(migration.current.length)),
+          current: preferenceId(candidate),
+        }))
+      : [];
+    return {
+      id: preferenceId(key),
+      ...(equivalentIds.length ? { equivalentIds } : {}),
+      ...(migratedIds.length ? { migratedIds } : {}),
+    };
+  }
   // Failed probes can retain usable cached windows. Unsupported accounts cannot.
   const cached = new Map(
     [...presentations].map(([id, p]) => [
@@ -1384,7 +1413,7 @@ export function quotaAccounts(presentations: Presentations): readonly QuotaAccou
         : (account.plan ?? "");
     const label = LABELS[account.driver] ?? String(account.driver);
     return {
-      id: preferenceId(account.key),
+      ...preferenceIds(account.key, account.instances),
       driver: account.driver,
       label,
       alias,
@@ -1419,7 +1448,7 @@ export function quotaAccounts(presentations: Presentations): readonly QuotaAccou
           : (provider.auth.label ?? "");
       const label = LABELS[provider.driver] ?? (alias || String(provider.driver));
       accounts.push({
-        id: preferenceId(`${environmentId}:${provider.instanceId}`),
+        ...preferenceIds(`${environmentId}:${provider.instanceId}`),
         driver: provider.driver,
         label,
         alias,
@@ -1444,20 +1473,4 @@ export function quotaAccounts(presentations: Presentations): readonly QuotaAccou
       title: (siblings.get(a.driver) ?? 0) > 1 ? a.name || `${a.label} ${index}` : a.label,
     };
   });
-}
-
-export function quotaReadingStale(
-  limits: ServerProviderUsageLimits | undefined,
-  now: number,
-  connected = true,
-  failed = false,
-) {
-  const checked = Date.parse(limits?.checkedAt ?? "");
-  return (
-    !connected ||
-    failed ||
-    limits?.unavailable?.reason === "probeFailed" ||
-    !Number.isFinite(checked) ||
-    now - checked > 10 * 60_000
-  );
 }

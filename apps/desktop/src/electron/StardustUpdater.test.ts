@@ -110,6 +110,32 @@ function extractStardustError(exit: Exit.Exit<unknown, unknown>): StardustUpdate
   return error instanceof StardustUpdateError ? error : null;
 }
 
+function findDownloadedAsset(cacheRoot: string, assetName: string): string {
+  const candidates = NodeFS.readdirSync(cacheRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => NodePath.join(cacheRoot, entry.name, assetName))
+    .filter((candidate) => NodeFS.existsSync(candidate))
+    .sort((left, right) => NodeFS.statSync(right).mtimeMs - NodeFS.statSync(left).mtimeMs);
+  if (candidates.length === 0) throw new Error(`no downloaded asset under ${cacheRoot}`);
+  return candidates[0]!;
+}
+
+function findAllDownloadedAssets(cacheRoot: string, assetName: string): string[] {
+  return NodeFS.readdirSync(cacheRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => NodePath.join(cacheRoot, entry.name, assetName))
+    .filter((candidate) => NodeFS.existsSync(candidate));
+}
+
+function findDownloadedPart(cacheRoot: string, assetName: string): string {
+  const candidates = NodeFS.readdirSync(cacheRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => NodePath.join(cacheRoot, entry.name, `${assetName}.part`))
+    .filter((candidate) => NodeFS.existsSync(candidate));
+  if (candidates.length === 0) throw new Error(`no partial asset under ${cacheRoot}`);
+  return candidates[0]!;
+}
+
 function createUpdaterFixture(options: {
   readonly cacheRoot?: string;
   readonly handleDownload: (
@@ -191,7 +217,6 @@ describe("StardustUpdater resilience and active-work protection", () => {
           yield* first.service.checkForUpdates;
           yield* first.service.downloadUpdate;
           first.dispose();
-          const assetPath = NodePath.join(first.cacheRoot, "2.7.0", ASSET_NAME);
 
           const restarted = createUpdaterFixture({ cacheRoot: first.cacheRoot, handleDownload });
           yield* restarted.service.checkForUpdates;
@@ -201,17 +226,22 @@ describe("StardustUpdater resilience and active-work protection", () => {
           });
           yield* restarted.service.downloadUpdate;
           expect(restarted.downloadAttempts()).toBe(0);
-          expect(downloads).toEqual([assetPath]);
+          expect(downloads.length).toBe(1);
+          expect(NodeFS.readFileSync(downloads[0]!)).toEqual(FULL_PAYLOAD);
           restarted.dispose();
 
-          NodeFS.writeFileSync(assetPath, Buffer.alloc(FULL_PAYLOAD.length, 7));
+          for (const reusedPath of findAllDownloadedAssets(first.cacheRoot, ASSET_NAME)) {
+            NodeFS.writeFileSync(reusedPath, Buffer.alloc(FULL_PAYLOAD.length, 7));
+          }
           const corrupted = createUpdaterFixture({ cacheRoot: first.cacheRoot, handleDownload });
           yield* corrupted.service.checkForUpdates;
           yield* Effect.all([corrupted.service.downloadUpdate, corrupted.service.downloadUpdate], {
             concurrency: "unbounded",
           });
           expect(corrupted.downloadAttempts()).toBe(1);
-          expect(NodeFS.readFileSync(assetPath)).toEqual(FULL_PAYLOAD);
+          expect(NodeFS.readFileSync(findDownloadedAsset(first.cacheRoot, ASSET_NAME))).toEqual(
+            FULL_PAYLOAD,
+          );
           corrupted.dispose();
         }),
       ),
@@ -264,8 +294,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
         ]);
         expect(fixture.progressEvents.at(-1)?.percent).toBe(100);
 
-        const versionDir = NodePath.join(fixture.cacheRoot, "2.7.0");
-        const finalFile = NodePath.join(versionDir, ASSET_NAME);
+        const finalFile = findDownloadedAsset(fixture.cacheRoot, ASSET_NAME);
         expect(NodeFS.readFileSync(finalFile)).toEqual(FULL_PAYLOAD);
         expect(NodeFS.existsSync(`${finalFile}.part`)).toBe(false);
         expect(NodeFS.existsSync(`${finalFile}.part.meta.json`)).toBe(false);
@@ -300,7 +329,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
 
         expect(fixture.downloadAttempts()).toBe(2);
         expect(fixture.sleeps).toEqual([1_000]);
-        const finalFile = NodePath.join(fixture.cacheRoot, "2.7.0", ASSET_NAME);
+        const finalFile = findDownloadedAsset(fixture.cacheRoot, ASSET_NAME);
         expect(NodeFS.readFileSync(finalFile)).toEqual(FULL_PAYLOAD);
         expect(fixture.progressEvents.at(-1)).toMatchObject({
           percent: 100,
@@ -377,7 +406,9 @@ describe("StardustUpdater resilience and active-work protection", () => {
 
           expect(requestRanges).toEqual(["bytes=16-", undefined]);
           expect(sleeps).toEqual([]);
-          expect(NodeFS.readFileSync(NodePath.join(versionDir, ASSET_NAME))).toEqual(FULL_PAYLOAD);
+          expect(NodeFS.readFileSync(findDownloadedAsset(cacheRoot, ASSET_NAME))).toEqual(
+            FULL_PAYLOAD,
+          );
         }),
       ),
   );
@@ -462,8 +493,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
           expect(persistent.downloadAttempts()).toBe(4);
           expect(persistent.sleeps).toEqual([1_000, 2_000, 4_000]);
 
-          const partialPath = NodePath.join(persistent.cacheRoot, "2.7.0", `${ASSET_NAME}.part`);
-          expect(NodeFS.existsSync(partialPath)).toBe(true);
+          const partialPath = findDownloadedPart(persistent.cacheRoot, ASSET_NAME);
           expect(NodeFS.statSync(partialPath).size).toBe(12);
 
           // A subsequent download reuses the persisted .part file.
@@ -471,7 +501,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
           yield* persistent.service.downloadUpdate;
           expect(persistent.downloadAttempts()).toBe(5);
           expect(
-            NodeFS.readFileSync(NodePath.join(persistent.cacheRoot, "2.7.0", ASSET_NAME)),
+            NodeFS.readFileSync(findDownloadedAsset(persistent.cacheRoot, ASSET_NAME)),
           ).toEqual(FULL_PAYLOAD);
         }),
       ),
@@ -531,7 +561,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
         useNewAsset = true;
         yield* fixture.service.checkForUpdates;
         yield* fixture.service.downloadUpdate;
-        expect(NodeFS.readFileSync(NodePath.join(fixture.cacheRoot, "2.7.0", ASSET_NAME))).toEqual(
+        expect(NodeFS.readFileSync(findDownloadedAsset(fixture.cacheRoot, ASSET_NAME))).toEqual(
           otherPayload,
         );
       }),

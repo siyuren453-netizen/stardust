@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText } from "../../i18n";
 import { isTemporaryFolder } from "../../projectMemberSelection";
 import type { Project, SidebarThreadSummary } from "../../types";
@@ -20,7 +21,7 @@ export function folderDisplayName(
   project: Pick<FolderProject, "title" | "workspaceRoot" | "hasCustomTitle">,
   isScratch: boolean,
 ): string {
-  if (!isScratch) return project.title;
+  if (!isScratch) return stardustDisplayText(project.title);
   const base =
     project.workspaceRoot
       .replace(/[\\/]+$/, "")
@@ -28,7 +29,7 @@ export function folderDisplayName(
       .at(-1) ?? "";
   const generic =
     project.hasCustomTitle === false || project.title.trim() === "" || project.title === base;
-  return generic ? uiText("Temporary conversation") : project.title;
+  return generic ? uiText("Temporary conversation") : stardustDisplayText(project.title);
 }
 
 export function draftFolderSections<T extends FolderProject>(input: {
@@ -61,6 +62,7 @@ export function draftFolderSections<T extends FolderProject>(input: {
     ? live
         .filter(
           (project) =>
+            stardustDisplayText(project.title).toLowerCase().includes(query) ||
             project.title.toLowerCase().includes(query) ||
             project.workspaceRoot.toLowerCase().includes(query),
         )

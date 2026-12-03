@@ -60,6 +60,29 @@ describe("ReadOnlySourcePreview", () => {
     );
   });
 
+  it("reveals internal identifiers only on request when streamed source changes", async () => {
+    await getSyntaxHighlighterPromise("text");
+    const show = (name: string, text: string) => (
+      <div className="flex h-100 flex-col">
+        <ReadOnlySourcePreview name={name} text={text} cacheKey={name + text.length} />
+      </div>
+    );
+    await using screen = await render(show("build.txt", "first line"));
+    const original = "first line\nimport '@t3tools/shared';";
+    await screen.rerender(show("build.txt", original));
+    expect(screen.container.querySelector("diffs-container")).toBeNull();
+    await screen.getByRole("button", { name: "Show original source" }).click();
+    const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+    await vi.waitFor(() => expect(root()?.textContent).toContain("@t3tools/shared"));
+    await screen.rerender(show("build.txt", original + "\nuseT3Client()"));
+    await vi.waitFor(() => expect(root()?.textContent).toContain("useT3Client()"));
+    await screen.rerender(show("other.txt", "const T3App = 1"));
+    expect(root()).toBeUndefined();
+    await expect
+      .element(screen.getByRole("button", { name: "Show original source" }))
+      .toBeVisible();
+  });
+
   it("updates rendered text and search matches when text changes without remounting", async () => {
     await getSyntaxHighlighterPromise("typescript");
     await using screen = await render(
