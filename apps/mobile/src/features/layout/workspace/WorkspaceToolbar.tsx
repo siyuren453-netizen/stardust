@@ -8,11 +8,11 @@ import {
   useNavigationState,
 } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
-import { Pressable, StyleSheet } from "react-native";
+import { Pressable, View } from "react-native";
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { AppText } from "../../../components/ui/AppText";
+import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
 import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -77,6 +77,9 @@ export function WorkspaceToolbar(props: {
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
+  const hasUnreadTransfers = useFileTransferBadge(
+    selectedTab === "threads" && tabActive && focused,
+  );
   const tab = workspace.state.tabs[selectedTab];
   const searchLabel = m(
     SEARCH_LABELS[
@@ -232,78 +235,45 @@ export function WorkspaceToolbar(props: {
         </Toolbar>
       ) : (
         <Toolbar placement="right">
+          {selectedTab === "threads" && tab.searchMode === "resting" ? (
+            activeFileTransfer === null && !hasUnreadTransfers ? (
+              <Toolbar.Button
+                identifier="workspace-file-transfer"
+                accessibilityLabel={gt("File Transfer")}
+                icon="arrow.left.arrow.right"
+                tintColor={rainyTokens?.accent}
+                separateBackground
+                onPress={() => navigation.navigate("FileTransfer")}
+              />
+            ) : (
+              <Toolbar.Custom key="workspace-file-transfer-active">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    activeFileTransfer === null
+                      ? gt("File Transfer, new items")
+                      : activeFileTransfer.percent !== null
+                        ? gt("File Transfer, {percent}% complete", {
+                            percent: activeFileTransfer.percent,
+                          })
+                        : gt("File Transfer, transferring")
+                  }
+                  onPress={() => navigation.navigate("FileTransfer")}
+                  className="size-[44px] items-center justify-center active:opacity-70"
+                >
+                  <SymbolView
+                    name="arrow.left.arrow.right"
+                    size={18}
+                    tintColorClassName="accent-icon"
+                  />
+                  <View className="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary" />
+                </Pressable>
+              </Toolbar.Custom>
+            )
+          ) : null}
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
-          {activeFileTransfer !== null ? (
-            <Toolbar.Custom key="workspace-file-transfer-active">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  activeFileTransfer.percent !== null
-                    ? gt("File Transfer, {percent}% complete", {
-                        percent: activeFileTransfer.percent,
-                      })
-                    : gt("File Transfer, transferring")
-                }
-                onPress={() => navigation.navigate("FileTransfer")}
-                style={({ pressed }) => ({
-                  height: 36,
-                  paddingHorizontal: 10,
-                  borderRadius: 18,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                  backgroundColor:
-                    rainyTokens?.statusAccentBg ??
-                    (themeAppearance === "dark"
-                      ? "rgba(59, 158, 255, 0.16)"
-                      : "rgba(0, 113, 227, 0.1)"),
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor:
-                    themeAppearance === "dark"
-                      ? "rgba(59, 158, 255, 0.34)"
-                      : "rgba(0, 113, 227, 0.24)",
-                  opacity: pressed ? 0.72 : 1,
-                })}
-              >
-                <SymbolView
-                  name="arrow.left.arrow.right"
-                  size={14}
-                  tintColor={
-                    rainyTokens?.accent ?? (themeAppearance === "dark" ? "#3B9EFF" : "#0071E3")
-                  }
-                  type="monochrome"
-                  weight="semibold"
-                />
-                <AppText
-                  textRole="micro"
-                  numberOfLines={1}
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: 12,
-                      lineHeight: 16,
-                      fontWeight: "600",
-                      color:
-                        rainyTokens?.accent ?? (themeAppearance === "dark" ? "#3B9EFF" : "#0071E3"),
-                    },
-                  ]}
-                >
-                  {activeFileTransfer.percent !== null ? `${activeFileTransfer.percent}%` : "···"}
-                </AppText>
-              </Pressable>
-            </Toolbar.Custom>
-          ) : (
-            <Toolbar.Button
-              identifier="workspace-file-transfer"
-              accessibilityLabel={gt("File Transfer")}
-              icon="arrow.left.arrow.right"
-              tintColor={rainyTokens?.accent}
-              separateBackground
-              onPress={() => navigation.navigate("FileTransfer")}
-            />
-          )}
           {compose === null ||
           isDuoDevice(deviceType) ||
           (deviceType === "pad" && layout.usesSplitView) ||

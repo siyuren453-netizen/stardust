@@ -48,6 +48,7 @@ import {
   HOST_SEARCH_DEBOUNCE_MS,
   type FileTransferScreenProps,
 } from "./fileTransferScreenPresentation";
+import { markFileTransferItemsSeen } from "./useFileTransferBadge";
 import { delayWithSignal, openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
 
 let lastSelectedFileTransferTab: ActiveTab = "dropbox";
@@ -376,6 +377,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         const currentVersion = latestVersionByHostRef.current.get(hostKey) ?? null;
         if (!shouldApplyTransferList(versionAtStart, currentVersion, result.version)) return true;
         latestVersionByHostRef.current.set(hostKey, result.version);
+        markFileTransferItemsSeen(hostKey, result.items);
         setSyncStateByHost((prevByHost) => ({
           ...prevByHost,
           [hostKey]: {

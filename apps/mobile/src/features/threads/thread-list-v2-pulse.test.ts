@@ -64,63 +64,30 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("renders single-row GlimmerHeaderTitle in top bar without blank spacer and keeps 10s gated metrics readout in HomeGlimmerStatusBar", () => {
+  it("keeps the transfer shortcut in both home headers", () => {
     expect(iosRootSource).toContain("GlimmerHeaderTitle");
-    expect(iosRootSource).not.toContain("width: 1, height: 1");
     expect(androidHeaderSource).toContain("GlimmerHeaderTitle");
-    expect(androidHeaderSource).not.toContain("width: 1, height: 1");
-    expect(statusBarSource).not.toContain("getGlimmerLargeTitleStyle");
-    expect(statusBarSource).toContain("GLIMMER_TABULAR_NUM_STYLE");
-    expect(statusBarSource).toContain("10_000");
-    expect(statusBarSource).toContain("resolveMobileSystemMetricsConnection");
-    expect(statusBarSource).toContain("parseMobileSystemMetricsPayload");
-    expect(statusBarSource).toContain("useAppActive");
-    expect(statusBarSource).toContain("shouldPollHomeGlimmerStatusBar");
+    expect(iosToolbarSource).toContain('identifier="workspace-file-transfer"');
+    expect(androidHeaderSource).toContain("props.onOpenFileTransfer");
   });
 
-  it("renders inverted confirmation card and live-clocked running hero gated on visibility and foreground state", () => {
-    expect(heroSectionSource).toContain("getGlimmerHeroTimerStyle");
-    expect(heroSectionSource).toContain("formatGlimmerClockDuration");
-    expect(heroSectionSource).toContain("useVisibleSecondClock");
-    expect(heroSectionSource).toContain("useAppActive");
-    expect(heroSectionSource).toContain("extractHomeGlimmerHeroThreads");
-  });
-
-  it("uses native View backgroundColor + linear-gradient (never react-native-svg) and renders all active tasks without truncating", () => {
-    // react-native-svg <Svg width="100%" height="100%"> freezes initial height on iOS Fabric when
-    // multi-session hero cards grow, leaving white text unreadable over the pale light page background.
-    const heroCode = heroSectionSource.replace(/\/\/.*$/gm, "");
-    expect(heroCode).not.toMatch(/from\s+["']react-native-svg["']/);
-    expect(heroCode).not.toContain("<Svg");
-    expect(heroCode).toContain("backgroundColor: tokens.heroGradient[0]");
-    expect(heroCode).toContain("experimental_backgroundImage:");
-    expect(heroCode).toContain("props.runningThreads.map");
-    expect(heroCode).not.toContain("props.runningThreads.slice(1, 3)");
-    expect(heroCode).toContain("props.attentionThreads.slice(1)");
-  });
-
-  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, HomeGlimmerActiveAssistantsCard, and segmented sessions/assistants header in HomeScreen", () => {
-    expect(homeScreenSource).not.toContain("HomeGlassFilterBar");
-    expect(homeScreenSource).not.toContain("含助手");
-    expect(homeScreenSource).not.toContain("assistants:toggle");
+  it("shows at most two active shortcuts by default and leaves recent conversations reachable", () => {
+    expect(heroSectionSource).toContain("activities.slice(0, VISIBLE_ACTIVITY_COUNT)");
+    expect(heroSectionSource).toContain("const VISIBLE_ACTIVITY_COUNT = 2");
+    expect(heroSectionSource).not.toContain("experimental_backgroundImage");
     expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
-    expect(homeScreenSource).toContain("HomeGlimmerHeroSection");
-    expect(homeScreenSource).toContain("HomeGlimmerActiveAssistantsCard");
-    expect(homeScreenSource).toContain("extractHomeGlimmerHeroSessions");
-    expect(homeScreenSource).toContain("extractHomeActiveAssistantThreads");
-    expect(homeScreenSource).toContain("collectHomeActiveAssistantThreadKeys");
-    expect(homeScreenSource).toContain("filterHomeThreadsByScope");
-    expect(homeScreenSource).toContain("HomeScopeSegmentedSwitch");
+    expect(homeScreenSource).toContain("HomeGlimmerQuotaSummary");
     expect(homeScreenSource).toContain("HomeGlimmerThreadsSectionHeader");
+    expect(homeScreenSource).not.toContain("HomeGlimmerActiveAssistantsCard");
+    expect(homeScreenSource).not.toContain("HomeScopeSegmentedSwitch");
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
-    expect(heroSectionSource).toContain("export const HomeGlimmerActiveAssistantsCard");
-    expect(androidHeaderSource).not.toContain("onOpenSystemMetrics");
-    expect(iosToolbarSource).not.toContain("workspace-system-metrics");
   });
 
   it("hides duplicate compact inline model control in existing threads and keeps roomy 30px quick pills", () => {
     expect(threadDetailSource).toContain("hideCompactModelControl={!props.draftMode}");
-    expect(threadDetailSource).toContain("gap: 8");
+    expect(threadDetailSource).toContain("<ContextUsagePill");
+    expect(threadDetailSource).toContain('gt("Conversation tools")');
+    expect(threadDetailSource).not.toContain("<PixelPetStage");
     expect(threadDetailSource).toContain("h-[30px]");
     expect(threadComposerSource).toContain(
       "props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl",

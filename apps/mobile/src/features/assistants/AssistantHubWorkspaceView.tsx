@@ -1,5 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub workspace view intentionally renders concise Chinese UI copy */
-import { useAtomValue } from "@effect/atom-react";
+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { useAtomValue, useAtomSet } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -102,7 +102,7 @@ import {
   syncMobileAssistantReadWatermarks,
   useMobileAssistantVisits,
 } from "../../custom/personalSyncClient";
-import { m } from "../../i18n/messages";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { cn } from "../../lib/cn";
 import { isPdfFile } from "../../lib/filePreview";
@@ -169,6 +169,8 @@ import {
   type AssistantTurnAttempt,
 } from "./assistant-turn";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { panoramicBoardSegmentAtom } from "../board/boardHelpers";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -205,9 +207,10 @@ export interface ButlerHeroPresentationInput {
   readonly unreadCount: number;
   readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
   readonly now?: Date | undefined;
+  readonly locale?: string | undefined;
 }
 
-function formatCompactActivityTime(iso: string, now: Date = new Date()): string {
+function formatCompactActivityTime(iso: string, now: Date = new Date(), locale = "en"): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return "";
   const sameDay =
@@ -219,67 +222,73 @@ function formatCompactActivityTime(iso: string, now: Date = new Date()): string 
     const minutes = String(parsed.getMinutes()).padStart(2, "0");
     return `${hours}:${minutes}`;
   }
-  return `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
+  return parsed.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 export function resolveButlerHeroPresentation(
   input: ButlerHeroPresentationInput,
+  resolve: MessageResolver = m,
 ): ButlerHeroPresentation {
   const cleanedSubtitle = input.subtitle.replace(/\s+/g, " ").trim();
   const cleanedRole = input.role.replace(/\s+/g, " ").trim();
-  const defaultSummary = cleanedSubtitle || cleanedRole || "跨项目统筹任务与进度，轻点开始对话";
-  const timeLabel = formatCompactActivityTime(input.latestActivityAt, input.now);
+  const defaultSummary =
+    cleanedSubtitle || cleanedRole || resolve(msg("Coordinate tasks across projects"));
+  const timeLabel = formatCompactActivityTime(input.latestActivityAt, input.now, input.locale);
 
   if (input.connectionPhase === "offline" || input.connectionPhase === "error") {
     return {
-      statusLabel: "连接中断",
+      statusLabel: resolve(msg("Connection lost")),
       statusTone: "error",
       summaryText:
         input.mood === "error" || input.errorCount > 0
-          ? "上次会话异常，轻点查看与恢复"
-          : "主机连接中断，轻点查看与恢复",
+          ? resolve(msg("Open the conversation to review the last error"))
+          : resolve(msg("Open to check the host connection")),
       timeLabel,
     };
   }
 
   if (input.mood === "waiting" || input.waitingCount > 0) {
     return {
-      statusLabel: "待确认",
+      statusLabel: resolve(msg("Needs attention")),
       statusTone: "waiting",
-      summaryText: cleanedSubtitle || cleanedRole || "有待确认事项，轻点查看处理",
+      summaryText:
+        cleanedSubtitle || cleanedRole || resolve(msg("Open to review pending requests")),
       timeLabel,
     };
   }
 
   if (input.mood === "error" || input.errorCount > 0) {
     return {
-      statusLabel: "会话异常",
+      statusLabel: resolve(msg("Conversation error")),
       statusTone: "error",
-      summaryText: "上次会话异常，轻点查看与恢复",
+      summaryText: resolve(msg("Open the conversation to review the last error")),
       timeLabel,
     };
   }
 
   if (input.mood === "working" || input.runningCount > 0) {
     return {
-      statusLabel: "运行中",
+      statusLabel: resolve(msg("Running")),
       statusTone: "running",
-      summaryText: cleanedSubtitle || cleanedRole || "正在统筹处理任务，轻点查看进度",
+      summaryText: cleanedSubtitle || cleanedRole || resolve(msg("Open to view task progress")),
       timeLabel,
     };
   }
 
   if (input.mood === "unread" || input.unreadCount > 0) {
     return {
-      statusLabel: input.unreadCount > 1 ? `${input.unreadCount} 条未读` : "有新动态",
+      statusLabel:
+        input.unreadCount > 1
+          ? resolve(msg("{count} unread"), { count: input.unreadCount })
+          : resolve(msg("New activity")),
       statusTone: "unread",
-      summaryText: cleanedSubtitle || cleanedRole || "有新的回复动态，轻点查看",
+      summaryText: cleanedSubtitle || cleanedRole || resolve(msg("Open to read the latest reply")),
       timeLabel,
     };
   }
 
   return {
-    statusLabel: "随时待命",
+    statusLabel: resolve(msg("Ready")),
     statusTone: "idle",
     summaryText: defaultSummary,
     timeLabel,
@@ -366,7 +375,7 @@ export function resolveButlerRunningStartedAtMs(input: {
   return earliestMs;
 }
 
-function formatMessageTime(iso: string): string {
+function formatMessageTime(iso: string, locale: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return "";
   const hours = String(parsed.getHours()).padStart(2, "0");
@@ -377,7 +386,12 @@ function formatMessageTime(iso: string): string {
     parsed.getMonth() === now.getMonth() &&
     parsed.getDate() === now.getDate();
   if (sameDay) return `${hours}:${minutes}`;
-  return `${parsed.getMonth() + 1}月${parsed.getDate()}日 ${hours}:${minutes}`;
+  return parsed.toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
@@ -435,6 +449,7 @@ function isRunStatusActive(status: OrchestrationV2RunStatus | null | undefined):
 }
 
 function resolveLiveFeedPhaseLabel(
+  resolve: MessageResolver,
   feed: ReadonlyArray<ThreadFeedEntry> | undefined,
 ): string | null {
   if (!feed || feed.length === 0) return null;
@@ -442,10 +457,10 @@ function resolveLiveFeedPhaseLabel(
     const entry = feed[index];
     if (!entry) continue;
     if (entry.type === "message" && entry.message.role === "assistant" && entry.message.streaming) {
-      return "正在输出回复…";
+      return resolve(msg("Replying…"));
     }
     if (entry.type === "thinking" && entry.providerStartingLabel) {
-      return "正在启动…";
+      return resolve(msg("Starting…"));
     }
   }
   return null;
@@ -453,18 +468,27 @@ function resolveLiveFeedPhaseLabel(
 
 export function resolveAssistantRuntimeStatus(
   input: AssistantRuntimeStatusInput,
+  resolve: MessageResolver = m,
 ): AssistantRuntimeStatusPresentation | null {
   if (input.connectionPhase === "reconnecting") {
-    return { label: "重连中…", tone: "warning", spinning: true };
+    return { label: resolve(msg("Reconnecting…")), tone: "warning", spinning: true };
   }
   if (input.connectionPhase === "connecting") {
-    return { label: "连接主机中…", tone: "warning", spinning: true };
+    return { label: resolve(msg("Connecting to host…")), tone: "warning", spinning: true };
   }
   if (input.connectionPhase === "offline") {
-    return { label: "当前已离线，等待网络恢复", tone: "warning", spinning: false };
+    return {
+      label: resolve(msg("Offline, waiting for connection")),
+      tone: "warning",
+      spinning: false,
+    };
   }
   if (input.connectionPhase === "error") {
-    return { label: "连接中断，等待重连…", tone: "warning", spinning: false };
+    return {
+      label: resolve(msg("Connection lost, reconnecting…")),
+      tone: "warning",
+      spinning: false,
+    };
   }
 
   const pendingApproval =
@@ -472,7 +496,7 @@ export function resolveAssistantRuntimeStatus(
     input.threadShell?.hasPendingApprovals === true ||
     input.threadShell?.pendingSubagentRequest === "approval";
   if (pendingApproval) {
-    return { label: "等待审批…", tone: "waiting", spinning: true };
+    return { label: resolve(msg("Waiting for approval…")), tone: "waiting", spinning: true };
   }
 
   const pendingUserInput =
@@ -480,7 +504,7 @@ export function resolveAssistantRuntimeStatus(
     input.threadShell?.hasPendingUserInput === true ||
     input.threadShell?.pendingSubagentRequest === "user_input";
   if (pendingUserInput) {
-    return { label: "等待你的回复…", tone: "waiting", spinning: true };
+    return { label: resolve(msg("Waiting for your reply…")), tone: "waiting", spinning: true };
   }
 
   const boardStatus = input.threadShell ? classifyBoardStatus(input.threadShell) : null;
@@ -494,30 +518,30 @@ export function resolveAssistantRuntimeStatus(
 
   const phase = input.threadShell?.runtime?.status ?? input.activeRunStatus ?? null;
   if (phase === "preparing") {
-    return { label: "准备环境中…", tone: "active", spinning: true };
+    return { label: resolve(msg("Preparing the environment…")), tone: "active", spinning: true };
   }
   if (phase === "starting") {
-    return { label: "正在启动…", tone: "active", spinning: true };
+    return { label: resolve(msg("Starting…")), tone: "active", spinning: true };
   }
   if (phase === "queued") {
-    return { label: "排队等待中…", tone: "active", spinning: true };
+    return { label: resolve(msg("Queued…")), tone: "active", spinning: true };
   }
   if (phase === "waiting" || input.threadShell?.blockedOnThreadWait === true) {
-    return { label: "等待响应中…", tone: "waiting", spinning: true };
+    return { label: resolve(msg("Waiting for a response…")), tone: "waiting", spinning: true };
   }
 
-  const liveFeedPhase = resolveLiveFeedPhaseLabel(input.feed);
+  const liveFeedPhase = resolveLiveFeedPhaseLabel(resolve, input.feed);
   if (liveFeedPhase !== null) {
     return { label: liveFeedPhase, tone: "active", spinning: true };
   }
 
   if (phase === "running") {
-    return { label: "正在处理…", tone: "active", spinning: true };
+    return { label: resolve(msg("Working…")), tone: "active", spinning: true };
   }
   if (boardStatus?.status === "running") {
     return { label: `${boardStatus.label}…`, tone: "active", spinning: true };
   }
-  return { label: "正在处理…", tone: "active", spinning: true };
+  return { label: resolve(msg("Working…")), tone: "active", spinning: true };
 }
 
 export type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
@@ -593,12 +617,15 @@ export interface AssistantPendingSubagentTask {
   readonly kind: "approval" | "user_input" | "plan";
 }
 
-export function selectAssistantPendingSubagentTasks(input: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentId;
-  readonly assistantThreadId: string;
-  readonly conversationThreadId: string;
-}): ReadonlyArray<AssistantPendingSubagentTask> {
+export function selectAssistantPendingSubagentTasks(
+  input: {
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly environmentId: EnvironmentId;
+    readonly assistantThreadId: string;
+    readonly conversationThreadId: string;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<AssistantPendingSubagentTask> {
   const ownerIds = new Set([input.assistantThreadId, input.conversationThreadId]);
   const results: AssistantPendingSubagentTask[] = [];
   for (const thread of input.threads) {
@@ -624,7 +651,7 @@ export function selectAssistantPendingSubagentTasks(input: {
     results.push({
       environmentId: thread.environmentId,
       threadId,
-      title: thread.title.trim() || "子任务",
+      title: thread.title.trim() || resolve(msg("Subtask")),
       kind,
     });
   }
@@ -703,6 +730,7 @@ function AssistantAttachmentImage(props: {
   readonly attachment: ChatAttachment;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
+  const gt = useGT();
   const previewSource = remoteAttachmentImageSource(
     props.environmentId,
     props.attachment.id,
@@ -726,7 +754,7 @@ function AssistantAttachmentImage(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`预览图片 ${props.attachment.name}`}
+      accessibilityLabel={gt("Preview image {name}", { name: props.attachment.name })}
       onPress={() => props.onPressPreview({ ...previewSource, sourceIdentifier })}
       className="overflow-hidden rounded-2xl border border-border-subtle bg-subtle active:opacity-80"
     >
@@ -756,6 +784,7 @@ function AssistantAttachmentFile(props: {
   readonly onPressVideo: (source: VideoPreviewSource) => void;
   readonly onOpenAttachment: (attachment: ChatFileAttachment) => void;
 }) {
+  const gt = useGT();
   const { attachment } = props;
   const isPdf = isPdfFile(attachment);
   const isVideo = videoMimeType(attachment) !== null;
@@ -790,7 +819,7 @@ function AssistantAttachmentFile(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`打开附件 ${attachment.name}`}
+      accessibilityLabel={gt("Open attachment {name}", { name: attachment.name })}
       onPress={handlePress}
       className={cn(
         "flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3 py-2 active:opacity-75",
@@ -946,6 +975,7 @@ interface AssistantConversationSheetProps {
 }
 
 function AssistantConversationSheet(props: AssistantConversationSheetProps) {
+  const gt = useGT();
   if (!props.open) return null;
 
   const depthTokens = getGlimmerDepthTokens(props.appearance);
@@ -969,7 +999,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
   const trimmedAssistantName = props.assistantName.trim();
 
   return (
-    <Sheet title={trimmedAssistantName || "历史对话"} onClose={props.onClose}>
+    <Sheet title={trimmedAssistantName || gt("Conversation history")} onClose={props.onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -1001,11 +1031,11 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
               },
             ]}
           >
-            {`历史对话 · ${props.conversations.length}`}
+            {gt("Conversation history · {count}", { count: props.conversations.length })}
           </AppText>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="新对话"
+            accessibilityLabel={gt("New conversation")}
             disabled={!props.canOperate || props.startingConversation}
             onPress={() => {
               void Haptics.selectionAsync().catch(() => undefined);
@@ -1037,7 +1067,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                 includeFontPadding: false,
               }}
             >
-              新对话
+              {gt("New conversation")}
             </AppText>
           </Pressable>
         </View>
@@ -1054,7 +1084,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
           {props.conversations.length === 0 ? (
             <View style={{ alignItems: "center", paddingHorizontal: 16, paddingVertical: 28 }}>
               <AppText style={{ fontSize: 14, color: secondaryText, includeFontPadding: false }}>
-                暂无历史对话
+                {gt("No conversation history yet")}
               </AppText>
             </View>
           ) : (
@@ -1091,7 +1121,11 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityState={{ selected: isCurrent }}
-                    accessibilityLabel={`切换到${displayTitle}${item.isRoot ? "（主对话）" : ""}`}
+                    accessibilityLabel={
+                      item.isRoot
+                        ? gt("Switch to main conversation {title}", { title: displayTitle })
+                        : gt("Switch to {title}", { title: displayTitle })
+                    }
                     onPress={() => {
                       void Haptics.selectionAsync().catch(() => undefined);
                       props.onSelectConversation(item.id);
@@ -1172,7 +1206,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                                 includeFontPadding: false,
                               }}
                             >
-                              主对话
+                              {gt("Main conversation")}
                             </AppText>
                           </View>
                         ) : null}
@@ -1228,7 +1262,9 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                   {canDelete ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`删除对话 ${displayTitle}`}
+                      accessibilityLabel={gt("Delete conversation {title}", {
+                        title: displayTitle,
+                      })}
                       disabled={props.deletingConversationId != null}
                       onPress={() => {
                         void Haptics.selectionAsync().catch(() => undefined);
@@ -1280,6 +1316,9 @@ export function MobileAssistantConversationView(props: {
   readonly onOpenFullThread: (environmentId?: EnvironmentId, threadId?: string) => void;
   readonly onSwitchConversation?: ((conversationThreadId: string) => void) | undefined;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const locale = useLocale();
   const { onBack } = props;
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
@@ -1374,12 +1413,15 @@ export function MobileAssistantConversationView(props: {
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const activePendingApproval = pendingRequests?.approvals[0] ?? null;
   const activePendingUserInput = pendingRequests?.userInputs[0] ?? null;
-  const pendingSubagentTasks = selectAssistantPendingSubagentTasks({
-    threads: allThreadShells,
-    environmentId,
-    assistantThreadId: props.chat.assistantThreadId,
-    conversationThreadId: props.chat.conversationThreadId,
-  });
+  const pendingSubagentTasks = selectAssistantPendingSubagentTasks(
+    {
+      threads: allThreadShells,
+      environmentId,
+      assistantThreadId: props.chat.assistantThreadId,
+      conversationThreadId: props.chat.conversationThreadId,
+    },
+    messages,
+  );
   const firstChildApproval = childApprovals[0] ?? null;
   const subagentJumpBanner = (() => {
     if (firstChildApproval) {
@@ -1388,25 +1430,33 @@ export function MobileAssistantConversationView(props: {
         threadId: String(firstChildApproval.thread.threadId),
         label:
           childApprovals.length > 1
-            ? `${childApprovals.length} 个子任务等待审批（优先：${firstChildApproval.title}），点此直达`
-            : `子任务「${firstChildApproval.title}」等待审批，点此直达处理`,
+            ? gt("{count} subtasks need approval. Open {title}.", {
+                count: childApprovals.length,
+                title: firstChildApproval.title,
+              })
+            : gt("Open {title} to review its approval request", {
+                title: firstChildApproval.title,
+              }),
       };
     }
     const firstPendingChild = pendingSubagentTasks[0];
     if (firstPendingChild) {
       const kindText =
         firstPendingChild.kind === "approval"
-          ? "等待审批"
+          ? gt("Awaiting approval")
           : firstPendingChild.kind === "user_input"
-            ? "等待你的回复"
-            : "方案待确认";
+            ? gt("Waiting for your reply")
+            : gt("Plan awaiting confirmation");
       return {
         environmentId: firstPendingChild.environmentId,
         threadId: firstPendingChild.threadId,
         label:
           pendingSubagentTasks.length > 1
-            ? `${pendingSubagentTasks.length} 个子任务待处理（优先：${firstPendingChild.title}），点此直达`
-            : `子任务「${firstPendingChild.title}」${kindText}，点此直达处理`,
+            ? gt("{count} subtasks need attention. Open {title}.", {
+                count: pendingSubagentTasks.length,
+                title: firstPendingChild.title,
+              })
+            : gt("{title}: {status}", { title: firstPendingChild.title, status: kindText }),
       };
     }
     if (
@@ -1418,8 +1468,8 @@ export function MobileAssistantConversationView(props: {
         threadId: props.chat.conversationThreadId,
         label:
           threadShell.pendingSubagentRequest === "approval"
-            ? "子任务有待审批操作，点此前往完整会话处理"
-            : "子任务等待你的回复，点此前往完整会话处理",
+            ? gt("Open the full conversation to review a subtask approval")
+            : gt("Open the full conversation to answer a subtask"),
       };
     }
     return null;
@@ -1442,13 +1492,16 @@ export function MobileAssistantConversationView(props: {
     (pendingRuntimeRequest !== null ||
       threadShell?.hasPendingApprovals === true ||
       threadShell?.hasPendingUserInput === true);
-  const runtimeStatus = resolveAssistantRuntimeStatus({
-    threadShell,
-    activeRunStatus: activeRun?.status ?? null,
-    pendingRequestKind,
-    connectionPhase: props.connectionPhase,
-    feed,
-  });
+  const runtimeStatus = resolveAssistantRuntimeStatus(
+    {
+      threadShell,
+      activeRunStatus: activeRun?.status ?? null,
+      pendingRequestKind,
+      connectionPhase: props.connectionPhase,
+      feed,
+    },
+    messages,
+  );
   const runtimeStatusIndicatorColor =
     runtimeStatus?.tone === "warning" || runtimeStatus?.tone === "waiting"
       ? "accent-warning-foreground"
@@ -1589,7 +1642,10 @@ export function MobileAssistantConversationView(props: {
     if (sendingRef.current || operateDenied) return;
     const threadSettings = projection?.thread;
     if (!threadSettings) {
-      Dialog.alert("无法发送", "会话仍在加载，请稍候再试或点击右上角打开完整会话。");
+      Dialog.alert(
+        gt("Could not send"),
+        gt("The conversation is loading. Try again or open the full conversation."),
+      );
       return;
     }
     const dispatchMode = resolveAssistantComposerDispatchMode({
@@ -1641,7 +1697,10 @@ export function MobileAssistantConversationView(props: {
     };
     await send()
       .catch((error: unknown) => {
-        Dialog.alert("发送失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+        Dialog.alert(
+          gt("Message failed to send"),
+          errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+        );
       })
       .finally(() => {
         sendingRef.current = false;
@@ -1673,7 +1732,10 @@ export function MobileAssistantConversationView(props: {
     setRespondingApprovalId((current) => (current === requestId ? null : current));
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert("审批提交失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      Dialog.alert(
+        gt("Could not submit approval"),
+        errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+      );
     }
     return result;
   };
@@ -1748,7 +1810,10 @@ export function MobileAssistantConversationView(props: {
     setRespondingUserInputId((current) => (current === requestId ? null : current));
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert("提交回复失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      Dialog.alert(
+        gt("Could not submit reply"),
+        errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+      );
       return;
     }
     setUserInputDrafts((current) => {
@@ -1771,7 +1836,10 @@ export function MobileAssistantConversationView(props: {
     setRespondingUserInputId((current) => (current === requestId ? null : current));
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert("忽略失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      Dialog.alert(
+        gt("Could not dismiss"),
+        errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+      );
     }
   };
 
@@ -1826,7 +1894,10 @@ export function MobileAssistantConversationView(props: {
       projection?.thread.runtimeMode ??
       DEFAULT_RUNTIME_MODE;
     if (!targetProjectId || !targetModelSelection) {
-      Dialog.alert("无法开启新对话", "助手配置仍在同步，请稍候再试。");
+      Dialog.alert(
+        gt("Could not start a conversation"),
+        gt("Assistant settings are still syncing. Try again in a moment."),
+      );
       return;
     }
     void Haptics.selectionAsync();
@@ -1855,7 +1926,10 @@ export function MobileAssistantConversationView(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert("无法开启新对话", errorDisplayMessage(error, m) ?? "请稍后重试。");
+        Dialog.alert(
+          gt("Could not start a conversation"),
+          errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+        );
       }
       return;
     }
@@ -1877,9 +1951,11 @@ export function MobileAssistantConversationView(props: {
       return;
     }
     Dialog.confirm({
-      title: `删除对话「${item.title || "该对话"}」？`,
-      message: "仅删除这条历史对话，不会删除助手本体及其他对话，此操作不可撤销。",
-      confirmText: "删除对话",
+      title: gt("Delete conversation {title}?", { title: item.title || gt("Conversation") }),
+      message: gt(
+        "This permanently deletes this conversation. Other conversations and the assistant are kept.",
+      ),
+      confirmText: gt("Delete conversation"),
       destructive: true,
       onConfirm: () => {
         void (async () => {
@@ -1892,7 +1968,10 @@ export function MobileAssistantConversationView(props: {
           if (result._tag === "Failure") {
             if (!isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
-              Dialog.alert("删除对话失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+              Dialog.alert(
+                gt("Could not delete the conversation"),
+                errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+              );
             }
             return;
           }
@@ -1917,10 +1996,10 @@ export function MobileAssistantConversationView(props: {
     if (operateDenied || deletingAssistant) return;
     Dialog.confirm({
       title: props.chat.isButler
-        ? `删除常驻管家「${props.chat.name}」？`
-        : `删除助手「${props.chat.name}」？`,
-      message: "将删除该助手及其历史对话记录，此操作不可撤销。",
-      confirmText: "删除助手",
+        ? gt("Delete butler {name}?", { name: props.chat.name })
+        : gt("Delete assistant {name}?", { name: props.chat.name }),
+      message: gt("This permanently deletes the assistant and its conversation history."),
+      confirmText: gt("Delete assistant"),
       destructive: true,
       onConfirm: () => {
         void (async () => {
@@ -1947,7 +2026,10 @@ export function MobileAssistantConversationView(props: {
           setDeletingAssistant(false);
           if (rootResult._tag === "Failure" && !isAtomCommandInterrupted(rootResult)) {
             const error = squashAtomCommandFailure(rootResult);
-            Dialog.alert("删除助手失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+            Dialog.alert(
+              gt("Could not delete the assistant"),
+              errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+            );
             return;
           }
           onBack();
@@ -1957,7 +2039,7 @@ export function MobileAssistantConversationView(props: {
   };
 
   const historyConversationAction: AppBarAction = {
-    accessibilityLabel: "切换历史对话",
+    accessibilityLabel: gt("Switch conversation"),
     icon: historyConversationIcon,
     badgeText: conversationCountBadge,
     selected: conversationSheetOpen,
@@ -1965,7 +2047,7 @@ export function MobileAssistantConversationView(props: {
   };
 
   const newConversationAction: AppBarAction = {
-    accessibilityLabel: "开启新助手对话",
+    accessibilityLabel: gt("Start a new assistant conversation"),
     icon: "square.and.pencil",
     disabled: operateDenied || startingConversation,
     loading: startingConversation,
@@ -1973,31 +2055,31 @@ export function MobileAssistantConversationView(props: {
   };
 
   const assistantManageMenu: AppBarMenu = {
-    title: "助手操作",
+    title: gt("Assistant actions"),
     icon: "ellipsis.circle",
     items: [
       {
         id: "switch-conversation",
-        title: `切换历史对话（${Math.max(1, conversations.length)}）`,
+        title: gt("Switch conversation ({count})", { count: Math.max(1, conversations.length) }),
         icon: "clock.arrow.circlepath",
         onPress: openConversationSheet,
       },
       {
         id: "new-conversation",
-        title: "开启新对话",
+        title: gt("Start a new conversation"),
         icon: "square.and.pencil",
         disabled: operateDenied || startingConversation,
         onPress: () => void handleStartNewConversation(),
       },
       {
         id: "open-full",
-        title: "打开完整会话",
+        title: gt("Open full conversation"),
         icon: "arrow.up.right",
         onPress: () => props.onOpenFullThread(),
       },
       {
         id: "delete-assistant",
-        title: "删除助手",
+        title: gt("Delete assistant"),
         icon: "trash",
         destructive: true,
         disabled: operateDenied || deletingAssistant,
@@ -2094,7 +2176,7 @@ export function MobileAssistantConversationView(props: {
   const appBarTitleNode = hasMultipleConversations ? (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="切换历史对话"
+      accessibilityLabel={gt("Switch conversation")}
       onPress={openConversationSheet}
       hitSlop={6}
       className="min-h-11 flex-row items-center gap-2 active:opacity-70"
@@ -2157,7 +2239,7 @@ export function MobileAssistantConversationView(props: {
             <View className="min-w-0 flex-1 flex-row items-center gap-2">
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="返回助手列表"
+                accessibilityLabel={gt("Back to assistants")}
                 onPress={props.onBack}
                 hitSlop={8}
                 className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
@@ -2167,7 +2249,7 @@ export function MobileAssistantConversationView(props: {
               {hasMultipleConversations ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="切换历史对话"
+                  accessibilityLabel={gt("Switch conversation")}
                   onPress={openConversationSheet}
                   hitSlop={6}
                   className="min-h-11 min-w-0 shrink flex-row items-center gap-2 active:opacity-70"
@@ -2183,7 +2265,7 @@ export function MobileAssistantConversationView(props: {
             <View className="flex-row items-center gap-1">
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="切换历史对话"
+                accessibilityLabel={gt("Switch conversation")}
                 onPress={openConversationSheet}
                 hitSlop={8}
                 className="relative h-9 w-9 items-center justify-center rounded-full active:opacity-65"
@@ -2227,7 +2309,7 @@ export function MobileAssistantConversationView(props: {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="开启新助手对话"
+                accessibilityLabel={gt("Start a new assistant conversation")}
                 disabled={operateDenied || startingConversation}
                 onPress={() => void handleStartNewConversation()}
                 hitSlop={8}
@@ -2245,7 +2327,7 @@ export function MobileAssistantConversationView(props: {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="打开完整会话"
+                accessibilityLabel={gt("Open full conversation")}
                 onPress={() => props.onOpenFullThread()}
                 hitSlop={8}
                 className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
@@ -2258,7 +2340,7 @@ export function MobileAssistantConversationView(props: {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="删除助手"
+                accessibilityLabel={gt("Delete assistant")}
                 disabled={operateDenied || deletingAssistant}
                 onPress={confirmDeleteAssistant}
                 hitSlop={8}
@@ -2365,7 +2447,7 @@ export function MobileAssistantConversationView(props: {
                 const hasBodyText = bodyText.trim().length > 0;
                 const assistantAttachments =
                   entry.type === "message" ? entry.message.attachments : [];
-                const timeLabel = formatMessageTime(entry.createdAt);
+                const timeLabel = formatMessageTime(entry.createdAt, locale);
                 return (
                   <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
                     <View className="pt-0.5">
@@ -2480,10 +2562,10 @@ export function MobileAssistantConversationView(props: {
                     textRole="micro"
                     className="font-t3-bold uppercase tracking-[1px] text-warning-foreground"
                   >
-                    等待你的回复
+                    {gt("Waiting for your reply")}
                   </AppText>
                   <AppText textRole="body" className="font-t3-semibold text-foreground">
-                    请补充以下信息后继续
+                    {gt("Answer the questions below to continue")}
                   </AppText>
                 </View>
                 {activePendingUserInput.questions.map((question) => {
@@ -2571,7 +2653,7 @@ export function MobileAssistantConversationView(props: {
                               value,
                             )
                           }
-                          placeholder="输入自定义回答…"
+                          placeholder={gt("Enter your own answer…")}
                           className="min-h-10 rounded-xl border border-input-border bg-input px-3 py-2 text-sm text-foreground"
                         />
                       ) : null}
@@ -2581,7 +2663,7 @@ export function MobileAssistantConversationView(props: {
                 <View className="flex-row items-center gap-2">
                   <View className="flex-1">
                     <Button
-                      label="提交回复"
+                      label={gt("Submit reply")}
                       fullWidth
                       tone={activeUserInputAnswers ? "primary" : "secondary"}
                       disabled={
@@ -2596,7 +2678,7 @@ export function MobileAssistantConversationView(props: {
                   </View>
                   {activePendingUserInput.dismissible ? (
                     <Button
-                      label="跳过"
+                      label={gt("Skip")}
                       tone="secondary"
                       disabled={
                         operateDenied || respondingUserInputId === activePendingUserInput.requestId
@@ -2615,7 +2697,7 @@ export function MobileAssistantConversationView(props: {
                 className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
               >
                 <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
-                  有待确认操作，点此前往完整会话处理
+                  {gt("Open the full conversation to review pending actions")}
                 </AppText>
                 <SymbolView
                   name="arrow.up.right"
@@ -2659,7 +2741,7 @@ export function MobileAssistantConversationView(props: {
           {queuedRunCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`查看 ${queuedRunCount} 条排队中的消息`}
+              accessibilityLabel={gt("View {count} queued messages", { count: queuedRunCount })}
               onPress={() => props.onOpenFullThread()}
               className="mb-1.5 flex-row items-center justify-between rounded-2xl border border-border-subtle/70 bg-card/85 px-3 py-1.5 active:opacity-75"
               style={props.cardStyle}
@@ -2667,7 +2749,7 @@ export function MobileAssistantConversationView(props: {
               <View className="flex-row items-center gap-1.5">
                 <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
                 <AppText textRole="micro" className="text-foreground-secondary">
-                  {`排队中 · ${queuedRunCount} 条消息等待执行`}
+                  {gt("Queued · {count} messages waiting", { count: queuedRunCount })}
                 </AppText>
               </View>
               <SymbolView name="arrow.up.right" size={12} tintColorClassName="accent-icon-muted" />
@@ -2709,7 +2791,7 @@ export function MobileAssistantConversationView(props: {
                     fontWeight: effectiveFollowUpMode === "steer" ? "600" : "500",
                   }}
                 >
-                  引导插话
+                  {gt("Steer")}
                 </AppText>
               </Pressable>
               <Pressable
@@ -2739,7 +2821,7 @@ export function MobileAssistantConversationView(props: {
                     fontWeight: effectiveFollowUpMode === "queue" ? "600" : "500",
                   }}
                 >
-                  排队发送
+                  {gt("Queue message")}
                 </AppText>
               </Pressable>
             </View>
@@ -2805,8 +2887,8 @@ export function MobileAssistantConversationView(props: {
               }}
               placeholder={
                 runtimeActive
-                  ? `继续引导或插话给 ${props.chat.name}`
-                  : `发消息到 ${props.chat.name}`
+                  ? gt("Steer {name}", { name: props.chat.name })
+                  : gt("Send a message to {name}", { name: props.chat.name })
               }
               style={{ flex: 1, minHeight: 36, maxHeight: 112 }}
             />
@@ -2814,7 +2896,7 @@ export function MobileAssistantConversationView(props: {
               {runtimeActive && activeRunId ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="停止回复"
+                  accessibilityLabel={gt("Stop reply")}
                   onPress={() => void handleStop()}
                   className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
                 >
@@ -2827,9 +2909,9 @@ export function MobileAssistantConversationView(props: {
                   accessibilityLabel={
                     runtimeActive
                       ? effectiveFollowUpMode === "steer"
-                        ? "引导插话"
-                        : "排队发送"
-                      : "发送消息"
+                        ? gt("Steer")
+                        : gt("Queue message")
+                      : gt("Send message")
                   }
                   disabled={sending || operateDenied || !hasDraft}
                   onPress={() => void handleSend()}
@@ -2890,6 +2972,13 @@ export interface AssistantHubWorkspaceViewProps {
 }
 
 export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps) {
+  const gt = useGT();
+  const messages = useMessages();
+  const locale = useLocale();
+  const selectWorkspaceTab = useSelectWorkspaceTab();
+  const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
+  const [showTasksOnly, setShowTasksOnly] = useState(false);
+
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
@@ -2902,6 +2991,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const { environments } = useEnvironments();
   const serverConfigs = useServerConfigs();
   const threads = useThreadShells();
+  const boardCounts = { needs_you: 0, running: 0, error: 0, done: 0 };
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.deletedAt != null) continue;
+    boardCounts[classifyBoardStatus(thread).status] += 1;
+  }
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
@@ -3193,7 +3287,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert("无法开启新对话", errorDisplayMessage(error, m) ?? "请稍后重试。");
+        Dialog.alert(
+          gt("Could not start a conversation"),
+          errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+        );
       }
       return;
     }
@@ -3221,9 +3318,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     }
     const targetEnvironmentId = historySheetTarget.environmentId;
     Dialog.confirm({
-      title: `删除对话「${item.title || "该对话"}」？`,
-      message: "仅删除这条历史对话，不会删除助手本体及其他对话，此操作不可撤销。",
-      confirmText: "删除对话",
+      title: gt("Delete conversation {title}?", { title: item.title || gt("Conversation") }),
+      message: gt(
+        "This permanently deletes this conversation. Other conversations and the assistant are kept.",
+      ),
+      confirmText: gt("Delete conversation"),
       destructive: true,
       onConfirm: () => {
         void (async () => {
@@ -3235,7 +3334,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           setDeletingHubConversationId((current) => (current === item.id ? null : current));
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
-            Dialog.alert("删除对话失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+            Dialog.alert(
+              gt("Could not delete the conversation"),
+              errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+            );
           }
         })();
       },
@@ -3245,9 +3347,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const handleDeleteAssistantFromHub = (assistant: EnvironmentThreadShell) => {
     const isButler = assistant.assistantProfile?.kind === "butler";
     Dialog.confirm({
-      title: isButler ? `删除常驻管家「${assistant.title}」？` : `删除助手「${assistant.title}」？`,
-      message: "将删除该助手及其历史对话记录，此操作不可撤销。",
-      confirmText: "删除助手",
+      title: isButler
+        ? gt("Delete butler {name}?", { name: assistant.title })
+        : gt("Delete assistant {name}?", { name: assistant.title }),
+      message: gt("This permanently deletes the assistant and its conversation history."),
+      confirmText: gt("Delete assistant"),
       destructive: true,
       onConfirm: () => {
         void (async () => {
@@ -3272,7 +3376,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
-            Dialog.alert("删除助手失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+            Dialog.alert(
+              gt("Could not delete the assistant"),
+              errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+            );
           }
         })();
       },
@@ -3293,7 +3400,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         ? [
             {
               id: "switch-conversation",
-              label: `切换历史对话（${assistantConversations.length}）`,
+              label: gt("Switch conversation ({count})", { count: assistantConversations.length }),
               icon: historyIcon,
               destructive: false,
               onPress: () => openAssistantHistorySheet(payload.environmentId, payload.threadId),
@@ -3302,21 +3409,21 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         : []),
       {
         id: "new-conversation",
-        label: "开启新对话",
+        label: gt("Start a new conversation"),
         icon: "square.and.pencil" as AppSymbolName,
         destructive: false,
         onPress: () => void handleStartNewAssistantConversation(payload.assistant),
       },
       {
         id: "open-full",
-        label: "打开完整会话",
+        label: gt("Open full conversation"),
         icon: "arrow.up.right" as AppSymbolName,
         destructive: false,
         onPress: () => openFullThread(payload.environmentId, payload.latestConversationId),
       },
       {
         id: "delete-assistant",
-        label: "删除助手",
+        label: gt("Delete assistant"),
         icon: "trash" as AppSymbolName,
         destructive: true,
         onPress: () => handleDeleteAssistantFromHub(payload.assistant),
@@ -3330,13 +3437,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       return;
     }
     const options = buildLongPressOptions(payload);
-    Dialog.alert(payload.assistant.title, "选择要执行的操作", [
+    Dialog.alert(payload.assistant.title, gt("Choose an action"), [
       ...options.map((option) => ({
         text: option.label,
         ...(option.destructive ? { style: "destructive" as const } : {}),
         onPress: option.onPress,
       })),
-      { text: "取消", style: "cancel" },
+      { text: gt("Cancel"), style: "cancel" },
     ]);
   };
 
@@ -3348,7 +3455,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const handleCreateAssistant = async (payload: CreateAssistantPayload) => {
     if (creatingPreset !== null) return;
     if (!activeEnvironment || activeEnvironment.connection.phase !== "connected") {
-      Dialog.alert("无法创建助手", "请先连接一个可用的微光主机环境。");
+      Dialog.alert(gt("Could not create the assistant"), gt("Connect to a Glimmer host first."));
       return;
     }
 
@@ -3361,8 +3468,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       if (!isAtomCommandInterrupted(scratchResult)) {
         const error = squashAtomCommandFailure(scratchResult);
         Dialog.alert(
-          "无法创建助手",
-          errorDisplayMessage(error, m) ?? "无法准备无项目工作区，请稍后重试。",
+          gt("Could not create the assistant"),
+          errorDisplayMessage(error, m) ??
+            gt("Could not prepare the workspace. Try again in a moment."),
         );
       }
       return;
@@ -3372,7 +3480,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     const modelSelection = scheduledTaskDefaultModel(serverConfig, scratchResult.value);
     if (!modelSelection) {
       setCreatingPreset(null);
-      Dialog.alert("无法创建助手", "当前环境暂无可用模型，请先在设置里检查模型提供方。");
+      Dialog.alert(
+        gt("Could not create the assistant"),
+        gt("No models are available on this host. Check providers in Settings."),
+      );
       return;
     }
 
@@ -3399,8 +3510,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       if (!isAtomCommandInterrupted(createResult)) {
         const error = squashAtomCommandFailure(createResult);
         Dialog.alert(
-          "无法创建助手",
-          errorDisplayMessage(error, m) ?? "创建助手会话失败，请稍后重试。",
+          gt("Could not create the assistant"),
+          errorDisplayMessage(error, m) ??
+            gt("Could not create the assistant conversation. Try again in a moment."),
         );
       }
       return;
@@ -3426,22 +3538,26 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const butlerDraft = butlerPreset ?? createAssistantPresetDraft("butler");
   const butlerCreating = creatingPreset === "butler";
   const butlerPresentation = existingButler
-    ? resolveButlerHeroPresentation({
-        mood: existingButler.mood,
-        subtitle: existingButler.subtitle,
-        role: existingButler.role,
-        latestActivityAt: existingButler.latestActivityAt,
-        runningCount: existingButler.runningCount,
-        waitingCount: existingButler.waitingCount,
-        errorCount: existingButler.errorCount,
-        unreadCount: existingButler.unreadCount,
-        connectionPhase: activeEnvironment?.connection.phase ?? null,
-      })
+    ? resolveButlerHeroPresentation(
+        {
+          mood: existingButler.mood,
+          subtitle: existingButler.subtitle,
+          role: existingButler.role,
+          latestActivityAt: existingButler.latestActivityAt,
+          runningCount: existingButler.runningCount,
+          waitingCount: existingButler.waitingCount,
+          errorCount: existingButler.errorCount,
+          unreadCount: existingButler.unreadCount,
+          connectionPhase: activeEnvironment?.connection.phase ?? null,
+          locale,
+        },
+        messages,
+      )
     : null;
   const butlerRunningClockLabel =
     butlerRunningStartedAtMs !== null
       ? formatGlimmerClockDuration(Math.max(0, nowMs - butlerRunningStartedAtMs))
-      : (butlerPresentation?.statusLabel ?? "运行中");
+      : (butlerPresentation?.statusLabel ?? gt("Running"));
 
   const toggleSearch = () => {
     void Haptics.selectionAsync();
@@ -3463,13 +3579,15 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const listBarActions: ReadonlyArray<AppBarAction> = [
     {
-      accessibilityLabel: searchOpen ? "关闭搜索" : "搜索助手或交办任务",
+      accessibilityLabel: searchOpen
+        ? gt("Close search")
+        : gt("Search assistants or delegated tasks"),
       icon: searchOpen ? "xmark" : "magnifyingglass",
       selected: searchOpen,
       onPress: toggleSearch,
     },
     {
-      accessibilityLabel: "添置专长助手",
+      accessibilityLabel: gt("Add a specialist assistant"),
       icon: "plus",
       onPress: openPresetPicker,
     },
@@ -3490,41 +3608,37 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             : "rgba(0, 113, 227, 0.18)"
           : depthTokens.line;
 
-  const butlerCardSurfaceStyle: ViewStyle = isRainyWindow
-    ? {
-        marginHorizontal: 16,
-        marginTop: 10,
-        marginBottom: 4,
-        borderRadius: 16,
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-        backgroundColor: depthTokens.sheet,
-        borderWidth: 1,
-        borderColor: butlerCardBorderColor,
-        ...(isDark
-          ? null
-          : {
-              shadowColor: "#0F1724",
-              shadowOpacity: 0.045,
-              shadowRadius: 8,
-              shadowOffset: { width: 0, height: 2 },
-              elevation: 1,
-            }),
-      }
-    : {
-        marginHorizontal: 16,
-        marginTop: 10,
-        marginBottom: 4,
-        borderRadius: 16,
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-      };
+  const butlerCardSurfaceStyle: ViewStyle = {
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    ...(isRainyWindow
+      ? { backgroundColor: depthTokens.sheet, borderWidth: 1, borderColor: butlerCardBorderColor }
+      : {}),
+  };
+
+  const boardSummary = (
+    <AppText
+      textRole="micro"
+      numberOfLines={1}
+      style={[GLIMMER_TABULAR_NUM_STYLE, { marginTop: 6, color: depthTokens.t2 }]}
+    >
+      {gt("{waiting} waiting · {running} running · {errors} errors", {
+        waiting: boardCounts.needs_you,
+        running: boardCounts.running,
+        errors: boardCounts.error,
+      })}
+    </AppText>
+  );
 
   const butlerHero =
     existingButler && butlerPresentation ? (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`打开常驻管家 ${existingButler.name}`}
+        accessibilityLabel={gt("Open butler {name}", { name: existingButler.name })}
         className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
         onPress={() => {
           void Haptics.selectionAsync();
@@ -3699,7 +3813,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 </View>
               ) : (
                 <View
-                  accessibilityLabel="有新动态"
+                  accessibilityLabel={gt("New activity")}
                   style={{
                     width: 7,
                     height: 7,
@@ -3725,12 +3839,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           >
             {butlerPresentation.summaryText}
           </AppText>
+          {boardSummary}
         </View>
       </Pressable>
     ) : (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="启用常驻管家"
+        accessibilityLabel={gt("Enable the butler")}
         className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
         disabled={creatingPreset !== null}
         onPress={() => {
@@ -3815,7 +3930,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     includeFontPadding: false,
                   }}
                 >
-                  启用
+                  {gt("Enable")}
                 </AppText>
               )}
             </View>
@@ -3834,6 +3949,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           >
             {butlerDraft.profile.role}
           </AppText>
+          {boardSummary}
         </View>
       </Pressable>
     );
@@ -3852,13 +3968,15 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           {/* UIKit lays trailing items out from the trailing edge inward: [🔍 | +]. */}
           <Toolbar.Button
             identifier="assistants-add-preset"
-            accessibilityLabel="添置专长助手"
+            accessibilityLabel={gt("Add a specialist assistant")}
             icon="plus"
             onPress={openPresetPicker}
           />
           <Toolbar.Button
             identifier="assistants-search"
-            accessibilityLabel={searchOpen ? "关闭搜索" : "搜索助手或交办任务"}
+            accessibilityLabel={
+              searchOpen ? gt("Close search") : gt("Search assistants or delegated tasks")
+            }
             icon={searchOpen ? "xmark" : "magnifyingglass"}
             tintColor={
               searchOpen
@@ -3874,7 +3992,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
       {props.mode === "route" ? (
         <AppBar
-          title="助手"
+          title={gt("Assistant")}
           subtitle={
             environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
           }
@@ -3884,10 +4002,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         />
       ) : Platform.OS === "android" ? (
         <AppBar
-          title="助手"
+          title={gt("Assistant")}
           titleContent={
             isRainyWindow ? (
-              <GlimmerHeaderTitle title="助手" appearance={themeAppearance} fit />
+              <GlimmerHeaderTitle title={gt("Assistant")} appearance={themeAppearance} fit />
             ) : undefined
           }
           subtitle={
@@ -3940,7 +4058,26 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               </View>
             ) : undefined
           }
-          header={butlerHero}
+          header={
+            <>
+              {butlerHero}
+              <View className="mx-4 my-2 flex-row gap-2">
+                <Chip
+                  label={gt("Delegated tasks")}
+                  selected={showTasksOnly}
+                  onPress={() => setShowTasksOnly(!showTasksOnly)}
+                />
+                <Chip
+                  label={gt("Collaboration rooms")}
+                  onPress={() => {
+                    selectBoardSegment("collaboration");
+                    selectWorkspaceTab("board");
+                  }}
+                />
+              </View>
+            </>
+          }
+          showTasksOnly={showTasksOnly}
           excludeButler
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
@@ -3960,7 +4097,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: presetScrimColor }}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="关闭专长助手菜单"
+            accessibilityLabel={gt("Close specialist assistant menu")}
             onPress={closePresetPicker}
             style={{ flex: 1 }}
           />
@@ -4004,7 +4141,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     includeFontPadding: false,
                   }}
                 >
-                  添置专长助手
+                  {gt("Add a specialist assistant")}
                 </AppText>
                 {hubSnapshot.presets.length > 0 ? (
                   <AppText
@@ -4024,7 +4161,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="关闭"
+                accessibilityLabel={gt("Close")}
                 onPress={closePresetPicker}
                 hitSlop={8}
                 style={({ pressed }) => ({
@@ -4044,7 +4181,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             {hubSnapshot.presets.length === 0 ? (
               <View style={{ alignItems: "center", paddingHorizontal: 20, paddingVertical: 32 }}>
                 <AppText style={{ fontSize: 14, color: depthTokens.t2 }}>
-                  内置专长助手均已添置完毕
+                  {gt("All built-in specialist assistants have been added")}
                 </AppText>
               </View>
             ) : (
@@ -4064,7 +4201,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                       ) : null}
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`新建并打开${card.name}`}
+                        accessibilityLabel={gt("Create and open {name}", { name: card.name })}
                         disabled={creatingPreset !== null}
                         onPress={() => {
                           void Haptics.selectionAsync();
@@ -4149,7 +4286,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
       <AssistantConversationSheet
         open={historySheetTarget !== null && historySheetAssistant !== null}
-        assistantName={historySheetAssistant?.title ?? "助手"}
+        assistantName={historySheetAssistant?.title ?? gt("Assistant")}
         conversations={historySheetConversations}
         appearance={themeAppearance}
         isRainyWindow={isRainyWindow}
@@ -4192,7 +4329,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: presetScrimColor }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="关闭助手操作菜单"
+              accessibilityLabel={gt("Close assistant actions")}
               onPress={() => setAndroidLongPressPayload(null)}
               style={{ flex: 1 }}
             />
@@ -4286,7 +4423,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="取消"
+                accessibilityLabel={gt("Cancel")}
                 onPress={() => setAndroidLongPressPayload(null)}
                 style={({ pressed }) => ({
                   minHeight: 48,
@@ -4304,7 +4441,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     includeFontPadding: false,
                   }}
                 >
-                  取消
+                  {gt("Cancel")}
                 </AppText>
               </Pressable>
             </View>

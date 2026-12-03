@@ -386,14 +386,14 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         threadShell: makeShell(),
         connectionPhase: "reconnecting",
       }),
-    ).toEqual({ label: "重连中…", tone: "warning", spinning: true });
+    ).toEqual({ label: "Reconnecting…", tone: "warning", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
         threadShell: makeShell(),
         connectionPhase: "offline",
       }),
-    ).toEqual({ label: "当前已离线，等待网络恢复", tone: "warning", spinning: false });
+    ).toEqual({ label: "Offline, waiting for connection", tone: "warning", spinning: false });
 
     expect(
       resolveAssistantRuntimeStatus({
@@ -403,7 +403,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         }),
         connectionPhase: "connected",
       }),
-    ).toEqual({ label: "等待审批…", tone: "waiting", spinning: true });
+    ).toEqual({ label: "Waiting for approval…", tone: "waiting", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
@@ -413,21 +413,21 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         }),
         connectionPhase: "connected",
       }),
-    ).toEqual({ label: "等待你的回复…", tone: "waiting", spinning: true });
+    ).toEqual({ label: "Waiting for your reply…", tone: "waiting", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
         threadShell: makeShell({ runtime: makeRuntime("starting") }),
         connectionPhase: "connected",
       }),
-    ).toEqual({ label: "正在启动…", tone: "active", spinning: true });
+    ).toEqual({ label: "Starting…", tone: "active", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
         threadShell: makeShell({ runtime: makeRuntime("queued") }),
         connectionPhase: "connected",
       }),
-    ).toEqual({ label: "排队等待中…", tone: "active", spinning: true });
+    ).toEqual({ label: "Queued…", tone: "active", spinning: true });
 
     const liveToolFeed: ReadonlyArray<ThreadFeedEntry> = [
       {
@@ -451,7 +451,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
         feed: liveToolFeed,
       }),
-    ).toEqual({ label: "正在处理…", tone: "active", spinning: true });
+    ).toEqual({ label: "Working…", tone: "active", spinning: true });
 
     const streamingFeed: ReadonlyArray<ThreadFeedEntry> = [
       {
@@ -478,7 +478,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
         feed: streamingFeed,
       }),
-    ).toEqual({ label: "正在输出回复…", tone: "active", spinning: true });
+    ).toEqual({ label: "Replying…", tone: "active", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
@@ -486,7 +486,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
         feed: [],
       }),
-    ).toEqual({ label: "正在处理…", tone: "active", spinning: true });
+    ).toEqual({ label: "Working…", tone: "active", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
@@ -515,7 +515,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         now,
       }),
     ).toEqual({
-      statusLabel: "运行中",
+      statusLabel: "Running",
       statusTone: "running",
       summaryText: "正在整理本周各项目进展",
       timeLabel: "09:05",
@@ -535,7 +535,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         now,
       }),
     ).toEqual({
-      statusLabel: "待确认",
+      statusLabel: "Needs attention",
       statusTone: "waiting",
       summaryText: "请确认是否合并分支",
       timeLabel: "09:05",
@@ -555,10 +555,10 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         now,
       }),
     ).toEqual({
-      statusLabel: "会话异常",
+      statusLabel: "Conversation error",
       statusTone: "error",
-      summaryText: "上次会话异常，轻点查看与恢复",
-      timeLabel: "11月28日",
+      summaryText: "Open the conversation to review the last error",
+      timeLabel: "Nov 28",
     });
 
     expect(
@@ -575,10 +575,10 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         now,
       }),
     ).toEqual({
-      statusLabel: "连接中断",
+      statusLabel: "Connection lost",
       statusTone: "error",
-      summaryText: "主机连接中断，轻点查看与恢复",
-      timeLabel: "11月28日",
+      summaryText: "Open to check the host connection",
+      timeLabel: "Nov 28",
     });
 
     expect(
@@ -595,10 +595,10 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         now,
       }),
     ).toEqual({
-      statusLabel: "随时待命",
+      statusLabel: "Ready",
       statusTone: "idle",
       summaryText: "跨项目统筹工作、将具体任务派发到独立会话并汇总进度",
-      timeLabel: "11月28日",
+      timeLabel: "Nov 28",
     });
   });
 
@@ -1288,11 +1288,11 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
 
     expect(workspaceSource).toContain('import { Sheet } from "../../components/ui/Sheet";');
     expect(workspaceSource).toContain("clock.arrow.circlepath");
-    expect(workspaceSource).toContain('accessibilityLabel: "切换历史对话"');
+    expect(workspaceSource).toContain('accessibilityLabel: gt("Switch conversation")');
     expect(workspaceSource).toContain("badgeText: conversationCountBadge");
     expect(workspaceSource).toContain("iosTitleContent={appBarTitleNode}");
-    expect(workspaceSource).toContain("切换历史对话（");
-    expect(workspaceSource).toContain("历史对话 · ");
+    expect(workspaceSource).toContain("Switch conversation ({count})");
+    expect(workspaceSource).toContain("Conversation history · {count}");
     expect(workspaceSource).toContain("主对话");
     expect(workspaceSource).toContain("<AssistantConversationSheet");
     expect(routeSource).toContain("onSwitchConversation={openNewConversationThread}");

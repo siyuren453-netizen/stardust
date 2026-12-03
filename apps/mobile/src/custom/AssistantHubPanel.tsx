@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub panel intentionally renders concise Chinese UI copy */
+import { useGT } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { memo, useState, type ReactNode } from "react";
@@ -446,6 +446,7 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly header?: ReactNode | undefined;
   /** 隐藏列表中的常驻管家项（当顶部已用独立主区展示时避免重复） */
   readonly excludeButler?: boolean | undefined;
+  readonly showTasksOnly?: boolean;
   /** 兼容旧版样式透传参数 */
   readonly cardStyle?: ViewStyle | undefined;
   /** 可选搜索框表面样式 */
@@ -556,6 +557,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 ) {
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance: MobileThemeAppearance = props.appearance ?? systemScheme;
+  const gt = useGT();
   const depthTokens = getGlimmerDepthTokens(resolvedAppearance);
   const customRunningAccentColor =
     props.isRainyWindow === false && props.accentColor ? props.accentColor : undefined;
@@ -569,7 +571,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   };
 
   const [internalQuery, setInternalQuery] = useState("");
-  const [delegatedExpanded, setDelegatedExpanded] = useState(false);
+  const [delegatedExpanded, setDelegatedExpanded] = useState<boolean | null>(null);
   const [presetsExpanded, setPresetsExpanded] = useState(false);
 
   const query = props.query ?? internalQuery;
@@ -610,7 +612,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   const idleDelegatedTasks = filtered.tasks.filter(
     (task) => task.status !== "running" && task.status !== "waiting",
   );
-  const showDelegatedHistory = delegatedExpanded || hasQuery;
+  const showDelegatedHistory = hasQuery || (delegatedExpanded ?? props.showTasksOnly ?? false);
   const showAddRow =
     !hasQuery && allowPresets && (filtered.presets.length > 0 || props.onOpenPresets !== undefined);
   const showInlinePresets =
@@ -619,9 +621,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     filtered.presets.length > 0 &&
     ((filtered.configured.length === 0 && !props.onOpenPresets) ||
       (presetsExpanded && !props.onOpenPresets));
-  const showSpecialistSection = filtered.configured.length > 0 || showAddRow || showInlinePresets;
-  const hasAnyResult =
-    filtered.configured.length > 0 || filtered.tasks.length > 0 || showAddRow || showInlinePresets;
+  const showSpecialistSection =
+    !props.showTasksOnly && (filtered.configured.length > 0 || showAddRow || showInlinePresets);
+  const hasAnyResult = showSpecialistSection || filtered.tasks.length > 0;
 
   let historyAccentColor: string | null = null;
   for (const task of idleDelegatedTasks) {
@@ -661,10 +663,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             <SymbolView name="magnifyingglass" size={15} tintColor={depthTokens.t3} />
             <AppTextInput
               autoFocus
-              accessibilityLabel="搜索助手或交办任务"
+              accessibilityLabel={gt("Search assistants or delegated tasks")}
               value={query}
               onChangeText={setQuery}
-              placeholder="搜索助手或交办任务"
+              placeholder={gt("Search assistants or delegated tasks")}
               returnKeyType="search"
               className="min-h-10 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
               style={{ color: depthTokens.t1 }}
@@ -672,7 +674,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             {query.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清空搜索"
+                accessibilityLabel={gt("Clear search")}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setQuery("");
@@ -692,7 +694,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {activeDelegatedTasks.length > 0 ? (
         <View>
           <SectionHeading
-            title="进行中的交办"
+            title={gt("Active delegated tasks")}
             count={activeDelegatedTasks.length}
             tokens={depthTokens}
           />
@@ -714,7 +716,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                  accessibilityLabel={gt("Open delegated task {title}", {
+                    title: task.thread.title,
+                  })}
                   onPress={() => {
                     void Haptics.selectionAsync();
                     props.onOpenDelegatedTask?.({
@@ -797,7 +801,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                               includeFontPadding: false,
                             }}
                           >
-                            待确认
+                            {gt("Needs attention")}
                           </AppText>
                         </View>
                       ) : (
@@ -842,7 +846,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {showSpecialistSection ? (
         <View>
           <SectionHeading
-            title={hasQuery ? "匹配的助手" : "专长助手"}
+            title={hasQuery ? gt("Matching assistants") : gt("Specialist assistants")}
             count={filtered.configured.length}
             tokens={depthTokens}
           />
@@ -865,7 +869,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`打开助手 ${card.name}`}
+                  accessibilityLabel={gt("Open assistant {name}", { name: card.name })}
                   onPress={() => {
                     void Haptics.selectionAsync();
                     props.onOpenAssistant?.({
@@ -944,7 +948,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                               includeFontPadding: false,
                             }}
                           >
-                            常驻
+                            {gt("Butler")}
                           </AppText>
                         </View>
                       ) : null}
@@ -961,7 +965,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         includeFontPadding: false,
                       }}
                     >
-                      {card.subtitle || card.role || "轻点开始对话"}
+                      {card.subtitle || card.role || gt("Tap to start a conversation")}
                     </AppText>
                   </View>
 
@@ -995,7 +999,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                             includeFontPadding: false,
                           }}
                         >
-                          待确认
+                          {gt("Needs attention")}
                         </AppText>
                       </View>
                     ) : (
@@ -1012,7 +1016,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           />
                         ) : card.errorCount > 0 ? (
                           <View
-                            accessibilityLabel="报错"
+                            accessibilityLabel={gt("Error")}
                             style={{
                               width: 7,
                               height: 7,
@@ -1022,7 +1026,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           />
                         ) : card.unreadCount > 1 ? (
                           <View
-                            accessibilityLabel={`${card.unreadCount} 条未读`}
+                            accessibilityLabel={gt("{count} unread", { count: card.unreadCount })}
                             style={{
                               minWidth: 18,
                               height: 18,
@@ -1049,7 +1053,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           </View>
                         ) : card.unreadCount === 1 ? (
                           <View
-                            accessibilityLabel="有新动态"
+                            accessibilityLabel={gt("New activity")}
                             style={{
                               width: 7,
                               height: 7,
@@ -1095,7 +1099,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               ) : null}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="添加专长助手"
+                accessibilityLabel={gt("Add a specialist assistant")}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   if (props.onOpenPresets) props.onOpenPresets();
@@ -1133,7 +1137,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     includeFontPadding: false,
                   }}
                 >
-                  添加专长助手
+                  {gt("Add a specialist assistant")}
                 </AppText>
               </Pressable>
             </View>
@@ -1155,7 +1159,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`新建并打开${card.name}`}
+                      accessibilityLabel={gt("Create and open {name}", { name: card.name })}
                       disabled={props.creatingPreset != null}
                       onPress={() => {
                         void Haptics.selectionAsync();
@@ -1242,7 +1246,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             accessibilityState={{ expanded: showDelegatedHistory }}
             onPress={() => {
               void Haptics.selectionAsync();
-              setDelegatedExpanded((current) => !current);
+              setDelegatedExpanded(!showDelegatedHistory);
             }}
             style={({ pressed }) => ({
               marginTop: 22,
@@ -1265,7 +1269,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                   includeFontPadding: false,
                 }}
               >
-                {activeDelegatedTasks.length > 0 ? "历史交办" : "已结束交办"}
+                {activeDelegatedTasks.length > 0
+                  ? gt("Past delegated tasks")
+                  : gt("Finished delegated tasks")}
               </AppText>
               {historyAccentColor ? (
                 <View
@@ -1316,7 +1322,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                      accessibilityLabel={gt("Open delegated task {title}", {
+                        title: task.thread.title,
+                      })}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         props.onOpenDelegatedTask?.({
@@ -1376,7 +1384,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                             {task.unread ? (
                               <View
-                                accessibilityLabel="未读交办更新"
+                                accessibilityLabel={gt("Unread task update")}
                                 style={{
                                   width: 6,
                                   height: 6,
@@ -1426,10 +1434,18 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         <View style={{ alignItems: "center", justifyContent: "center", gap: 6, padding: 40 }}>
           <SymbolView name="robot" size={24} tintColor={depthTokens.t3} />
           <AppText style={{ fontSize: 15, fontWeight: "500", color: depthTokens.t1 }}>
-            {hasQuery ? "没有找到匹配的助手或交办任务" : "暂无助手"}
+            {props.showTasksOnly
+              ? gt("No delegated tasks")
+              : hasQuery
+                ? gt("No matching assistants or tasks")
+                : gt("No assistants")}
           </AppText>
           <AppText style={{ fontSize: 13, color: depthTokens.t3 }}>
-            {hasQuery ? "换个关键词试试" : "点右上角「+」即可添置常用专长助手"}
+            {props.showTasksOnly
+              ? gt("Tasks delegated by your assistants appear here.")
+              : hasQuery
+                ? gt("Try another search")
+                : gt("Use the plus button to add a specialist assistant.")}
           </AppText>
         </View>
       ) : null}

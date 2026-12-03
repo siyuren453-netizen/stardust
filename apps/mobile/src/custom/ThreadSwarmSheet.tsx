@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
 import { LegendList } from "@legendapp/list/react-native";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
@@ -297,9 +298,11 @@ export interface ThreadSwarmPillProps {
   readonly appearance: MobileThemeAppearance;
   readonly enabled: boolean;
   readonly active?: boolean | undefined;
+  readonly renderTrigger: (onOpen: () => void) => React.ReactNode;
 }
 
 export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
+  const gt = useGT();
   const selectWorkspaceDetail = useSelectWorkspaceDetail();
   const preparedOption = usePreparedConnection(props.environmentId);
   const connection = useMemo(
@@ -520,10 +523,6 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const relevantBoard = selectRelevantSwarmBoardForReview(boards, props.threadId);
   const pillSummary = resolveThreadSwarmPillSummary({ relevantBoard, threadSubagents });
 
-  if (!pillSummary.visible && !sheetOpen) {
-    return null;
-  }
-
   const activeBoard =
     (selectedSwarmId !== null ? boards.find((board) => board.swarmId === selectedSwarmId) : null) ??
     relevantBoard ??
@@ -545,18 +544,6 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         : isDark
           ? "#191C22"
           : "rgba(0, 113, 227, 0.09)";
-  const pillBorder =
-    runningCount > 0
-      ? isDark
-        ? "rgba(50, 213, 131, 0.28)"
-        : "rgba(18, 148, 91, 0.22)"
-      : !pillSummary.live
-        ? isDark
-          ? "rgba(148, 163, 184, 0.24)"
-          : "rgba(100, 116, 139, 0.2)"
-        : isDark
-          ? "rgba(255, 255, 255, 0.08)"
-          : "rgba(0, 113, 227, 0.22)";
   const dotColor =
     runningCount > 0
       ? isDark
@@ -568,18 +555,6 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
           : "#64748B"
         : isDark
           ? "#3B9EFF"
-          : "#0071E3";
-  const labelColor =
-    runningCount > 0
-      ? isDark
-        ? "#F3F5F8"
-        : "#12945B"
-      : !pillSummary.live
-        ? isDark
-          ? "#CBD5E1"
-          : "#475569"
-        : isDark
-          ? "#F3F5F8"
           : "#0071E3";
   const mutedDotColor = isDark ? "#6E7685" : "#838B99";
 
@@ -1178,40 +1153,10 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
 
   return (
     <>
-      {pillSummary.visible ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={pillSummary.accessibilityLabel}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setSheetOpen(true);
-          }}
-          hitSlop={4}
-          className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
-          style={{
-            backgroundColor: pillBg,
-            borderColor: pillBorder,
-            borderWidth: StyleSheet.hairlineWidth,
-          }}
-        >
-          <View
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              backgroundColor: dotColor,
-            }}
-          />
-          <AppText
-            textRole="micro"
-            className="font-t3-semibold tabular-nums"
-            style={{ color: labelColor }}
-          >
-            {pillSummary.label}
-          </AppText>
-        </Pressable>
-      ) : null}
-
+      {props.renderTrigger(() => {
+        void Haptics.selectionAsync();
+        setSheetOpen(true);
+      })}
       {sheetOpen ? (
         <Sheet
           title={
@@ -1227,6 +1172,11 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             data={sheetItems}
             keyExtractor={(item) => item.key}
             renderItem={renderSheetItem}
+            ListEmptyComponent={
+              <AppText className="px-4 py-6 text-center text-foreground-muted">
+                {gt("No collaboration activity yet")}
+              </AppText>
+            }
             extraData={{
               expandedMessageKeys,
               copiedMessageKey,
