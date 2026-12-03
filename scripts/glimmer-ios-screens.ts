@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - Host-side simulator capture uses Node subprocess and filesystem APIs directly.
 /**
- * Captures Glimmer's main iOS screens on a simulator, in light and dark, against a seeded
- * fixture server, so the phone app can be reviewed screen by screen without a Mac at hand.
- * Runs on macOS CI (.github/workflows/glimmer-ios-screens.yml); needs Xcode and AXe.
- *
- * Env: GLIMMER_APP_PATH (simulator .app, required), GLIMMER_BUNDLE_ID, GLIMMER_SHOTS_DIR,
- * GLIMMER_SHOTS_DEVICES (comma-separated simulator models), GLIMMER_SHOTS_APPEARANCES.
+ * Screenshots Glimmer's main iOS screens in light and dark against a seeded fixture server.
+ * Runs on macOS CI (glimmer-ios-screens.yml). Env: GLIMMER_APP_PATH (required), GLIMMER_BUNDLE_ID,
+ * GLIMMER_SHOTS_DIR, GLIMMER_SHOTS_DEVICES, GLIMMER_SHOTS_APPEARANCES.
  */
 
 import * as NodeChildProcess from "node:child_process";
@@ -63,7 +60,11 @@ function run(
     child.on("error", reject);
     child.on("close", (code) => {
       if (code !== 0 && !options.allowFailure) {
-        reject(new Error(`${command} ${args.join(" ")} failed (${code}): ${(stderr || stdout).slice(-600)}`));
+        reject(
+          new Error(
+            `${command} ${args.join(" ")} failed (${code}): ${(stderr || stdout).slice(-600)}`,
+          ),
+        );
       } else {
         resolve({ code: code ?? 1, stdout, stderr });
       }
@@ -73,9 +74,6 @@ function run(
 
 const simctl = (args: ReadonlyArray<string>, allowFailure = false) =>
   run("xcrun", ["simctl", ...args], { allowFailure, timeoutMs: 300_000 });
-
-// ---------------------------------------------------------------------------------------------
-// Accessibility tree (AXe describe-ui)
 
 interface Frame {
   readonly x: number;
@@ -186,13 +184,31 @@ async function tapLabel(
   return true;
 }
 
-async function waitForLabel(udid: string, pattern: RegExp, timeoutMs: number): Promise<boolean> {
+const PAIRING_FAILED = /超时|timed out|无法连接|could not connect|连接失败/i;
+const NO_ENVIRONMENT = /^(未连接任何环境|No environments connected)$/;
+
+/** Waits until the home leaves its empty state; stops early when the pairing form shows an error. */
+async function waitForPairing(udid: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (findNode(await describeUi(udid), pattern)) return true;
-    await delay(1_500);
+    const nodes = await describeUi(udid);
+    const pairing =
+      findNode(nodes, NO_ENVIRONMENT) ?? findNode(nodes, /^(添加环境|Add environment)$/);
+    if (nodes.length > 0 && !pairing) return true;
+    if (nodes.some((node) => PAIRING_FAILED.test(node.label))) return false;
+    await delay(2_000);
   }
   return false;
+}
+
+function pairingHosts(): string[] {
+  const lan = Object.values(NodeOS.networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
+    .find(
+      (address) =>
+        address.family === "IPv4" && !address.internal && !address.address.startsWith("169.254."),
+    )?.address;
+  return ["127.0.0.1", ...(lan ? [lan] : []), "localhost"];
 }
 
 /** System prompts (notifications, local network) cover the app on first launch. */
@@ -227,9 +243,6 @@ async function swipeUp(udid: string, size: { width: number; height: number }): P
   );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Simulator
-
 async function createSimulator(model: string): Promise<string> {
   const deviceTypes = (
     JSON.parse((await simctl(["list", "devicetypes", "-j"])).stdout) as {
@@ -249,7 +262,12 @@ async function createSimulator(model: string): Promise<string> {
   if (!runtime) throw new Error("No iOS simulator runtime is installed.");
   log(`creating ${deviceType.name} on ${runtime.name}`);
   const udid = (
-    await simctl(["create", `Glimmer ${deviceType.name}`, deviceType.identifier, runtime.identifier])
+    await simctl([
+      "create",
+      `Glimmer ${deviceType.name}`,
+      deviceType.identifier,
+      runtime.identifier,
+    ])
   ).stdout.trim();
   return udid;
 }
@@ -257,7 +275,17 @@ async function createSimulator(model: string): Promise<string> {
 async function bootInChinese(udid: string): Promise<void> {
   await simctl(["boot", udid]);
   await simctl(["bootstatus", udid, "-b"]);
-  await simctl(["spawn", udid, "defaults", "write", "-g", "AppleLanguages", "-array", "zh-Hans-CN", "en"]);
+  await simctl([
+    "spawn",
+    udid,
+    "defaults",
+    "write",
+    "-g",
+    "AppleLanguages",
+    "-array",
+    "zh-Hans-CN",
+    "en",
+  ]);
   await simctl(["spawn", udid, "defaults", "write", "-g", "AppleLocale", "-string", "zh_CN"]);
   await simctl(["shutdown", udid]);
   await simctl(["boot", udid]);
@@ -288,9 +316,6 @@ async function openApp(udid: string, path: string | null): Promise<void> {
   if (path === null) await simctl(["launch", udid, BUNDLE_ID]);
   else await simctl(["openurl", udid, `${SCHEME}://${path}`]);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Screens
 
 type Tab = "threads" | "assistants" | "board" | "usage" | "settings";
 
@@ -349,7 +374,9 @@ function screens(environmentId: string, threadId: string): Screen[] {
         const nodes = await describeUi(udid);
         const size = screenSize(nodes);
         const field = nodes
-          .filter((node) => /TextField|TextView|TextArea/i.test(node.type) && inBottomBand(node, size))
+          .filter(
+            (node) => /TextField|TextView|TextArea/i.test(node.type) && inBottomBand(node, size),
+          )
           .toSorted((a, b) => b.frame.y - a.frame.y)[0];
         if (field) {
           await tapNode(udid, field);
@@ -426,7 +453,7 @@ async function captureAppearance(
 
 async function captureDevice(
   model: string,
-  pairingUrl: () => Promise<string>,
+  pairingUrl: (host: string) => Promise<string>,
   list: ReadonlyArray<Screen>,
   failures: string[],
 ): Promise<void> {
@@ -440,7 +467,13 @@ async function captureDevice(
     await simctl(["install", udid, APP_PATH]);
     await simctl(["privacy", udid, "grant", "all", BUNDLE_ID], true);
     const setupShot = async (name: string) => {
-      await simctl(["io", udid, "screenshot", "--type=png", NodePath.join(setupDirectory, `${name}.png`)]);
+      await simctl([
+        "io",
+        udid,
+        "screenshot",
+        "--type=png",
+        NodePath.join(setupDirectory, `${name}.png`),
+      ]);
       await describeUi(udid, NodePath.join(setupDirectory, `${name}.ui.json`));
     };
 
@@ -450,23 +483,23 @@ async function captureDevice(
     await setupShot("01-first-launch");
     await dismissSystemPrompts(udid);
 
-    log(`${model}: pairing with the fixture server`);
-    const link = `connections/new?pairingUrl=${encodeURIComponent(await pairingUrl())}&autoConnect=1`;
-    await simctl(["openurl", udid, `${SCHEME}://${link}`]);
-    await delay(4_000);
-    await dismissSystemPrompts(udid);
-    await setupShot("02-pairing");
-    await delay(12_000);
-    await setupShot("03-paired");
-
-    log(`${model}: switching the app to Chinese`);
-    await openApp(udid, "settings/language");
-    await delay(6_000);
-    await setupShot("04-language");
-    const chosen = await tapLabel(udid, /^(中文|简体中文|Chinese|Chinese \(Simplified\))$/);
-    if (!chosen) failures.push(`${model}: could not find the Chinese language option`);
-    await delay(3_000);
-    await setupShot("05-language-chosen");
+    // A cold fixture server can take longer than the app's 10 s endpoint timeout on a busy
+    // runner, and loopback is not always reachable from the simulator: retry other hosts.
+    let paired = false;
+    for (const [attempt, host] of pairingHosts().entries()) {
+      log(`${model}: pairing through ${host}`);
+      await openApp(udid, null);
+      await delay(5_000);
+      const link = `connections/new?pairingUrl=${encodeURIComponent(await pairingUrl(host))}&autoConnect=1`;
+      await simctl(["openurl", udid, `${SCHEME}://${link}`]);
+      await delay(4_000);
+      await dismissSystemPrompts(udid);
+      await setupShot(`02-pairing-${attempt + 1}`);
+      paired = await waitForPairing(udid, 30_000);
+      await setupShot(`03-paired-${attempt + 1}`);
+      if (paired) break;
+    }
+    if (!paired) failures.push(`${model}: could not pair with the fixture server`);
 
     for (const appearance of APPEARANCES) {
       log(`${model}: capturing ${appearance}`);
@@ -500,8 +533,20 @@ async function main(): Promise<void> {
     if (!environment) throw new Error("The fixture server did not start.");
     const thread = SHOWCASE_THREADS.find((candidate) => candidate.projectId === "t3code");
     if (!thread) throw new Error("The fixture has no thread in its first project.");
-    const pairingUrl = async () =>
-      buildShowcasePairingUrl("127.0.0.1", environment.port, await issuePairingCredential(environment.baseDir));
+    // Warm the endpoint the app checks first, so its 10 s timeout does not cover a cold start.
+    const warmStarted = Date.now();
+    const warm = await fetch(
+      `http://127.0.0.1:${environment.port}/.well-known/t3/environment`,
+    ).catch((error: unknown) => error);
+    log(
+      `fixture endpoint answered ${warm instanceof Response ? warm.status : String(warm)} in ${Date.now() - warmStarted} ms`,
+    );
+    const pairingUrl = async (host: string) =>
+      buildShowcasePairingUrl(
+        host,
+        environment.port,
+        await issuePairingCredential(environment.baseDir),
+      );
     const list = screens(environment.environmentId, thread.id);
     for (const model of DEVICES) {
       try {
