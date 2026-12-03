@@ -57,7 +57,7 @@ export function SidebarThreadHeader({
     : gt("New thread");
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="@container/sidebar-header flex flex-col gap-1.5">
       <SharedTooltipTrigger
         side="bottom"
         label={
@@ -85,16 +85,16 @@ export function SidebarThreadHeader({
             onClick={onNewThread}
             className="flex h-7.5 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-(--glimmer-line) bg-(--glimmer-pick) px-2.5 text-left shadow-glimmer-pick outline-none transition-colors duration-(--motion-hover) hover:border-(--glimmer-line-strong) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
           >
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex shrink-0 items-center gap-1.5">
               <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-accent)" aria-hidden="true" />
-              <span className="truncate text-xs leading-4 font-medium text-(--glimmer-t1)">
+              <span className="whitespace-nowrap text-xs leading-4 font-medium text-(--glimmer-t1)">
                 {gt("New thread")}
               </span>
             </span>
             {newThreadShortcutLabel ? (
               <span
                 aria-hidden="true"
-                className="shrink-0 font-mono text-3xs leading-none text-(--glimmer-t4)"
+                className="hidden shrink-0 whitespace-nowrap font-mono text-3xs @min-[17rem]/sidebar-header:inline leading-none text-(--glimmer-t4)"
               >
                 {newThreadShortcutLabel}
               </span>

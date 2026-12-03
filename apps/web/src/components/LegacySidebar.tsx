@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { inboxLabel } from "~/i18n/inboxLabel";
@@ -170,6 +171,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Kbd } from "./ui/kbd";
 import {
   getArm64IntelBuildWarningDescription,
@@ -3714,6 +3716,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
   props: SidebarProjectsContentProps,
 ) {
   const uiText = useUiText();
+  const gt = useGT();
   const workspaceSpaces = useWorkspaceSpaces();
   const chatSpaceActive = isChatSpaceActive(workspaceSpaces);
   const {
@@ -3842,22 +3845,35 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
               <AssistantSidebarEntry />
               <SidebarMenu className="mt-1.5">
                 <SidebarMenuItem>
-                  <div className="flex w-full items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-slot="sidebar-new-thread-pill"
-                      onClick={() => openCommandPalette({ open: "new-thread-in" })}
-                      className="flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-between rounded-lg border border-(--glimmer-line,var(--border)) bg-(--glimmer-pick,var(--card)) px-2.5 text-xs font-medium text-sidebar-foreground shadow-glimmer-pick transition-colors hover:bg-(--glimmer-hover,var(--sidebar-row-hover))"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                        <PlusIcon
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0 text-(--glimmer-accent,var(--primary))"
-                        />
-                        <span className="truncate">{uiText("New thread")}</span>
-                      </span>
-                      {newThreadShortcutLabel ? <Kbd>{newThreadShortcutLabel}</Kbd> : null}
-                    </button>
+                  <div className="@container/sidebar-header flex w-full items-center gap-1.5">
+                    <SharedTooltipTrigger
+                      label={
+                        newThreadShortcutLabel
+                          ? gt("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
+                          : uiText("New thread")
+                      }
+                      render={
+                        <button
+                          type="button"
+                          data-slot="sidebar-new-thread-pill"
+                          onClick={() => openCommandPalette({ open: "new-thread-in" })}
+                          className="flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-between rounded-lg border border-(--glimmer-line,var(--border)) bg-(--glimmer-pick,var(--card)) px-2.5 text-xs font-medium text-sidebar-foreground shadow-glimmer-pick transition-colors hover:bg-(--glimmer-hover,var(--sidebar-row-hover))"
+                        >
+                          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                            <PlusIcon
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-(--glimmer-accent,var(--primary))"
+                            />
+                            <span>{uiText("New thread")}</span>
+                          </span>
+                          {newThreadShortcutLabel ? (
+                            <span className="hidden shrink-0 whitespace-nowrap @min-[17rem]/sidebar-header:inline-flex">
+                              <Kbd>{newThreadShortcutLabel}</Kbd>
+                            </span>
+                          ) : null}
+                        </button>
+                      }
+                    />
                     <CommandDialogTrigger
                       render={
                         <SidebarMenuButton
