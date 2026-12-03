@@ -326,3 +326,18 @@ describe("assistant hub", () => {
     expect(timelineSource).toContain("!assistantConversationMode && isWorking");
   });
 });
+
+it("displays the latest assistant reply without Markdown or code blocks", () => {
+  const text = [
+    "### 改好了什么",
+    "- 你说的是**自己点一下就换号**",
+    "- *额度*为 `-1200`，见[说明](https://example.com)",
+    "",
+    "```sh",
+    "echo hidden",
+    "```",
+  ].join("\n");
+  expect(latestAssistantReplyPreview([{ assistantReply: { text, updatedAt: "2026-12-04" } }])).toBe(
+    "改好了什么 你说的是自己点一下就换号 额度为 -1200，见说明",
+  );
+});
