@@ -159,7 +159,7 @@ function WindowBar({
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
     : null;
-  const summary = `${window.label}: ${remaining}% left${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${resetsIn ? `, ${resetsIn}` : ""}`;
+  const summary = `${quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}: ${remaining}% left${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${resetsIn ? `, ${resetsIn}` : ""}`;
 
   return (
     <SharedTooltipTrigger
@@ -250,7 +250,9 @@ export function LimitWindows({
         return (
           <Fragment key={window.id}>
             <span className={"flex min-w-0 items-center gap-2 text-xs"}>
-              <span className={"truncate text-muted-foreground"}>{window.label}</span>
+              <span className="truncate text-muted-foreground">
+                {quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}
+              </span>
               <span className={"ms-auto shrink-0 font-medium text-foreground tabular-nums"}>
                 {remainingPercent(window)}
                 {uiText("% left")}

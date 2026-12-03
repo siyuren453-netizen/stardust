@@ -100,6 +100,9 @@ export function quotaWindowLabel(label: string, chinese: boolean): string {
     .replace(/\bMonthly\b/gi, copy("Monthly", undefined, "zh-CN"))
     .replace(/\bDaily\b/gi, copy("Today", undefined, "zh-CN"))
     .replace(/\b(\d+)[ -]hours?\b/gi, copy("$1 hours", undefined, "zh-CN"))
+    .replace(/\b(\d+)[ -]days?\b/gi, (_, count: string) =>
+      quotaPanelText("{count} days", { count }, "zh-CN"),
+    )
     .replace(/\bSession\b/gi, copy("Current window", undefined, "zh-CN"));
 }
 

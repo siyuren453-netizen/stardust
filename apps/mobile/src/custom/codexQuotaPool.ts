@@ -25,12 +25,15 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { msg, useLocale, useMessages } from "gt-react-native";
 
+import { quotaWindowDayCopy } from "../i18n/quotaWindowCopy";
+
 export const CODEX_QUOTA_POOL_GROUP_KEY = "__codex_quota_pool__";
 export const CODEX_QUOTA_POOL_THRESHOLDS = [80, 85, 90, 95, 100] as const;
 export const CODEX_QUOTA_POOL_FRESH_MS = 30 * 60_000;
 const CODEX_BOTTLENECK_TIE_BAND_PERCENT = 5;
 
 const CODEX_POOL_ZH_CN = {
+  ...quotaWindowDayCopy,
   "Codex (Smart Quota Pool · Auto-switch)": "Codex（智能额度池 · 自动切号）",
   "Codex Smart Quota Pool": "Codex 智能额度池",
   "Codex auto-switch": "Codex 智能切号",
@@ -1507,7 +1510,10 @@ export function formatUnifiedQuotaWindowLabel(
   t: CodexQuotaPoolTranslator = codexQuotaPoolText,
   explicitLabel?: string | null,
 ): string {
-  const raw = (explicitLabel ?? window.label).trim();
+  const raw = (explicitLabel ?? window.label).trim().replace(
+    /\b(\d+)[ -]days?\b/gi,
+    (_, count: string) => t("{count} days", { count }),
+  );
   if (driver === "cursor") {
     if (window.id === "totalPercentUsed" || /^overall$/i.test(raw)) return t("Overall");
     if (window.id === "autoPercentUsed" || /^cursor models$/i.test(raw)) return t("Cursor Models");

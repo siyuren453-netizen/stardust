@@ -133,3 +133,9 @@ it("evaluates multi-account pools by aggregated pool window instead of a single 
   )[0]!;
   expect(pooledQuotaForecastState(t3LimitWindows(depletedPool), now)).toBe("early");
 });
+
+it("translates quota windows expressed in days", () => {
+  expect(quotaWindowLabel("7 days", true)).toBe("7 天");
+  expect(quotaWindowLabel("Gemini · 30-day", true)).toBe("Gemini · 30 天");
+  expect(quotaWindowLabel("7 days", false)).toBe("7 days");
+});

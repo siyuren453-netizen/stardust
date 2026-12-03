@@ -1581,7 +1581,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                     className="text-sm font-t3-medium text-foreground"
                     style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
                   >
-                    {window.label}
+                    {formatUnifiedQuotaWindowLabel(window, account.driver, t)}
                   </Text>
                   <Text
                     className="text-3xl font-t3-bold tabular-nums text-foreground"
