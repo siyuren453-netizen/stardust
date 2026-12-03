@@ -14,7 +14,10 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -67,6 +70,76 @@ function makeWebHandler(
 }
 
 describe("buildProgressService & buildProgressRoute", () => {
+  it.effect("sleeps while idle and resumes checks after a report", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let reads = 0;
+        const service = yield* BuildProgressService.make(
+          undefined,
+          () => false,
+          Clock.currentTimeMillis.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                reads++;
+              }),
+            ),
+          ),
+        );
+        const idleReads = reads;
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(reads, idleReads);
+        yield* service.report({
+          jobId: "exited",
+          project: "Glimmer",
+          platform: "windows",
+          version: "2.7.8",
+          stage: "building",
+          percent: 10,
+          status: "running",
+          pid: 123,
+        });
+        const reportedReads = reads;
+        yield* TestClock.adjust("4 seconds");
+        assert.isAtLeast(reads, reportedReads + 2);
+      }),
+    ),
+  );
+
+  it.effect("wakes an idle service when a build reports through the fallback file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-build-progress-watch-" });
+        const service = yield* BuildProgressService.make(stateDir, () => true);
+        const observed = yield* Deferred.make<void>();
+        const job = {
+          jobId: "fallback-build",
+          project: "Glimmer",
+          platform: "windows",
+          version: "2.7.8",
+          stage: "building",
+          percent: 10,
+          status: "running",
+          updatedAtMs: yield* Clock.currentTimeMillis,
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            service.subscribe((snapshot) => {
+              if (snapshot.jobs.some(({ jobId }) => jobId === job.jobId)) {
+                Deferred.doneUnsafe(observed, Effect.void);
+              }
+            }, job.updatedAtMs),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        );
+        const temp = NodePath.join(stateDir, "new-progress.json");
+        yield* fs.writeFileString(temp, JSON.stringify(job));
+        yield* fs.rename(temp, NodePath.join(stateDir, "build-progress.json"));
+        yield* Deferred.await(observed);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("keeps same-millisecond progress and excludes sleep from the idle timeout", () =>
     Effect.scoped(
       Effect.gen(function* () {
