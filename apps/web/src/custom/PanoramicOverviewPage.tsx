@@ -790,7 +790,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             <div
               role="tablist"
               aria-label={t("Panoramic board")}
-              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-none sm:shrink-0"
+              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @min-[36rem]/panoramic:flex-none @min-[36rem]/panoramic:shrink-0"
             >
               {tabs.map((tab) => {
                 const selected = activeTab === tab.id;
@@ -814,7 +814,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   >
                     <span>{tab.label}</span>
                     {tab.count !== undefined ? (
-                      <span className="glimmer-num text-2xs font-medium text-(--glimmer-lamp-text)">
+                      <span className="glimmer-num tabular-nums text-2xs font-medium text-(--glimmer-lamp-text)">
                         {tab.count}
                       </span>
                     ) : null}

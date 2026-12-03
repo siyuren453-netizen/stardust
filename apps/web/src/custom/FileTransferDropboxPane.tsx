@@ -7,7 +7,14 @@ import {
 } from "./fileTransferPagePresentation";
 import { Textarea } from "../components/ui/textarea";
 import { Spinner } from "../components/ui/spinner";
-import { SendIcon, CheckIcon, CopyIcon, FolderOpenIcon, Trash2Icon } from "lucide-react";
+import {
+  SendIcon,
+  CheckIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
 import { DropboxUploadQueueSection } from "./FileTransferActivity";
 import { Button } from "../components/ui/button";
 import {
@@ -121,12 +128,12 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-5 py-5 sm:px-7 @min-[900px]/transfer:block @min-[900px]/transfer:border-l @min-[900px]/transfer:pr-8 @min-[900px]/transfer:pl-7",
+        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-3 py-2 sm:px-5 @min-[900px]/transfer:block @min-[900px]/transfer:py-5 @min-[900px]/transfer:border-l @min-[900px]/transfer:pr-8 @min-[900px]/transfer:pl-7",
         !dropboxPaneVisible && "hidden",
       )}
     >
-      <div className="flex flex-col gap-3 pb-6">
-        <div className="flex items-baseline gap-2.5">
+      <div className="flex flex-col gap-2 pb-6 @min-[900px]/transfer:gap-3">
+        <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
           <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
             {t("Tab dropbox")}
           </h2>
@@ -153,20 +160,26 @@ export function FileTransferDropboxPane({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className={cn(
-            "flex w-full cursor-pointer flex-col items-center justify-center rounded-xl px-4 py-4.5 text-center transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-start transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[900px]/transfer:flex-col @min-[900px]/transfer:justify-center @min-[900px]/transfer:gap-1 @min-[900px]/transfer:rounded-xl @min-[900px]/transfer:px-4 @min-[900px]/transfer:py-4.5 @min-[900px]/transfer:text-center",
             draggingZone === "dropbox"
               ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
               : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
           )}
         >
-          <span className="text-sm leading-5 font-medium text-foreground">{t("Upload title")}</span>
-          <span className="mt-1 text-xs leading-4 text-muted-foreground">
+          <UploadIcon aria-hidden className="size-4 shrink-0 @min-[900px]/transfer:hidden" />
+          <span className="text-xs font-medium text-foreground @min-[900px]/transfer:hidden">
+            {t("Choose files aria")}
+          </span>
+          <span className="hidden text-sm leading-5 font-medium text-foreground @min-[900px]/transfer:inline">
+            {t("Upload title")}
+          </span>
+          <span className="hidden text-xs leading-4 text-muted-foreground @min-[900px]/transfer:inline">
             {t("Upload subtitle", { limit: maxLimitLabel })}
           </span>
         </button>
 
         {/* Quick text snippet composer */}
-        <div className="flex flex-col gap-2 rounded-rail-item bg-(--glimmer-seg) p-2.5">
+        <div className="flex items-end gap-2 @min-[900px]/transfer:flex-col @min-[900px]/transfer:items-stretch @min-[900px]/transfer:rounded-rail-item @min-[900px]/transfer:bg-(--glimmer-seg) @min-[900px]/transfer:p-2.5">
           <Textarea
             ref={textInputRef}
             rows={2}
@@ -177,9 +190,12 @@ export function FileTransferDropboxPane({
             onKeyDown={handleTextKeyDown}
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">{t("Shortcut hint")}</span>
+            <span className="hidden text-xs text-muted-foreground @min-[900px]/transfer:inline">
+              {t("Shortcut hint")}
+            </span>
             <button
               type="button"
+              aria-label={t(sendingText ? "Sending text" : "Send text")}
               disabled={sendingText || textDraft.trim().length === 0}
               onClick={() => void handleSendText()}
               className={cn(
@@ -190,7 +206,9 @@ export function FileTransferDropboxPane({
               )}
             >
               {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
-              <span>{sendingText ? t("Sending text") : t("Send text")}</span>
+              <span className="hidden @min-[900px]/transfer:inline">
+                {sendingText ? t("Sending text") : t("Send text")}
+              </span>
             </button>
           </div>
         </div>

@@ -69,6 +69,7 @@ export interface GroupRoomMessage {
   readonly error?: string | undefined;
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly sourceRunId?: string | undefined;
+  readonly discussionCompleted?: true | undefined;
 }
 
 export interface GroupChatRoom {
@@ -443,6 +444,9 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
     ...(error !== undefined ? { error } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(sourceRunId !== undefined ? { sourceRunId } : {}),
+    ...(role === "system" && record.discussionCompleted === true
+      ? { discussionCompleted: true }
+      : {}),
   });
 }
 
@@ -1304,6 +1308,7 @@ export function appendGroupRoomMessage(
     ...(input.error !== undefined ? { error: input.error } : {}),
     ...(input.threadRef !== undefined ? { threadRef: input.threadRef } : {}),
     ...(input.sourceRunId !== undefined ? { sourceRunId: input.sourceRunId } : {}),
+    ...(input.role === "system" && input.discussionCompleted ? { discussionCompleted: true } : {}),
   });
 
   const combined = [...room.messages, message];

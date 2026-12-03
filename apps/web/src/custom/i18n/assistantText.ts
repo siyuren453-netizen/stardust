@@ -3,6 +3,16 @@ import { useLocale } from "gt-react";
 import { isChineseLocale } from "~/i18n/customLocale";
 
 const chinese = {
+  "Cross-project status": "跨项目态势",
+  "Waiting for you": "待你处理",
+  "In progress": "进行中",
+  "Open overview": "全景看板",
+  "Quick instructions": "快捷指令",
+  "Active rooms": "活跃房间",
+  "Group chat rooms": "群聊房间",
+  "Identity and appearance": "形象与身份",
+  "Agent and model": "智能体与模型",
+  "Role and standing instructions": "职责与长期指令",
   Assistant: "助手",
   Bots: "助手",
   "Assistant messages": "助手消息",

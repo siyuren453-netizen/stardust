@@ -1160,21 +1160,22 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
         if (activeParticipants.length < 2) break;
       }
 
-      if (
-        !session.aborted &&
-        completedRounds >= effectiveMaxRounds &&
-        targetParticipants.length >= 2
-      ) {
+      const usedRoundBudget =
+        completedRounds >= effectiveMaxRounds && targetParticipants.length >= 2;
+      if (!session.aborted && completedRounds > 0) {
         appendGroupRoomMessage(room.id, {
           role: "system",
           authorName: orchestratorRoomsText("System label", undefined, locale),
-          text: orchestratorRoomsText(
-            "System budget finished notice",
-            { max: effectiveMaxRounds },
-            locale,
-          ),
+          text: usedRoundBudget
+            ? orchestratorRoomsText(
+                "System budget finished notice",
+                { max: effectiveMaxRounds },
+                locale,
+              )
+            : orchestratorRoomsText("System discussion finished notice", undefined, locale),
           round: completedRounds,
           status: "done",
+          discussionCompleted: true,
         });
       }
     };
@@ -1451,6 +1452,14 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
 }
 
 const defaultGroupRoomRunManager = createGroupRoomRunManager();
+
+export function useActiveGroupRoomCount(roomIds: readonly string[]): number {
+  return useSyncExternalStore(
+    (listener) => defaultGroupRoomRunManager.subscribe(listener),
+    () => roomIds.filter((id) => defaultGroupRoomRunManager.getRoomSnapshot(id).isRunning).length,
+    () => 0,
+  );
+}
 
 export function useGroupRoomRunSnapshot(roomId: string | null): GroupRoomRunSnapshot {
   return useSyncExternalStore(

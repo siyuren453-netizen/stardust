@@ -77,7 +77,7 @@ const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
 const GLIMMER_WARN_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-warn)";
 
 const GLIMMER_WARN_PILL_CLASS =
-  "inline-flex h-4.5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 text-3xs leading-4.5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
+  "inline-flex h-4.5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 text-2xs leading-4.5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
 
 function formatElapsedSeconds(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -185,7 +185,7 @@ function RunningElapsedText({
   return (
     <span
       className={cn(
-        "glimmer-num font-medium whitespace-nowrap text-(--glimmer-lamp-text)",
+        "glimmer-num tabular-nums font-medium whitespace-nowrap text-(--glimmer-lamp-text)",
         className,
       )}
     >
@@ -234,7 +234,9 @@ function PanoramicStatusMark({
         data-status-dot="running"
         className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
       >
-        <span className={size === "sm" ? "glimmer-lamp-sm" : "glimmer-lamp"} />
+        <span
+          className={size === "sm" ? "size-[7px] rounded-full bg-(--glimmer-lamp)" : "glimmer-lamp"}
+        />
       </span>
     );
   }
@@ -293,7 +295,21 @@ function deriveAssistantCardMood(
   return "idle";
 }
 
-function cardSurfaceClassName(highlighted: boolean, dimmed: boolean, running = false): string {
+function cardSurfaceClassName(
+  highlighted: boolean,
+  dimmed: boolean,
+  running = false,
+  column?: PanoramicColumnId,
+): string {
+  if (column === "needs_you" || column === "error") {
+    return cn(
+      column === "needs_you"
+        ? "border-(--glimmer-warn)/45 bg-(--glimmer-warn-soft)/55"
+        : "border-(--glimmer-bad)/50 bg-(--glimmer-bad)/8",
+      dimmed && "opacity-35",
+      highlighted && "ring-1 ring-current/20",
+    );
+  }
   if (highlighted) {
     return "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) ring-1 ring-(--glimmer-line-strong) shadow-sm";
   }
@@ -558,7 +574,7 @@ function MobileCanvasModeBar({
       data-slot="panoramic-mobile-mode-bar"
       className="flex shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-3.5 py-1.5"
     >
-      <span className="glimmer-num min-w-0 truncate text-2xs font-medium text-muted-foreground">
+      <span className="glimmer-num tabular-nums min-w-0 truncate text-2xs font-medium text-muted-foreground">
         {summary}
       </span>
       <div
@@ -687,7 +703,7 @@ function SessionFlowCard({
       );
     }
     return (
-      <span className="glimmer-num text-2xs whitespace-nowrap text-muted-foreground">
+      <span className="glimmer-num tabular-nums text-2xs whitespace-nowrap text-muted-foreground">
         {recentLabel ?? statusLabel}
       </span>
     );
@@ -708,22 +724,27 @@ function SessionFlowCard({
       }}
       className={cn(
         "group/flow-card relative flex min-w-0 flex-col rounded-lg border px-2.5 py-2 transition-[border-color,background-color,opacity,box-shadow] duration-150",
-        cardSurfaceClassName(highlighted, dimmed, isCardRunning),
+        cardSurfaceClassName(highlighted, dimmed, isCardRunning, status.column),
       )}
     >
       <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5">
         <PanoramicStatusMark column={status.column} labelKey={status.labelKey} />
 
-        <button
-          type="button"
-          onClick={() => onOpenThread(thread)}
-          className={cn(
-            "min-w-0 cursor-pointer text-left text-xs leading-snug font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
-            compactMobile ? "line-clamp-2 min-h-0" : "truncate",
-          )}
-        >
-          {title}
-        </button>
+        <SharedTooltipTrigger
+          label={title}
+          render={
+            <button
+              type="button"
+              onClick={() => onOpenThread(thread)}
+              className={cn(
+                "min-w-0 cursor-pointer text-left text-xs leading-snug font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
+                compactMobile ? "line-clamp-2 min-h-0" : "truncate",
+              )}
+            >
+              {title}
+            </button>
+          }
+        />
 
         {/* Keep status badge and hover actions in adjacent flex slots so quick buttons never overlap status text. */}
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
@@ -771,7 +792,7 @@ function SessionFlowCard({
       </div>
 
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
-        <span className="inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-3xs leading-none font-medium text-foreground/85">
+        <span className="inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
             displayName={providerDisplay.displayName}
@@ -783,19 +804,19 @@ function SessionFlowCard({
           />
           <span className="truncate">{modelText}</span>
           {effort ? (
-            <span className="font-mono text-3xs text-muted-foreground/90">{effort}</span>
+            <span className="font-mono text-2xs text-muted-foreground/90">{effort}</span>
           ) : null}
         </span>
 
         <span className="max-w-32 truncate">{initiatorLabel}</span>
         {extraMetaLabel ? <span className="max-w-28 truncate">{extraMetaLabel}</span> : null}
         {turns !== null ? (
-          <span className="glimmer-num text-muted-foreground/85">
+          <span className="glimmer-num tabular-nums text-muted-foreground/85">
             {t("{count} turns", { count: turns })}
           </span>
         ) : null}
         {startLabel ? (
-          <span className="glimmer-num text-muted-foreground/80">
+          <span className="glimmer-num tabular-nums text-muted-foreground/80">
             {t("Started {time}", { time: startLabel })}
           </span>
         ) : null}
@@ -804,34 +825,34 @@ function SessionFlowCard({
       {subagentSummary && subagentSummary.total > 0 ? (
         <div
           data-slot="session-subagent-summary"
-          className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-(--glimmer-line)/75 pt-1 pl-5 text-3xs leading-none"
+          className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-(--glimmer-line)/75 pt-1 pl-5 text-2xs leading-none"
         >
-          <span className="glimmer-num font-medium text-muted-foreground">
+          <span className="glimmer-num tabular-nums font-medium text-muted-foreground">
             {t("Subagents badge {count}", { count: subagentSummary.total })}
           </span>
           {subagentSummary.running > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-1.5 py-0.5 font-medium text-(--glimmer-lamp-text)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-1.5 py-0.5 font-medium text-(--glimmer-lamp-text)">
               <span aria-hidden className="glimmer-lamp-sm" />
               {t("Subagent summary running", { count: subagentSummary.running })}
             </span>
           ) : null}
           {subagentSummary.needsYou > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-semibold text-(--glimmer-warn)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-semibold text-(--glimmer-warn)">
               {t("Subagent summary attention", { count: subagentSummary.needsYou })}
             </span>
           ) : null}
           {subagentSummary.error > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 font-medium text-(--glimmer-bad)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 font-medium text-(--glimmer-bad)">
               {t("Subagent summary failed", { count: subagentSummary.error })}
             </span>
           ) : null}
           {subagentSummary.waiting > 0 ? (
-            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 font-medium text-muted-foreground">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 font-medium text-muted-foreground">
               {t("Subagent summary waiting", { count: subagentSummary.waiting })}
             </span>
           ) : null}
           {subagentSummary.done > 0 ? (
-            <span className="glimmer-num inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-1.5 py-0.5 text-muted-foreground">
+            <span className="glimmer-num tabular-nums inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-1.5 py-0.5 text-muted-foreground">
               {t("Subagent summary done", { count: subagentSummary.done })}
             </span>
           ) : null}
@@ -849,6 +870,7 @@ function SubagentCapsuleCard({
   dimmed,
   onHoverChange,
   onOpenThread,
+  onOpenSplit,
 }: {
   readonly child: PanoramicSessionChildItem;
   readonly providerDisplay: PanoramicProviderDisplay;
@@ -857,18 +879,19 @@ function SubagentCapsuleCard({
   readonly dimmed: boolean;
   readonly onHoverChange: (nodeId: string | null) => void;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenSplit: (thread: EnvironmentThreadShell) => void;
 }) {
   const { t } = useOverviewText();
   const title = child.thread.title.trim() || t("Untitled thread");
   const statusLabel = t(child.status.labelKey);
   const tagLabel = child.kind === "subagent" ? t("Subagent tag") : t("Child session tag");
-  const providerTag = providerDisplay.displayName || child.modelLabel || tagLabel;
+  const modelTag =
+    providerDisplay.modelDisplayName ?? child.modelLabel ?? providerDisplay.displayName;
   const tooltipParts = [title, statusLabel, child.modelLabel ?? tagLabel].filter(Boolean);
   const isRunning = child.status.column === "running";
 
   return (
-    <button
-      type="button"
+    <article
       data-flow-node-id={child.nodeId}
       data-flow-highlighted={highlighted ? "true" : undefined}
       data-flow-running={isRunning ? "true" : undefined}
@@ -878,10 +901,12 @@ function SubagentCapsuleCard({
       onMouseEnter={() => onHoverChange(child.nodeId)}
       onMouseLeave={() => onHoverChange(null)}
       onFocus={() => onHoverChange(child.nodeId)}
-      onBlur={() => onHoverChange(null)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onHoverChange(null);
+      }}
       className={cn(
-        "grid min-h-7.5 w-full min-w-0 cursor-pointer grid-cols-[14px_auto_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        cardSurfaceClassName(highlighted, dimmed, isRunning),
+        "group/subagent relative grid min-h-8 w-full min-w-0 grid-cols-[14px_auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        cardSurfaceClassName(highlighted, dimmed, isRunning, child.status.column),
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -899,15 +924,26 @@ function SubagentCapsuleCard({
         size="compact"
         iconClassName="size-3"
       />
+      <SharedTooltipTrigger
+        label={title}
+        render={
+          <button
+            type="button"
+            aria-label={tooltipParts.join(" ? ")}
+            onClick={() => onOpenThread(child.thread)}
+            className={cn(
+              "min-w-0 cursor-pointer truncate text-start text-xs outline-none after:absolute after:inset-0 focus-visible:underline",
+              isRunning ? "font-semibold text-foreground" : "font-medium text-foreground/85",
+            )}
+          >
+            {title}
+          </button>
+        }
+      />
       <span
-        className={cn(
-          "min-w-0 truncate",
-          isRunning ? "font-semibold text-foreground" : "font-medium text-foreground/85",
-        )}
+        data-slot="subagent-status-pill"
+        className="min-w-0 max-w-24 truncate whitespace-nowrap"
       >
-        {title}
-      </span>
-      <span data-slot="subagent-status-pill" className="shrink-0 whitespace-nowrap">
         {isRunning ? (
           <RunningElapsedText
             startedAt={
@@ -917,21 +953,41 @@ function SubagentCapsuleCard({
             }
             fallbackNowMs={nowMs}
             fallbackLabel={statusLabel}
-            className="text-3xs"
+            className="text-2xs"
           />
         ) : child.status.column === "needs_you" ? (
           <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>
         ) : child.status.column === "error" ? (
-          <span className="inline-flex rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 text-3xs leading-none font-medium text-(--glimmer-bad)">
+          <span className="inline-flex rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 text-2xs leading-none font-medium text-(--glimmer-bad)">
             {statusLabel}
           </span>
         ) : (
-          <span className="inline-flex rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs leading-none font-medium text-muted-foreground">
-            {providerTag}
-          </span>
+          <SharedTooltipTrigger
+            label={modelTag}
+            render={
+              <span className="block truncate rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
+                {modelTag}
+              </span>
+            }
+          />
         )}
       </span>
-    </button>
+      <div className="relative z-10">
+        <SharedTooltipTrigger
+          label={t("Open in split")}
+          render={
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              aria-label={t("Open in split")}
+              onClick={() => onOpenSplit(child.thread)}
+            >
+              <Columns2Icon />
+            </Button>
+          }
+        />
+      </div>
+    </article>
   );
 }
 
@@ -996,7 +1052,7 @@ function SessionGroupCard({
         <span className="block truncate text-xs leading-4 font-medium text-foreground">
           {label}
         </span>
-        <span className="glimmer-num block truncate text-2xs leading-4 text-muted-foreground">
+        <span className="glimmer-num tabular-nums block truncate text-2xs leading-4 text-muted-foreground">
           {t("{count} sessions", { count: group.totalSessionCount })}
         </span>
       </span>
@@ -1049,7 +1105,7 @@ function InitiatorCard({
         <span className="block truncate text-xs leading-4 font-medium text-foreground">
           {label}
         </span>
-        <span className="glimmer-num block truncate text-2xs leading-4 text-muted-foreground">
+        <span className="glimmer-num tabular-nums block truncate text-2xs leading-4 text-muted-foreground">
           {t("{count} sessions", { count: initiator.sessionCount })}
         </span>
       </span>
@@ -1228,7 +1284,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                       <div key={session.threadKey} className="flex min-w-0 flex-col gap-1">
                         {renderSessionCard(session, true)}
                         {session.subagents.length > 0 ? (
-                          <div className="ml-2.5 flex min-w-0 flex-col gap-1 border-l border-(--glimmer-line) pl-2">
+                          <div className="ml-2.5 flex min-w-0 flex-col gap-1 border-l border-(--glimmer-line-strong) pl-2.5 [&>[data-subagent-status]]:before:absolute [&>[data-subagent-status]]:before:top-1/2 [&>[data-subagent-status]]:before:-left-3 [&>[data-subagent-status]]:before:w-3 [&>[data-subagent-status]]:before:border-t [&>[data-subagent-status]]:before:border-(--glimmer-line-strong)">
                             {visibleSubagents.map((child) => (
                               <SubagentCapsuleCard
                                 key={child.threadKey}
@@ -1239,12 +1295,14 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                 dimmed={isDimmed(child.nodeId)}
                                 onHoverChange={setHoveredNodeId}
                                 onOpenThread={props.onOpenThread}
+                                onOpenSplit={props.onOpenSplit}
                               />
                             ))}
                             {hasOverflow ? (
                               <button
                                 type="button"
                                 data-slot="subagents-expand-toggle"
+                                aria-expanded={isExpanded}
                                 data-session-key={session.threadKey}
                                 onClick={() => toggleSessionSubagents(session.threadKey)}
                                 className="flex h-6.5 w-full cursor-pointer items-center justify-center rounded-md border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
@@ -1301,7 +1359,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                 <span>
                   {props.groupBy === "project" ? t("Col project") : t("Col conversation")}
                 </span>
-                <span className="glimmer-num pl-0.5">
+                <span className="glimmer-num tabular-nums pl-0.5">
                   {t("Col sessions {count}", { count: props.data.totalSessions })}
                 </span>
                 {hasSubagents ? <span className="pl-0.5">{t("Col subagents")}</span> : null}
@@ -1357,12 +1415,14 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                       dimmed={isDimmed(child.nodeId)}
                                       onHoverChange={setHoveredNodeId}
                                       onOpenThread={props.onOpenThread}
+                                      onOpenSplit={props.onOpenSplit}
                                     />
                                   ))}
                                   {hasOverflow ? (
                                     <button
                                       type="button"
                                       data-slot="subagents-expand-toggle"
+                                      aria-expanded={isExpanded}
                                       data-session-key={session.threadKey}
                                       onClick={() => toggleSessionSubagents(session.threadKey)}
                                       className="flex h-6.5 w-full cursor-pointer items-center justify-center rounded-md border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
@@ -1634,7 +1694,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
               <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(0,1fr)] items-center gap-x-5 border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(0,1fr)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
                 <span>{t("Col initiator")}</span>
                 <span className="pl-0.5">{t("Col assistants")}</span>
-                <span className="glimmer-num pl-0.5">
+                <span className="glimmer-num tabular-nums pl-0.5">
                   {t("Col sessions {count}", { count: props.data.visibleSessionCount })}
                 </span>
               </div>

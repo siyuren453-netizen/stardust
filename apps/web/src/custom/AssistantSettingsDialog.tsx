@@ -37,6 +37,7 @@ import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../pr
 import { useEnvironmentProviders } from "../state/environments";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { AssistantAvatar } from "./AssistantAvatar";
 import { createAssistantPreset } from "./assistantHub.logic";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 
@@ -153,113 +154,129 @@ export function AssistantProfileForm({
       onSubmit={(event) => void submit(event)}
     >
       <DialogPanel>
-        <div className="grid gap-3">
-          {canCreateButler && (
-            <Select
-              value={kind}
-              onValueChange={(value) => {
-                if (value === null || value === kind) return;
-                setKind(value);
-                const preset = createAssistantPreset("butler", locale);
-                setName(value === "butler" ? preset.name : "");
-                setRole(value === "butler" ? preset.profile.role : "");
-                setInstructions(value === "butler" ? preset.profile.instructions : "");
-              }}
-            >
-              <SelectTrigger aria-label={t("Assistant type")}>
-                <SelectValue>{kind === "butler" ? t("Butler") : t("Specialist")}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="assistant">{t("Specialist")}</SelectItem>
-                <SelectItem value="butler">{t("Butler")}</SelectItem>
-              </SelectPopup>
-            </Select>
-          )}
-          <label className="grid gap-1.5 text-sm">
-            {t("Name")}
-            <Input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={80}
-              required
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            {t("Role")}
-            <Input
-              value={role}
-              onChange={(event) => setRole(event.target.value)}
-              maxLength={100}
-              required
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            {t("Instructions")}
-            <Textarea
-              value={instructions}
-              onChange={(event) => setInstructions(event.target.value)}
-              maxLength={4000}
-              rows={4}
-            />
-          </label>
-          <div className="grid gap-1.5 text-sm">
-            <span>{modelFieldLabel}</span>
-            {activeSelection ? (
-              <div
-                data-slot="assistant-model-picker-row"
-                className="flex min-w-0 flex-wrap items-center gap-1.5"
+        <div className="grid gap-4">
+          <section className="grid gap-2.5">
+            <div className="flex items-center gap-2">
+              <AssistantAvatar
+                preset={kind === "butler" ? "butler" : initial?.profile.preset}
+                seed={initial?.name}
+                size="sm"
+              />
+              <h3 className="text-sm font-semibold">{t("Identity and appearance")}</h3>
+            </div>
+            {canCreateButler && (
+              <Select
+                value={kind}
+                onValueChange={(value) => {
+                  if (value === null || value === kind) return;
+                  setKind(value);
+                  const preset = createAssistantPreset("butler", locale);
+                  setName(value === "butler" ? preset.name : "");
+                  setRole(value === "butler" ? preset.profile.role : "");
+                  setInstructions(value === "butler" ? preset.profile.instructions : "");
+                }}
               >
-                <ProviderModelPicker
-                  environmentId={environmentId}
-                  activeInstanceId={activeSelection.instanceId}
-                  groupCodexAccounts
-                  model={activeSelection.model}
-                  lockedProvider={null}
-                  instanceEntries={entries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  disabled={!canSave || saving}
-                  popupAlign="start"
-                  triggerAriaLabel={modelFieldLabel}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onInstanceModelChange={(instanceId, model) =>
-                    setSelectedModel(pickModelSelection(activeSelection, instanceId, model))
-                  }
-                />
-                {activeEntry ? (
-                  <TraitsPicker
-                    provider={activeEntry.driverKind}
-                    instanceId={activeSelection.instanceId}
-                    models={activeEntry.models}
+                <SelectTrigger aria-label={t("Assistant type")}>
+                  <SelectValue>{kind === "butler" ? t("Butler") : t("Specialist")}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="assistant">{t("Specialist")}</SelectItem>
+                  <SelectItem value="butler">{t("Butler")}</SelectItem>
+                </SelectPopup>
+              </Select>
+            )}
+            <label className="grid gap-1.5 text-sm">
+              {t("Name")}
+              <Input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={80}
+                required
+              />
+            </label>
+          </section>
+          <section className="grid gap-2.5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold">{t("Agent and model")}</h3>
+            <div className="grid gap-1.5 text-sm">
+              <span>{modelFieldLabel}</span>
+              {activeSelection ? (
+                <div
+                  data-slot="assistant-model-picker-row"
+                  className="flex min-w-0 flex-wrap items-center gap-1.5"
+                >
+                  <ProviderModelPicker
+                    environmentId={environmentId}
+                    activeInstanceId={activeSelection.instanceId}
+                    groupCodexAccounts
                     model={activeSelection.model}
-                    modelOptions={activeSelection.options ?? []}
-                    allowPromptInjectedEffort={false}
+                    lockedProvider={null}
+                    instanceEntries={entries}
+                    modelOptionsByInstance={modelOptionsByInstance}
                     disabled={!canSave || saving}
+                    popupAlign="start"
+                    triggerAriaLabel={modelFieldLabel}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                    onModelOptionsChange={(options) =>
-                      setSelectedModel(
-                        createModelSelection(
-                          activeSelection.instanceId,
-                          activeSelection.model,
-                          options,
-                        ),
-                      )
+                    onInstanceModelChange={(instanceId, model) =>
+                      setSelectedModel(pickModelSelection(activeSelection, instanceId, model))
                     }
                   />
-                ) : null}
-              </div>
-            ) : (
-              <p className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                {t("No available model")}
-              </p>
-            )}
-            {initial && (
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  "This model applies to new conversations and mentions. Other conversations keep their selected model.",
-                )}
-              </p>
-            )}
-          </div>
+                  {activeEntry ? (
+                    <TraitsPicker
+                      provider={activeEntry.driverKind}
+                      instanceId={activeSelection.instanceId}
+                      models={activeEntry.models}
+                      model={activeSelection.model}
+                      modelOptions={activeSelection.options ?? []}
+                      allowPromptInjectedEffort={false}
+                      disabled={!canSave || saving}
+                      triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                      onModelOptionsChange={(options) =>
+                        setSelectedModel(
+                          createModelSelection(
+                            activeSelection.instanceId,
+                            activeSelection.model,
+                            options,
+                          ),
+                        )
+                      }
+                    />
+                  ) : null}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  {t("No available model")}
+                </p>
+              )}
+              {initial && (
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "This model applies to new conversations and mentions. Other conversations keep their selected model.",
+                  )}
+                </p>
+              )}
+            </div>
+          </section>
+          <section className="grid gap-2.5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold">{t("Role and standing instructions")}</h3>
+            <label className="grid gap-1.5 text-sm">
+              {t("Role")}
+              <Input
+                value={role}
+                onChange={(event) => setRole(event.target.value)}
+                maxLength={100}
+                required
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              {t("Instructions")}
+              <Textarea
+                value={instructions}
+                onChange={(event) => setInstructions(event.target.value)}
+                maxLength={4000}
+                rows={4}
+              />
+            </label>
+          </section>
         </div>
       </DialogPanel>
       <DialogFooter>
