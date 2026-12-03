@@ -1,10 +1,7 @@
 import { m } from "~/i18n/messages";
-import { resumeRequestHidden } from "../../resumeCard";
 import { useUiText } from "~/i18n/useUiText";
 import { DraftPersistenceNotice } from "./DraftPersistenceNotice";
-import { InboxStrip } from "./InboxStrip";
-import { useResumeCardStore } from "../../resumeCardStore";
-import { inboxStripCopy, inboxStripState } from "../../inboxStrip";
+import { ThreadArtifactAttention } from "./ThreadArtifactAttention";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -534,7 +531,6 @@ export interface ChatComposerProps {
     },
   ) => void;
   onResume: () => void;
-  onInboxContinue?: () => Promise<void>;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => void;
   onAdvanceActivePendingUserInput: () => void;
@@ -570,13 +566,6 @@ const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const uiText = useUiText();
-  const inboxRequest = useResumeCardStore((state) => {
-    const request = state.selected[scopedThreadKey(props.routeThreadRef)];
-    return request &&
-      !resumeRequestHidden(request.key, request.token, state.hidden, state.hiddenUntil, Date.now())
-      ? request
-      : undefined;
-  });
   const {
     composerDraftTarget,
     environmentId,
@@ -3888,6 +3877,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onContinue={props.onInboxContinue ?? onResume}
         />
       ) : null}
+      {activeThreadId ? <ThreadArtifactAttention threadRef={routeThreadRef} /> : null}
       <DraftPersistenceNotice />
       <ComposerBanner.Dock>
         <ComposerBanner.Column>

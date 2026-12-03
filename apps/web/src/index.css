@@ -3285,15 +3285,6 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
     transform: scale(1);
   }
 }
-.stardust-project-name {
-  background: linear-gradient(90deg, #4d7dff, #8b6bff, #d86fb4);
-  background-clip: text;
-  color: transparent;
-}
-.stardust-project-name [data-draft-project-trigger] {
-  color: inherit;
-  border: 0;
-}
 [data-stardust-newchat] [data-testid="composer-editor"] {
   min-height: 64px;
 }

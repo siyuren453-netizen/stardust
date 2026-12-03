@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { InboxQuickActions } from "./InboxQuickActions";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { uiText, displayThreadTitle } from "../../i18n";
@@ -198,7 +199,7 @@ export function ActiveWorkOverview({
             }
           />
           <TooltipPopup side="right">
-            {thread.title || uiText("Untitled thread")}
+            {stardustDisplayText(thread.title) || uiText("Untitled thread")}
             <br />
             {tooltip}
           </TooltipPopup>

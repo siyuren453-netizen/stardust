@@ -23,6 +23,8 @@ import {
   createQuotaAccountsSelector,
   createQuotaTopbarSelector,
   quotaBlockReason,
+  migrateQuotaPreferences,
+  pinnedQuotaIdentity,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -480,6 +482,105 @@ describe("quota topbar data", () => {
     expect(quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES)).toBeNull();
     expect(quotaBlockReason(account?.limits)).toBe("Spending limit reached");
   });
+  it("restores four migrated pins, in order, together with their chosen windows", () => {
+    const providers = ["one", "two", "three", "four"].map((id) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", email: `${id}@example.invalid` },
+      }),
+    );
+    const previous = quotaAccounts(present(providers, "connected", "old"));
+    const next = createQuotaAccountsSelector({ previous: "old", current: "new" })(
+      present(providers, "connected", "new"),
+    );
+    const original = {
+      ...DEFAULT_QUOTA_PREFERENCES,
+      pinsEdited: true,
+      sortByRemaining: false,
+      pins: previous.map((account) => account.id).reverse(),
+      windows: { [previous[1]!.id]: "session:primary" },
+    };
+    expect(migrateQuotaPreferences(original, previous)).toBe(original);
+    const recovered = migrateQuotaPreferences(original, next);
+    expect(recovered).toEqual({
+      ...original,
+      pins: next.map((account) => account.id).reverse(),
+      windows: { [next[1]!.id]: "session:primary" },
+    });
+    expect(migrateQuotaPreferences(recovered, next)).toBe(recovered);
+    expect(
+      migrateQuotaPreferences(
+        original,
+        quotaAccounts(present(providers, "connected", "other"), {
+          previous: "old",
+          current: "new",
+        }),
+      ),
+    ).toBe(original);
+  });
+
+  it("keeps the pinned machine across subscription pooling, reconnection order and remote disconnect", () => {
+    const native = present([provider()], "connected", "local");
+    const remote = present([provider()], "connected", "remote");
+    const legacyId = quotaAccounts(present([provider()], "connected", "legacy"))[0]!.id;
+    const localId = quotaAccounts(native)[0]!.id;
+    const remoteId = quotaAccounts(remote)[0]!.id;
+    const migration = { previous: "legacy", current: "local" };
+    const saved = {
+      ...DEFAULT_QUOTA_PREFERENCES,
+      pinsEdited: true,
+      pins: [legacyId],
+      windows: { [legacyId]: "session:primary" },
+    };
+    const remotePin = { ...saved, pins: [remoteId], windows: { [remoteId]: "session:primary" } };
+    const remoteFirst = quotaAccounts(new Map([...remote, ...native]), migration);
+    const restored = migrateQuotaPreferences(saved, remoteFirst);
+    expect(restored.pins).toEqual([localId]);
+    for (const rows of [
+      remoteFirst,
+      quotaAccounts(new Map([...native, ...remote]), migration),
+      quotaAccounts(native, migration),
+    ]) {
+      const display = rows.map((row) => pinnedQuotaIdentity(row, restored));
+      expect(quotaPins(restored, display)).toEqual([localId]);
+      expect(quotaWindow(display[0]!, restored)?.id).toBe("primary");
+      expect(migrateQuotaPreferences(restored, rows)).toBe(restored);
+    }
+    for (const rows of [
+      remoteFirst,
+      quotaAccounts(new Map([...native, ...remote]), migration),
+      quotaAccounts(remote, migration),
+    ]) {
+      const display = rows.map((row) => pinnedQuotaIdentity(row, remotePin));
+      expect(display[0]!.id).toBe(remoteId);
+      expect(migrateQuotaPreferences(remotePin, rows)).toBe(remotePin);
+    }
+    const unrelated = present(
+      [provider({ auth: { status: "authenticated", email: "different@example.invalid" } })],
+      "connected",
+      "remote",
+    );
+    expect(migrateQuotaPreferences(saved, quotaAccounts(unrelated, migration))).toBe(saved);
+  });
+
+  it("keeps unknown and live pins, with already edited window selections taking priority", () => {
+    const [account] = quotaAccounts(present([provider()]), { previous: "old", current: "env" });
+    const previousId = account!.migratedIds![0]!.previous;
+    const id = account!.id;
+    const saved = {
+      ...DEFAULT_QUOTA_PREFERENCES,
+      pinsEdited: true,
+      pins: ["offline", previousId, id],
+      windows: { [id]: "weekly:secondary", [previousId]: "session:primary", offline: "other" },
+    };
+    expect(migrateQuotaPreferences(saved, [account!])).toEqual({
+      ...saved,
+      pins: ["offline", id],
+      windows: { [id]: "weekly:secondary", offline: "other" },
+    });
+    expect(migrateQuotaPreferences(saved, [account!, { ...account!, id: previousId }])).toBe(saved);
+  });
+
   it("ignores provider probes/catalogs but refreshes quota, account and connection changes", () => {
     const select = createQuotaAccountsSelector();
     const original = provider();

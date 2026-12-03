@@ -16,8 +16,6 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-const T3_CONNECT_NAME = "T3 Connect";
-
 export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): string {
   const authority = target.username ? `${target.username}@${target.hostname}` : target.hostname;
   return target.port ? `${authority}:${target.port}` : authority;
@@ -42,7 +40,7 @@ export function environmentTransportLabel(
       ? connectionRouteLabelText(routes[0]!, resolve)
       : resolve(msg("via {route}", { route: connectionRouteLabelText(active, resolve) }));
   }
-  if (environment.relayManaged) return T3_CONNECT_NAME;
+  if (environment.relayManaged) return resolve(msg("Remote Connect"));
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
   if (
     entry.target._tag === "SshConnectionTarget" &&

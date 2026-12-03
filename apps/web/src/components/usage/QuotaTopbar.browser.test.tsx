@@ -93,21 +93,25 @@ function Harness({
   fresh = accounts,
   current = null,
   customApiBalanceProviders = [],
+  at = now,
+  initialPreferences = DEFAULT_QUOTA_PREFERENCES,
 }: {
+  readonly at?: number;
+  readonly initialPreferences?: QuotaPreferences;
   readonly refresh?: (automatic: boolean) => void;
   readonly usage?: () => void;
   readonly fresh?: readonly QuotaAccount[];
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
   readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[];
 }) {
-  const [prefs, set] = useState(DEFAULT_QUOTA_PREFERENCES);
+  const [prefs, set] = useState(initialPreferences);
   return (
     <div style={{ containerType: "inline-size", containerName: "quota-header", width: "100%" }}>
       <QuotaTopbarView
         accounts={fresh}
         current={current}
         customApiBalanceProviders={customApiBalanceProviders}
-        now={now}
+        now={at}
         preferences={prefs}
         onPreferences={set}
         onRefresh={refresh}
@@ -248,6 +252,46 @@ describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
     expect(claude.textContent).toContain("Claude · 5h window");
     expect(claude.textContent).toContain("72%");
     expect(claude.textContent).toContain("62%");
+  });
+  it("keeps the pinned Claude reading through a weekly reset until a new reading arrives", async () => {
+    await page.viewport(1440, 900);
+    const account = twoClaude[1]!;
+    const weekly = account.limits!.windows.find((window) => window.kind === "weekly")!;
+    const resetAt = Date.parse(weekly.resetsAt!);
+    const preferences = {
+      ...DEFAULT_QUOTA_PREFERENCES,
+      pinsEdited: true,
+      pins: [account.id],
+      windows: { [account.id]: `weekly:${weekly.id}` },
+    };
+    const view = (at: number, reading: QuotaAccount) => (
+      <Harness at={at} fresh={[reading]} initialPreferences={preferences} />
+    );
+    await using screen = await render(view(now, account));
+    const chip = screen.getByRole("button", { name: /Claude 小号 3.*%/ });
+    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*40%/);
+    await screen.rerender(view(resetAt, account));
+    await expect.element(chip).toHaveAttribute("data-stale", "true");
+    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*40%/);
+    await expect.element(chip).not.toMatchTextContent(/Refresh due|Quota unavailable/i);
+
+    await screen.rerender(
+      view(resetAt, {
+        ...account,
+        limits: {
+          checkedAt: new Date(resetAt).toISOString(),
+          windows: [
+            {
+              ...weekly,
+              resetsAt: new Date(resetAt + 7 * 86_400_000).toISOString(),
+              usedPercent: 2,
+            },
+          ],
+        },
+      }),
+    );
+    await expect.element(chip).toMatchTextContent(/Claude 小号 3.*98%/);
+    await expect.element(chip).not.toHaveAttribute("data-stale");
   });
 
   it("keeps unavailable distinct from zero and shows cached status without inventing percentages", async () => {

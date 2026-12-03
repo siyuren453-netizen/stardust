@@ -51,6 +51,15 @@ it("only activates the favicon resource after removing a custom icon", async () 
     expect(activeResources.size).toBe(0);
     await screen.rerender(view({ kind: "lucide", name: "leaf", color: "green" }));
     expect(activeResources.size).toBe(0);
+    await screen.rerender(
+      <RegistryContext value={registry}>
+        <ProjectFavicon
+          project={{ ...project, title: "T3 Stardust 源码", projectIcon: null, faviconPath: null }}
+        />
+      </RegistryContext>,
+    );
+    expect(activeResources.size).toBe(0);
+    expect(screen.container.querySelector("[data-stardust-mark]")).not.toBeNull();
     await screen.rerender(view(null));
     expect(activeResources.size).toBe(1);
     await screen.rerender(view(project.projectIcon));

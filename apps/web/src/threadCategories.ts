@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import type { SidebarCategoryPreset, SidebarCategorySettings } from "@t3tools/contracts/settings";
 import { uiText } from "./i18n";
 import { useSyncExternalStore } from "react";
@@ -85,7 +86,7 @@ export function categoryLabel(category: ThreadCategory, text = uiText) {
   const isPresetLabel = Object.values(PRESET_CATEGORIES).some((entries) =>
     entries.some((entry) => entry.id === category.id && entry.label === category.label),
   );
-  if (!isPresetLabel) return category.label;
+  if (!isPresetLabel) return stardustDisplayText(category.label);
   return text(category.label);
 }
 export function threadCategoryById(

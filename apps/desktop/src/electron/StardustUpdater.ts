@@ -96,6 +96,29 @@ interface StardustInstaller {
   readonly onRegularQuit?: () => Promise<void>;
 }
 
+async function createDownloadDirectory(
+  installer: StardustInstaller,
+  version: string,
+  runningVersion: string,
+): Promise<string> {
+  const { cacheRoot, target } = installer;
+  const prefix = target === "macOS-arm64" ? "mac" : "win";
+  for (const entry of await NodeFS.promises.readdir(cacheRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const cachedVersion =
+      entry.name.match(/^(?:mac|win)-(\d+\.\d+\.\d+)-[A-Za-z0-9]{6}$/)?.[1] ?? entry.name;
+    // Another updater may still be using a newer payload. Only prune installed or older versions,
+    // and let a fresh download proceed if those directories are busy.
+    if (!parseStardustVersion(cachedVersion) || isStardustUpgrade(cachedVersion, runningVersion)) {
+      continue;
+    }
+    await NodeFS.promises
+      .rm(NodePath.join(cacheRoot, entry.name), { recursive: true, force: true, maxRetries: 2 })
+      .catch(() => {});
+  }
+  return NodeFS.promises.mkdtemp(NodePath.join(cacheRoot, `${prefix}-${version}-`));
+}
+
 export function describe(cause: unknown): string {
   return (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
 }
@@ -475,14 +498,11 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
     const release = latest;
     if (!release)
       throw new StardustUpdateError("no-download", "no release found by the last check");
-    const versionDir = NodePath.join(installer.cacheRoot, release.version);
-    const assetPath = NodePath.join(versionDir, release.asset.name);
-    const hasCachedAsset = await hasVerifiedAsset(assetPath, release);
     if (
-      hasCachedAsset &&
       prepared?.release.version === release.version &&
       prepared.release.asset.sha256 === release.asset.sha256 &&
       prepared.release.asset.name === release.asset.name &&
+      (await hasVerifiedAsset(NodePath.join(prepared.versionDir, release.asset.name), release)) &&
       NodeFS.existsSync(prepared.payloadPath)
     ) {
       events.emit("update-downloaded", {
@@ -494,21 +514,29 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
     const prepare = await installer.beforeDownload(release);
     prepared = null;
     await NodeFS.promises.mkdir(installer.cacheRoot, { recursive: true });
-    // Drop earlier downloads; only the release being fetched is kept.
-    for (const entry of await NodeFS.promises.readdir(installer.cacheRoot, {
-      withFileTypes: true,
-    })) {
-      if (
-        entry.isDirectory() &&
-        entry.name !== release.version &&
-        parseStardustVersion(entry.name)
-      ) {
-        await NodeFS.promises.rm(NodePath.join(installer.cacheRoot, entry.name), {
-          recursive: true,
-          force: true,
-        });
+    const versionDir = await createDownloadDirectory(installer, release.version, runningVersion);
+    const assetPath = NodePath.join(versionDir, release.asset.name);
+    const entries = await NodeFS.promises.readdir(installer.cacheRoot, { withFileTypes: true });
+    for (const entry of entries.reverse()) {
+      if (!entry.isDirectory() || !(entry.name === release.version || entry.name.startsWith(`${NodePath.basename(versionDir).slice(0, -6)}`))) continue;
+      const previous = NodePath.join(installer.cacheRoot, entry.name, release.asset.name);
+      if (previous === assetPath) continue;
+      if (await hasVerifiedAsset(previous, release)) {
+        await NodeFS.promises.copyFile(previous, assetPath);
+        break;
+      }
+      const meta = await readPartialMeta(`${previous}.part.meta.json`);
+      if (matchesPartialMeta(meta, release) && await readExistingFileSize(`${previous}.part`) > 0) {
+        try {
+          await NodeFS.promises.copyFile(`${previous}.part`, `${assetPath}.part`);
+          await writePartialMeta(`${assetPath}.part.meta.json`, release);
+          break;
+        } catch {
+          continue;
+        }
       }
     }
+    const hasCachedAsset = await hasVerifiedAsset(assetPath, release);
     try {
       if (!hasCachedAsset) {
         const partialPath = `${assetPath}.part`;

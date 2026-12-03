@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -321,7 +322,7 @@ function ProjectDetail({
   const renameGroup = async (input: HTMLInputElement, wasEdited: boolean) => {
     const title = input.value.trim();
     if (!title) {
-      input.value = group.displayName;
+      input.value = stardustDisplayText(group.displayName);
       toastManager.add({ type: "warning", title: gt("Project title cannot be empty") });
       return;
     }
@@ -580,7 +581,7 @@ function ProjectDetail({
                 className="w-full sm:w-64"
                 aria-label={gt("Project name")}
                 disabled={!canEditGroup}
-                defaultValue={group.displayName}
+                defaultValue={stardustDisplayText(group.displayName)}
                 onChange={() => {
                   projectNameEditedRef.current = true;
                 }}
@@ -602,7 +603,7 @@ function ProjectDetail({
               projectIcon?.kind === "lucide"
                 ? `${projectIcon.name} · ${projectIcon.color}`
                 : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
+                  ? `${stardustDisplayText(projectIcon.text)} · ${projectIcon.color}`
                   : projectIcon?.kind === "emoji"
                     ? projectIcon.emoji
                     : (faviconPath ?? gt("Automatic"))
@@ -746,13 +747,13 @@ function ProjectDetail({
           : {})}
         onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
         open={faviconPickerOpen && canEditGroup}
-        projectName={group.displayName}
+        projectName={stardustDisplayText(group.displayName)}
       />
       {iconPickerOpen && canEditGroup ? (
         <Suspense fallback={null}>
           <ProjectIconPickerDialog
             current={projectIcon}
-            projectName={group.title}
+            projectName={stardustDisplayText(group.title)}
             open
             onOpenChange={setIconPickerOpen}
             onSelect={(icon) => void setProjectIcon({ faviconPath: null, projectIcon: icon })}

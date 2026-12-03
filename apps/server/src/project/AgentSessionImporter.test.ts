@@ -565,7 +565,8 @@ it.effect("does not certify new native history after a partial import retry", ()
     // The thread holds only the original messages, so the continued transcript stays unrecorded.
     expect(yield* (yield* makeImporter([continued])).run).toEqual({
       importedCount: 0,
-      skippedCount: 1,
+      skippedCount: 0,
+      conflictCount: 1,
     });
     expect(yield* runtimes.list()).toEqual([]);
     expect(
@@ -576,7 +577,7 @@ it.effect("does not certify new native history after a partial import retry", ()
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
-it.effect("does not record a changed transcript as imported without its new messages", () =>
+it.effect("appends external continuations to an imported thread once", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
@@ -598,23 +599,101 @@ it.effect("does not record a changed transcript as imported without its new mess
     );
     continued.source.size = 200;
     continued.source.mtimeMs = 3;
+    continued.thread.updatedAt = "2026-09-01T10:01:00.000Z";
     continued.thread.messages.push(
       { role: "user", text: "Continue", createdAt: timestamp },
       { role: "assistant", text: "Continued", createdAt: timestamp },
     );
-    yield* (yield* makeImporter([continued])).run;
+    const replacement = {
+      ...continued,
+      source: { ...continued.source, inode: first.source.inode + 1 },
+    };
+    expect(yield* (yield* makeImporter([replacement])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      conflictCount: 1,
+    });
+
+    const sql = yield* SqlClient.SqlClient;
+    const followUp = yield* makeImporter([continued]);
+    yield* sql`CREATE TEMP TRIGGER fail_snapshot BEFORE UPDATE OF runtime_payload_json ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test snapshot failure'); END`;
+    expect(yield* followUp.run).toEqual({ importedCount: 0, skippedCount: 1 });
+    expect((yield* projections.getThreadRecords(threadId, ["messages"])).messages).toHaveLength(4);
+    yield* sql`DROP TRIGGER fail_snapshot`;
+    expect(yield* followUp.run).toEqual({ importedCount: 0, skippedCount: 0 });
 
     const recorded = AgentSessionScanner.decodeImportedTranscriptPayload(
       Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimePayload,
     ).pipe(Option.getOrThrow).importedTranscripts;
-    const texts = (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-      (message) => message.text,
-    );
-    expect({
-      recordsChangedTranscript: recorded?.some((source) => source.size === 200) ?? false,
-      showsNewMessages: texts.includes("Continued"),
-    }).not.toEqual({ recordsChangedTranscript: true, showsNewMessages: false });
+    const records = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
+    expect(recorded).toEqual([continued.source]);
+    expect(records.messages.map((message) => message.text)).toEqual([
+      "Fix it",
+      "Fixed",
+      "Continue",
+      "Continued",
+    ]);
+    expect(records.turnItems.map((item) => item.ordinal)).toEqual([1, 2, 3, 4]);
+    expect(DateTime.formatIso(records.thread.updatedAt)).toBe(continued.thread.updatedAt);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "appends across the rolling history window only while it overlaps recorded messages",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const original = candidate(CODEX_MODEL_SELECTION, "rolling-window");
+      const threadId = importId(original);
+      original.thread.messages.push(
+        ...Array.from({ length: 198 }, (_, index) => ({
+          role: "assistant" as const,
+          text: `Recorded ${index}`,
+          createdAt: timestamp,
+        })),
+      );
+      yield* (yield* makeImporter([original])).run;
+
+      const continued = candidate(CODEX_MODEL_SELECTION, original.source.providerSessionId);
+      continued.source.size = 200;
+      continued.thread.omittedMessageCount = 2;
+      continued.thread.messages.splice(
+        1,
+        1,
+        ...original.thread.messages.slice(3),
+        { role: "user", text: "After the window shifted", createdAt: timestamp },
+        { role: "assistant", text: "Still contiguous", createdAt: timestamp },
+      );
+      expect(yield* (yield* makeImporter([continued])).run).toEqual({
+        importedCount: 0,
+        updatedCount: 1,
+        skippedCount: 0,
+      });
+
+      const unrelated = candidate(CODEX_MODEL_SELECTION, original.source.providerSessionId);
+      unrelated.source.size = 300;
+      unrelated.thread.omittedMessageCount = 202;
+      unrelated.thread.messages.splice(1, 1, {
+        role: "assistant",
+        text: "No overlapping history",
+        createdAt: timestamp,
+      });
+      expect(yield* (yield* makeImporter([unrelated])).run).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        conflictCount: 1,
+      });
+      const records = yield* projections.getThreadRecords(threadId, ["messages"]);
+      expect(records.messages.map((message) => message.text)).toEqual([
+        ...original.thread.messages.map((message) => message.text),
+        "After the window shifted",
+        "Still contiguous",
+      ]);
+      expect(
+        Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimePayload,
+      ).toMatchObject({ importedTranscripts: [continued.source] });
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect(

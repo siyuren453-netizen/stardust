@@ -1,4 +1,7 @@
+import { DesktopQuotaProfileMigration } from "@t3tools/contracts";
+import { readQuotaProfileMigration } from "@t3tools/shared/stardustProfileMigration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
@@ -28,6 +31,18 @@ export const setLocalEnvironmentEnabled = makeIpcMethod({
     if (change.changed) {
       yield* lifecycle.relaunch(`localEnvironmentEnabled=${enabled}`);
     }
+  }),
+});
+
+export const getQuotaProfileMigration = makeIpcMethod({
+  channel: IpcChannels.GET_QUOTA_PROFILE_MIGRATION_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(DesktopQuotaProfileMigration),
+  handler: Effect.fn("desktop.ipc.localEnvironment.getQuotaProfileMigration")(function* () {
+    const env = yield* DesktopEnvironment.DesktopEnvironment;
+    return Option.isSome(env.legacyStateDir)
+      ? readQuotaProfileMigration(env.stateDir, env.legacyStateDir.value)
+      : null;
   }),
 });
 

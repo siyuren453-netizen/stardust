@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
   RunId,
   TurnItemId,
   ThreadId,
@@ -481,11 +482,12 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("greets a new draft in Stardust's own words, with the project name in the sentence", async () => {
+it("opens a saved draft without inserting its project name into the greeting", async () => {
   using _locale = testUiLocale("zh-CN");
   using _style = captureWorkbenchStyle();
   await page.viewport(1280, 800);
-  using _environment = installFakeEnvironment([]);
+  const project = { id: ProjectId.make("project-legacy-name"), title: "T3 源码" };
+  using _environment = installFakeEnvironment([], { extraProjects: [project] });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     language: "zh",
@@ -496,7 +498,7 @@ it("greets a new draft in Stardust's own words, with the project name in the sen
   const draftId = DraftId.make("draft-stardust-greeting");
   useComposerDraftStore
     .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, project.id), draftId, {
       threadId: ThreadId.make("thread-stardust-greeting"),
     });
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));

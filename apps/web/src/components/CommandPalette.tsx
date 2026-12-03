@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import * as DateTime from "effect/DateTime";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildProjectActionItems } from "./CommandPalette.logic";
@@ -1546,7 +1547,7 @@ function OpenCommandPaletteDialog(props: {
           <T>
             New thread in{" "}
             <span className="font-semibold">
-              <Var>{activeProjectTitle}</Var>
+              <Var>{stardustDisplayText(activeProjectTitle)}</Var>
             </span>
           </T>
         ),

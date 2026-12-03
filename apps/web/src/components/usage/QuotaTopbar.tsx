@@ -25,6 +25,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { useQuietThreadShell } from "../../state/entities";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
 import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
@@ -63,6 +64,8 @@ import {
   mergeCodexQuotaPins,
   orderAccountQuotaWindows,
   quotaBlockReason,
+  migrateQuotaPreferences,
+  pinnedQuotaIdentity,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -83,6 +86,7 @@ import {
   type SidebarQuotaCardItem,
   type SidebarQuotaHealthLevel,
   type SidebarQuotaSummaryRow,
+  type QuotaProfileMigration,
 } from "./quotaTopbarModel";
 import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/CustomApiBalanceCard";
 import styles from "./quotaTopbar.module.css";
@@ -689,7 +693,7 @@ function pickHudPrimaryWindow(
 }
 
 export function QuotaTopbarView({
-  accounts,
+  accounts: reportedAccounts,
   now,
   preferences,
   onPreferences,
@@ -759,6 +763,7 @@ export function QuotaTopbarView({
     return () => cancelAnimationFrame(frame);
   }, [open, syncPopupOrigin]);
 
+  const accounts = reportedAccounts.map((account) => pinnedQuotaIdentity(account, preferences));
   const pins = quotaPins(preferences, accounts);
   const shown = quotaShownIds(preferences, accounts, current);
   const primary = selectQuotaTopbarPrimaryAccount({ accounts, preferences, current, now });
@@ -1478,17 +1483,46 @@ export function QuotaTopbarView({
 export function QuotaTopbar() {
   useLocale();
   const isMobile = useIsMobile();
-  const [selectTopbar] = useState(createQuotaTopbarSelector);
+  const [selectTopbar, setSelectTopbar] = useState(() => createQuotaTopbarSelector());
   const { accounts, presentations } = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
     selectTopbar,
   );
-  const [preferences, setPreferences] = useLocalStorage(
+  const [storedPreferences, setPreferences] = useLocalStorage(
     QUOTA_PREFERENCES_KEY,
     DEFAULT_QUOTA_PREFERENCES,
     QuotaPreferencesSchema,
   );
+  const preferences = migrateQuotaPreferences(storedPreferences, accounts);
+  const needsLookup =
+    accounts.length > 0 &&
+    (Boolean(storedPreferences.pins?.length) || Object.keys(storedPreferences.windows).length > 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recover preferences from the desktop profile only after the new host has connected.
+  useEffect(() => {
+    if (!needsLookup) return;
+    let active = true;
+    const bridge:
+      | (NonNullable<typeof window.desktopBridge> & {
+          getQuotaProfileMigration?: () => Promise<QuotaProfileMigration | null>;
+        })
+      | undefined = window.desktopBridge;
+    void bridge
+      ?.getQuotaProfileMigration?.()
+      .then((result) => {
+        if (active && result) setSelectTopbar(() => createQuotaTopbarSelector(result));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [needsLookup]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist proven ID changes, re-reading current edits before the write.
+  useEffect(() => {
+    if (preferences !== storedPreferences)
+      setPreferences((latest) => migrateQuotaPreferences(latest, accounts));
+  }, [accounts, preferences, storedPreferences, setPreferences]);
   const [now, setNow] = useState(() => Date.now());
+  const connectedEnvironments = useConnectedEnvironmentIds();
   const [panelOpen, setPanelOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -1576,17 +1610,39 @@ export function QuotaTopbar() {
   const autoRefresh = useStableCallback(() => refresh(true));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only quota refresh timer so readings stay current without opening the popup.
   useEffect(() => {
+    if (!connectedEnvironments.length) return;
     const tick = () => {
       if (!document.hidden) void autoRefresh();
     };
+    tick();
     const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [autoRefresh]);
-
+  }, [autoRefresh, connectedEnvironments]);
+  const nextReset = Math.min(
+    ...accounts.flatMap((account) =>
+      account.connected
+        ? (account.limits?.windows ?? [])
+            .map((window) => Date.parse(window.resetsAt ?? ""))
+            .filter((at) => at > now && at <= now + QUOTA_TOPBAR_REFRESH_MS)
+        : [],
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wake once at an upcoming reset; the regular probe covers later windows.
+  useEffect(() => {
+    const delay = nextReset - Date.now();
+    if (!Number.isFinite(delay)) return;
+    const timer = window.setTimeout(
+      () => {
+        if (!document.hidden) void autoRefresh();
+      },
+      Math.max(0, delay),
+    );
+    return () => window.clearTimeout(timer);
+  }, [autoRefresh, nextReset]);
   if (!codexPool && !accounts.some(hasQuotaDetails) && customApiBalanceProviders.length === 0) {
     return null;
   }

@@ -418,16 +418,14 @@ const make = Effect.gen(function* () {
         return refuse(
           `and ${managedPolicyDeniedMessage(layoutCommandsOffBy, "project worktree layout commands")}`,
         );
-      const approved = yield* (
-        approvals
-          .isApproved({ projectId: project.projectId, kind, command: text })
-          // An approval that cannot be read is not one.
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning(cause.detail, { cause }).pipe(Effect.as(false)),
-            ),
-          )
-      );
+      const approved = yield* approvals
+        .isApproved({ projectId: project.projectId, kind, command: text })
+        // An approval that cannot be read is not one.
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(cause.detail, { cause }).pipe(Effect.as(false)),
+          ),
+        );
       if (!approved)
         return refuse(
           "which nobody has approved as it is written now. Review and approve it in the web or desktop app, under Worktree layout in the project's settings or when starting a worktree thread there.",
@@ -945,9 +943,13 @@ const make = Effect.gen(function* () {
     }
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
-        yield* git
-          .pruneWorktrees({ cwd: checkout.repositoryPath })
-          .pipe(Effect.ignoreCause({ log: true }));
+        // Before layout, a missing checkout is one Git never made. A prune then could delete a
+        // concurrent `git worktree add`'s folder before Git locks it.
+        if (laidOut) {
+          yield* git
+            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pipe(Effect.ignoreCause({ log: true }));
+        }
         return true;
       }
       const { keep, force } = yield* verdict(checkout);
@@ -1078,7 +1080,21 @@ const make = Effect.gen(function* () {
         baseRefName: start.baseRefName,
         path: worktreePath,
       })
-      .pipe(Effect.onExit(recordBranch));
+      .pipe(
+        Effect.onExit(recordBranch),
+        // Git keeps a worktree whose post-checkout hook failed. Remove that one by its path: the
+        // rollback no longer prunes, since a prune can break a concurrent `git worktree add`.
+        Effect.onError(() =>
+          occupied(worktreePath).pipe(
+            Effect.flatMap((left) =>
+              left
+                ? removeCheckout({ repositoryPath: repository.path, worktreePath }, true, undefined)
+                : Effect.void,
+            ),
+            Effect.ignoreCause({ log: true }),
+          ),
+        ),
+      );
     return {
       repository: {
         repositoryPath: repository.path,
@@ -1341,12 +1357,16 @@ const make = Effect.gen(function* () {
             ),
             Effect.ignoreCause({ log: true }),
             // A checkout the layout command made and this service refused was deleted as files.
+            // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
+            // locks it, failing the creation that won the branch.
             Effect.andThen(
-              Effect.forEach(
-                checkedOutFrom,
-                (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
-                { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-              ),
+              layoutStarted
+                ? Effect.forEach(
+                    checkedOutFrom,
+                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+                  )
+                : Effect.void,
             ),
             // Only now that no checkout is registered on it; most went with their checkout.
             Effect.andThen(

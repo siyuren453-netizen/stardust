@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { useQuietThreadShell } from "../../state/entities";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -38,6 +39,8 @@ import {
   QUOTA_TOPBAR_REFRESH_MS,
   QuotaPreferencesSchema,
   createQuotaAccountsSelector,
+  migrateQuotaPreferences,
+  pinnedQuotaIdentity,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -45,6 +48,7 @@ import {
   sortQuotaAccounts,
   type QuotaAccount,
   type QuotaPreferences,
+  type QuotaProfileMigration,
 } from "./quotaTopbarModel";
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -193,7 +197,7 @@ function placeQuotaPopupOrigin(
 }
 
 export function QuotaTopbarView({
-  accounts,
+  accounts: reportedAccounts,
   now,
   preferences,
   onPreferences,
@@ -227,7 +231,7 @@ export function QuotaTopbarView({
   // V11 smoothness: the automatic quota probe re-renders provider state app-wide, so it starts
   // only after the 360ms open spring instead of competing with it for frames.
   const refreshTimerRef = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the deferred open-refresh timeout on unmount
+  // clears the deferred open-refresh timeout on unmount
   useEffect(
     () => () => {
       if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
@@ -240,7 +244,7 @@ export function QuotaTopbarView({
       topbarRef.current ?? anchorRef.current,
       originEl ?? originRef.current ?? anchorRef.current ?? topbarRef.current,
     );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the popup DOM node's transform-origin on the opening chip before the open transition paints
+  // keeps the popup DOM node's transform-origin on the opening chip before the open transition paints
   useLayoutEffect(() => {
     if (!open) return;
     // The portal can mount (and get its width) a frame after `open` flips; retry briefly.
@@ -260,6 +264,7 @@ export function QuotaTopbarView({
     place();
     return () => cancelAnimationFrame(frame);
   }, [open]);
+  const accounts = reportedAccounts.map((account) => pinnedQuotaIdentity(account, preferences));
   const pins = quotaPins(preferences, accounts);
   const shown = quotaShownIds(preferences, accounts, current);
   const selected = sortQuotaAccounts(
@@ -339,12 +344,9 @@ export function QuotaTopbarView({
             status = quotaState(account, window, now);
           const checkedAt = Date.parse(account.limits?.checkedAt ?? "");
           const readTime =
-            status.state === "stale" && Number.isFinite(checkedAt)
+            (status.state === "stale" || status.state === "reset") && Number.isFinite(checkedAt)
               ? ` ${new Date(checkedAt).toLocaleTimeString(readUiLocale(), { hour: "2-digit", minute: "2-digit" })}`
               : "";
-          // "unknown" means nothing readable at all; showing the failed check's time as an
-          // expired reading misleads, so it reads as unavailable instead.
-          const staleText = status.state === "unknown" ? copy("Temporarily unreadable") : null;
           const label = copy("{provider} · {plan} · {window} · {state}{time} · {remaining}%", {
             provider: fullName(account),
             plan: quotaPlanLabel(account.alias),
@@ -391,12 +393,6 @@ export function QuotaTopbarView({
                 </span>
                 {!sharedWindow && window ? (
                   <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
-                ) : null}
-                {staleText ? (
-                  <small className={styles["quota-stale-note"]}>{staleText}</small>
-                ) : null}
-                {status.state === "unknown" || status.state === "reset" ? (
-                  <span className={styles["quota-chip-status"]}>{stateLabel(status.state)}</span>
                 ) : null}
               </TooltipTrigger>
               <TooltipPopup side="bottom">{label}</TooltipPopup>
@@ -741,7 +737,10 @@ export function QuotaTopbarView({
                                       </span>
                                       <b>{left}%</b>
                                       <small className={styles["quota-window-reset"]}>
-                                        {reset || copy("Not started")}
+                                        {reset ||
+                                          (Date.parse(w.resetsAt ?? "") <= now
+                                            ? stateLabel("reset")
+                                            : copy("Not started"))}
                                       </small>
                                     </div>
                                   );
@@ -809,17 +808,46 @@ export function QuotaTopbarView({
 }
 export function QuotaTopbar() {
   useLocale();
-  const [selectAccounts] = useState(createQuotaAccountsSelector);
+  const [selectAccounts, setSelectAccounts] = useState(() => createQuotaAccountsSelector());
   const accounts = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
     selectAccounts,
   );
-  const [preferences, setPreferences] = useLocalStorage(
+  const [storedPreferences, setPreferences] = useLocalStorage(
     QUOTA_PREFERENCES_KEY,
     DEFAULT_QUOTA_PREFERENCES,
     QuotaPreferencesSchema,
   );
+  const preferences = migrateQuotaPreferences(storedPreferences, accounts);
+  const needsLookup =
+    accounts.length > 0 &&
+    (Boolean(storedPreferences.pins?.length) || Object.keys(storedPreferences.windows).length > 0);
+  // Recover preferences from the desktop profile only after the new host has connected.
+  useEffect(() => {
+    if (!needsLookup) return;
+    let active = true;
+    const bridge:
+      | (NonNullable<typeof window.desktopBridge> & {
+          getQuotaProfileMigration?: () => Promise<QuotaProfileMigration | null>;
+        })
+      | undefined = window.desktopBridge;
+    void bridge
+      ?.getQuotaProfileMigration?.()
+      .then((result) => {
+        if (active && result) setSelectAccounts(() => createQuotaAccountsSelector(result));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [needsLookup]);
+  // Persist proven ID changes, re-reading current edits before the write.
+  useEffect(() => {
+    if (preferences !== storedPreferences)
+      setPreferences((latest) => migrateQuotaPreferences(latest, accounts));
+  }, [accounts, preferences, storedPreferences, setPreferences]);
   const [now, setNow] = useState(() => Date.now());
+  const connectedEnvironments = useConnectedEnvironmentIds();
   const [panelOpen, setPanelOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -837,7 +865,7 @@ export function QuotaTopbar() {
           instanceId: resolveThreadProviderStack(threadShell).at(-1)!,
         }
       : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
+  // Maintain the visibility listener and minute timer that advance quota age labels.
   useEffect(() => {
     if (!panelOpen) return;
     // While the popup is open only the age labels advance; probes come from the visible-only refresh timer.
@@ -851,7 +879,7 @@ export function QuotaTopbar() {
       document.removeEventListener("visibilitychange", advance);
     };
   }, [panelOpen]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule only the next reading-expiry boundary while the native quota popup is closed.
+  // Schedule only the next reading-expiry boundary while the native quota popup is closed.
   useEffect(() => {
     if (panelOpen) return;
     const time = Math.max(now, Date.now());
@@ -894,20 +922,41 @@ export function QuotaTopbar() {
     });
   };
   const autoRefresh = useStableCallback(() => refresh(true));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only quota refresh timer so readings stay current without opening the popup.
+  // Own the visible-only quota refresh timer so readings stay current without opening the popup.
   useEffect(() => {
-    // Every 10 minutes while the window is visible, and on return to it. `refreshUsageLimits`
-    // already skips automatic refreshes within 5 minutes of the last one, so this never probes faster.
+    if (!connectedEnvironments.length) return;
     const tick = () => {
       if (!document.hidden) void autoRefresh();
     };
+    tick();
     const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [autoRefresh]);
+  }, [autoRefresh, connectedEnvironments]);
+  const nextReset = Math.min(
+    ...accounts.flatMap((account) =>
+      account.connected
+        ? (account.limits?.windows ?? [])
+            .map((window) => Date.parse(window.resetsAt ?? ""))
+            .filter((at) => at > now && at <= now + QUOTA_TOPBAR_REFRESH_MS)
+        : [],
+    ),
+  );
+  // Wake once at an upcoming reset; the regular probe covers later windows.
+  useEffect(() => {
+    const delay = nextReset - Date.now();
+    if (!Number.isFinite(delay)) return;
+    const timer = window.setTimeout(
+      () => {
+        if (!document.hidden) void autoRefresh();
+      },
+      Math.max(0, delay),
+    );
+    return () => window.clearTimeout(timer);
+  }, [autoRefresh, nextReset]);
   // Until some login reports a quota (fresh install, nothing signed in, or no readable limits),
   // an empty "Remaining quota" pill is only clutter.
   if (!accounts.some((account) => (account.limits?.windows.length ?? 0) > 0)) return null;

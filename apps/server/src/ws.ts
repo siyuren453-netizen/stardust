@@ -2533,6 +2533,8 @@ export const layerWsRpc = (
                   : providerRegistry.refresh();
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
+              let firstFailure: ProviderSetupError | undefined;
+              let refreshedAny = false;
               for (const instance of instances) {
                 if (
                   !instance.refreshModels ||
@@ -2545,18 +2547,25 @@ export const layerWsRpc = (
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new ProviderSetupError({
-                        instanceId: instance.instanceId,
-                        operation: "refresh-models",
-                        detail: error.detail,
-                      }),
-                  ),
-                );
+                const result = yield* Effect.result(instance.refreshModels());
+                if (result._tag === "Failure") {
+                  const failure = new ProviderSetupError({
+                    instanceId: instance.instanceId,
+                    operation: "refresh-models",
+                    detail: result.failure.detail,
+                  });
+                  if (input.instanceId !== undefined) return yield* failure;
+                  firstFailure ??= failure;
+                  yield* Effect.logWarning("Could not refresh provider models", {
+                    instanceId: instance.instanceId,
+                    detail: failure.detail,
+                  });
+                } else {
+                  refreshedAny = true;
+                }
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
+              if (!refreshedAny && firstFailure) return yield* firstFailure;
             }
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {

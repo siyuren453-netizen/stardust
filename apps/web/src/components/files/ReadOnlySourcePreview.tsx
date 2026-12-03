@@ -2,6 +2,9 @@ import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } fr
 import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
 
+import { Button } from "~/components/ui/button";
+import { useUiText } from "~/i18n/useUiText";
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -18,7 +21,7 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 }
 `;
 
-export default function ReadOnlySourcePreview(props: {
+interface SourcePreviewProps {
   readonly name: string;
   readonly text: string;
   readonly cacheKey?: string;
@@ -27,7 +30,28 @@ export default function ReadOnlySourcePreview(props: {
   readonly wordWrap?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
-}) {
+}
+
+export default function ReadOnlySourcePreview(props: SourcePreviewProps) {
+  return <SourceDisclosure key={props.name} {...props} />;
+}
+
+function SourceDisclosure(props: SourcePreviewProps) {
+  const uiText = useUiText();
+  const [revealed, setRevealed] = useState(false);
+  if (!revealed && (mentionsInternalBrand(props.name) || mentionsInternalBrand(props.text))) {
+    return (
+      <div className="p-3">
+        <Button variant="outline" size="sm" onClick={() => setRevealed(true)}>
+          {uiText("Show original source")}
+        </Button>
+      </div>
+    );
+  }
+  return <SourceContent {...props} />;
+}
+
+function SourceContent(props: SourcePreviewProps) {
   const resolvedTheme = useRenderedAppearance();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;

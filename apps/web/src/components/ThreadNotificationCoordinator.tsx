@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { m } from "~/i18n/messages";
 import { msg } from "gt-react";
 import { startTaskBoardNotifications } from "../taskBoardNotifications";
@@ -174,7 +175,7 @@ export function startThreadNotifications(
         onRemove: (): void => forgetToast(waitingKey, waitingToastId),
         type: "info",
         title: "Waiting for background tasks",
-        description: thread.title,
+        description: stardustDisplayText(thread.title),
         data: { hideCopyButton: true },
         actionProps: {
           children: "Open thread",
@@ -208,7 +209,7 @@ export function startThreadNotifications(
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
-        description: thread.title,
+        description: stardustDisplayText(thread.title),
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -247,7 +248,7 @@ export function startThreadNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body: stardustDisplayText(thread.title),
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.

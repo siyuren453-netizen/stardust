@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -200,7 +201,7 @@ function CommandPaletteTitle({
   const { title } = item;
   return (
     <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
-      {title}
+      {typeof title === "string" ? stardustDisplayText(title) : title}
     </span>
   );
 }
@@ -221,7 +222,7 @@ function ThreadRowContext({
     .join(" · ");
   return context ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {context}
+      {stardustDisplayText(context)}
     </span>
   ) : null;
 }
@@ -245,7 +246,9 @@ function DisabledCommandPaletteResultRow(props: {
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
             <span className="min-w-0 text-muted-foreground/70 text-xs">
-              {props.item.description}
+              {typeof props.item.description === "string"
+                ? stardustDisplayText(props.item.description)
+                : props.item.description}
             </span>
           ) : null}
         </span>
@@ -312,7 +315,9 @@ function CommandPaletteResultRow(props: {
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
             <span className="min-w-0 text-muted-foreground/70 text-xs">
-              {props.item.description}
+              {typeof props.item.description === "string"
+                ? stardustDisplayText(props.item.description)
+                : props.item.description}
             </span>
           ) : null}
         </span>

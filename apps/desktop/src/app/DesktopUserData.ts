@@ -1,16 +1,22 @@
 import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+
+import {
+  MIGRATION_MARKER,
+  migrateProfile,
+  type ProfileMigration,
+} from "@t3tools/shared/stardustProfileMigration";
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
   {
-    operation: Schema.Literals(["inspect", "read", "create-directory", "write"]),
+    operation: Schema.Literals(["inspect", "read", "copy"]),
     resourcePath: Schema.String,
     category: Schema.String,
     cause: Schema.Defect(),
@@ -18,19 +24,6 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 ) {
   override get message() {
     return `Could not initialize Electron user data during ${this.operation} at ${this.resourcePath} (${this.category}).`;
-  }
-
-  static fromFileSystem(
-    cause: PlatformError.PlatformError,
-    operation: DesktopUserDataInitializationError["operation"],
-    resourcePath: string,
-  ) {
-    return new DesktopUserDataInitializationError({
-      operation,
-      resourcePath,
-      category: cause.reason._tag,
-      cause,
-    });
   }
 }
 
@@ -70,6 +63,114 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     return path.join(input.appDataDirectory, directoryName);
   },
 );
+
+export const profileMigration = Effect.fn("desktop.userData.profileMigration")(function* (input: {
+  readonly appDataDirectory: string;
+  readonly userDataPath: string;
+  readonly isDevelopment: boolean;
+  readonly platform: NodeJS.Platform;
+}) {
+  const path = yield* Path.Path;
+  const expected = path.join(
+    input.appDataDirectory,
+    input.isDevelopment ? "stardust-dev" : "stardust",
+  );
+  const override = yield* Config.option(Config.String("T3CODE_DESKTOP_USER_DATA_DIR")).pipe(
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  if (input.userDataPath !== expected || Option.exists(override, (value) => value.trim() !== ""))
+    return;
+  const fs = yield* FileSystem.FileSystem;
+  const oldDevelopment = path.join(input.appDataDirectory, "T3 Code (Dev)");
+  const useOldDevelopment =
+    input.isDevelopment &&
+    (yield* fs.exists(oldDevelopment).pipe(Effect.orElseSucceed(() => false)));
+  yield* migrateOrStartFresh(input.appDataDirectory, {
+    kind: "chromium",
+    destination: expected,
+    source: useOldDevelopment
+      ? oldDevelopment
+      : path.join(input.appDataDirectory, input.isDevelopment ? "t3code-dev" : "t3code-v2"),
+    ...(input.platform === "win32" && !input.isDevelopment
+      ? {
+          credentialFallbacks: ["T3 Code (Alpha)", "t3code"].map((name) =>
+            path.join(input.appDataDirectory, name, "Local State"),
+          ),
+        }
+      : {}),
+  });
+});
+
+export const logEarlyStartup = Effect.fn("desktop.userData.logEarlyStartup")(function* (
+  directory: string,
+  message: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const now = yield* DateTime.now;
+  yield* Effect.logWarning(message);
+  yield* fs
+    .writeFileString(
+      path.join(directory, "stardust-startup.log"),
+      `${DateTime.formatIso(now)} ${message}\n`,
+      { flag: "a" },
+    )
+    .pipe(Effect.ignore);
+});
+
+export const migrateOrStartFresh = Effect.fn("desktop.userData.migrateOrStartFresh")(function* (
+  logDirectory: string,
+  input: ProfileMigration,
+) {
+  const attempt = Effect.try({
+    try: () => migrateProfile(input),
+    catch: (cause) =>
+      new DesktopUserDataInitializationError({
+        operation: "copy",
+        resourcePath: input.destination,
+        category: "ProfileMigration",
+        cause,
+      }),
+  });
+  if (input.kind === "server") {
+    yield* attempt.pipe(
+      Effect.tapError(() =>
+        logEarlyStartup(
+          logDirectory,
+          "Could not copy the previous conversation history. Stardust will retry on its next start.",
+        ),
+      ),
+    );
+    return;
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* attempt.pipe(
+    Effect.tap((outcome) =>
+      outcome === "copied-partial"
+        ? logEarlyStartup(
+            logDirectory,
+            "Copied the legacy Chromium profile. Some browser files were busy or unreadable and were skipped.",
+          )
+        : Effect.void,
+    ),
+    Effect.catch(() =>
+      Effect.gen(function* () {
+        yield* logEarlyStartup(
+          logDirectory,
+          `Could not copy the legacy ${input.kind} profile. Starting with a fresh profile.`,
+        );
+        yield* fs.makeDirectory(input.destination, { recursive: true }).pipe(Effect.ignore);
+        yield* fs
+          .writeFileString(path.join(input.destination, MIGRATION_MARKER), "fresh-after-error\n", {
+            flag: "wx",
+          })
+          .pipe(Effect.ignore);
+      }),
+    ),
+  );
+});
 
 const GPU_CACHE_DIRECTORIES = [
   "GPUCache",

@@ -28,6 +28,10 @@ vi.mock("electron", async (importOriginal) => ({
     })),
   },
   screen: {
+    getCursorScreenPoint: vi.fn<() => Electron.Point>(() => ({ x: 0, y: 0 })),
+    getDisplayNearestPoint: vi.fn<(point: Electron.Point) => Pick<Electron.Display, "workArea">>(
+      () => ({ workArea: { x: 0, y: 24, width: 1920, height: 1056 } }),
+    ),
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -76,6 +80,7 @@ function makeFakeBrowserWindow() {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
+  let opacity = 1;
   const webContents = {
     id: 1,
     session: {
@@ -87,6 +92,7 @@ function makeFakeBrowserWindow() {
       },
     },
     copyImageAt: vi.fn(),
+    executeJavaScript: vi.fn(() => Promise.resolve(true)),
     focus: vi.fn(),
     isDestroyed: vi.fn(() => false),
     getURL: vi.fn(() => "t3code-dev://app/"),
@@ -123,6 +129,7 @@ function makeFakeBrowserWindow() {
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
+    getOpacity: () => opacity,
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -140,7 +147,9 @@ function makeFakeBrowserWindow() {
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
-    setOpacity: vi.fn(),
+    setOpacity: vi.fn((value: number) => {
+      opacity = value;
+    }),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
@@ -155,6 +164,7 @@ function makeFakeBrowserWindow() {
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     hide: window.hide,
+    executeJavaScript: webContents.executeJavaScript,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
@@ -1822,6 +1832,66 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust("2 seconds");
           assert.equal(splash.loadURL.mock.calls.length, loadsAtClose);
         }).pipe(Effect.provide(scenario.layer));
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "restores a concealed quit window only if drafts need attention (%s saved)",
+    (saved) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make(Option.some(fake.window));
+        const onReveal = vi.fn();
+        const layer = layerTest({ window: fake.window, createCount, mainWindow, onReveal });
+
+        fake.window.setOpacity(0);
+        fake.executeJavaScript.mockResolvedValue(saved);
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          assert.equal(yield* desktopWindow.prepareForShutdown, saved);
+          assert.lengthOf(fake.executeJavaScript.mock.calls, 1);
+          assert.equal(fake.window.getOpacity(), saved ? 0 : 1);
+          assert.equal(onReveal.mock.calls.length, saved ? 0 : 1);
+          assert.isEmpty(fake.loadURL.mock.calls);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "centers the startup splash using the cursor display when available (%s)",
+    (available) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+        const layer = layerTest({
+          window: fake.window,
+          createCount,
+          mainWindow,
+          createdWindowOptions,
+        });
+        const cursor = { x: -500, y: 300 };
+        vi.mocked(Electron.screen.getCursorScreenPoint).mockReturnValueOnce(cursor);
+        vi.mocked(Electron.screen.getDisplayNearestPoint).mockImplementationOnce((point) => {
+          assert.deepEqual(point, cursor);
+          if (!available) throw new Error("screen position unavailable");
+          return { workArea: { x: -1600, y: 180, width: 1600, height: 860 } } as Electron.Display;
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.showConnectingSplash;
+          fake.windowListeners.get("closed")?.();
+        }).pipe(Effect.provide(layer));
+
+        const options = createdWindowOptions[0];
+        assert.equal(options?.width, 360);
+        assert.equal(options?.height, 220);
+        assert.equal(options?.x, available ? -980 : undefined);
+        assert.equal(options?.y, available ? 500 : undefined);
+        assert.equal(options?.center, available ? undefined : true);
       }),
   );
 

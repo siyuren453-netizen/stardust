@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { T, useGT, useMessages } from "gt-react";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import {
@@ -9,7 +10,8 @@ import {
 
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
-  if (props.ranges.length === 0) return props.text;
+  const display = stardustDisplayText(props.text);
+  if (display !== props.text || props.ranges.length === 0) return display;
   return splitSearchText(props.text, props.ranges).map((part) =>
     part.highlighted ? (
       <mark className="bg-transparent font-semibold text-foreground" key={part.start}>

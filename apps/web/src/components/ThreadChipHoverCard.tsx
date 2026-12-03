@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
@@ -43,7 +44,7 @@ export function ThreadChipHoverCard(props: {
     : shell?.modelSelection.model.trim();
   return (
     <ThreadHoverCard
-      title={props.title}
+      title={stardustDisplayText(props.title)}
       footer={
         supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
@@ -55,7 +56,9 @@ export function ThreadChipHoverCard(props: {
       {props.project ? (
         <div className="flex min-w-0 items-center gap-2">
           <ProjectFavicon project={props.project} className="size-3 shrink-0" />
-          <div className="min-w-0 truncate text-foreground/75">{props.project.title}</div>
+          <div className="min-w-0 truncate text-foreground/75">
+            {stardustDisplayText(props.project.title)}
+          </div>
         </div>
       ) : null}
       {shell?.branch ? (

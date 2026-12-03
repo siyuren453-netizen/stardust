@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { displayThreadTitle, uiText as translateUi } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -370,7 +371,9 @@ function SidebarThreadTooltip({
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
-            <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
+            <div className="min-w-0 truncate text-foreground/75">
+              {stardustDisplayText(projectDisplayName)}
+            </div>
           </div>
         ) : null}
         {environmentLabel ? (
@@ -1327,9 +1330,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
 
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: stardustDisplayText(thread.title),
     statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: props.projectDisplayName && stardustDisplayText(props.projectDisplayName),
     isActive: props.isActive,
   });
 
@@ -1830,7 +1833,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <span
                 className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
               >
-                {props.projectDisplayName}
+                {stardustDisplayText(props.projectDisplayName)}
               </span>
             ) : (
               <span className="flex-1" />
@@ -2032,9 +2035,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: stardustDisplayText(thread.title),
     statusLabel: null,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: props.projectDisplayName && stardustDisplayText(props.projectDisplayName),
     isActive: props.isRouteActive,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);

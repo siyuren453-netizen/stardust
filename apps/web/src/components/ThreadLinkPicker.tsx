@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
@@ -32,7 +33,7 @@ export function ThreadLinkPicker({
   const projectNames = new Map(
     projects
       .filter((project) => project.environmentId === environmentId)
-      .map((project) => [project.id, project.title]),
+      .map((project) => [project.id, stardustDisplayText(project.title)]),
   );
   const matches = threadLinkMatcher(query);
   const candidates = threads
@@ -40,7 +41,7 @@ export function ThreadLinkPicker({
       (thread) =>
         thread.environmentId === environmentId &&
         thread.archivedAt === null &&
-        matches(`${thread.title} ${projectNames.get(thread.projectId) ?? ""}`),
+        matches(`${stardustDisplayText(thread.title)} ${projectNames.get(thread.projectId) ?? ""}`),
     )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
@@ -63,7 +64,9 @@ export function ThreadLinkPicker({
               >
                 <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{thread.title || gt("Untitled thread")}</span>
+                  <span className="truncate">
+                    {stardustDisplayText(thread.title) || gt("Untitled thread")}
+                  </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {projectNames.get(thread.projectId)}
                   </span>

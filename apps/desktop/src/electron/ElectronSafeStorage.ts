@@ -44,30 +44,96 @@ export class ElectronSafeStorageDecryptError extends Schema.TaggedError<Electron
   }
 }
 
+export class ElectronSafeStorageKeychainAccessError extends Schema.TaggedError<ElectronSafeStorageKeychainAccessError>()(
+  "ElectronSafeStorageKeychainAccessError",
+  {
+    reason: Schema.Literals(["timeout", "unavailable"]),
+    ...electronSafeStorageErrorFields,
+  },
+) {
+  override get message(): string {
+    return "Stardust could not access the macOS Keychain.";
+  }
+}
+
 export const ElectronSafeStorageError = Schema.Union([
   ElectronSafeStorageAvailabilityError,
   ElectronSafeStorageEncryptError,
   ElectronSafeStorageDecryptError,
+  ElectronSafeStorageKeychainAccessError,
 ]);
 export type ElectronSafeStorageError = typeof ElectronSafeStorageError.Type;
 
 export class ElectronSafeStorage extends Context.Service<
   ElectronSafeStorage,
   {
-    readonly isEncryptionAvailable: Effect.Effect<boolean, ElectronSafeStorageAvailabilityError>;
+    readonly isEncryptionAvailable: Effect.Effect<
+      boolean,
+      ElectronSafeStorageAvailabilityError | ElectronSafeStorageKeychainAccessError
+    >;
     readonly encryptString: (
       value: string,
-    ) => Effect.Effect<Uint8Array, ElectronSafeStorageEncryptError>;
+    ) => Effect.Effect<
+      Uint8Array,
+      ElectronSafeStorageEncryptError | ElectronSafeStorageKeychainAccessError
+    >;
     readonly decryptString: (
       value: Uint8Array,
-    ) => Effect.Effect<string, ElectronSafeStorageDecryptError>;
+    ) => Effect.Effect<
+      string,
+      ElectronSafeStorageDecryptError | ElectronSafeStorageKeychainAccessError
+    >;
     readonly selectedStorageBackend: Effect.Effect<Option.Option<string>>;
   }
 >()("@t3tools/desktop/electron/ElectronSafeStorage") {}
 
+const keychainUnavailable = (cause: unknown) =>
+  new ElectronSafeStorageKeychainAccessError({ reason: "unavailable", cause });
+
+function awaitKeychain<A, E>(operation: () => Promise<A>, onError: (cause: unknown) => E) {
+  return Effect.tryPromise({ try: operation, catch: onError }).pipe(
+    Effect.timeoutOrElse({
+      duration: "45 seconds",
+      orElse: () =>
+        Effect.fail(new ElectronSafeStorageKeychainAccessError({ reason: "timeout", cause: null })),
+    }),
+  );
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+
+  if (platform === "darwin") {
+    return ElectronSafeStorage.of({
+      isEncryptionAvailable: awaitKeychain(
+        () => Electron.safeStorage.isAsyncEncryptionAvailable(),
+        keychainUnavailable,
+      ).pipe(
+        Effect.flatMap((available) =>
+          available ? Effect.succeed(true) : Effect.fail(keychainUnavailable(null)),
+        ),
+      ),
+      encryptString: Effect.fn("ElectronSafeStorage.encryptString")(function (value) {
+        return awaitKeychain(
+          () => Electron.safeStorage.encryptStringAsync(value),
+          keychainUnavailable,
+        );
+      }),
+      decryptString: Effect.fn("ElectronSafeStorage.decryptString")(function (value) {
+        return awaitKeychain(
+          () => Electron.safeStorage.decryptStringAsync(Buffer.from(value)),
+          // Electron 44 reports a denied/unavailable Keychain separately from invalid ciphertext.
+          (cause) =>
+            cause instanceof Error &&
+            cause.message.includes("safeStorage.decryptStringAsync is temporarily unavailable")
+              ? keychainUnavailable(cause)
+              : new ElectronSafeStorageDecryptError({ cause }),
+        ).pipe(Effect.map(({ result }) => result));
+      }),
+      selectedStorageBackend: Effect.succeedNone,
+    });
+  }
 
   return ElectronSafeStorage.of({
     isEncryptionAvailable: Effect.try({

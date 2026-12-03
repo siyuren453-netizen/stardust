@@ -625,6 +625,7 @@ type MessagesTimelineRowContent =
       kind: "message";
       id: string;
       createdAt: string;
+      automated?: true;
       message: ChatMessage;
       projectedItem?: OrchestrationV2ProjectedTurnItem;
       showAssistantMeta: boolean;
@@ -672,6 +673,7 @@ type MessagesTimelineRowContent =
       kind: "sent-message";
       id: string;
       createdAt: string;
+      automated?: true;
       text: string;
     }
   | {
@@ -1930,10 +1932,21 @@ export function deriveMessagesTimelineRows(
     );
   };
 
+  const automaticRuns = new Set<RunId | null>();
   for (let index = 0; index < timelineEntries.length; index += 1) {
     const timelineEntry = timelineEntries[index];
     if (!timelineEntry) {
       continue;
+    }
+    if (timelineEntry.kind === "message" && timelineEntry.message.role === "user") {
+      const { message } = timelineEntry;
+      if (message.runId !== null) automaticRuns.delete(null);
+      const { attribution } = resolveUserMessagePresentation(message);
+      if (attribution === "automation" || attribution === "agent" || attribution === "t3code") {
+        automaticRuns.add(message.runId);
+      } else {
+        automaticRuns.delete(message.runId);
+      }
     }
 
     if (input.isWorking && index === activeTurnHeaderIndex) {
@@ -2233,6 +2246,7 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         text: timelineEntry.text,
+        ...(automaticRuns.has(timelineEntry.runId) ? { automated: true } : {}),
       });
       continue;
     }
@@ -2315,6 +2329,10 @@ export function deriveMessagesTimelineRows(
       id: timelineEntry.id,
       createdAt: timelineEntry.createdAt,
       message: timelineEntry.message,
+      ...(timelineEntry.message.role === "assistant" &&
+      automaticRuns.has(timelineEntry.message.runId)
+        ? { automated: true }
+        : {}),
       ...(timelineEntry.projectedItem === undefined
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
@@ -2849,7 +2867,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return a.createdAt === bs.createdAt && a.text === bs.text && a.automated === bs.automated;
     }
 
     case "mcp-app": {
@@ -2909,6 +2927,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bm = b as typeof a;
       return (
         a.message === bm.message &&
+        a.automated === bm.automated &&
         a.projectedItem === bm.projectedItem &&
         a.showAssistantMeta === bm.showAssistantMeta &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
