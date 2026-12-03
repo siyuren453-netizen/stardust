@@ -20,7 +20,6 @@ import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
-import { getTriggerDisplayModelName } from "../components/chat/providerIconUtils";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -70,7 +69,7 @@ import {
   buildSessionsPanoramicData,
   dispatchOpenInSplitEvent,
   isPanoramicSwarmBoardActive,
-  shortModelName,
+  panoramicModelPresentation,
   type PanoramicBucketFilter,
   type PanoramicSessionGroupBy,
   type PanoramicSwarmMemberStatus,
@@ -120,22 +119,16 @@ function resolveThreadProviderInfo(
     thread.modelSelection?.instanceId ??
     thread.providerInstanceId;
   const entry = providerEntriesByEnv.get(thread.environmentId)?.get(String(instanceId));
-  const rawModel = thread.modelSelection?.model ?? "";
+  const modelPresentation = panoramicModelPresentation(thread.modelSelection, entry?.models);
 
   if (entry) {
-    const matchedModel = entry.models.find(
-      (model) => model.slug === rawModel || model.aliases?.includes(rawModel),
-    );
-    const modelDisplayName = matchedModel
-      ? getTriggerDisplayModelName(matchedModel, entry.driverKind)
-      : shortModelName(rawModel);
     return {
       driverKind: entry.driverKind,
       displayName: entry.displayName,
       accentColor: entry.accentColor,
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
-      modelDisplayName,
+      ...modelPresentation,
     };
   }
 
@@ -143,7 +136,7 @@ function resolveThreadProviderInfo(
   return {
     driverKind: inferFallbackDriverKind(String(instanceId)),
     displayName: fallbackName,
-    modelDisplayName: shortModelName(rawModel),
+    ...modelPresentation,
   };
 }
 

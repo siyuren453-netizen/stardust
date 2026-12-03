@@ -3,8 +3,13 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  formatModelSelectionEffort,
+  REASONING_EFFORT_OPTION_IDS,
+} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, ServerProviderModel, ThreadId } from "@t3tools/contracts";
 
+import { getDisplayModelName } from "../components/chat/providerIconUtils";
 import type { UiLocale } from "~/i18n";
 
 import {
@@ -316,7 +321,7 @@ export function extractModelEffort(
   if (!options || options.length === 0) return null;
   for (const option of options) {
     if (
-      (option.id === "reasoningEffort" || option.id === "effort") &&
+      REASONING_EFFORT_OPTION_IDS.includes(option.id) &&
       typeof option.value === "string" &&
       option.value.trim().length > 0
     ) {
@@ -1596,4 +1601,32 @@ export function dispatchOpenInSplitEvent(detail: {
       },
     }),
   );
+}
+
+const EFFORT_LABELS: Readonly<Record<string, string>> = {
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+  ultra: "Ultra",
+};
+
+export function panoramicModelPresentation(
+  selection: EnvironmentThreadShell["modelSelection"] | null | undefined,
+  models: readonly ServerProviderModel[] = [],
+) {
+  const raw = selection?.model;
+  const model = models.find(
+    (entry) => entry.slug === raw || (raw !== undefined && entry.aliases?.includes(raw)),
+  );
+  const effort = extractModelEffort(selection);
+  return {
+    modelDisplayName: model ? getDisplayModelName(model) : shortModelName(raw),
+    effortLabel:
+      (selection && model
+        ? formatModelSelectionEffort({ ...selection, model: model.slug }, models)
+        : null) ?? (effort ? (EFFORT_LABELS[effort] ?? null) : null),
+  };
 }
