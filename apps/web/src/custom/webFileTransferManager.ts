@@ -1,3 +1,8 @@
+import {
+  takeNextTransfer,
+  hasTransferProgressChanged,
+  TRANSFER_PROGRESS_THROTTLE_MS,
+} from "@t3tools/client-runtime/file-transfer/queue";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -20,7 +25,7 @@ import {
 import { fileTransferText } from "./i18n/fileTransferText";
 
 const MAX_CONCURRENT_UPLOADS = 2;
-export const WEB_TRANSFER_PROGRESS_THROTTLE_MS = 120;
+export const WEB_TRANSFER_PROGRESS_THROTTLE_MS = TRANSFER_PROGRESS_THROTTLE_MS;
 
 export interface WebUploadQueueTask {
   readonly environmentId: EnvironmentId | null | undefined;
@@ -297,15 +302,7 @@ function shouldEmitProgressImmediately(
 ): boolean {
   if (slot.lastEmittedAtMs === 0) return true;
   if (nowMs - slot.lastEmittedAtMs >= WEB_TRANSFER_PROGRESS_THROTTLE_MS) return true;
-  if (nextPercent !== null && slot.lastEmittedPercent === null) return true;
-  if (
-    nextPercent !== null &&
-    slot.lastEmittedPercent !== null &&
-    (nextPercent === 100 || Math.abs(nextPercent - slot.lastEmittedPercent) >= 1)
-  ) {
-    return true;
-  }
-  return false;
+  return nextPercent === 100 || hasTransferProgressChanged(slot.lastEmittedPercent, nextPercent);
 }
 
 function dispatchThrottledUploadProgress(
@@ -410,8 +407,12 @@ function dispatchThrottledDownloadProgress(
 
 function pumpDropboxUploadQueue(): void {
   const runGeneration = managerGeneration;
-  while (activeDropboxHandles.size < MAX_CONCURRENT_UPLOADS && pendingDropboxQueue.length > 0) {
-    const nextEntry = pendingDropboxQueue.shift();
+  while (true) {
+    const nextEntry = takeNextTransfer(
+      pendingDropboxQueue,
+      activeDropboxHandles.size,
+      MAX_CONCURRENT_UPLOADS,
+    );
     if (!nextEntry) break;
 
     setSnapshot({
@@ -518,8 +519,12 @@ function pumpDropboxUploadQueue(): void {
 
 function pumpHostUploadQueue(): void {
   const runGeneration = managerGeneration;
-  while (activeHostHandles.size < MAX_CONCURRENT_UPLOADS && pendingHostQueue.length > 0) {
-    const nextEntry = pendingHostQueue.shift();
+  while (true) {
+    const nextEntry = takeNextTransfer(
+      pendingHostQueue,
+      activeHostHandles.size,
+      MAX_CONCURRENT_UPLOADS,
+    );
     if (!nextEntry) break;
 
     setSnapshot({

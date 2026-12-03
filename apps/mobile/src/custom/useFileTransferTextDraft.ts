@@ -1,23 +1,26 @@
+import {
+  hostStateFor,
+  writeHostState,
+  restoreTextDraftAfterFailedSend,
+} from "@t3tools/client-runtime/file-transfer/state";
 import { useCallback, useRef, useState, type SetStateAction } from "react";
 
 export function useFileTransferHostState<Value>(hostKey: string | null, initial: Value) {
   const [byHost, setByHost] = useState<ReadonlyMap<string | null, Value>>(() => new Map());
   const setForHost = useCallback(
     (key: string | null, update: SetStateAction<Value>) =>
-      setByHost((current) => {
-        const previous = current.has(key) ? current.get(key)! : initial;
-        const next =
-          typeof update === "function" ? (update as (value: Value) => Value)(previous) : update;
-        if (Object.is(previous, next)) return current;
-        const updated = new Map(current);
-        if (Object.is(initial, next)) updated.delete(key);
-        else updated.set(key, next);
-        return updated;
-      }),
+      setByHost((current) =>
+        writeHostState(
+          current,
+          key,
+          initial,
+          typeof update === "function" ? (update as (value: Value) => Value) : () => update,
+        ),
+      ),
     [initial],
   );
   const setCurrent = (update: SetStateAction<Value>) => setForHost(hostKey, update);
-  return [byHost.has(hostKey) ? byHost.get(hostKey)! : initial, setCurrent, setForHost] as const;
+  return [hostStateFor(byHost, hostKey, initial), setCurrent, setForHost] as const;
 }
 
 export function useFileTransferTextDraft(hostKey: string | null) {
@@ -37,7 +40,7 @@ export function useFileTransferTextDraft(hostKey: string | null) {
     sendingHostsRef.current.delete(hostKey);
     setSendingText(false);
     if (failedDraft !== null) {
-      setTextDraft((current) => (current.length === 0 ? failedDraft : current));
+      setTextDraft((current) => restoreTextDraftAfterFailedSend(current, failedDraft));
     }
   };
 
