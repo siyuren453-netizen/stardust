@@ -70,4 +70,15 @@ Assert-Fails { Get-GlimmerReleaseDirtyFiles " M README.md" $Allowed } '放行了
 Assert-Fails { Get-GlimmerReleaseDirtyFiles " D GLIMMER_CHANGELOG.md" $Allowed } '放行了发版文件的删除。'
 Assert-Fails { Get-GlimmerReleaseDirtyFiles "?? extra.txt" $Allowed } '放行了未跟踪文件。'
 
+if (-not (Test-GlimmerMissingResponse "gh: Not Found (HTTP 404)")) { throw '未识别标准 gh 404 响应。' }
+if (-not (Test-GlimmerMissingResponse "gh.exe : gh: Not Found (HTTP 404)`r`nAt line:1")) { throw '未识别 PowerShell 5.1 包装后的 gh 404 响应。' }
+if (Test-GlimmerMissingResponse "gh.exe : gh: Internal Server Error (HTTP 500)") { throw '将 500 错误误判为资源不存在。' }
+
+if ((Resolve-GlimmerSafeTempDir 'C:\Users\HP\AppData\Local\Temp' 'D:\Temp') -cne 'C:\Users\HP\AppData\Local\Temp') {
+    throw '正常的临时目录被不必要地替换。'
+}
+if ((Resolve-GlimmerSafeTempDir 'C:\Users\HP\.stardust-custom\userdata\tmp' 'C:\Users\HP\AppData\Local\Temp') -cne 'C:\Users\HP\AppData\Local\Temp') {
+    throw '带隐藏目录段的临时路径没有切换到安全回退目录。'
+}
+
 Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'

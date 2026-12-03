@@ -32,6 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot "glimmer-release-common.ps1")
 $BuildScript = Join-Path $RepoRoot "scripts\build-desktop-artifact.ts"
 $ExecutableName = "Glimmer.exe"
 
@@ -71,13 +72,23 @@ if ($VerboseBuild) {
     $BuildArgs += "--verbose"
 }
 
+$OldTemp = $env:TEMP
+$OldTmp = $env:TMP
+$SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP (if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Temp" } else { "" })
 Push-Location $RepoRoot
 try {
+    if ($SafeTemp -and $SafeTemp -ne $env:TEMP) {
+        New-Item -ItemType Directory -Path $SafeTemp -Force | Out-Null
+        $env:TEMP = $SafeTemp
+        $env:TMP = $SafeTemp
+    }
     & node @BuildArgs
     if ($LASTEXITCODE -ne 0) {
         throw "构建失败，退出码：$LASTEXITCODE"
     }
 } finally {
+    $env:TEMP = $OldTemp
+    $env:TMP = $OldTmp
     Pop-Location
 }
 

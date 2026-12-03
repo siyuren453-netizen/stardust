@@ -24,7 +24,7 @@ function Invoke-ReleaseCommand {
     $Lines = & $Command @Arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
         $Message = ($Lines | Out-String).Trim()
-        if ($AllowMissing -and $Message -match '(?m)^gh: .+\(HTTP 404\)\s*$') { return }
+        if ($AllowMissing -and (Test-GlimmerMissingResponse $Message)) { return }
         throw "$Command 执行失败（退出码 $LASTEXITCODE）。$Message"
     }
     return ($Lines | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | Out-String).Trim([char]13, [char]10)
@@ -110,6 +110,8 @@ $OldPath = $env:PATH
 $OldConsoleEncoding = [Console]::OutputEncoding
 $OldReuseResourceMonitor = $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR
 $OldDesktopVersion = $env:T3CODE_DESKTOP_VERSION
+$OldTemp = $env:TEMP
+$OldTmp = $env:TMP
 Push-Location $Root
 try {
     $Platforms = @(($Platforms -join ',') -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
@@ -168,6 +170,12 @@ try {
     $env:PATH = "$Bin;$OldPath"
     $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = 'true'
     $env:T3CODE_DESKTOP_VERSION = $Version
+    $SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP (if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { '' })
+    if ($SafeTemp -and $SafeTemp -ne $env:TEMP) {
+        New-Item -ItemType Directory -Path $SafeTemp -Force | Out-Null
+        $env:TEMP = $SafeTemp
+        $env:TMP = $SafeTemp
+    }
 
     $Step = '检查仓库状态和发布权限'
     Write-Host "[微光] $Step"
@@ -429,5 +437,7 @@ try {
     [Console]::OutputEncoding = $OldConsoleEncoding
     $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = $OldReuseResourceMonitor
     $env:T3CODE_DESKTOP_VERSION = $OldDesktopVersion
+    $env:TEMP = $OldTemp
+    $env:TMP = $OldTmp
     Pop-Location
 }

@@ -75,3 +75,20 @@ function Get-GlimmerReleaseDirtyFiles {
     }
     return ,$Files
 }
+
+function Test-GlimmerMissingResponse {
+    param([string]$Message)
+    return ($Message -match '(?m)^(?:gh(?:\.exe)?\s*:\s*)?gh:\s.+\(HTTP 404\)\s*$')
+}
+
+function Resolve-GlimmerSafeTempDir {
+    param([string]$CurrentTemp, [string]$FallbackTemp)
+    # @electron/asar minimatch skips unpack globs when any ancestor directory starts with '.'.
+    if ($CurrentTemp -and ($CurrentTemp -notmatch '(?:^|[\\/])\.[^\\/]+')) {
+        return $CurrentTemp
+    }
+    if ($FallbackTemp -and ($FallbackTemp -notmatch '(?:^|[\\/])\.[^\\/]+')) {
+        return $FallbackTemp
+    }
+    return $CurrentTemp
+}
