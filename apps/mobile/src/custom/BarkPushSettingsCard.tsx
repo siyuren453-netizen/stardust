@@ -177,7 +177,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
   };
 
   const footerText = !isConnected
-    ? "连接微光主机后即可配置 Bark 锁屏推送。"
+    ? "连接环境后即可配置 Bark 锁屏推送。"
     : "在 iPhone 的 Bark App 复制专属推送地址并粘贴到上方；任务完成、出错或需要审批时会推送到锁屏。";
 
   return (

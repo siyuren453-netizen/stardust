@@ -102,7 +102,7 @@ export async function fetchBarkPushConfig(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -166,7 +166,7 @@ export async function saveBarkPushConfig(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -219,7 +219,7 @@ export async function sendBarkPushTest(input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<BarkPushTestResult> {
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_TEST_PATH)) {
-    return { ok: false, statusCode: null, error: "当前未连接到微光服务端。" };
+    return { ok: false, statusCode: null, error: "当前未连接任何环境。" };
   }
 
   try {

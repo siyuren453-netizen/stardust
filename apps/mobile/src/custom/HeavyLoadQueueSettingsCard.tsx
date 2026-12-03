@@ -163,8 +163,7 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
 
   const controlsDisabled = Boolean(props.disabled) || !isConnected || loading || saving;
   const canOpenThread =
-    props.onOpenThread !== undefined ||
-    (props.environmentId != null && navigation !== undefined);
+    props.onOpenThread !== undefined || (props.environmentId != null && navigation !== undefined);
 
   const handleOpenThread = (threadId: string) => {
     if (!canOpenThread) return;
@@ -326,7 +325,7 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
         footer={
           isConnected
             ? `默认最多同时运行 ${DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT} 个高负载任务，改动即时同步到电脑端。不限制 AGY（Antigravity）及正在运行父会话派出的子代理。`
-            : "连接电脑主机后即可调节高负载并发保护。"
+            : "连接环境后即可调节高负载并发保护。"
         }
       >
         <ListToggleRow

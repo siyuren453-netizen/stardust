@@ -572,7 +572,7 @@ export async function listMobileFileTransferItems(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_ITEMS_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -629,7 +629,7 @@ export async function sendMobileFileTransferText(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_TEXT_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   const resolvedSourceClient = input.sourceClient ?? (await resolveDefaultSourceClientAsync());
@@ -685,7 +685,7 @@ export async function fetchMobileFileTransferItemText(input: {
 }): Promise<MobileFileTransferTextResult> {
   const pathname = buildFileTransferTextPath(input.id);
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -765,7 +765,7 @@ export async function deleteMobileFileTransferItem(input: {
 }): Promise<MobileFileTransferDeleteResult> {
   const pathname = `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodeURIComponent(input.id)}/delete`;
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -809,7 +809,7 @@ export async function clearMobileFileTransferItems(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_CLEAR_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -858,7 +858,7 @@ export async function waitForMobileFileTransferChange(input: {
   );
   const pathname = `${MOBILE_FILE_TRANSFER_WAIT_PATH}?sinceVersion=${sinceVersion}&timeoutMs=${timeoutMs}`;
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -1242,7 +1242,7 @@ export async function uploadMobileFileTransferItem(input: {
     ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
     : null;
   if (!input.connection || !initialUrl) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   const runTransport = input.transport ?? runNativeFileUpload;
@@ -1342,7 +1342,7 @@ export async function downloadMobileFileTransferItem(input: {
     ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
     : null;
   if (!input.connection || !initialUrl) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   const fileName = sanitizeFileTransferLocalName(input.item.name, `file-${input.item.id}`);
@@ -1566,7 +1566,7 @@ export async function fetchMobileHostFsRoots(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_HOST_FS_ROOTS_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -1622,7 +1622,7 @@ export async function listMobileHostFsDirectory(input: {
     offset: input.offset,
   });
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -1713,7 +1713,7 @@ export async function downloadMobileHostFsFile(input: {
     ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
     : null;
   if (!input.connection || !initialUrl) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   const safeFileName = sanitizeFileTransferLocalName(input.fileName, "file");
@@ -1852,7 +1852,7 @@ export async function uploadMobileHostFsFile(input: {
     ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
     : null;
   if (!input.connection || !initialUrl) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   const runTransport = input.transport ?? runNativeFileUpload;

@@ -121,7 +121,7 @@ const CODEX_POOL_ZH_CN = {
   "Add backup provider": "添加备用通道",
   "Usage-based": "按量计费",
   "No providers available in this environment.": "当前环境暂无可用通道。",
-  "Select a connected environment.": "请选择已连接的环境。",
+  "Select a connected environment.": "请选择一个已连接的环境。",
   "Read-only permissions": "只读权限",
   "This session can view {environment}''s quota pool settings but cannot modify them.":
     "当前连接仅可查看 {environment} 的额度池设置，无法修改。",

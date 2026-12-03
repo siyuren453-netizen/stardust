@@ -568,7 +568,7 @@ export async function requestThoughtTranslation(input: {
     return {
       ok: false,
       fallbackText: text,
-      error: "当前未连接到微光服务端。",
+      error: "当前未连接任何环境。",
     };
   }
   const translationKey = buildThoughtTranslationCacheKey({

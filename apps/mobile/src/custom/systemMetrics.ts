@@ -445,7 +445,7 @@ export async function fetchMobileSystemMetrics(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_SYSTEM_METRICS_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -480,7 +480,7 @@ export async function fetchMobileSystemMetrics(input: {
     if (isAbortLikeError(error, input.signal)) {
       return { ok: false, error: "aborted", aborted: true };
     }
-    return { ok: false, error: "无法连接到微光服务端，请检查网络。" };
+    return { ok: false, error: "无法连接到环境，请检查网络。" };
   }
 }
 

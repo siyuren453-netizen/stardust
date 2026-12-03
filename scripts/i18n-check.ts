@@ -27,6 +27,8 @@ type Catalog = Record<string, unknown>;
 const readJson = (file: string) => JSON.parse(NodeFS.readFileSync(file, "utf8"));
 const missingFrom = (from: Catalog, catalog: Catalog) =>
   Object.keys(from).filter((key) => !Object.hasOwn(catalog, key));
+// Literal names that stay: the peer session label, the GNOME extension, and upstream's team.
+const UPSTREAM_APP_NAME = /T3 Code(?! (?:·|SnapShots|团队))/;
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
@@ -83,6 +85,15 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
     const customChinese = app === "apps/web" && locale === "zh";
+    if (locale === "zh") {
+      for (const [key, text] of Object.entries(catalog)) {
+        if (UPSTREAM_APP_NAME.test(JSON.stringify(text))) {
+          problems.push(
+            `${app}: zh.json ${key} ${JSON.stringify(text)} names the app T3 Code; Chinese copy calls it 微光`,
+          );
+        }
+      }
+    }
     for (const key of missingFrom(source, catalog)) {
       problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
     }

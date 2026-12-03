@@ -3128,7 +3128,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return item.textPreview ?? item.name;
     }
     if (!connection || !hostKey) {
-      showFeedback({ tone: "danger", message: "当前未连接到微光服务端。" });
+      showFeedback({ tone: "danger", message: "当前未连接任何环境。" });
       return null;
     }
     const targetHostKey = hostKey;
@@ -3558,7 +3558,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 ? props.environmentLabel
                   ? `${props.environmentLabel} · 已连接`
                   : "电脑在线"
-                : "未连接主机 · 可离线管理已下载"}
+                : "未连接环境 · 可离线查看已下载"}
             </AppText>
           </View>
         </View>
@@ -5165,14 +5165,14 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               className={cn("font-t3-semibold text-base", !tokens && "text-foreground")}
               style={tokens ? { color: tokens.t1 } : undefined}
             >
-              未连接到微光主机
+              未连接任何环境
             </AppText>
             <AppText
               textRole="caption"
               className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
               style={tokens ? { color: tokens.t3 } : undefined}
             >
-              请先连接电脑端微光服务，连接后即可浏览下载电脑文件或使用中转箱；本地已下载的文件仍可在「已下载」中离线查看。
+              添加环境后即可浏览、下载电脑文件或使用中转箱；已下载的文件仍可在「已下载」中离线查看。
             </AppText>
             {tokens ? (
               <Pressable

@@ -10323,9 +10323,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "When I ask": "当我要求时",
   "Agents send no feedback to the T3 team.": "智能体不会向 T3 团队发送反馈。",
   "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.":
-    "当你要求时，智能体会向你展示一份关于 T3 Code 的简短报告，经你批准后发送给 T3 团队。",
+    "当你要求时，智能体会向你展示一份关于微光的简短报告，经你批准后发送给 T3 团队。",
   "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.":
-    "智能体还会主动报告自己遇到的 T3 Code 问题，例如 T3 工具运行失败。",
+    "智能体还会主动报告自己遇到的微光问题，例如 T3 工具运行失败。",
   "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.":
     "从此服务器 T3 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
   Workflows: "工作流",

@@ -816,9 +816,10 @@ function BoardStateEmptyCard(props: {
     state === "unpaired"
       ? {
           icon: "desktopcomputer" as const,
-          title: "尚未配对电脑主机",
-          description: "配对一台运行微光服务的电脑后，全部任务状态、委派树与团队协作会同步到这里。",
-          actionLabel: "去配对主机",
+          title: "未连接任何环境",
+          description:
+            "添加一台运行微光的电脑作为环境后，全部任务状态、委派树与团队协作会同步到这里。",
+          actionLabel: "添加环境",
           onAction: props.onPairHost,
         }
       : state === "offline_empty"

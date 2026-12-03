@@ -211,7 +211,7 @@ export async function fetchMobilePersonalSync(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_PERSONAL_SYNC_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
@@ -250,7 +250,7 @@ export async function pushMobilePersonalSync(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_PERSONAL_SYNC_PATH)
   ) {
-    return { ok: false, error: "当前未连接到微光服务端。" };
+    return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {

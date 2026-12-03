@@ -327,6 +327,9 @@ export function ThemeAppearanceSection() {
     themeMode,
     systemColorsAvailable,
   } = useAppearancePreferences();
+  const themes = MOBILE_THEME_OPTIONS.filter(
+    (theme) => theme.id !== "material-you" || systemColorsAvailable,
+  );
 
   return (
     <View className="gap-6">
@@ -350,9 +353,7 @@ export function ThemeAppearanceSection() {
       <View className="gap-3">
         <SectionLabel>{gt("Themes")}</SectionLabel>
         <View className="flex-row flex-wrap gap-3">
-          {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
-          ).map((theme) => (
+          {themes.map((theme) => (
             <ThemeCard
               disabled={!isReady}
               key={theme.id}
@@ -364,6 +365,8 @@ export function ThemeAppearanceSection() {
               themeId={theme.id}
             />
           ))}
+          {/* Keeps an odd last card at half width instead of stretching across the row. */}
+          {themes.length % 2 === 1 ? <View className="min-w-36 flex-1 basis-[47%]" /> : null}
         </View>
       </View>
     </View>

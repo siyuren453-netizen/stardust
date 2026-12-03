@@ -1317,7 +1317,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     const isLiveOnline = isConnected && !paused && !errorMessage;
     const hostDisplayName = snapshot?.hostname || props.environmentLabel || "这台电脑";
     const statusSubtitle = !isConnected
-      ? "未连接到微光主机"
+      ? "未连接任何环境"
       : paused
         ? "已暂停采样（服务端零负载）"
         : errorMessage
@@ -1460,7 +1460,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
               <AppText
                 style={{ fontSize: 16, lineHeight: 22, fontWeight: "600", color: rainyTokens.t1 }}
               >
-                未连接到微光主机
+                未连接任何环境
               </AppText>
               <AppText
                 style={{
@@ -1470,7 +1470,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   color: rainyTokens.t3,
                 }}
               >
-                请先连接电脑端微光服务，连接后即可按需查看实时处理器、内存、显卡、磁盘与进程负载。
+                添加环境后即可查看实时处理器、内存、显卡、磁盘与进程负载。
               </AppText>
             </View>
           ) : (
@@ -1866,10 +1866,10 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
               <SymbolView name="wifi.slash" size={24} tintColorClassName="accent-icon-muted" />
             </View>
             <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
-              未连接到微光主机
+              未连接任何环境
             </AppText>
             <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
-              请先连接电脑端微光服务，连接后即可按需查看实时 CPU、内存、显卡、磁盘与进程负载。
+              添加环境后即可查看实时处理器、内存、显卡、磁盘与进程负载。
             </AppText>
           </View>
         ) : (
