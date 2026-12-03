@@ -48,8 +48,27 @@ export function onWindowControlsOverlayGeometryChange(listener: () => void): () 
   };
 }
 
-// Three 46px caption buttons in DesktopWindow.ts's 40px strip, assumed until Windows reports them.
-const WINDOWS_CAPTION_FALLBACK = { left: 0, right: 138, bottom: 40 } as const;
+// Windows caption buttons are sized in DIPs, independently of the page zoom.
+const WINDOWS_CAPTION_WIDTH = 138;
+const WINDOWS_CAPTION_HEIGHT = 40;
+
+export function measureCaptionInsets(
+  rect: DOMRectReadOnly | null,
+  viewportWidth: number,
+  windowsZoomFactor: number | null,
+) {
+  const fallbackRight =
+    windowsZoomFactor === null ? 0 : Math.ceil(WINDOWS_CAPTION_WIDTH / windowsZoomFactor);
+  const fallbackBottom =
+    windowsZoomFactor === null ? 0 : Math.ceil(WINDOWS_CAPTION_HEIGHT / windowsZoomFactor);
+  const left = Math.max(0, rect?.left ?? 0);
+  const right = rect ? Math.ceil(Math.max(0, viewportWidth - rect.right)) : 0;
+  return {
+    left,
+    right: left > 0 && right <= 1 ? right : Math.max(right, fallbackRight),
+    bottom: Math.max(rect?.bottom ?? 0, fallbackBottom),
+  };
+}
 const CAPTION_PROPERTIES = ["--wco-caption-left", "--wco-caption-right", "--wco-caption-height"];
 
 export function syncDocumentWindowControlsOverlayClass(): () => void {
@@ -59,27 +78,39 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
 
   const overlay = getWindowControlsOverlay();
   const root = document.documentElement;
-  // Caption geometry as distances from the window edges, which survive a resize unchanged.
-  let lastReported: { left: number; right: number; bottom: number } | null = null;
+  const windows = platformProfile.id === "windows";
+  const bridge = window.desktopBridge;
+  const nativeWindows = windows && isElectron;
+  let fullscreen = nativeWindows && (bridge?.getWindowFullscreenState?.() ?? false);
+  let lastReported: ReturnType<typeof measureCaptionInsets> | null = null;
   const update = () => {
-    const visible = overlay !== null && overlay.visible;
+    const visible = !fullscreen && (nativeWindows || overlay?.visible === true);
     root.classList.toggle(WCO_CLASS_NAME, visible);
-    if (!overlay) return;
-    // Measured caption geometry backs up the titlebar-area env() values, which Chromium can
-    // leave unset or zero for a frame or after a zoom change; without it the controls slide
-    // under the native minimize/maximize/close buttons. A hidden overlay (fullscreen) has none.
-    let caption: { left: number; right: number; bottom: number } | null = null;
+    let caption = null;
     if (visible) {
-      const rect = overlay.getTitlebarAreaRect();
-      if (rect.width > 0 && rect.height > 0) {
-        lastReported = {
-          left: Math.max(0, rect.left),
-          right: Math.max(0, window.innerWidth - rect.right),
-          bottom: rect.bottom,
-        };
+      const rect = overlay?.visible ? overlay.getTitlebarAreaRect() : null;
+      const zoom = windows ? bridge?.getWindowZoomFactor?.() || 1 : null;
+      // A full-width report holds no caption geometry even when its height is valid.
+      if (
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        (rect.left > 0 || Math.ceil(rect.right) < window.innerWidth)
+      ) {
+        lastReported = measureCaptionInsets(rect, window.innerWidth, null);
+        caption = measureCaptionInsets(rect, window.innerWidth, zoom);
+      } else {
+        const fallback = measureCaptionInsets(null, window.innerWidth, zoom);
+        caption = lastReported?.left
+          ? { ...lastReported, bottom: Math.max(lastReported.bottom, fallback.bottom) }
+          : {
+              left: 0,
+              right: Math.max(lastReported?.right ?? 0, fallback.right),
+              bottom: Math.max(lastReported?.bottom ?? 0, fallback.bottom),
+            };
       }
-      caption =
-        lastReported ?? (platformProfile.id === "windows" ? WINDOWS_CAPTION_FALLBACK : null);
+    } else {
+      lastReported = null;
     }
     root.style.setProperty("--wco-caption-left", `${caption?.left ?? 0}px`);
     root.style.setProperty("--wco-caption-right", `${caption?.right ?? 0}px`);
@@ -89,10 +120,16 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
 
   update();
   const stopGeometry = onWindowControlsOverlayGeometryChange(update);
-  if (!overlay) return stopGeometry;
-  window.addEventListener("resize", update);
+  const stopFullscreen = nativeWindows
+    ? bridge?.onWindowFullscreenStateChange?.((value) => {
+        fullscreen = value;
+        update();
+      })
+    : undefined;
+  if (overlay || nativeWindows) window.addEventListener("resize", update);
   return () => {
     stopGeometry();
+    stopFullscreen?.();
     window.removeEventListener("resize", update);
     root.classList.remove(WCO_CLASS_NAME);
     for (const property of CAPTION_PROPERTIES) root.style.removeProperty(property);
