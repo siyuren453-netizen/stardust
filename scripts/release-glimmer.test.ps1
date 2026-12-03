@@ -81,4 +81,17 @@ if ((Resolve-GlimmerSafeTempDir 'C:\Users\HP\.stardust-custom\userdata\tmp' 'C:\
     throw '带隐藏目录段的临时路径没有切换到安全回退目录。'
 }
 
+foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimmer-release-common.ps1')) {
+    $ScriptPath = Join-Path $PSScriptRoot $ScriptName
+    $ParseErrors = $null
+    $null = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$ParseErrors)
+    if ($ParseErrors -and $ParseErrors.Count -gt 0) {
+        throw "$ScriptName 存在 PowerShell 语法错误：$($ParseErrors[0].Message)"
+    }
+    $RawText = Get-Content -LiteralPath $ScriptPath -Raw -Encoding UTF8
+    if ($RawText -match '(?<!\$)\(if\s*\(') {
+        throw "$ScriptName 在参数括号中直接写了 if，PowerShell 5.1 会把 if 当成命令名，请先赋给变量或改用 `$(if (...) ...)。"
+    }
+}
+
 Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'

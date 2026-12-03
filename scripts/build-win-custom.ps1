@@ -74,7 +74,8 @@ if ($VerboseBuild) {
 
 $OldTemp = $env:TEMP
 $OldTmp = $env:TMP
-$SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP (if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Temp" } else { "" })
+$FallbackTemp = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Temp" } else { "" }
+$SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP $FallbackTemp
 Push-Location $RepoRoot
 try {
     if ($SafeTemp -and $SafeTemp -ne $env:TEMP) {

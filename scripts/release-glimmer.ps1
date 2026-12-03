@@ -170,7 +170,8 @@ try {
     $env:PATH = "$Bin;$OldPath"
     $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = 'true'
     $env:T3CODE_DESKTOP_VERSION = $Version
-    $SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP (if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { '' })
+    $FallbackTemp = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' } else { '' }
+    $SafeTemp = Resolve-GlimmerSafeTempDir $env:TEMP $FallbackTemp
     if ($SafeTemp -and $SafeTemp -ne $env:TEMP) {
         New-Item -ItemType Directory -Path $SafeTemp -Force | Out-Null
         $env:TEMP = $SafeTemp
