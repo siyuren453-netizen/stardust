@@ -3,12 +3,13 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   BookOpenIcon,
   CheckIcon,
   EllipsisIcon,
@@ -23,10 +24,13 @@ import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteV
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn, newThreadId } from "../lib/utils";
+import { useProjects } from "../state/entities";
 import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -35,12 +39,126 @@ import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { useAssistantText } from "./i18n/assistantText";
+import { appendComposerSnippet } from "./activeComposerRegistry";
+import { summarizePersonalActiveThreads } from "./activeThreadStatus";
+import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
+import { buildOrchestratorDispatchPrompt, useMasterOrchestratorState } from "./orchestratorRooms";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
-const GROK_BOT_STAGE_CLASS =
-  "flex min-h-0 min-w-0 flex-1 flex-col bg-background [--chat-content-max-width:44rem]";
 const idleFamilyAtom = Atom.make(AsyncResult.initial<never, never>());
 const HISTORY_PAGE_SIZE = 20;
+
+function ButlerSituation({
+  threads,
+  threadRef,
+  canOperate,
+}: {
+  threads: readonly EnvironmentThreadShell[];
+  threadRef: ScopedThreadRef;
+  canOperate: boolean;
+}) {
+  const t = useAssistantText();
+  const { t: orchestratorText, locale } = useOrchestratorRoomsText();
+  const projects = useProjects();
+  const { templates } = useMasterOrchestratorState();
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const archivedProjectKeys = new Set(
+    projects
+      .filter((project) => project.archivedAt != null)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
+  const active = summarizePersonalActiveThreads(
+    threads.filter(
+      (thread) => !archivedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+    ),
+  );
+  const counts = [
+    {
+      label: t("Waiting for you"),
+      count: active.attention.length,
+      tone: "text-warning-foreground",
+    },
+    { label: t("In progress"), count: active.running.length, tone: "text-(--glimmer-lamp-text)" },
+    { label: t("Error"), count: active.error.length, tone: "text-destructive" },
+  ];
+
+  return (
+    <div
+      role="group"
+      aria-label={t("Cross-project status")}
+      className="flex min-h-9 w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-y border-(--glimmer-line) py-1 text-2xs [-webkit-app-region:no-drag] sm:gap-x-4"
+    >
+      <div className="flex items-center gap-2 sm:gap-3">
+        {counts.map(({ label, count, tone }) => (
+          <span
+            key={label}
+            className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground"
+          >
+            {label}
+            <span className={cn("font-semibold tabular-nums", count > 0 && tone)}>{count}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex items-center gap-2 border-s border-(--glimmer-line) ps-2">
+        <Link
+          to="/overview"
+          className="whitespace-nowrap font-medium text-primary hover:underline focus-visible:underline"
+        >
+          {t("Open overview")}
+        </Link>
+        {canOperate && templates.length > 0 ? (
+          <Popover open={templatesOpen} onOpenChange={setTemplatesOpen}>
+            <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
+              {t("Quick instructions")}
+              <ChevronDownIcon aria-hidden />
+            </PopoverTrigger>
+            <PopoverPopup align="end" width="sm" padding="compact">
+              <div className="grid gap-1">
+                {templates.map((template) => (
+                  <Button
+                    key={template.id}
+                    variant="ghost"
+                    onClick={() => {
+                      const projectTitles = new Map(
+                        projects.map((project) => [
+                          `${project.environmentId}:${project.id}`,
+                          project.title,
+                        ]),
+                      );
+                      const prompt = buildOrchestratorDispatchPrompt({
+                        templateContent: template.content,
+                        includeSituationContext: template.includeSituationContext,
+                        locale,
+                        situation: {
+                          runningCount: active.running.length,
+                          attentionCount: active.attention.length,
+                          errorCount: active.error.length,
+                          items: active.ordered.map(({ thread, status }) => ({
+                            kind: status.kind,
+                            projectTitle:
+                              projectTitles.get(`${thread.environmentId}:${thread.projectId}`) ??
+                              orchestratorText("No project"),
+                            threadTitle: thread.title.trim() || orchestratorText("Untitled thread"),
+                          })),
+                        },
+                      });
+                      const store = useComposerDraftStore.getState();
+                      const existing = store.getComposerDraft(threadRef)?.prompt ?? "";
+                      store.setPrompt(threadRef, appendComposerSnippet(existing, prompt));
+                      setTemplatesOpen(false);
+                    }}
+                  >
+                    {template.title}
+                  </Button>
+                ))}
+              </div>
+            </PopoverPopup>
+          </Popover>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function AssistantConversation({
   assistant,
@@ -48,6 +166,7 @@ export function AssistantConversation({
   selectedId,
   isDefault,
   supported,
+  situationThreads,
   canOperate,
   onBack,
   onSelect,
@@ -57,6 +176,7 @@ export function AssistantConversation({
   selectedId?: string | undefined;
   isDefault: boolean;
   supported: boolean;
+  situationThreads?: readonly EnvironmentThreadShell[] | undefined;
   canOperate: boolean;
   onBack?: (() => void) | undefined;
   onSelect: (id: ThreadId) => void;
@@ -167,7 +287,6 @@ export function AssistantConversation({
               size="sm"
               mood={activeMood}
               pokeable
-              hideStatusDot
             />
             <Popover
               open={showMenu}
@@ -397,11 +516,18 @@ export function AssistantConversation({
           )}
         </p>
       )}
+      {profile.kind === "butler" && situationThreads ? (
+        <ButlerSituation
+          threads={situationThreads}
+          threadRef={threadRef}
+          canOperate={canOperate && supported}
+        />
+      ) : null}
     </header>
   );
 
   const greeting = (
-    <div className="assistant-hub-enter mx-auto my-auto flex w-full max-w-md flex-col items-center gap-3 px-6 py-10 text-center motion-reduce:animate-none">
+    <div className="mx-auto my-auto flex w-full max-w-md flex-col items-center gap-2 px-6 py-8 text-center">
       <AssistantAvatar
         preset={preset}
         seed={assistant.id}
@@ -410,22 +536,18 @@ export function AssistantConversation({
         pokeable
         hideStatusDot
       />
-      <div className="space-y-1.5">
-        <h2 className="text-base font-semibold tracking-tight text-foreground">
-          {assistant.title}
-        </h2>
-        <p className="wrap-anywhere text-sm leading-relaxed text-muted-foreground">
-          {t("Hi, I'm {name}. Here's what I can help with: {role}", {
-            name: assistant.title,
-            role: profile.role,
-          })}
-        </p>
-      </div>
+      <SharedTooltipTrigger
+        label={profile.role}
+        render={<p className="max-w-full truncate text-sm text-muted-foreground">{profile.role}</p>}
+      />
     </div>
   );
 
   return (
-    <div data-grok-bot-stage="true" className={GROK_BOT_STAGE_CLASS}>
+    <div
+      data-grok-bot-stage="true"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background [--chat-content-max-width:44rem]"
+    >
       {selectedId !== undefined && !requested && familyStatus === "pending" ? (
         <>
           {header}

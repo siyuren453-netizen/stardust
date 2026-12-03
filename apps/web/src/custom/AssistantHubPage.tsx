@@ -20,7 +20,15 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import { ArrowLeftIcon, CheckIcon, ListTodoIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  ListTodoIcon,
+  MessagesSquareIcon,
+  PlusIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
@@ -50,7 +58,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -73,11 +81,16 @@ import {
   summarizeAssistantHubStatus,
   type AssistantGroupStatusSummary,
 } from "./assistantHub.logic";
+import { useActiveGroupRoomCount } from "./groupRoomRunManager";
+import { useGroupChatRoomsState } from "./orchestratorRooms";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 import { useOverviewText } from "./i18n/overviewText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
+
+const ASSISTANT_SHORTCUT_CLASS =
+  "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
 
@@ -746,6 +759,10 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
+  const readableOnlineEnvironments = useEnvironmentsWithScope(
+    connected.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationReadScope,
+  );
   const initialEnvironmentId = primaryEnvironmentId ?? connected[0] ?? null;
   const environmentId = search.host ? EnvironmentId.make(search.host) : initialEnvironmentId;
   const environment = useEnvironment(environmentId);
@@ -773,6 +790,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
               : null;
   const canCreate = createBlockedReason === null;
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const { rooms } = useGroupChatRoomsState();
+  const activeRoomCount = useActiveGroupRoomCount(rooms.map(({ id }) => id));
   const [query, setQuery] = useState("");
   const [showDelegated, setShowDelegated] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -1167,8 +1186,20 @@ const AssistantHubContent = memo(function AssistantHubContent({
             ) : null}
           </div>
 
-          {/* Bottom add specialist & delegated flow footer */}
-          <div className="pb-safe flex shrink-0 items-center justify-between gap-1 border-t border-(--glimmer-line) px-2 py-2 lg:pb-2">
+          <div
+            data-slot="assistant-shortcuts"
+            className="pb-safe flex shrink-0 flex-wrap items-center gap-x-1 border-t border-(--glimmer-line) px-2 py-1.5 lg:pb-1.5"
+          >
+            <Link to="/rooms" className={ASSISTANT_SHORTCUT_CLASS}>
+              <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
+              {t("Group chat rooms")}
+              {activeRoomCount > 0 ? (
+                <span className="tabular-nums text-(--glimmer-lamp-text)">
+                  <span className="sr-only">{t("Active rooms")}</span>
+                  {activeRoomCount}
+                </span>
+              ) : null}
+            </Link>
             {supported && groups.length > 0 ? (
               <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
                 <PopoverTrigger
@@ -1202,7 +1233,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
               onClick={() => setShowDelegated((current) => !current)}
               aria-pressed={showDelegated}
               className={cn(
-                "ml-auto inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                ASSISTANT_SHORTCUT_CLASS,
+                "cursor-pointer",
                 showDelegated
                   ? "bg-(--glimmer-pick-desk) text-foreground"
                   : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
@@ -1287,6 +1319,13 @@ const AssistantHubContent = memo(function AssistantHubContent({
               selectedId={search.conversation}
               isDefault={selectedAssistant.id === butler?.assistant.id}
               supported={supported}
+              situationThreads={
+                selectedAssistant.assistantProfile?.kind === "butler"
+                  ? threads.filter(({ environmentId }) =>
+                      readableOnlineEnvironments.has(environmentId),
+                    )
+                  : undefined
+              }
               canOperate={canEdit}
               onBack={
                 singlePane

@@ -2,6 +2,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { act, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import type {
@@ -12,6 +14,7 @@ import type {
   HostFsEntry,
 } from "./fileTransferClient";
 import { fetchHostFsRoots, listHostFsDirectory } from "./fileTransferClient";
+import { fileTransferText } from "./i18n/fileTransferText";
 import type { MultiHostEnvironmentsResult } from "./multiHostEnvironments";
 
 interface Deferred<T> {
@@ -179,6 +182,13 @@ it("keeps long names above metadata and actions at 393px while hiding system fil
     await screen.getByRole("tab", { name: /Host files|主机文件|电脑文件/ }).click();
     const name = screen.getByText(filename, { exact: true });
     await expect.element(name).toBeVisible();
+    const search = screen.getByRole("textbox", { name: fileTransferText("Search folder aria") });
+    const sort = screen.getByRole("combobox", { name: fileTransferText("Sort files") });
+    await expect.element(sort).toBeVisible();
+    const searchBounds = search.element().getBoundingClientRect();
+    const sortBounds = sort.element().getBoundingClientRect();
+    expect(sortBounds.top).toBeLessThan(searchBounds.bottom);
+    expect(sortBounds.left).toBeGreaterThanOrEqual(searchBounds.right);
     const nameRect = name.element().getBoundingClientRect();
     const preview = screen.getByRole("button", {
       name: new RegExp(`^(Preview|预览) ${filename}$`),

@@ -9,6 +9,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+
 import { act, fakeTimers, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { overviewText } from "./i18n/overviewText";
@@ -200,7 +202,8 @@ describe("PanoramicOverviewPage", () => {
     });
     const subagentA = makeThread({
       id: ThreadId.make("sub-a"),
-      title: "Audit orthogonal SVG curve",
+      title: "Audit orthogonal SVG curve with a deliberately long title",
+      hasPendingApprovals: true,
       updatedAt: "2026-11-28T11:32:00.000Z",
       lineage: {
         relationshipToParent: "subagent",
@@ -245,15 +248,38 @@ describe("PanoramicOverviewPage", () => {
     );
 
     await using screen = await render(
-      <div className="h-[720px] w-[1180px]">
-        <PanoramicOverviewPage />
-      </div>,
+      <SharedTooltipProvider>
+        <div className="h-[720px] w-[1180px]">
+          <PanoramicOverviewPage />
+        </div>
+      </SharedTooltipProvider>,
     );
 
     // Idle assistant stub must NOT pollute Sessions overview.
     await expect.element(screen.getByText("Refactor panoramic flow canvas")).toBeVisible();
     await expect.element(screen.getByText("Verify hover focus isolation")).toBeVisible();
-    await expect.element(screen.getByText("Audit orthogonal SVG curve")).toBeVisible();
+    const childTitle = "Audit orthogonal SVG curve with a deliberately long title";
+    const child = screen.getByRole("button", { name: new RegExp(childTitle) });
+    await userEvent.hover(child.element());
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(childTitle),
+    );
+    const childCard = child.element().closest<HTMLElement>("[data-subagent-status]")!;
+    expect(childCard.dataset.subagentStatus).toBe("needs_you");
+    expect(childCard.querySelector('[data-status-dot="needs_you"]')).not.toBeNull();
+    expect(parseFloat(getComputedStyle(child.element()).fontSize)).toBeGreaterThanOrEqual(11);
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelectorAll(
+          '[data-slot="panoramic-flow-edges"] [data-edge-active="true"]',
+        ),
+      ).toHaveLength(2);
+    });
+    await expect
+      .element(
+        page.elementLocator(childCard).getByRole("button", { name: overviewText("Open in split") }),
+      )
+      .toBeVisible();
     expect(screen.container.textContent).not.toContain("Research Assistant");
 
     // SVG orthogonal connectors are measured and rendered with static 1px edges (no SMIL/CSS infinite animation).

@@ -8,7 +8,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -203,37 +203,17 @@ describe("AssistantProfileForm grouped model & effort picker", () => {
     const modelTrigger = pickerRow.querySelectorAll<HTMLButtonElement>("button")[0]!;
     await userEvent.click(modelTrigger);
 
-    // Codex accounts are grouped under ONE sidebar entry and each model appears ONCE (not duplicated per account).
-    await vi.waitFor(() => {
-      const content = document.querySelector<HTMLElement>("[data-model-picker-content]");
-      expect(content).not.toBeNull();
-      const sidebarButtons = Array.from(
-        content!.querySelectorAll<HTMLButtonElement>("[data-model-picker-sidebar] button"),
-      );
-      const codexTabs = sidebarButtons.filter((btn) => /Codex/i.test(btn.textContent ?? ""));
-      expect(codexTabs).toHaveLength(1);
+    const codex = page.getByRole("button", { name: /Codex/i });
+    await expect.element(codex).toBeVisible();
+    expect(codex.all()).toHaveLength(1);
+    await codex.click();
+    const astra = page.getByRole("option", { name: /GPT-6.2-Astra/i });
+    await expect.element(astra).toBeVisible();
+    expect(astra.all()).toHaveLength(1);
 
-      const options = Array.from(content!.querySelectorAll<HTMLElement>('[role="option"]'));
-      const astraMatches = options.filter((opt) => opt.textContent?.includes("GPT-6.2-Astra"));
-      expect(astraMatches).toHaveLength(1);
-    });
-
-    // Switch to the Claude provider tab and pick Claude Opus 4.6.
-    const claudeTab = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("[data-model-picker-sidebar] button"),
-    ).find((btn) => /Claude/i.test(btn.textContent ?? ""))!;
-    expect(claudeTab).toBeDefined();
-    await userEvent.click(claudeTab);
-
-    const claudeOption = await vi.waitFor(() => {
-      const options = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-model-picker-content] [role="option"]'),
-      );
-      const found = options.find((opt) => opt.textContent?.includes("Claude Opus 4.6"));
-      expect(found).toBeDefined();
-      return found!;
-    });
-    await userEvent.click(claudeOption);
+    await page.getByRole("button", { name: "Back to agents" }).click();
+    await page.getByRole("button", { name: /Claude/ }).click();
+    await page.getByRole("option", { name: /Claude Opus 4.6/ }).click();
 
     // Open TraitsPicker beside the model picker and choose High effort.
     const traitsTrigger = await vi.waitFor(() => {

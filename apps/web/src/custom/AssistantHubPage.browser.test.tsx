@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadFamily,
@@ -57,8 +58,9 @@ vi.mock("../state/threads", async (importOriginal) => {
   };
 });
 
-import { TaskFamilyState } from "./AssistantHubPage";
+import { AssistantHubPage, TaskFamilyState } from "./AssistantHubPage";
 import { AssistantConversation } from "./AssistantConversation";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { createAssistantPreset } from "./assistantHub.logic";
 
 function getFamilyAtom(environmentId: EnvironmentId, threadId: ThreadId) {
@@ -138,6 +140,82 @@ it("loads older assistant conversations when opening history and keeps a selecte
   mountSpy.mockClear();
   await screen.rerender(show([assistant, older], older.id));
   expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
+});
+
+it("shows cross-project blockers in the butler conversation and fills a draft from a quick instruction", async () => {
+  const environmentId = EnvironmentId.make("env-local");
+  const id = ThreadId.make("butler");
+  const assistant = {
+    environmentId,
+    id,
+    title: "Butler",
+    createdAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: "2026-11-28T10:00:00.000Z",
+    modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "demo" },
+    assistantProfile: createAssistantPreset("butler", "en").profile,
+  } as unknown as EnvironmentThreadShell;
+  const approval = {
+    ...assistant,
+    title: "Release review",
+    id: ThreadId.make("release-review"),
+    environmentId: EnvironmentId.make("remote"),
+    projectId: ProjectId.make("release"),
+    hasPendingApprovals: true,
+  };
+  const failure = {
+    ...assistant,
+    title: "Build failed",
+    id: ThreadId.make("build-failed"),
+    projectId: ProjectId.make("build"),
+    runtime: { status: "failed" },
+  } as EnvironmentThreadShell;
+  const registry = AtomRegistry.make();
+  const show = (situationThreads: readonly EnvironmentThreadShell[]) => (
+    <RegistryContext.Provider value={registry}>
+      <AssistantConversation
+        assistant={assistant}
+        history={[assistant]}
+        isDefault
+        supported
+        canOperate
+        situationThreads={situationThreads}
+        onSelect={vi.fn()}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const ref = scopeThreadRef(environmentId, id);
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(ref, "My existing draft");
+  try {
+    await using screen = await render(show([approval, failure]));
+    const situation = screen.getByRole("group", { name: "Cross-project status" });
+    await expect.element(situation.getByText(/Waiting for you\s*1/)).toBeVisible();
+    await expect.element(situation.getByText(/In progress\s*0/)).toBeVisible();
+    await expect.element(situation.getByText(/Error\s*1/)).toBeVisible();
+    await expect
+      .element(situation.getByRole("link", { name: "Open overview" }))
+      .toHaveAttribute("href", "/overview");
+
+    await screen.rerender(show([approval]));
+    await expect.element(situation.getByText(/Error\s*0/)).toBeVisible();
+    await situation.getByRole("button", { name: "Quick instructions" }).click();
+    await page.getByRole("button", { name: "Summarize cross-project progress" }).click();
+    expect(store.getComposerDraft(ref)?.prompt).toMatch(/^My existing draft[\s\S]*Release review/);
+  } finally {
+    store.setPrompt(ref, "");
+  }
+});
+
+it("exposes group chat rooms and delegated tasks directly in the assistant list", async () => {
+  await using screen = await render(<AssistantHubPage />, { router: "/bots" });
+  await expect
+    .element(screen.getByRole("link", { name: "Group chat rooms" }))
+    .toHaveAttribute("href", "/rooms");
+  await screen.getByRole("button", { name: "Delegated tasks" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Delegated tasks", pressed: true }))
+    .toBeVisible();
 });
 
 describe("AssistantHubPage TaskFamilyState", () => {

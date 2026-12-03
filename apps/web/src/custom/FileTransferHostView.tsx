@@ -15,6 +15,7 @@ import {
   XIcon,
   FolderSearchIcon,
   FolderOpenIcon,
+  ArrowDownWideNarrowIcon,
 } from "lucide-react";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 
@@ -28,6 +29,7 @@ import {
   SelectPopup,
   SelectItem,
 } from "../components/ui/select";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 
@@ -286,6 +288,21 @@ export function FileTransferHostView({
 }: FileTransferHostViewProps) {
   if (inactiveHost) return null;
 
+  const rootLabel = (root: (typeof hostRoots)[number]) => {
+    switch (root.id) {
+      case "downloads":
+        return t("Root downloads");
+      case "desktop":
+        return t("Root desktop");
+      case "documents":
+        return t("Root documents");
+      case "home":
+        return t("Root home");
+      default:
+        return root.label;
+    }
+  };
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div
@@ -297,11 +314,11 @@ export function FileTransferHostView({
           showQuota={false}
           className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
-          <div className="flex h-full min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-2">
             <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
               {t("File transfer")}
             </h1>
-            <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+            <span className="hidden shrink-0 items-center gap-2 text-xs text-muted-foreground @min-[560px]/transfer:inline-flex">
               {effectiveConnectionState === "connected" ? (
                 <span aria-hidden className="glimmer-lamp-sm" />
               ) : null}
@@ -309,7 +326,7 @@ export function FileTransferHostView({
             </span>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full shrink-0 items-center gap-1.5">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full min-w-0 items-center gap-1">
             {allTargets.length > 1 && effectiveEnvironmentId ? (
               <Select
                 value={effectiveEnvironmentId}
@@ -317,7 +334,12 @@ export function FileTransferHostView({
                   if (value) onSelectHost(value as EnvironmentId);
                 }}
               >
-                <SelectTrigger size="compact" variant="ghost" aria-label={t("Select host")}>
+                <SelectTrigger
+                  size="compact"
+                  variant="ghost"
+                  aria-label={t("Select host")}
+                  className="min-w-0 max-w-28 sm:max-w-48"
+                >
                   <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
                   <SelectValue>
                     {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
@@ -355,7 +377,7 @@ export function FileTransferHostView({
         </WorkspacePageHeader>
 
         {/* Narrow (< 900px) two-tab switcher */}
-        <div className="shrink-0 border-b border-(--glimmer-line) bg-transparent px-4 py-2 @min-[900px]/transfer:hidden">
+        <div className="shrink-0 border-b border-(--glimmer-line) bg-transparent px-3 py-1 @min-[900px]/transfer:hidden">
           <div
             role="tablist"
             aria-label={t("File transfer")}
@@ -407,12 +429,12 @@ export function FileTransferHostView({
             onDragLeave={handleZoneDragLeave("host-fs")}
             onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "relative min-h-0 min-w-0 overflow-y-auto px-5 py-5 sm:px-7 @min-[900px]/transfer:block @min-[900px]/transfer:pr-7 @min-[900px]/transfer:pl-8",
+              "relative min-h-0 min-w-0 overflow-y-auto px-3 py-2 sm:px-5 @min-[900px]/transfer:block @min-[900px]/transfer:py-5 @min-[900px]/transfer:pr-7 @min-[900px]/transfer:pl-8",
               !hostPaneVisible && "hidden",
             )}
           >
-            <div className="flex flex-col gap-3 pb-6">
-              <div className="flex items-baseline gap-2.5">
+            <div className="flex flex-col gap-2 pb-6 @min-[900px]/transfer:gap-3">
+              <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
                 <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
                   {t("Tab host files")}
                 </h2>
@@ -445,22 +467,12 @@ export function FileTransferHostView({
                 <div
                   role="tablist"
                   aria-label={t("Tab host files")}
-                  className="-ml-2.5 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="-ml-2.5 hidden items-center gap-0.5 overflow-x-auto @min-[900px]/transfer:flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {hostRoots.map((root) => {
                     const isSelected =
                       normalizedHostPath.length > 0 &&
                       normalizedHostPath === normalizePathForCompare(root.path);
-                    const rootLabel =
-                      root.id === "downloads"
-                        ? t("Root downloads")
-                        : root.id === "desktop"
-                          ? t("Root desktop")
-                          : root.id === "documents"
-                            ? t("Root documents")
-                            : root.id === "home"
-                              ? t("Root home")
-                              : root.label;
                     return (
                       <button
                         key={root.id}
@@ -475,15 +487,35 @@ export function FileTransferHostView({
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        {rootLabel}
+                        {rootLabel(root)}
                       </button>
                     );
                   })}
                 </div>
               ) : null}
 
-              {/* Breadcrumbs + Up / Upload actions */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {hostRoots.length > 0 ? (
+                  <div className="shrink-0 @min-[900px]/transfer:hidden">
+                    <Select
+                      value={null}
+                      onValueChange={(path) => {
+                        if (path) navigateHostDirectory(path);
+                      }}
+                    >
+                      <SelectTrigger size="compact" variant="ghost" aria-label={t("Quick folders")}>
+                        <HardDriveIcon aria-hidden className="size-3.5" />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {hostRoots.map((root) => (
+                          <SelectItem key={root.id} value={root.path}>
+                            {rootLabel(root)}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                ) : null}
                 {visibleBreadcrumbs.length > 0 ? (
                   <nav
                     aria-label={t("Breadcrumb aria")}
@@ -521,32 +553,48 @@ export function FileTransferHostView({
                 )}
 
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={hostParentPath === null || hostListLoading}
-                    onClick={() => {
-                      if (hostParentPath !== null) {
-                        navigateHostDirectory(hostParentPath);
-                      }
-                    }}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <CornerLeftUpIcon aria-hidden className="size-3.5" />
-                    <span>{t("Parent folder")}</span>
-                  </button>
+                  <SharedTooltipTrigger
+                    label={t("Parent folder")}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={t("Parent folder")}
+                        disabled={hostParentPath === null || hostListLoading}
+                        onClick={() => {
+                          if (hostParentPath !== null) {
+                            navigateHostDirectory(hostParentPath);
+                          }
+                        }}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                      >
+                        <CornerLeftUpIcon aria-hidden className="size-3.5" />
+                        <span className="hidden @min-[900px]/transfer:inline">
+                          {t("Parent folder")}
+                        </span>
+                      </button>
+                    }
+                  />
 
-                  <button
-                    type="button"
-                    disabled={!hostPath}
-                    onClick={() => {
-                      setMkdirNameDraft("");
-                      setMkdirDialogOpen(true);
-                    }}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <FolderPlusIcon aria-hidden className="size-3.5" />
-                    <span>{t("New folder")}</span>
-                  </button>
+                  <SharedTooltipTrigger
+                    label={t("New folder")}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={t("New folder")}
+                        disabled={!hostPath}
+                        onClick={() => {
+                          setMkdirNameDraft("");
+                          setMkdirDialogOpen(true);
+                        }}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                      >
+                        <FolderPlusIcon aria-hidden className="size-3.5" />
+                        <span className="hidden @min-[900px]/transfer:inline">
+                          {t("New folder")}
+                        </span>
+                      </button>
+                    }
+                  />
 
                   <input
                     id={hostUploadInputId}
@@ -563,21 +611,28 @@ export function FileTransferHostView({
                       event.target.value = "";
                     }}
                   />
-                  <button
-                    type="button"
-                    disabled={!hostPath}
-                    onClick={() => hostUploadInputRef.current?.click()}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-(--glimmer-seg) px-2.5 text-xs font-medium whitespace-nowrap text-foreground transition-colors duration-120 hover:bg-(--glimmer-seg-on) disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <UploadIcon aria-hidden className="size-3.5" />
-                    <span>{t("Upload to folder")}</span>
-                  </button>
+                  <SharedTooltipTrigger
+                    label={t("Upload to folder")}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={t("Upload to folder")}
+                        disabled={!hostPath}
+                        onClick={() => hostUploadInputRef.current?.click()}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-(--glimmer-seg) px-2.5 text-xs font-medium whitespace-nowrap text-foreground transition-colors duration-120 hover:bg-(--glimmer-seg-on) disabled:pointer-events-none disabled:opacity-40"
+                      >
+                        <UploadIcon aria-hidden className="size-3.5" />
+                        <span className="hidden @min-[900px]/transfer:inline">
+                          {t("Upload to folder")}
+                        </span>
+                      </button>
+                    }
+                  />
                 </div>
               </div>
 
-              {/* Search + sort row */}
-              <div className="flex flex-wrap items-center gap-2">
-                <InputGroup className="min-w-32 flex-1">
+              <div className="flex min-w-0 items-center gap-1.5 @min-[900px]/transfer:flex-wrap">
+                <InputGroup className="min-w-0 flex-1 @min-[900px]/transfer:min-w-32">
                   <InputGroupAddon align="inline-start">
                     <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
                   </InputGroupAddon>
@@ -624,25 +679,50 @@ export function FileTransferHostView({
                   ) : null}
                 </InputGroup>
 
-                <button
-                  type="button"
-                  aria-pressed={hostRecursiveSearch}
-                  onClick={handleToggleRecursiveSearch}
-                  className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
-                    hostRecursiveSearch
-                      ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground"
-                      : "border-(--glimmer-line) bg-transparent text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
-                  )}
-                >
-                  <FolderSearchIcon aria-hidden className="size-3.5" />
-                  <span>{t("Recursive search")}</span>
-                </button>
+                <SharedTooltipTrigger
+                  label={t("Recursive search")}
+                  render={
+                    <button
+                      type="button"
+                      aria-pressed={hostRecursiveSearch}
+                      aria-label={t("Recursive search")}
+                      onClick={handleToggleRecursiveSearch}
+                      className={cn(
+                        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
+                        hostRecursiveSearch
+                          ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground"
+                          : "border-(--glimmer-line) bg-transparent text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+                      )}
+                    >
+                      <FolderSearchIcon aria-hidden className="size-3.5" />
+                      <span className="hidden @min-[900px]/transfer:inline">
+                        {t("Recursive search")}
+                      </span>
+                    </button>
+                  }
+                />
+
+                <div className="shrink-0 @min-[900px]/transfer:hidden">
+                  <Select
+                    value={hostSort}
+                    onValueChange={(sort) => {
+                      if (sort === "mtime" || sort === "name") handleHostSortChange(sort);
+                    }}
+                  >
+                    <SelectTrigger size="compact" variant="ghost" aria-label={t("Sort files")}>
+                      <ArrowDownWideNarrowIcon aria-hidden className="size-3.5" />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="mtime">{t("Sort latest")}</SelectItem>
+                      <SelectItem value="name">{t("Sort name")}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </div>
 
                 <div
                   role="group"
                   aria-label={t("Sort latest")}
-                  className="inline-flex shrink-0 items-center gap-0.5 self-start rounded-rail-item bg-(--glimmer-seg) p-0.5 sm:self-auto"
+                  className="hidden @min-[900px]/transfer:inline-flex shrink-0 items-center gap-0.5 self-start rounded-rail-item bg-(--glimmer-seg) p-0.5 sm:self-auto"
                 >
                   <button
                     type="button"

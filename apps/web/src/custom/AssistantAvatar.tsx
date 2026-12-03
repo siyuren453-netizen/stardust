@@ -89,28 +89,28 @@ interface BotPalette {
 
 const BOT_PALETTES = {
   violet: {
-    toneClass: "[--bot-fill:#8676E2] dark:[--bot-fill:#A99CF5]",
+    toneClass: "[--bot-fill:#8D83B9] dark:[--bot-fill:#ABA0CD]",
   },
   amber: {
-    toneClass: "[--bot-fill:#96A43C] dark:[--bot-fill:#B7C36D]",
+    toneClass: "[--bot-fill:#9AA46A] dark:[--bot-fill:#B6BF88]",
   },
   emerald: {
-    toneClass: "[--bot-fill:#3EAA75] dark:[--bot-fill:#73C99A]",
+    toneClass: "[--bot-fill:#6AA287] dark:[--bot-fill:#89BDA4]",
   },
   sky: {
-    toneClass: "[--bot-fill:#4B90E2] dark:[--bot-fill:#7FB6F1]",
+    toneClass: "[--bot-fill:#7097BA] dark:[--bot-fill:#8CAECC]",
   },
   rose: {
-    toneClass: "[--bot-fill:#DB6491] dark:[--bot-fill:#EC8FB4]",
+    toneClass: "[--bot-fill:#B88097] dark:[--bot-fill:#CEA0B1]",
   },
   indigo: {
-    toneClass: "[--bot-fill:#7A78DC] dark:[--bot-fill:#9D9AF0]",
+    toneClass: "[--bot-fill:#8788B5] dark:[--bot-fill:#A0A0C9]",
   },
   teal: {
-    toneClass: "[--bot-fill:#2EA49C] dark:[--bot-fill:#62C6C0]",
+    toneClass: "[--bot-fill:#6B9E9B] dark:[--bot-fill:#83B7B3]",
   },
   coral: {
-    toneClass: "[--bot-fill:#E26C52] dark:[--bot-fill:#F0917B]",
+    toneClass: "[--bot-fill:#BB8679] dark:[--bot-fill:#D4A195]",
   },
 } as const satisfies Record<string, BotPalette>;
 
@@ -300,6 +300,14 @@ export function AssistantAvatar({
   const { shape: shapeId, palette: paletteId } = resolveAssistantCharacter(preset, seed);
   const shape = BOT_SHAPES[shapeId];
   const palette = BOT_PALETTES[paletteId];
+  const statusTone = {
+    working: "text-(--glimmer-lamp-text)",
+    waiting: "text-(--glimmer-warn)",
+    error: "text-(--glimmer-bad)",
+    unread: "text-primary",
+    idle: null,
+    happy: null,
+  }[mood];
   const effectiveMood: AssistantAvatarMood = poking ? "happy" : mood;
 
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
@@ -370,21 +378,17 @@ export function AssistantAvatar({
           </span>
         </span>
       </span>
-      {hideStatusDot ? null : mood === "working" ? (
+      {statusTone && !hideStatusDot ? (
         <span
           aria-hidden
-          className="glimmer-lamp-sm pointer-events-none absolute -right-0.5 -bottom-0.5"
-        />
-      ) : mood === "waiting" ? (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-(--glimmer-inv) ring-2 ring-background"
-        />
-      ) : mood === "error" ? (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-(--glimmer-bad) ring-2 ring-background"
-        />
+          data-bot-status={mood}
+          className={cn(
+            "pointer-events-none absolute -right-0.5 -bottom-0.5 grid size-2.5 place-items-center rounded-full border border-current bg-background",
+            statusTone,
+          )}
+        >
+          <span className="size-1 rounded-full bg-current" />
+        </span>
       ) : null}
     </span>
   );

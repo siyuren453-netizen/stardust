@@ -528,6 +528,11 @@ describe("groupRoomRunManager", () => {
     expect(harness.countConnectedListeners()).toBe(0);
 
     const persistedRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    expect(persistedRoom.messages.at(-1)).toMatchObject({
+      role: "system",
+      round: 2,
+      discussionCompleted: true,
+    });
     const assistantReplies = persistedRoom.messages.filter((m) => m.role === "assistant");
     expect(assistantReplies.map((m) => m.text)).toEqual([
       "Claude 第一轮完整结论",
