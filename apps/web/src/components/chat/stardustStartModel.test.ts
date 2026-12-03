@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   skillFrequency,
+  continueWorkShortcut,
+  matchesContinueWorkShortcut,
   recentProjectThreads,
   startThreadStatus,
   startRelativeTime,
@@ -91,3 +93,17 @@ it("formats the same elapsed time through the app translation rather than host E
   expect(startRelativeTime(start, Date.parse(start) + 10 * 3600000, text)).toBe("10 小时前");
   expect(startRelativeTime(start, Date.parse(start) + 86400000, text)).toBe("1 天前");
 });
+
+it.each([
+  ["MacIntel", true, false, false],
+  ["Win32", false, true, true],
+  ["Linux x86_64", false, true, true],
+] as const)(
+  "matches the displayed continuation shortcut on %s",
+  (platform, metaKey, ctrlKey, altKey) => {
+    const event = { key: "1", code: "Digit1", metaKey, ctrlKey, altKey, shiftKey: false };
+    expect(matchesContinueWorkShortcut(event, 0, platform)).toBe(true);
+    expect(matchesContinueWorkShortcut({ ...event, altKey: !altKey }, 0, platform)).toBe(false);
+    expect(continueWorkShortcut(2, platform)).toMatchObject({ key: "3", modKey: true, altKey });
+  },
+);

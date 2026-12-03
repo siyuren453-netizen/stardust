@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { CommandIcon, BotIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { environmentThreadDetails } from "~/state/threads";
@@ -23,9 +23,13 @@ import {
 import { useResumeCardStore } from "~/resumeCardStore";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { BoardTask } from "~/taskBoard.logic";
+import { formatShortcutLabel } from "~/keybindings";
+import { platformProfile } from "~/lib/PlatformProfile";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import {
+  continueWorkShortcut,
+  matchesContinueWorkShortcut,
   recentProjectThreads,
   skillFrequency,
   startThreadStatus,
@@ -120,8 +124,7 @@ function ResumeTile({
           </span>
         ) : null}
         <kbd className="ml-auto flex items-center text-3xs text-muted-foreground">
-          <CommandIcon className="size-2.5" strokeWidth={1.6} />
-          {index + 1}
+          {formatShortcutLabel(continueWorkShortcut(index, platformProfile.platform))}
         </kbd>
       </span>
     </button>
@@ -196,17 +199,10 @@ export function StardustStart({
     });
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.repeat ||
-      !event.metaKey ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.shiftKey
-    )
-      return;
-    const candidate = candidates[Number(event.key) - 1];
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    const candidate = candidates.find((_, index) =>
+      matchesContinueWorkShortcut(event, index, platformProfile.platform),
+    );
     if (!candidate) return;
     event.preventDefault();
     event.stopPropagation();

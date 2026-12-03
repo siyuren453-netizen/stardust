@@ -1,3 +1,8 @@
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  type ShortcutEventLike,
+} from "@t3tools/shared/keybindings";
 import { uiText } from "../../i18n";
 import { inboxReason } from "~/workbenchInbox";
 import { boardResumeReason, linkedBoardThread } from "~/resumeCard";
@@ -79,4 +84,23 @@ export function skillFrequency(
     }
   }
   return [...counts].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
+}
+
+export function continueWorkShortcut(index: number, platform: string) {
+  return {
+    key: String(index + 1),
+    modKey: true,
+    altKey: !isMacPlatform(platform),
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+  };
+}
+
+export function matchesContinueWorkShortcut(
+  event: ShortcutEventLike,
+  index: number,
+  platform: string,
+) {
+  return matchesKeybindingShortcut(event, continueWorkShortcut(index, platform), platform);
 }
