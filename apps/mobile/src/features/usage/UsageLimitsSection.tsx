@@ -210,6 +210,9 @@ export function AccountLimits(props: {
     label: formatUnifiedQuotaWindowLabel(reading, props.driver, tPool),
     usedPercent: reading.usedPercent,
     ...(reading.resetsAt !== undefined ? { resetsAt: reading.resetsAt } : {}),
+    ...(!reading.exhausted && reading.windowDurationMins !== undefined
+      ? { windowDurationMins: reading.windowDurationMins }
+      : {}),
   }));
   const padding = dense ? "px-4 py-3" : "p-4";
   return (

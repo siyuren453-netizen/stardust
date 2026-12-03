@@ -1,10 +1,14 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
-import { limitPoolId, paceOf, type LimitPool } from "@t3tools/shared/usageLimits";
+import {
+  limitPoolId,
+  elapsedShare,
+  quotaEarlyRunout,
+  type LimitPool,
+} from "@t3tools/shared/usageLimits";
 import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import {
   pooledForecastWindow,
   pooledQuotaForecastState,
-  quotaForecast,
   quotaReadingStale,
   t3LimitWindows,
 } from "./usageQuotaPresentation";
@@ -13,21 +17,18 @@ const DAY = 86_400_000;
 
 /**
  * V13: does this window last until its reset? `ok` keeps pace with time (or resets soon enough),
- * `warn` burns faster than time or will run dry before the reset, `bad` is empty or runs dry
+ * `warn` predicts an early run-out, `bad` is empty or runs dry
  * within a day. Without a window length to compare against, fall back to plain thresholds.
  */
 export type QuotaTone = "ok" | "warn" | "bad";
 export function windowTone(window: ServerProviderUsageWindow, now: number): QuotaTone {
   const remaining = 100 - Math.max(0, Math.min(100, window.usedPercent));
   if (remaining <= 0) return "bad";
-  const resetAt = Date.parse(window.resetsAt ?? "");
-  const { runOutAt } = quotaForecast(window, now);
-  const runsOut = runOutAt !== null && Number.isFinite(resetAt) && runOutAt < resetAt;
-  if (runsOut && runOutAt - now < DAY) return "bad";
-  if (runsOut) return "warn";
-  const pace = paceOf(window, now);
-  if (pace === null) return remaining <= 15 ? "bad" : remaining <= 30 ? "warn" : "ok";
-  return pace === "ahead" ? "warn" : "ok";
+  const forecast = quotaEarlyRunout(window, now);
+  if (forecast) return forecast.runOutAt - now < DAY ? "bad" : "warn";
+  if (elapsedShare(window, now) === null)
+    return remaining <= 15 ? "bad" : remaining <= 30 ? "warn" : "ok";
+  return "ok";
 }
 const TONE_RANK: Record<QuotaTone, number> = { ok: 0, warn: 1, bad: 2 };
 export function worstTone(tones: readonly QuotaTone[]): QuotaTone | null {
@@ -84,8 +85,11 @@ export function poolHealth(pool: LimitPool, label: string, now: number): PoolHea
     tones.push(windowTone(forecastWindow, now));
     const resetAt = Date.parse(forecastWindow.resetsAt ?? "");
     if (!(resetAt > now)) continue;
-    const { runOutAt } = quotaForecast(forecastWindow, now);
-    if (runOutAt === null || runOutAt >= resetAt) continue;
+    const runOutAt =
+      forecastWindow.usedPercent >= 100
+        ? now
+        : (quotaEarlyRunout(forecastWindow, now)?.runOutAt ?? null);
+    if (runOutAt === null) continue;
     const gap = resetAt - Math.max(now, runOutAt);
     if (gapMs === null || gap > gapMs) {
       gapMs = gap;

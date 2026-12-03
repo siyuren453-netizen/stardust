@@ -330,6 +330,7 @@ export interface CodexQuotaWindowReading {
   readonly exhausted: boolean;
   readonly resetsInMs: number | null;
   readonly resetsAt?: string | undefined;
+  readonly windowDurationMins?: number | undefined;
 }
 
 export function readCodexQuotaWindow(
@@ -361,6 +362,9 @@ export function readCodexQuotaWindow(
     exhausted: used >= 100,
     resetsInMs: resetValid ? resetAt - now : null,
     resetsAt: window.resetsAt,
+    ...(window.windowDurationMins !== undefined
+      ? { windowDurationMins: window.windowDurationMins }
+      : {}),
   };
 }
 
@@ -1510,10 +1514,9 @@ export function formatUnifiedQuotaWindowLabel(
   t: CodexQuotaPoolTranslator = codexQuotaPoolText,
   explicitLabel?: string | null,
 ): string {
-  const raw = (explicitLabel ?? window.label).trim().replace(
-    /\b(\d+)[ -]days?\b/gi,
-    (_, count: string) => t("{count} days", { count }),
-  );
+  const raw = (explicitLabel ?? window.label)
+    .trim()
+    .replace(/\b(\d+)[ -]days?\b/gi, (_, count: string) => t("{count} days", { count }));
   if (driver === "cursor") {
     if (window.id === "totalPercentUsed" || /^overall$/i.test(raw)) return t("Overall");
     if (window.id === "autoPercentUsed" || /^cursor models$/i.test(raw)) return t("Cursor Models");

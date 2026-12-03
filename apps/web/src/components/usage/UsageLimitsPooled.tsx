@@ -79,6 +79,7 @@ import {
   type LimitPoolMember,
   type LimitPoolWindow,
   paceRemainingPercent,
+  quotaEarlyRunout,
   remainingPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
@@ -732,7 +733,9 @@ function PoolWindowCard({
         : null;
   const elapsedPct = timeUsed === null ? null : Math.max(0, Math.min(100, Math.round(timeUsed)));
   const timeLeftPct = elapsedPct === null ? null : 100 - elapsedPct;
-  const ahead = timeUsed === null ? null : Math.round(pool.usedPercent - timeUsed);
+  const forecastWindow = stale ? null : pooledForecastWindow(pool, now);
+  const earlyRunout = forecastWindow ? quotaEarlyRunout(forecastWindow, now) : null;
+  const ahead = earlyRunout === null ? null : Math.round(earlyRunout.ahead);
   const tone = stale ? "unavailable" : quotaRemainingTone(pool.remainingPercent);
   const titleText = quotaWindowDisplayTitle(pool, label, locale, t);
   const resetDuration = earliestReset ? formatQuotaDuration(earliestReset.at - now, t) : null;
@@ -863,7 +866,7 @@ function PoolWindowCard({
         ) : null}
       </div>
 
-      {ahead !== null && ahead > 0 ? (
+      {ahead !== null ? (
         <p className="text-2xs leading-snug text-warning-foreground">
           {showRefillSummary
             ? t(
@@ -1705,7 +1708,6 @@ function limitsHeadline(
   let best: {
     label: string;
     ahead: number;
-    used: number;
     runOutAt: number | null;
     resetAt: number | null;
     elapsedHours: number;
@@ -1718,7 +1720,8 @@ function limitsHeadline(
       if (!window) continue;
       const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
       if (Number.isFinite(resetAt) && resetAt <= now) continue;
-      const { elapsed, runOutAt } = quotaForecast(window, now);
+      const { elapsed } = quotaForecast(window, now);
+      const earlyRunout = quotaEarlyRunout(window, now);
       if (elapsed === null || elapsed <= 0.05) continue;
       const ahead = window.usedPercent - elapsed * 100;
 
@@ -1726,8 +1729,7 @@ function limitsHeadline(
         best = {
           label,
           ahead,
-          used: window.usedPercent,
-          runOutAt,
+          runOutAt: earlyRunout?.runOutAt ?? null,
           resetAt: Number.isFinite(resetAt) ? resetAt : null,
           elapsedHours: Math.max(1, Math.round((elapsed * (window.windowDurationMins ?? 0)) / 60)),
         };
@@ -1738,16 +1740,13 @@ function limitsHeadline(
   const detail = quotaPanelText("Based on average usage over the last {hours} hours", {
     hours: best.elapsedHours,
   });
-  if (best.ahead > 5)
+  if (best.runOutAt !== null && best.resetAt !== null)
     return {
-      lead:
-        best.runOutAt !== null && best.resetAt !== null && best.runOutAt < best.resetAt
-          ? copy("At this pace, {provider} runs out at {runOut} and resets at {reset}", {
-              provider: best.label,
-              runOut: fmt(best.runOutAt),
-              reset: fmt(best.resetAt),
-            })
-          : copy("At this pace, {provider} lasts until the reset", { provider: best.label }),
+      lead: copy("At this pace, {provider} runs out at {runOut} and resets at {reset}", {
+        provider: best.label,
+        runOut: fmt(best.runOutAt),
+        reset: fmt(best.resetAt),
+      }),
       detail,
     };
   return { lead: copy("Weekly quota is on track"), detail };
