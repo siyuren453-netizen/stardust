@@ -140,10 +140,21 @@ it("reports the root covered once a page finishes appearing over it", () => {
       ),
     );
 
-    // A cold start into a thread: Home reports appearing, then the thread lands on top of it
-    // without Home ever reporting it disappeared. The tab bar must not stay over the composer.
+    // A link opening a thread from another tab: Home reports appearing without a native Back.
+    // The tab bar must not come back over the composer.
+    fire("home", "onWillAppear");
+    expect(onRootVisibilityChange).not.toHaveBeenCalledWith(true);
+    fire("thread", "onDidAppear");
+    expect(onRootVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // Native Back reveals Home, so the tab bar returns during the gesture.
+    fire("thread", "onWillDisappear");
     fire("home", "onWillAppear");
     expect(onRootVisibilityChange).toHaveBeenLastCalledWith(true);
+
+    // A cancelled gesture covers Home again.
+    fire("home", "onWillDisappear");
+    fire("thread", "onWillAppear");
     fire("thread", "onDidAppear");
     expect(onRootVisibilityChange).toHaveBeenLastCalledWith(false);
   } finally {

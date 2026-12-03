@@ -185,7 +185,10 @@ export function V5CardStackView(
               }}
               onWillAppear={() => {
                 cardRevealed.current = true;
-                if (index === 0) props.onRootVisibilityChange?.(true);
+                // Only native Back reveals the root under a page. Tab switches and links that open a
+                // page report the root appearing too, which would put the tab bar over the composer.
+                if (index === 0 && nativePopSource.current !== null)
+                  props.onRootVisibilityChange?.(true);
                 props.navigation.emit({
                   type: "transitionStart",
                   target: route.key,
