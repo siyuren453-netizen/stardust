@@ -11,7 +11,7 @@
     常用参数：
       -BaseIpa      可选，基座 .ipa 路径（未传时自动从 build\base、.build\base 与 Downloads 查找最新基座并缓存到 build\base）
       -OutIpa       可选，输出 .ipa 路径（默认 D:\ai\releases\Glimmer\Glimmer-iOS-v<版本号>.ipa）
-      -Version      可选，更新 Info.plist 中的版本号和构建号，并用于默认文件名。两项都未传时沿用本地构建号生成 2.4.<BuildNumber>。
+      -Version      可选，更新 Info.plist 中的版本号和构建号，并用于默认文件名。不传时读取 stardust.version.json。
       -ResetCache   可选，透传 --reset-cache 给 expo export:embed
       -SkipBundle   可选，跳过 expo export:embed（调试替换打包时配合 -BundlePath 与可选 -AssetsDir）
       -BundlePath   可选，直接使用已有 JS bundle 或 Hermes 字节码并跳过 Metro
@@ -45,11 +45,13 @@ $ErrorActionPreference = "Stop"
 
 $TotalTimer = [System.Diagnostics.Stopwatch]::StartNew()
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot "glimmer-release-common.ps1")
+$ResolvedVersion = Get-GlimmerVersion $RepoRoot ($Version.Trim() -replace '^v', '')
 $MobileDir = Join-Path $RepoRoot "apps\mobile"
 $RepackPy = Join-Path $PSScriptRoot "repack-ios-ipa.py"
 $BuildProgressJobId = [guid]::NewGuid().ToString()
 $BuildProgressStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$BuildProgressVersion = if ([string]::IsNullOrWhiteSpace($Version)) { "待确认" } else { $Version.Trim().TrimStart('v', 'V') }
+$BuildProgressVersion = $ResolvedVersion
 $BuildProgressPercent = 5
 
 function Send-BuildProgress {
@@ -350,26 +352,12 @@ try {
     $ReuseBundle = -not [string]::IsNullOrWhiteSpace($BundlePath)
 
     $ResolvedBaseIpa = Resolve-BaseIpaPath -ExplicitPath $BaseIpa -RootDir $RepoRoot
-    $ResolvedVersion = $Version.Trim() -replace '^v', ''
     if ([string]::IsNullOrWhiteSpace($OutIpa)) {
-        if ([string]::IsNullOrWhiteSpace($ResolvedVersion)) {
-            $CounterFile = Join-Path $env:USERPROFILE ".stardust-custom\android-local-build-number.txt"
-            $BuildNum = 100
-            if (Test-Path -LiteralPath $CounterFile -PathType Leaf) {
-                $RawNum = Get-Content -LiteralPath $CounterFile -Raw -ErrorAction SilentlyContinue
-                $ParsedNum = 0
-                if ($null -ne $RawNum -and [int]::TryParse($RawNum.Trim(), [ref]$ParsedNum) -and $ParsedNum -ge 1) {
-                    $BuildNum = $ParsedNum
-                }
-            }
-            $ResolvedVersion = "2.4.$BuildNum"
-        }
         $ResolvedOutIpa = Join-Path "D:\ai\releases\Glimmer" ("Glimmer-iOS-v{0}.ipa" -f $ResolvedVersion)
     } else {
         $ResolvedOutIpa = Resolve-InputPath -PathValue $OutIpa -BaseDir $RepoRoot
     }
 
-    $BuildProgressVersion = if ($ResolvedVersion) { $ResolvedVersion } else { "沿用基座版本" }
     Send-BuildProgress 15 "准备导出应用代码"
     if ([string]::IsNullOrWhiteSpace($TempDir)) {
         $RepoParent = Split-Path -Path $RepoRoot -Parent
@@ -564,9 +552,7 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($ResolvedAssetsDir)) {
         $RepackArgs += @("--assets-dir", $ResolvedAssetsDir)
     }
-    if (-not [string]::IsNullOrWhiteSpace($ResolvedVersion)) {
-        $RepackArgs += @("--version", $ResolvedVersion)
-    }
+    $RepackArgs += @("--version", $ResolvedVersion)
 
     $RepackTimer = [System.Diagnostics.Stopwatch]::StartNew()
     & python @RepackArgs

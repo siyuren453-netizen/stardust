@@ -1,4 +1,5 @@
 name: Build unsigned Glimmer iOS IPA
+run-name: Glimmer iOS ${{ inputs.app_version || github.ref_name }}
 
 on:
   push:
@@ -18,7 +19,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-ios-ipa:
@@ -65,12 +66,7 @@ jobs:
           if [[ -n "$APP_VERSION" ]]; then
             resolved_version="${APP_VERSION#v}"
           else
-            latest_from_changelog="$(node .github/scripts/extract-glimmer-release-notes.mjs --changelog GLIMMER_CHANGELOG.md --print-latest-version || true)"
-            if [[ -n "$latest_from_changelog" ]]; then
-              resolved_version="$latest_from_changelog"
-            else
-              resolved_version="2.4.${GITHUB_RUN_NUMBER}"
-            fi
+            resolved_version=$(node -p 'require("./stardust.version.json").version')
           fi
           {
             echo "T3CODE_MOBILE_VERSION=$resolved_version"
@@ -174,7 +170,6 @@ jobs:
           cp -R "$app" "$GITHUB_WORKSPACE/.build/Payload/"
           (cd "$GITHUB_WORKSPACE/.build" && /usr/bin/zip -qry "$versioned_ipa_path" Payload)
           {
-            echo "RELEASE_ASSET_NAME=${versioned_ipa_name}"
             echo "RELEASE_ASSET_PATH=${versioned_ipa_path}"
           } >> "$GITHUB_ENV"
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
@@ -191,37 +186,3 @@ jobs:
           path: ${{ env.RELEASE_ASSET_PATH }}
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish GitHub Release with Chinese changelog
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_tag="v${RESOLVED_APP_VERSION}"
-          release_title="微光 v${RESOLVED_APP_VERSION}"
-          notes_file="$RUNNER_TEMP/glimmer-release-notes.md"
-          node .github/scripts/extract-glimmer-release-notes.mjs \
-            --changelog GLIMMER_CHANGELOG.md \
-            --version "$RESOLVED_APP_VERSION" \
-            --asset "$RELEASE_ASSET_NAME" \
-            --platform "iOS (arm64, 无签名侧载包)" \
-            --package-id "$T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID" \
-            --extra-note "下载后导入 SideStore、AltStore 或 Sideloadly，使用个人 Apple 账号完成侧载签名即可安装。" \
-            > "$notes_file"
-
-          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$release_tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$release_title" \
-              --notes-file "$notes_file"
-            gh release upload "$release_tag" "$RELEASE_ASSET_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-          else
-            gh release create "$release_tag" "$RELEASE_ASSET_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "$release_title" \
-              --notes-file "$notes_file"
-          fi

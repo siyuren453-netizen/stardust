@@ -9,7 +9,7 @@
 
     常用参数：
       -PackageId       Android 包名，默认 com.siyu.glimmer
-      -Version         显式指定 versionName（默认从 GLIMMER_CHANGELOG.md 读取最新版本号，未找到时回退为 2.5.<BuildNumber>）
+      -Version         显式指定 versionName（默认读取 stardust.version.json）
       -VersionCode     显式指定 versionCode（默认按版本号换算，如 v2.5.0 -> 20600、v2.5.1 -> 20601；无法换算时回退为 20600 + BuildNumber）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
       -OutApk          输出 APK 路径（默认 D:\ai\releases\Glimmer\Glimmer-Android-v<版本号>.apk）
@@ -56,12 +56,14 @@ $ErrorActionPreference = "Stop"
 
 $TotalTimer = [System.Diagnostics.Stopwatch]::StartNew()
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot "glimmer-release-common.ps1")
+$ResolvedVersion = Get-GlimmerVersion $RepoRoot ($Version.Trim() -replace '^v', '')
 $MobileDir = Join-Path $RepoRoot "apps\mobile"
 $AndroidDir = Join-Path $MobileDir "android"
 $CustomHomeDir = Join-Path $env:USERPROFILE ".stardust-custom"
 $BuildProgressJobId = [guid]::NewGuid().ToString()
 $BuildProgressStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$BuildProgressVersion = if ([string]::IsNullOrWhiteSpace($Version)) { "待确认" } else { $Version.Trim().TrimStart('v', 'V') }
+$BuildProgressVersion = $ResolvedVersion
 $BuildProgressPercent = 5
 
 function Send-BuildProgress {
@@ -208,19 +210,6 @@ function Set-AndroidGradleVersion {
     if ($Updated -cne $Raw) {
         [IO.File]::WriteAllText($AppGradlePath, $Updated, (New-Object Text.UTF8Encoding($false)))
     }
-}
-
-function Resolve-LatestChangelogVersion {
-    param([string]$ChangelogPath)
-    if (-not (Test-Path -LiteralPath $ChangelogPath -PathType Leaf)) {
-        return ""
-    }
-    foreach ($Line in [System.IO.File]::ReadAllLines($ChangelogPath, [System.Text.Encoding]::UTF8)) {
-        if ($Line -match '^##\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)\b') {
-            return $Matches[1]
-        }
-    }
-    return ""
 }
 
 function Resolve-AndroidVersionCode {
@@ -433,16 +422,6 @@ $GetFallbackBuildNumber = {
     return $BuildNumber
 }
 
-$ResolvedVersion = if (-not [string]::IsNullOrWhiteSpace($Version)) {
-    $Version.Trim().TrimStart('v', 'V')
-} else {
-    $LatestVersion = Resolve-LatestChangelogVersion -ChangelogPath (Join-Path $RepoRoot "GLIMMER_CHANGELOG.md")
-    if (-not [string]::IsNullOrWhiteSpace($LatestVersion)) {
-        $LatestVersion
-    } else {
-        "2.5.$(& $GetFallbackBuildNumber)"
-    }
-}
 $ResolvedVersionCode = if ($VersionCode -gt 0) {
     $VersionCode
 } else {

@@ -26,7 +26,7 @@ on:
           - universal
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android-apk:
@@ -87,12 +87,7 @@ jobs:
           if [[ -n "$REQUESTED_VERSION" ]]; then
             resolved_mobile_version="${REQUESTED_VERSION#[vV]}"
           else
-            latest_from_changelog="$(node .github/scripts/extract-glimmer-release-notes.mjs --changelog GLIMMER_CHANGELOG.md --print-latest-version || true)"
-            if [[ -n "$latest_from_changelog" ]]; then
-              resolved_mobile_version="$latest_from_changelog"
-            else
-              resolved_mobile_version="2.5.${GITHUB_RUN_NUMBER}"
-            fi
+            resolved_mobile_version=$(node -p 'require("./stardust.version.json").version')
           fi
           resolved_version_code="$(node .github/scripts/extract-glimmer-release-notes.mjs --version "$resolved_mobile_version" --print-android-version-code || true)"
           if [[ -z "$resolved_version_code" ]]; then
@@ -440,13 +435,7 @@ jobs:
           fi
 
           {
-            echo "RESOLVED_APP_VERSION=${app_version_resolved}"
-            echo "RESOLVED_VERSION_CODE=${app_version_code_resolved}"
-            echo "RELEASE_ASSET_NAME=${versioned_apk_name}"
             echo "RELEASE_ASSET_PATH=${versioned_apk_path}"
-            echo "RELEASE_CERT_SHA256=${cert_sha256}"
-            echo "RELEASE_ACTUAL_ABIS=${actual_abis}"
-            echo "RELEASE_SIGNING_NOTE=${signing_note}"
           } >> "$GITHUB_ENV"
 
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
@@ -467,37 +456,3 @@ jobs:
           path: ${{ env.RELEASE_ASSET_PATH }}
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish GitHub Release with Chinese changelog
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_tag="v${RESOLVED_APP_VERSION}"
-          release_title="微光 v${RESOLVED_APP_VERSION}"
-          notes_file="$RUNNER_TEMP/glimmer-release-notes.md"
-          node .github/scripts/extract-glimmer-release-notes.mjs \
-            --changelog GLIMMER_CHANGELOG.md \
-            --version "$RESOLVED_APP_VERSION" \
-            --asset "$RELEASE_ASSET_NAME" \
-            --platform "Android (${RELEASE_ACTUAL_ABIS})" \
-            --package-id "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" \
-            --extra-note "$RELEASE_SIGNING_NOTE" \
-            > "$notes_file"
-
-          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$release_tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$release_title" \
-              --notes-file "$notes_file"
-            gh release upload "$release_tag" "$RELEASE_ASSET_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-          else
-            gh release create "$release_tag" "$RELEASE_ASSET_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "$release_title" \
-              --notes-file "$notes_file"
-          fi
