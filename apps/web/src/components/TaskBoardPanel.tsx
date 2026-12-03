@@ -30,6 +30,7 @@ import {
   mutateTaskBoard,
   refreshTaskBoard,
   TASK_BOARD_START_COMMAND,
+  isTaskBoardLocalPage,
   requestTaskBoardCurrent,
 } from "../taskBoard";
 import {
@@ -755,27 +756,31 @@ export function TaskBoardPanel({
               "Task data is temporarily unavailable. Other Stardust features are still available.",
             )}
           </p>
-          <code className="my-3 block break-all rounded-md bg-accent px-2 py-1.5 text-left text-3xs">
-            {TASK_BOARD_START_COMMAND}
-          </code>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(TASK_BOARD_START_COMMAND)
-                .then(() => setCopied(true))
-                .catch(() =>
-                  setMutationError(uiText("Couldn’t copy. Copy the command above manually.")),
-                )
-            }
-          >
-            <Copy />
-            {copied ? uiText("Copied") : uiText("Copy command")}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => void refreshTaskBoard()}>
-            {uiText("Retry message")}
-          </Button>
+          {isTaskBoardLocalPage() ? (
+            <>
+              <code className="my-3 block break-all rounded-md bg-accent px-2 py-1.5 text-left text-3xs">
+                {TASK_BOARD_START_COMMAND}
+              </code>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  void navigator.clipboard
+                    .writeText(TASK_BOARD_START_COMMAND)
+                    .then(() => setCopied(true))
+                    .catch(() =>
+                      setMutationError(uiText("Couldn’t copy. Copy the command above manually.")),
+                    )
+                }
+              >
+                <Copy />
+                {copied ? uiText("Copied") : uiText("Copy command")}
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => void refreshTaskBoard()}>
+                {uiText("Retry message")}
+              </Button>
+            </>
+          ) : null}
           {mutationError ? (
             <p role="alert" className="mt-2 text-destructive">
               {mutationError}

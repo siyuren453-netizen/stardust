@@ -1,3 +1,4 @@
+import { platformProfile } from "~/lib/PlatformProfile";
 import { uiText } from "./i18n";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -5,8 +6,12 @@ import { isLoopbackHost } from "@t3tools/shared/preview";
 import { create } from "zustand";
 import type { BoardData } from "./taskBoard.logic";
 const TASK_BOARD_ORIGIN = "http://127.0.0.1:8765";
-function isTaskBoardLocalPage(): boolean {
-  return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+export function isTaskBoardLocalPage(): boolean {
+  return (
+    platformProfile.id === "mac" &&
+    typeof window !== "undefined" &&
+    isLoopbackHost(window.location.hostname)
+  );
 }
 export const TASK_BOARD_START_COMMAND =
   "launchctl kickstart -k gui/$(id -u)/com.xiaoxin.task-board";
