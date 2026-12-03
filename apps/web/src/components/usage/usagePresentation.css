@@ -3141,7 +3141,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
-  [data-app-modal]:has([data-usage-page]) {
+  [data-usage-page] {
     --ring: color-mix(in srgb, var(--foreground) 22%, transparent);
   }
   [data-usage-sheet][data-panel-width="720"] .usage-readout {

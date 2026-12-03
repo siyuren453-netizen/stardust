@@ -1,6 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -29,7 +28,6 @@ import {
   DEFAULT_QUOTA_PREFERENCES,
   QUOTA_PREFERENCES_KEY,
   QuotaPreferencesSchema,
-  SIDEBAR_QUOTA_COLLAPSED_KEY,
   buildSidebarQuotaCards,
   buildSidebarQuotaSummaryRows,
   codexQuotaPool,
@@ -708,11 +706,6 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     readonly onRefresh?: (automatic: boolean) => void;
     readonly onOpenUsage?: () => void;
   }) {
-    const [collapsed, setCollapsed] = useLocalStorage(
-      SIDEBAR_QUOTA_COLLAPSED_KEY,
-      false,
-      Schema.Boolean,
-    );
     const [open, setOpen] = useState(false);
     const cards = buildSidebarQuotaCards({ accounts: freshAccounts, codexPool, now });
     const rows = buildSidebarQuotaSummaryRows({ accounts: freshAccounts, codexPool, now });
@@ -724,21 +717,17 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
           customApiBalanceProviders={customApiBalanceProviders}
           now={now}
           loading={loading}
-          collapsed={collapsed}
-          onCollapsedChange={setCollapsed}
           open={open}
           onOpenChange={setOpen}
           onRefresh={onRefresh}
           onOpenUsage={onOpenUsage}
-          openOnHover={false}
         />
       </div>
     );
   }
 
-  it("renders full provider names, amber <= 30%, critical <= 15%, persists collapse, and opens details on click", async () => {
+  it("shows the provider quotas in a compact footer and opens account details on click", async () => {
     using _theme = quotaTheme("stardust");
-    localStorage.removeItem(SIDEBAR_QUOTA_COLLAPSED_KEY);
     await page.viewport(1280, 800);
     const environmentId = EnvironmentId.make("env");
     const codexProviders = ["Codex Team", "Codex Plus"].map((displayName, index) => ({
@@ -829,104 +818,67 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     const onRefresh = vi.fn();
     const onOpenUsage = vi.fn();
 
-    try {
-      await using screen = await render(
-        <SidebarSummaryHarness
-          freshAccounts={[pool.account, claudeModerate, geminiFull]}
-          codexPool={pool}
-          onRefresh={onRefresh}
-          onOpenUsage={onOpenUsage}
-        />,
-      );
+    await using screen = await render(
+      <SidebarSummaryHarness
+        freshAccounts={[pool.account, claudeModerate, geminiFull]}
+        codexPool={pool}
+        onRefresh={onRefresh}
+        onOpenUsage={onOpenUsage}
+      />,
+    );
 
-      const summary = screen.container.querySelector<HTMLElement>("[data-sidebar-quota-summary]")!;
-      expect(summary.getAttribute("data-collapsed")).toBe("false");
-      expect(summary.textContent).toContain("Subscription quota");
-      expect(summary.querySelectorAll("[data-sidebar-quota-row]")).toHaveLength(3);
-      expect(summary.querySelector('[data-sidebar-quota-alert="critical"]')).not.toBeNull();
+    const summary = screen.container.querySelector<HTMLElement>("[data-sidebar-quota-summary]")!;
+    expect(summary.querySelectorAll("[data-sidebar-quota-row]")).toHaveLength(3);
+    const trigger = summary.querySelector<HTMLButtonElement>("[data-sidebar-quota-trigger]")!;
+    expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+    expect(trigger.getBoundingClientRect().height).toBeLessThanOrEqual(48);
+    expect(getComputedStyle(trigger).fontSize).toBe("12px");
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.getAttribute("data-health"),
+    ).toBe("critical");
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.getAttribute("data-health"),
+    ).toBe("warning");
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.getAttribute("data-health"),
+    ).toBe("healthy");
 
-      // Codex (7% <= 15%) is critical/hot; Claude (21% <= 30%) is warning; Gemini (100%) is healthy.
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.hasAttribute("data-hot"),
-      ).toBe(true);
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.getAttribute("data-health"),
-      ).toBe("warning");
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.getAttribute("data-health"),
-      ).toBe("healthy");
+    // Full provider names are shown (never Cl/Cx/Ge abbreviations).
+    expect(summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.textContent).toContain(
+      "Codex",
+    );
+    expect(summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.textContent).toContain(
+      "Claude",
+    );
+    expect(summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.textContent).toContain(
+      "Gemini",
+    );
 
-      // Full provider names are shown (never Cl/Cx/Ge abbreviations).
-      expect(summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.textContent).toContain(
-        "Codex",
-      );
-      expect(summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.textContent).toContain(
-        "Claude",
-      );
-      expect(summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.textContent).toContain(
-        "Gemini",
-      );
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-value]')
+        ?.textContent,
+    ).toBe("7%");
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="claude-mod"] [data-sidebar-quota-value]')
+        ?.textContent,
+    ).toBe("21%");
+    expect(
+      summary.querySelector('[data-sidebar-quota-row="agy-full"] [data-sidebar-quota-value]')
+        ?.textContent,
+    ).toBe("100%");
 
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-count]')
-          ?.textContent,
-      ).toBe("2");
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-window]')
-          ?.textContent,
-      ).toBe("Weekly");
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-value]')
-          ?.textContent,
-      ).toBe("7%");
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="claude-mod"] [data-sidebar-quota-value]')
-          ?.textContent,
-      ).toBe("21%");
-      expect(
-        summary.querySelector('[data-sidebar-quota-row="agy-full"] [data-sidebar-quota-value]')
-          ?.textContent,
-      ).toBe("100%");
-
-      // Collapsing toggles to the compact strip without triggering the detail popover.
-      await screen.getByRole("button", { name: "Collapse", exact: true }).click();
-      expect(summary.getAttribute("data-collapsed")).toBe("true");
-      expect(summary.querySelector("[data-sidebar-quota-collapsed-strip]")).not.toBeNull();
-      expect(document.querySelector("[data-sidebar-quota-popup]")).toBeNull();
-      expect(onRefresh).not.toHaveBeenCalled();
-
-      // Persists collapsed preference across remount.
-      await screen.rerender(<div />);
-      await screen.rerender(
-        <SidebarSummaryHarness
-          freshAccounts={[pool.account, claudeModerate, geminiFull]}
-          codexPool={pool}
-          onRefresh={onRefresh}
-          onOpenUsage={onOpenUsage}
-        />,
-      );
-      expect(
-        screen.container
-          .querySelector<HTMLElement>("[data-sidebar-quota-summary]")
-          ?.getAttribute("data-collapsed"),
-      ).toBe("true");
-
-      // Clicking opens the full detail popover with Codex accounts and usage link.
-      screen.container.querySelector<HTMLButtonElement>("[data-sidebar-quota-trigger]")!.click();
-      await expect
-        .element(page.getByRole("button", { name: "Full usage and costs" }))
-        .toBeVisible();
-      expect(onRefresh).toHaveBeenCalledWith(true);
-      await page.getByRole("button", { name: "Show 2 accounts", exact: true }).click();
-      await expect.element(page.getByText("Codex Plus", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Full usage and costs" }).click();
-      expect(onOpenUsage).toHaveBeenCalledOnce();
-    } finally {
-      localStorage.removeItem(SIDEBAR_QUOTA_COLLAPSED_KEY);
-    }
+    expect(document.querySelector("[data-sidebar-quota-popup]")).toBeNull();
+    expect(onRefresh).not.toHaveBeenCalled();
+    trigger.click();
+    await expect.element(page.getByRole("button", { name: "Full usage and costs" })).toBeVisible();
+    expect(onRefresh).toHaveBeenCalledWith(true);
+    await page.getByRole("button", { name: "Show 2 accounts", exact: true }).click();
+    await expect.element(page.getByText("Codex Plus", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Full usage and costs" }).click();
+    expect(onOpenUsage).toHaveBeenCalledOnce();
   });
 
-  it("renders static loading skeleton and empty usage link cleanly", async () => {
+  it("renders a compact loading row and empty usage link", async () => {
     using _theme = quotaTheme(null);
     const onOpenUsage = vi.fn();
     await using screen = await render(
@@ -1044,7 +996,6 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
           "BB $18.40",
         );
       });
-      expect(screen.container.textContent).toContain("Subscription quota");
       expect(fetchSpy).toHaveBeenCalledTimes(1);
 
       // Open the topbar HUD popover -> relay footer shows site name BB and $18.40, expanding to 1 deduplicated item.

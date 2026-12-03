@@ -33,7 +33,7 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 vi.mock(import("./LegacySidebar"), () => ({ default: (() => null) as never }));
 
-import { AppRouteModal } from "./AppRouteModal";
+import { UsagePage } from "./usage/UsagePage";
 import { AppSidebarLayout } from "./AppSidebarLayout";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
@@ -235,7 +235,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     const expandedDesktopHeaderPaddingLeft = getComputedStyle(pageHeader).paddingLeft;
 
     // Modal pages opened from chat keep the project sidebar visible behind the modal.
-    for (const modalPath of ["/usage", "/settings"]) {
+    for (const modalPath of ["/settings"]) {
       await act(async () => {
         await router.navigate({ to: modalPath as never });
       });
@@ -252,6 +252,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
       "/metrics",
       "/pull-requests",
       "/issues",
+      "/usage",
     ]) {
       await act(async () => {
         await router.navigate({ to: utilityPath as never });
@@ -273,7 +274,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
 
     // Modal pages opened from a utility page keep the project sidebar hidden.
-    for (const modalPath of ["/settings", "/usage"]) {
+    for (const modalPath of ["/settings"]) {
       await act(async () => {
         await router.navigate({ to: modalPath as never });
       });
@@ -401,19 +402,13 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
           unmountCount += 1;
         };
       }, []);
+      if (pathname === "/usage") return <UsagePage />;
       return (
-        <>
-          <SidebarInset className="h-dvh">
-            <WorkspacePageHeader electron data-testid="utility-header">
-              <span>{pathname}</span>
-            </WorkspacePageHeader>
-          </SidebarInset>
-          {pathname === "/usage" ? (
-            <AppRouteModal label="Usage">
-              <p>Usage modal body</p>
-            </AppRouteModal>
-          ) : null}
-        </>
+        <SidebarInset className="h-dvh">
+          <WorkspacePageHeader electron data-testid="utility-header">
+            <span>{pathname}</span>
+          </WorkspacePageHeader>
+        </SidebarInset>
       );
     }
 
@@ -443,11 +438,16 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     expect(pageHeader.getAttribute("data-utility-page-header")).toBeNull();
     expect(pageHeader.className).toContain("drag-region");
 
-    // Open /usage modal from /bots and navigate to /metrics, then back to /: subtree never remounts.
+    // Usage occupies the utility workspace at the half-screen desktop size.
+    await page.viewport(906, 812);
     await act(async () => {
       await router.navigate({ to: "/usage" as never });
     });
-    await expect.element(page.getByRole("dialog", { name: "Usage" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
+    const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
+    expect(usagePage.getBoundingClientRect().width).toBeGreaterThanOrEqual(812);
+    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
     expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
@@ -466,6 +466,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("12px");
+    const returnedMain = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(getComputedStyle(returnedMain).borderRadius).toBe("12px");
   });
 });

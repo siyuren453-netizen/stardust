@@ -9,7 +9,10 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
-import { startMainAppLocationTracking } from "../components/sidebar/mainAppLocation";
+import {
+  getUsageReturnThreadTarget,
+  startMainAppLocationTracking,
+} from "../components/sidebar/mainAppLocation";
 import { useShownThreadRouteTarget } from "./useShownThreadRouteTarget";
 
 function ShownThread() {
@@ -53,9 +56,10 @@ function createAppRouter(initialPath: string) {
 }
 
 describe("useShownThreadRouteTarget", () => {
-  it("keeps the thread that opened Settings or Usage shown until the user leaves for another page", async () => {
+  it("keeps the thread shown beneath Settings and parks it when Usage takes over", async () => {
     const router = createAppRouter("/env-1/thread-a");
     await router.load();
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
     // The hook reads thread params and modal paths from real routes, which the default router lacks.
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     const shown = screen.getByRole("status");
@@ -65,7 +69,11 @@ describe("useShownThreadRouteTarget", () => {
     await expect.element(shown).toHaveTextContent("thread-a");
 
     await act(() => router.navigate({ to: "/usage" }));
-    await expect.element(shown).toHaveTextContent("thread-a");
+    await expect.element(shown).toHaveTextContent("none");
+    expect(getUsageReturnThreadTarget()).toMatchObject({
+      kind: "server",
+      threadRef: { environmentId: "env-1", threadId: "thread-a" },
+    });
 
     await act(() => router.navigate({ href: "/env-1/thread-b" }));
     await expect.element(shown).toHaveTextContent("thread-b");

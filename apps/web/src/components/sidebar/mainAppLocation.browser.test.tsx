@@ -108,4 +108,18 @@ describe("main app return location", () => {
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
   });
+
+  it("returns from provider settings to Usage and then to the originating thread", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    const back = screen.getByRole("button", { name: "Close modal" });
+
+    await settled(router, router.navigate({ href: "/usage" }));
+    await settled(router, router.navigate({ href: "/settings/providers" }));
+    await back.click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/usage"));
+    await back.click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+  });
 });

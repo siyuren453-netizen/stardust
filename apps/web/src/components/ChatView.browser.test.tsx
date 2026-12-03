@@ -41,6 +41,7 @@ import { serverEnvironment } from "~/state/server";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -152,6 +153,63 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+it("keeps the active tab and branch readable in a 906px workspace with quota and large changes", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await page.viewport(906, 812);
+  using _locale = testUiLocale("en");
+  const thread = { ...threadWithHistory("half-screen", 1), title: "Review build results" };
+  using _environment = installFakeEnvironment([thread], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        usageLimits: {
+          checkedAt: CODEX_PROVIDER.checkedAt,
+          windows: [{ id: "session", kind: "session", label: "5h", usedPercent: 15 }],
+        },
+      },
+    ],
+  });
+  await using _settings = await installChatSettings({
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    persistComposerContextStrip: true,
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const title = page.getByRole("tab", { name: /^Review build results .* render$/ });
+  await expect.element(title).toBeVisible();
+  const label = title.element().querySelector(".truncate")!;
+  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+  await expect.element(page.getByRole("button", { name: /Quota.*Codex/ })).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() =>
+    emitVcsStatus({
+      _tag: "snapshot",
+      local: {
+        ...draftGitStatus(true),
+        hasWorkingTreeChanges: true,
+        workingTree: { files: [], insertions: 29_596, deletions: 20_203 },
+      },
+      remote: null,
+    }),
+  );
+  await expect.element(page.getByRole("combobox", { name: "Branch: main" }).first()).toBeVisible();
+  const toolbar = title.element().closest('[data-slot="split-pane-tabbar"]')!;
+  expect(toolbar.querySelector("[data-quota-capsule-trigger]")).toBeNull();
+  await expect
+    .element(page.getByRole("button", { name: "Toggle code changes panel", exact: true }))
+    .toBeVisible();
+});
 
 it("opening Settings without a page event closes the composer model picker and permissions menu", async () => {
   using _locale = testUiLocale("en");

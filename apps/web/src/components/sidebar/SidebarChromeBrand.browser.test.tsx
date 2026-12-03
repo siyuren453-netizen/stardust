@@ -61,9 +61,9 @@ describe("sidebar brand", () => {
         if (mode === "expanded") {
           expect(label!.textContent).toBe(locale === "zh-CN" ? "微光" : "Stardust");
           expect(link!.textContent).not.toContain("T3");
-          // Desktop keeps search & collapse in the sidebar header, deferring settings/quick-prompts to the 48px rail.
-          const searchAction = screen.container.querySelector<HTMLElement>(
-            '[data-sidebar-header-action="search"]',
+          // Desktop keeps collapse in the sidebar header and moves settings/quick-prompts to the rail.
+          const collapseAction = screen.container.querySelector<HTMLElement>(
+            '[data-slot="sidebar-header-collapse"]',
           );
           const settingsAction = screen.container.querySelector<HTMLElement>(
             '[data-sidebar-header-action="settings"]',
@@ -71,7 +71,7 @@ describe("sidebar brand", () => {
           const quickPromptsAction = screen.container.querySelector<HTMLElement>(
             '[data-sidebar-header-action="quick-prompts"]',
           );
-          expect(searchAction!.getBoundingClientRect().width).toBeGreaterThan(0);
+          expect(collapseAction!.getBoundingClientRect().width).toBeGreaterThan(0);
           expect(settingsAction!.getBoundingClientRect().width).toBe(0);
           expect(quickPromptsAction!.getBoundingClientRect().width).toBe(0);
         }
@@ -150,7 +150,7 @@ describe("primary activity rail and mobile mode dock", () => {
         locale === "zh-CN" ? "文件互传" : "File transfer",
       );
 
-      for (const utilItem of ["search", "quick-prompts", "usage", "settings"] as const) {
+      for (const utilItem of ["quick-prompts", "usage", "settings"] as const) {
         const utilEl = rail.querySelector<HTMLElement>(`[data-activity-rail-item="${utilItem}"]`)!;
         expect(utilEl, `${locale}:rail util ${utilItem}`).not.toBeNull();
         expect(utilEl.getBoundingClientRect().width).toBeGreaterThan(24);
