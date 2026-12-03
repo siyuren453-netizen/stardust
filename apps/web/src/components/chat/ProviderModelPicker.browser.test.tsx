@@ -16,7 +16,7 @@ import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
-it("scrolls across many provider tabs with a mouse wheel and selects a hidden account", async () => {
+it("opens on the active agent and supports keyboard navigation and returning", async () => {
   const entries = deriveProviderInstanceEntries(
     Array.from({ length: 8 }, (_, index) => ({
       instanceId: ProviderInstanceId.make(`claude-${index}`),
@@ -39,6 +39,13 @@ it("scrolls across many provider tabs with a mouse wheel and selects a hidden ac
       [{ slug: `model-${index}`, name: `Model ${index + 1}` }],
     ]),
   );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    favorites: [{ provider: entries[7]!.instanceId, model: "model-7" }],
+  });
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
   await using screen = await render(
     <ProviderModelPicker
       environmentId={null}
@@ -52,34 +59,43 @@ it("scrolls across many provider tabs with a mouse wheel and selects a hidden ac
     />,
   );
   await screen.getByRole("button", { name: "Choose model" }).click();
-  const tabs = page.getByRole("toolbar", { name: "Providers" }).element() as HTMLElement;
-  expect(tabs.scrollWidth).toBeGreaterThan(tabs.clientWidth);
+  const toolbar = page.getByRole("toolbar", { name: "Agents" });
+  const first = toolbar.getByRole("button", { name: "Claude account 1", exact: true });
+  const last = toolbar.getByRole("button", { name: "Claude account 8", exact: true });
+  await expect.element(first).toHaveFocus();
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("option", { name: /Model 1/ })).not.toBeInTheDocument();
 
-  const wheel = new WheelEvent("wheel", { deltaY: 800, bubbles: true, cancelable: true });
-  tabs.dispatchEvent(wheel);
-  expect(wheel.defaultPrevented).toBe(true);
-  expect(tabs.scrollLeft).toBeGreaterThan(0);
+  await toolbar.getByRole("button", { name: "Frequent" }).click();
+  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(first).toHaveFocus();
 
-  for (const init of [
-    { deltaY: 800, ctrlKey: true },
-    { deltaX: 30, deltaY: 5 },
-  ]) {
-    const nativeWheel = new WheelEvent("wheel", { ...init, bubbles: true, cancelable: true });
-    tabs.dispatchEvent(nativeWheel);
-    expect(nativeWheel.defaultPrevented).toBe(false);
-  }
-
-  const first = page.getByRole("button", { name: "Claude account 1", exact: true });
-  const last = page.getByRole("button", { name: "Claude account 8", exact: true });
-  (first.element() as HTMLElement).focus();
-  expect(tabs.scrollLeft).toBeLessThan(tabs.scrollWidth - tabs.clientWidth);
-  await userEvent.keyboard("{ArrowRight}".repeat(7));
+  const search = page.getByRole("combobox");
+  await search.fill("Model");
+  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+  await search.fill("");
+  await userEvent.keyboard("{ArrowDown}");
+  await userEvent.keyboard("{ArrowDown}".repeat(7));
   await expect.element(last).toHaveFocus();
-  expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
-    tabs.getBoundingClientRect().right + 1,
-  );
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("option", { name: /Model 8/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+  await search.fill("Model 1");
+  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(first).toHaveFocus();
+
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Backspace}");
+  await expect.element(first).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await page.getByRole("button", { name: "Back to agents" }).click();
+  await expect.element(first).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
 });
 
 it("groups Codex accounts and keeps shared and account-only models selectable", async () => {
@@ -135,16 +151,11 @@ it("groups Codex accounts and keeps shared and account-only models selectable", 
   };
   await using screen = await render(picker());
   await screen.getByRole("button", { name: "Choose model" }).click();
-  const tabs = page.getByRole("toolbar", { name: "Providers" });
-  await expect.element(tabs.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
-  expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(3);
-  const sharedRow = page.getByRole("option", { name: /Shared model/ });
+  await expect.element(page.getByRole("toolbar", { name: "Agents" })).not.toBeInTheDocument();
   await expect
-    .element(tabs.getByRole("button", { name: "Frequent", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect.element(sharedRow).toBeVisible();
-  expect(sharedRow.elements()).toHaveLength(1);
-  await tabs.getByRole("button", { name: "All", exact: true }).click();
+    .element(page.getByRole("button", { name: "Back to agents" }))
+    .not.toBeInTheDocument();
+  const sharedRow = page.getByRole("option", { name: /Shared model/ });
   await expect.element(sharedRow).toBeVisible();
   expect(sharedRow.elements()).toHaveLength(1);
   const search = page.getByRole("combobox");
@@ -235,12 +246,12 @@ it("keeps custom-endpoint Codex outside the grouped Codex pool tab", async () =>
   );
 
   await screen.getByRole("button", { name: "Choose model" }).click();
-  const tabs = page.getByRole("toolbar", { name: "Providers" });
+  const tabs = page.getByRole("toolbar", { name: "Agents" });
   await expect.element(tabs.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
   await expect
     .element(tabs.getByRole("button", { name: "ChatGPT - BB", exact: true }))
     .toBeVisible();
-  expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(4);
+  expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(2);
 
   await tabs.getByRole("button", { name: "Codex", exact: true }).click();
   await expect.element(page.getByRole("option", { name: /GPT-5\.4 Official/ })).toBeVisible();
@@ -248,6 +259,7 @@ it("keeps custom-endpoint Codex outside the grouped Codex pool tab", async () =>
     .element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ }))
     .not.toBeInTheDocument();
 
+  await page.getByRole("button", { name: "Back to agents" }).click();
   await tabs.getByRole("button", { name: "ChatGPT - BB", exact: true }).click();
   await expect.element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ })).toBeVisible();
   await expect
@@ -331,7 +343,7 @@ it("keeps each registry image when adding a model from another ACP agent", async
   } finally {
     await userEvent.keyboard("{/Shift}");
   }
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}{Escape}");
   await vi.waitFor(() => expect(imageWidths()).toEqual([11, 17]));
 });
 

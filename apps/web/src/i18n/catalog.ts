@@ -9800,6 +9800,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "No favorites yet": "暂无收藏",
   "Searching project models...": "正在搜索项目模型…",
   "No matching models": "没有匹配的模型",
+  "Back to agents": "返回智能体",
+  "{name} is unavailable in this thread. Start a new thread to switch providers.":
+    "此会话无法使用 {name}。新建会话后可切换智能体。",
   Frequent: "常用",
   "Cache {percent}%": "缓存 {percent}%",
   "Session overview": "会话概览",
