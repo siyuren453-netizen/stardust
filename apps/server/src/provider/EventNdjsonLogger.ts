@@ -30,8 +30,8 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_MAX_BYTES = 10 * MEBIBYTE;
 const DEFAULT_MAX_FILES = 10;
 const DEFAULT_BATCH_WINDOW_MS = 1_000;
-const DEFAULT_MAX_TOTAL_BYTES = 512 * MEBIBYTE;
-const DEFAULT_MAX_AGE_MS = 14 * DAY_MS;
+const DEFAULT_MAX_TOTAL_BYTES = 300 * MEBIBYTE;
+const DEFAULT_MAX_AGE_MS = 7 * DAY_MS;
 const DEFAULT_RETENTION_CHECK_INTERVAL_MS = 5 * 60 * 1_000;
 const DEFAULT_MAX_BUFFERED_BYTES = MEBIBYTE;
 const DEFAULT_MAX_BUFFERED_RECORDS = 512;
@@ -84,6 +84,7 @@ export interface EventNdjsonLogStoreOptions {
   readonly maxFiles?: number;
   readonly batchWindowMs?: number;
   readonly attribution?: ResourceAttribution.ResourceAttribution["Service"];
+  readonly activeThreads?: Effect.Effect<ReadonlyArray<ThreadId> | null>;
 }
 
 export class EventNdjsonLogDirectoryError extends Schema.TaggedError<EventNdjsonLogDirectoryError>()(
@@ -110,6 +111,7 @@ interface ResolvedOptions {
   readonly maxBufferedBytes: number;
   readonly maxBufferedRecords: number;
   readonly attribution: ResourceAttribution.ResourceAttribution["Service"] | undefined;
+  readonly activeThreads: Effect.Effect<ReadonlyArray<ThreadId> | null>;
 }
 
 export interface PendingRecord {
@@ -453,7 +455,7 @@ async function enforceRetention(input: {
 
   let totalBytes = files.reduce((total, file) => total + file.size, 0);
   const remove = async (file: (typeof files)[number]) => {
-    if (input.activeFilePaths.has(file.filePath)) return false;
+    if (input.activeFilePaths.has(file.filePath.replace(/\.log\.\d+$/u, ".log"))) return false;
     try {
       await NodeFS.promises.rm(file.filePath, { force: true });
       totalBytes -= file.size;
@@ -490,6 +492,7 @@ function resolveOptions(options: EventNdjsonLogStoreOptions): Effect.Effect<Reso
     maxBufferedBytes: DEFAULT_MAX_BUFFERED_BYTES,
     maxBufferedRecords: DEFAULT_MAX_BUFFERED_RECORDS,
     attribution: options.attribution,
+    activeThreads: options.activeThreads ?? Effect.succeed([]),
   } satisfies ResolvedOptions;
 
   return Effect.succeed(resolved);
@@ -572,22 +575,24 @@ const drainPending = Effect.fnUntraced(function* (input: {
       if (!writtenSegments.has(threadSegment)) sinks.delete(threadSegment);
     }
   }
-  const retention = retentionDue
-    ? yield* Effect.promise(() =>
-        enforceRetention({
-          directory: input.directory,
-          maxTotalBytes: input.options.maxTotalBytes,
-          maxAgeMs: input.options.maxAgeMs,
-          activeFilePaths: new Set(
-            Array.from(sinks.keys(), (threadSegment) =>
-              providerLogPath(input.directory, input.filePrefix, threadSegment),
+  const activeThreads = retentionDue ? yield* input.options.activeThreads : null;
+  const retention =
+    activeThreads !== null
+      ? yield* Effect.promise(() =>
+          enforceRetention({
+            directory: input.directory,
+            maxTotalBytes: input.options.maxTotalBytes,
+            maxAgeMs: input.options.maxAgeMs,
+            activeFilePaths: new Set(
+              [...sinks.keys(), ...activeThreads.map(resolveThreadSegment)].map((threadSegment) =>
+                providerLogPath(input.directory, input.filePrefix, threadSegment),
+              ),
             ),
-          ),
-          filePrefix: input.filePrefix,
-          now: input.now,
-        }),
-      )
-    : { failures: [] };
+            filePrefix: input.filePrefix,
+            now: input.now,
+          }),
+        )
+      : { failures: [] };
 
   return [
     {
@@ -647,16 +652,24 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     );
 
   const initializedAt = yield* Clock.currentTimeMillis;
-  const initialRetention = yield* Effect.promise(() =>
-    enforceRetention({
-      directory,
-      maxTotalBytes: resolved.maxTotalBytes,
-      maxAgeMs: resolved.maxAgeMs,
-      activeFilePaths: new Set(),
-      filePrefix,
-      now: initializedAt,
-    }),
-  );
+  const activeThreads = yield* resolved.activeThreads;
+  const initialRetention =
+    activeThreads === null
+      ? { failures: [] }
+      : yield* Effect.promise(() =>
+          enforceRetention({
+            directory,
+            maxTotalBytes: resolved.maxTotalBytes,
+            maxAgeMs: resolved.maxAgeMs,
+            activeFilePaths: new Set(
+              activeThreads.map((id) =>
+                providerLogPath(directory, filePrefix, resolveThreadSegment(id)),
+              ),
+            ),
+            filePrefix,
+            now: initializedAt,
+          }),
+        );
   for (const failure of initialRetention.failures) {
     yield* logWarning("provider event log retention failed", {
       filePath: failure.filePath,
@@ -734,6 +747,12 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     yield* flush(false, true);
     yield* Scope.close(timerScope, Exit.void);
   });
+
+  yield* Effect.sleep(resolved.retentionCheckIntervalMs).pipe(
+    Effect.andThen(flush(false, false)),
+    Effect.forever,
+    Effect.forkIn(timerScope),
+  );
 
   const loggerViews = new Map<EventNdjsonStream, ProviderEventLoggers.EventNdjsonLogger>();
   const logger = (stream: EventNdjsonStream): ProviderEventLoggers.EventNdjsonLogger => {

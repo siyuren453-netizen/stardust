@@ -306,16 +306,27 @@ it.effect("enqueueCommand fails queued work when readiness fails", () =>
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
-    const git = {
-      statusDetails: (cwd: string) =>
-        Effect.succeed({
+    const worktreeScans: string[] = [];
+    const readLocal = (cwd: string) =>
+      Effect.sync(() => {
+        worktreeScans.push(cwd);
+        return {
           isRepo: true,
           isDefaultBranch: cwd !== "/feature",
           hasUpstream: true,
           hasWorkingTreeChanges: cwd === "/dirty",
           aheadCount: cwd === "/ahead" ? 1 : 0,
           behindCount: cwd === "/current" ? 0 : 1,
-        } as never),
+        };
+      });
+    const git = {
+      statusDetails: readLocal,
+      statusDetailsRemote: (cwd: string) =>
+        Effect.succeed({
+          aheadCount: cwd === "/ahead" ? 1 : 0,
+          behindCount: cwd === "/current" ? 0 : 1,
+        }),
+      statusDetailsLocal: readLocal,
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
@@ -358,6 +369,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
+    assert.sameMembers(worktreeScans, ["/clean", "/dirty", "/feature"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

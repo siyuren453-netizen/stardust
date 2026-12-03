@@ -1,15 +1,18 @@
 // @effect-diagnostics nodeBuiltinImport:off - Build progress shares atomic JSON files with standalone Node scripts.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { BuildProgressReport, BuildProgressTimestamp } from "@t3tools/contracts";
+import { backgroundSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -24,6 +27,11 @@ const SWEEP_INTERVAL = "2 seconds";
 const CLOCK_GAP_MS = 30_000;
 const MIN_REMAINING_MS = 5_000;
 const MAX_BUILD_PROGRESS_HISTORY = 20;
+
+class BuildProgressWatchError extends Schema.TaggedError<BuildProgressWatchError>()(
+  "BuildProgressWatchError",
+  { cause: Schema.Defect() },
+) {}
 
 type Report = BuildProgressReport;
 export type BuildProgressJobRecord = Report & {
@@ -182,6 +190,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   const idleSince = new Map<string, number>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   const gate = yield* Semaphore.make(1);
+  const wake = yield* Queue.sliding<void>(1);
   let updatedAtMs = yield* wallClock;
   let lastClockMs = updatedAtMs;
   let awakeMs = 0;
@@ -404,6 +413,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     const previous = jobs.get(input.jobId);
     const applied = applyReport(input, nowMs);
     if (jobs.get(applied.job.jobId) !== previous) notify(nowMs);
+    if (previous === undefined && jobs.size === 1) yield* Queue.offer(wake, undefined);
     yield* persistHistory();
     if (applied.newlySettled) {
       yield* emitCompletionNotifications([applied.job]);
@@ -436,10 +446,37 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     yield* persistHistory();
   }, gate.withPermit);
 
+  if (stateDir && fallbackFile) {
+    // The reporter atomically replaces the file, so watch its parent directory.
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const fallbackName = NodePath.basename(fallbackFile);
+          const watcher = NodeFS.watch(stateDir, { persistent: false }, (_, name) => {
+            if (name === null || name === fallbackName) Queue.offerUnsafe(wake, undefined);
+          });
+          watcher.on("error", () => watcher.close());
+          return watcher;
+        },
+        catch: (cause) => new BuildProgressWatchError({ cause }),
+      }),
+      (watcher) => Effect.sync(() => watcher.close()),
+    ).pipe(
+      Effect.catch((cause) => Effect.logWarning("Build progress file watch failed", { cause })),
+    );
+  }
+
   yield* refresh();
-  yield* Effect.forever(
-    Effect.sleep(SWEEP_INTERVAL).pipe(Effect.andThen(gate.withPermit(refresh()))),
-  ).pipe(Effect.forkScoped);
+  yield* Effect.gen(function* () {
+    if (jobs.size > 0 || (historyFile !== undefined && historyDirty)) {
+      yield* Queue.take(wake).pipe(
+        Effect.timeoutOrElse({ duration: SWEEP_INTERVAL, orElse: () => Effect.void }),
+      );
+    } else {
+      yield* Queue.take(wake);
+    }
+    yield* gate.withPermit(refresh().pipe(Effect.annotateSpans(backgroundSpan)));
+  }).pipe(Effect.forever, Effect.forkScoped);
   return BuildProgressService.of({
     getStatus: getStatus(),
     findJob,

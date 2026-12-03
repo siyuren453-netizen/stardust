@@ -7,6 +7,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { RotatingFileSinkError } from "@t3tools/shared/logging";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -476,6 +477,40 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
     }),
   );
 
+  it.effect("prunes logs past seven days while retaining active threads and their rotations", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-retention-" });
+      const basePath = NodePath.join(tempDir, "events.log");
+      const oldPath = ownedLogPath(basePath, "old");
+      const recentPath = ownedLogPath(basePath, "recent");
+      const activePath = ownedLogPath(basePath, "active");
+      const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-10T00:00:00Z"));
+      const old = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00Z"));
+      const recent = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-04T00:00:00Z"));
+      yield* TestClock.setTime(now.getTime());
+      for (const [file, modified] of [
+        [oldPath, old],
+        [`${oldPath}.1`, old],
+        [recentPath, recent],
+        [activePath, old],
+        [`${activePath}.1`, old],
+      ] as const) {
+        yield* fs.writeFileString(file, "provider log");
+        yield* fs.utimes(file, modified, modified);
+      }
+      const store = yield* makeEventNdjsonLogStore(basePath, {
+        activeThreads: Effect.succeed([ThreadId.make("active")]),
+      });
+      yield* store.close();
+      assert.isFalse(yield* fs.exists(oldPath));
+      assert.isFalse(yield* fs.exists(`${oldPath}.1`));
+      assert.isTrue(yield* fs.exists(recentPath));
+      assert.isTrue(yield* fs.exists(activePath));
+      assert.isTrue(yield* fs.exists(`${activePath}.1`));
+    }),
+  );
+
   it.effect("retires a thread log once a retention interval passes without writes", () =>
     Effect.gen(function* () {
       const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-"));
@@ -493,7 +528,7 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         yield* TestClock.adjust("5 minutes");
         yield* logger.write({ id: "active-first" }, ThreadId.make("active"));
         assert.equal(NodeFS.existsSync(finishedPath), true);
-        NodeFS.truncateSync(finishedPath, 512 * 1024 * 1024 + 1);
+        NodeFS.truncateSync(finishedPath, 300 * 1024 * 1024 + 1);
 
         yield* TestClock.adjust("5 minutes");
         yield* logger.write({ id: "active-second" }, ThreadId.make("active"));

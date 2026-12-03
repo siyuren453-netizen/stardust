@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { backgroundSpan } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -171,10 +172,11 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     workspaceRoots,
     (cwd) =>
       Effect.gen(function* () {
-        // Startup checks once, so it waits for the fetch rather than reading the old references.
-        const status = yield* git
-          .statusDetails(cwd)
+        const remote = yield* git
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        if (remote.behindCount <= 0 || remote.aheadCount > 0) return;
+        const status = yield* git.statusDetailsLocal(cwd, { includeBranchChanges: false });
         if (
           !status.isRepo ||
           !status.isDefaultBranch ||
@@ -206,6 +208,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           refName: result.refName,
         });
       }).pipe(
+        Effect.annotateSpans(backgroundSpan),
         Effect.catch((cause) =>
           Effect.logWarning("Automatic project pull failed", {
             cwd,

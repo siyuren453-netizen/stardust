@@ -4,6 +4,7 @@ import { pipe } from "effect/Function";
 
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { backgroundSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -552,6 +553,11 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       ],
       { concurrency: "unbounded" },
     );
+    const latestMtimeMs =
+      wal._tag === "Some" ? Math.max(stat.mtimeMs, wal.value.stat.mtimeMs) : stat.mtimeMs;
+    if (sinceMs > 0 && latestMtimeMs + OLD_DATABASE_MTIME_SLACK_MS < sinceMs) {
+      return null;
+    }
     const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
     const cached = cache?.get(path);
     if (cached?.fingerprint === fingerprint) {
@@ -559,11 +565,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         setBoundedAntigravityUsageCacheEntry(cache, path, cached);
       }
       return cached.data;
-    }
-    const latestMtimeMs =
-      wal._tag === "Some" ? Math.max(stat.mtimeMs, wal.value.stat.mtimeMs) : stat.mtimeMs;
-    if (sinceMs > 0 && latestMtimeMs + OLD_DATABASE_MTIME_SLACK_MS < sinceMs) {
-      return null;
     }
     const data = yield* readDatabase(path, pathService.basename(path, ".db"), stat.mtimeMs).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })),
@@ -616,7 +617,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   });
   for (const root of roots) {
     const canonical = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    yield* walk(root, canonical, root);
+    yield* walk(root, canonical, root).pipe(Effect.annotateSpans(backgroundSpan));
   }
   if (cache !== undefined) {
     for (const key of cache.keys()) if (!visited.has(key)) cache.delete(key);

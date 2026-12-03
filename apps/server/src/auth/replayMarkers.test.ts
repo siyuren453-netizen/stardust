@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import { pruneExpiredReplayMarkers, REPLAY_MARKER_MAX_AGE } from "./replayMarkers.ts";
+import { pruneExpiredReplayMarkers } from "./replayMarkers.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const REAL_SECRET_NAMES = [
@@ -51,7 +51,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
           .create(name, Uint8Array.from([1]))
           .pipe(Effect.andThen(setAge(`${name}.bin`, age)));
 
-      const justExpired = Duration.sum(REPLAY_MARKER_MAX_AGE, Duration.seconds(1));
+      const justExpired = Duration.seconds(20 * 60 + 1);
       const expiredMarkers = [
         "dpop-proof-old",
         "cloud-mint-jti-old",
@@ -60,7 +60,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
         "cloud-health-nonce-old",
       ];
       for (const name of expiredMarkers) yield* writeAged(name, justExpired);
-      yield* writeAged("dpop-proof-at-max-age", REPLAY_MARKER_MAX_AGE);
+      yield* writeAged("dpop-proof-at-max-age", Duration.minutes(20));
       for (const name of REAL_SECRET_NAMES) yield* writeAged(name, Duration.days(30));
       const pendingSetFile = "dpop-proof-pending.bin.0000.tmp";
       yield* fileSystem.writeFile(path.join(secretsDir, pendingSetFile), Uint8Array.from([1]));
