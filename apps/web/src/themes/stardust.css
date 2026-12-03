@@ -1,23 +1,21 @@
-/* Glimmer ("stardust") B-Cobalt theme: Gallery Porcelain light, matte obsidian dark, surgical Apple Cobalt Blue accent. */
 html:root[data-theme-id="stardust"] {
   --surface-grain: none;
   --radius: 0.75rem;
   --control-radius: 0.5rem;
   --apple-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
   --apple-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
-  --glimmer-bg: #eef1f6;
-  --glimmer-desk: #fcfcfd;
-  --glimmer-sub: #f3f5f9;
-  --glimmer-sub-header: #eaeef5;
+  --glimmer-bg: #f5f6f8;
+  --glimmer-desk: #ffffff;
+  --glimmer-sub: #f5f6f8;
+  --glimmer-sub-header: #eef0f3;
   --glimmer-elev: #ffffff;
-  --glimmer-raise: #edf1f7;
+  --glimmer-raise: #eef0f3;
   --glimmer-raise-strong: #ffffff;
   --glimmer-line: rgba(15, 23, 36, 0.095);
   --glimmer-line-strong: rgba(15, 23, 36, 0.16);
   --glimmer-hair: rgba(15, 23, 36, 0.065);
   --glimmer-t1: #111317;
   --glimmer-t2: #4e5562;
-  /* WCAG 2.1 AA verified: 5.79:1 on white, 5.11:1 on #eef1f6 porcelain sidebar. */
   --glimmer-t3: #5e6674;
   /* Non-text only (rails and icon borders, 3.04:1). Never use for text. */
   --glimmer-t4: #8891a0;
@@ -35,20 +33,16 @@ html:root[data-theme-id="stardust"] {
   --glimmer-accent-soft: rgba(0, 113, 227, 0.095);
   --glimmer-accent-ring: rgba(0, 113, 227, 0.24);
   --glimmer-ok: #12945b;
-  /* WCAG 2.1 AA verified: 5.38:1 on white, 4.79:1 on #eef1f6 sidebar, 4.71:1 on soft emerald tint. */
   --glimmer-ok-text: #0d7a4a;
   --glimmer-ok-soft: rgba(18, 148, 91, 0.1);
-  /* WCAG 2.1 AA verified: 6.60:1 on white, 5.83:1 on #eef1f6, 5.56:1 on soft amber tint. */
   --glimmer-warn: #9a4306;
   --glimmer-warn-soft: rgba(154, 67, 6, 0.1);
-  /* WCAG 2.1 AA verified: 6.47:1 on white, 5.71:1 on #eef1f6, 5.43:1 on soft red tint. */
   --glimmer-del: #b91c1c;
   --glimmer-del-soft: rgba(185, 28, 28, 0.09);
   --glimmer-track: rgba(15, 23, 36, 0.12);
   --glimmer-lamp: #0071e3;
   --glimmer-lamp-ring: rgba(0, 113, 227, 0.24);
   --glimmer-lamp-glow: rgba(0, 113, 227, 0.24);
-  /* WCAG 2.1 AA verified: 5.57:1 on white, 4.92:1 on #eef1f6, 4.78:1 on soft blue tint. */
   --glimmer-lamp-text: #0066cc;
   --glimmer-inv: #181d26;
   --glimmer-inv-ink: #ffffff;
@@ -78,9 +72,6 @@ html:root[data-theme-id="stardust"] {
   --fable-composer-shadow:
     0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(0, 113, 227, 0),
     0 2px 6px -1px rgba(15, 23, 36, 0.06), 0 14px 34px -12px rgba(15, 23, 36, 0.13);
-  --fable-composer-shadow-focused:
-    0 0 0 1px rgba(0, 113, 227, 0.44), 0 0 0 3.5px rgba(0, 113, 227, 0.12),
-    0 4px 10px -2px rgba(15, 23, 36, 0.06), 0 16px 36px -12px rgba(0, 113, 227, 0.14);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(18, 148, 91, 0.17);
   --fable-diff-del: var(--glimmer-del-soft);
@@ -102,7 +93,7 @@ html:root[data-theme-id="stardust"] {
   --diff-addition-foreground: var(--glimmer-ok-text);
   --diff-deletion: var(--glimmer-del);
   --diff-deletion-foreground: var(--glimmer-del);
-  --ring: var(--glimmer-accent-ring);
+  --ring: var(--glimmer-lamp-text);
   --apple-fill: var(--glimmer-seg);
   --apple-fill-hover: var(--glimmer-seg-on);
   --apple-line: var(--glimmer-line);
@@ -129,26 +120,25 @@ html:root[data-theme-id="stardust"] {
 }
 
 html:root[data-theme-id="stardust"].dark {
-  --glimmer-bg: #0c0d10;
-  --glimmer-desk: #13151a;
-  --glimmer-sub: #101216;
-  --glimmer-sub-header: #101216;
-  --glimmer-elev: #191c22;
-  --glimmer-raise: #1e222a;
-  --glimmer-raise-strong: #191c22;
-  --glimmer-line: rgba(255, 255, 255, 0.075);
-  --glimmer-line-strong: rgba(255, 255, 255, 0.13);
-  --glimmer-hair: rgba(255, 255, 255, 0.052);
+  --glimmer-bg: #0a0b0d;
+  --glimmer-desk: #111215;
+  --glimmer-sub: #111215;
+  --glimmer-sub-header: #111215;
+  --glimmer-elev: #1c1d21;
+  --glimmer-raise: #1c1d21;
+  --glimmer-raise-strong: #1c1d21;
+  --glimmer-line: #1c1d21;
+  --glimmer-line-strong: #2a2c31;
+  --glimmer-hair: var(--glimmer-line);
   --glimmer-t1: #f3f5f8;
   --glimmer-t2: #a0a7b4;
-  /* WCAG 2.1 AA verified: 5.96:1 on dark desk, 5.29:1 on elevated dark surface. */
   --glimmer-t3: #858e9e;
   /* Non-text only (rails and icon borders, 3.01:1). Never use for text. */
   --glimmer-t4: #555e6e;
-  --glimmer-pick: #1d2028;
+  --glimmer-pick: #1c1d21;
   --glimmer-pick-shadow:
     0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --glimmer-pick-desk: #1d2028;
+  --glimmer-pick-desk: #1c1d21;
   --glimmer-hover: rgba(255, 255, 255, 0.052);
   --glimmer-seg: rgba(255, 255, 255, 0.06);
   --glimmer-seg-on: rgba(255, 255, 255, 0.1);
@@ -161,20 +151,17 @@ html:root[data-theme-id="stardust"].dark {
   --glimmer-ok: #32d583;
   --glimmer-ok-text: #32d583;
   --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
-  /* WCAG 2.1 AA verified: 11.79:1 on dark surface. */
   --glimmer-warn: #fbbf24;
   --glimmer-warn-soft: rgba(251, 191, 36, 0.14);
-  /* WCAG 2.1 AA verified: 6.17:1 on soft red dark tint. */
   --glimmer-del: #f97066;
   --glimmer-del-soft: rgba(249, 112, 102, 0.12);
   --glimmer-track: rgba(255, 255, 255, 0.12);
   --glimmer-lamp: #3b9eff;
   --glimmer-lamp-ring: rgba(59, 158, 255, 0.28);
   --glimmer-lamp-glow: rgba(59, 158, 255, 0.28);
-  /* WCAG 2.1 AA verified: 7.05:1 on dark surface. */
   --glimmer-lamp-text: #3b9eff;
   --glimmer-inv: #f3f5f8;
-  --glimmer-inv-ink: #0c0d10;
+  --glimmer-inv-ink: #0a0b0d;
   --glimmer-inv-ink2: rgba(12, 13, 16, 0.68);
   --glimmer-inv-tint: rgba(12, 13, 16, 0.08);
   --glimmer-bad: #f97066;
@@ -201,9 +188,6 @@ html:root[data-theme-id="stardust"].dark {
   --fable-composer-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.13),
     0 14px 32px -12px rgba(0, 0, 0, 0.65);
-  --fable-composer-shadow-focused:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(59, 158, 255, 0.34),
-    0 16px 36px -12px rgba(0, 0, 0, 0.72);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(50, 213, 131, 0.18);
   --fable-diff-del: var(--glimmer-del-soft);
@@ -225,14 +209,14 @@ html:root[data-theme-id="stardust"].dark {
   --diff-addition-foreground: var(--glimmer-ok-text);
   --diff-deletion: var(--glimmer-del);
   --diff-deletion-foreground: var(--glimmer-del);
-  --ring: var(--glimmer-accent-ring);
+  --ring: var(--glimmer-lamp-text);
   --apple-fill: var(--glimmer-seg);
   --apple-fill-hover: var(--glimmer-seg-on);
   --apple-line: var(--glimmer-line);
   --apple-hair: var(--glimmer-hair);
-  --apple-glass-strong: #191c22;
+  --apple-glass-strong: #1c1d21;
   --apple-secondary: var(--glimmer-elev);
-  --apple-slider: #2a2f3a;
+  --apple-slider: #2a2c31;
   --apple-slider-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.35);
   --apple-card-shadow: var(--glimmer-pick-shadow);
   --apple-float-shadow:
@@ -280,7 +264,7 @@ html:root[data-theme-id="stardust"] {
     bottom: 6px;
     width: 2.5px;
     border-radius: 999px;
-    background: var(--glimmer-accent);
+    background: var(--glimmer-t3);
     pointer-events: none;
   }
 
@@ -483,7 +467,7 @@ html:root[data-theme-id="stardust"] {
   }
 
   :is(button, select, a, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
-    outline: 2px solid var(--glimmer-accent-ring);
+    outline: 2px solid var(--ring);
     outline-offset: 1px;
   }
 
@@ -651,12 +635,11 @@ html:root[data-theme-id="stardust"] {
   [data-panel-layout-controls] [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]),
   [data-workspace-titlebar-controls]
     [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]) {
-    background: var(--glimmer-accent-soft);
-    color: var(--glimmer-lamp-text);
-    box-shadow: inset 0 0 0 1px var(--glimmer-accent-ring);
+    background: var(--glimmer-pick-desk);
+    color: var(--glimmer-t1);
+    box-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
   }
 
-  /* Split workbench chrome stays spotless and neutral with surgical Cobalt focus indicators. */
   [data-slot="split-workbench-host"] {
     background-color: transparent;
   }
@@ -672,7 +655,7 @@ html:root[data-theme-id="stardust"] {
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-focus-bar"] {
     height: 1.5px;
-    background: var(--glimmer-accent);
+    background: var(--glimmer-t3);
   }
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-strip"] {
@@ -776,64 +759,11 @@ html:root[data-theme-id="stardust"] {
     border: 1px solid var(--glimmer-line);
   }
 
-  /* Sculpted floating composer, Apple Cobalt send button, and Cobalt/Amber permission pills. */
   [data-slot="composer-shell"],
   [data-chat-composer-form] {
     --chat-composer-glass-surface: var(--glimmer-elev);
-    --glass-opacity: 100%;
     --chat-composer-surface: var(--glimmer-elev);
-    --chat-composer-outline: transparent;
-  }
-
-  [data-slot="composer-shell"]::before,
-  [data-slot="composer-host"]::before,
-  [data-chat-composer-main-surface],
-  [data-chat-composer-form]::before,
-  [data-composer-banner-surface]::before {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  [data-slot="composer-host"] {
-    container-type: inline-size;
-    container-name: composer-card;
-    border-radius: 16px;
-    border: 0;
-    background: var(--glimmer-elev);
-    background-clip: padding-box;
-    box-shadow: var(--fable-composer-shadow);
-    transform: none;
-    transition: box-shadow 140ms var(--motion-ease-standard, cubic-bezier(0.32, 0.72, 0, 1));
-  }
-
-  [data-slot="composer-host"]::after {
-    display: none;
-  }
-
-  [data-slot="composer-host"]:focus-within {
-    background: var(--glimmer-elev);
-    --chat-composer-surface: var(--glimmer-elev);
-    --chat-composer-glass-surface: var(--glimmer-elev);
-    box-shadow: var(--fable-composer-shadow-focused);
-    transform: none;
-    outline: none;
-  }
-
-  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"]) {
-    background: transparent;
-    box-shadow: none;
-  }
-
-  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
-    [data-chat-composer-main-surface] {
-    border-radius: 16px;
-    background: var(--glimmer-elev);
-    box-shadow: var(--fable-composer-shadow);
-  }
-
-  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
-    [data-chat-composer-main-surface]::after {
-    display: none;
+    --chat-composer-outline: var(--glimmer-line-strong);
   }
 
   [data-chat-composer-form] button[type="submit"] {
@@ -872,15 +802,15 @@ html:root[data-theme-id="stardust"] {
   [data-composer-perm-mode="auto"] {
     border-radius: 999px;
     padding-inline: 9px;
-    background: var(--glimmer-accent-soft);
-    color: var(--glimmer-lamp-text);
+    background: var(--glimmer-seg);
+    color: var(--glimmer-t2);
     font-weight: 500;
     box-shadow: none;
   }
 
   [data-composer-perm-mode="auto"]:hover {
-    background: color-mix(in srgb, var(--glimmer-accent) 16%, transparent);
-    color: var(--glimmer-lamp-text);
+    background: var(--glimmer-seg-on);
+    color: var(--glimmer-t1);
   }
 
   [data-composer-perm-mode="approval-required"] {
@@ -1130,36 +1060,6 @@ html:root[data-theme-id="stardust"]:not(.dark) {
       0 0 0 1px rgba(15, 23, 36, 0.14),
       0 10px 26px -10px rgba(15, 23, 36, 0.24);
   }
-
-  :is([data-chat-composer-stack], [data-slot="composer-shell"]) [data-slot="composer-host"] {
-    border-color: transparent;
-    box-shadow: var(--fable-composer-shadow);
-  }
-
-  :is([data-chat-composer-stack], [data-slot="composer-shell"])
-    [data-slot="composer-host"]:focus-within {
-    border-color: transparent;
-    box-shadow: var(--fable-composer-shadow-focused);
-  }
-
-  :is([data-chat-composer-stack], [data-slot="composer-shell"])
-    [data-slot="composer-host"]:has([data-composer-banner-surface="attached"]) {
-    box-shadow: none;
-  }
-
-  :is([data-chat-composer-stack], [data-slot="composer-shell"])
-    [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
-    [data-chat-composer-main-surface] {
-    border-color: transparent;
-    box-shadow: var(--fable-composer-shadow);
-  }
-
-  :is([data-chat-composer-stack], [data-slot="composer-shell"])
-    [data-slot="composer-host"]:has([data-composer-banner-surface="attached"]):focus-within
-    [data-chat-composer-main-surface] {
-    border-color: transparent;
-    box-shadow: var(--fable-composer-shadow-focused);
-  }
 }
 
 @container composer-card (max-width: 460px) {
@@ -1230,7 +1130,6 @@ html:root[data-theme-id="stardust"]
   --v9-warn-bg: var(--glimmer-warn-soft);
   --v9-bad: var(--glimmer-bad);
   --v9-bad-bg: var(--glimmer-del-soft);
-  --v9-comp-shadow: var(--fable-composer-shadow);
   --v9-shadow-float: var(--apple-float-shadow);
 }
 
@@ -1259,7 +1158,6 @@ html[data-stardust-wallpaper="on"]
     [data-chat-header],
     [data-right-panel-tabbar],
     [data-preview-panel-mode="inline"],
-    [data-chat-conversation-area],
     [data-diff-panel-shell],
     [data-diff-panel-body],
     [data-diff-file-tree],
@@ -1270,44 +1168,6 @@ html[data-stardust-wallpaper="on"]
 
 html[data-stardust-wallpaper="on"] [data-session-stats-dock]::before {
   background: none;
-}
-
-html[data-stardust-wallpaper="on"][data-theme-id="stardust"] [data-slot="composer-host"] {
-  background: color-mix(in srgb, var(--glimmer-elev) 86%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.18);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.18);
-}
-
-html[data-stardust-wallpaper="on"][data-theme-id="stardust"]:not(.dark) {
-  [data-slot="sidebar-inset"] {
-    box-shadow: none;
-  }
-
-  [data-slot="sidebar-inner"][data-sidebar="sidebar"] {
-    background: color-mix(in srgb, var(--glimmer-bg) 82%, transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(1.22);
-    backdrop-filter: blur(18px) saturate(1.22);
-  }
-
-  [data-thread-details-card],
-  [data-slot="card"],
-  [data-resume-card] {
-    background: color-mix(in srgb, var(--glimmer-elev) 86%, transparent);
-    -webkit-backdrop-filter: blur(14px) saturate(1.18);
-    backdrop-filter: blur(14px) saturate(1.18);
-  }
-
-  .diff-render-surface {
-    --code-background: color-mix(in srgb, var(--glimmer-desk) 84%, transparent);
-  }
-}
-
-html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark [data-slot="composer-host"],
-html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark
-  [data-slot="composer-host"]:focus-within {
-  background: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
-  --chat-composer-surface: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
-  --chat-composer-glass-surface: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
 }
 
 html[data-stardust-wallpaper="on"] .diff-render-surface {

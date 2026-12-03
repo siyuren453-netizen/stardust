@@ -3843,26 +3843,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
-      {!(isMobileViewport && routeKind === "server") ? (
-        <PixelPetStage
-          overlayHost={props.petStageHost}
-          provider={selectedProvider}
-          model={selectedModel}
-          instanceId={selectedInstanceId}
-          phase={phase}
-          activeThread={activeThread}
-          pendingApprovalCount={pendingApprovals.length}
-          pendingUserInputCount={pendingUserInputs.length}
-          isSendBusy={isSendBusy}
-          threadKey={composerDraftTargetKey}
-          obscured={
-            composerSuggestionsVisible ||
-            isStashMenuOpen ||
-            hiddenThread ||
-            isComposerCollapsedMobile
-          }
-        />
-      ) : null}
+      <PixelPetStage
+        overlayHost={props.petStageHost}
+        provider={selectedProvider}
+        model={selectedModel}
+        instanceId={selectedInstanceId}
+        phase={phase}
+        activeThread={activeThread}
+        pendingApprovalCount={pendingApprovals.length}
+        pendingUserInputCount={pendingUserInputs.length}
+        isSendBusy={isSendBusy}
+        threadKey={composerDraftTargetKey}
+        obscured={
+          composerSuggestionsVisible || isStashMenuOpen || hiddenThread || isComposerCollapsedMobile
+        }
+      />
       {activeThreadId ? <ThreadArtifactAttention threadRef={routeThreadRef} /> : null}
       <DraftPersistenceNotice />
       <ComposerBanner.Dock>

@@ -33,7 +33,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, use, useLayoutEffect, useRef, useState } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -653,29 +653,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const accessibleDisplayText = showFailedIndicator
     ? gt("{label}, tool call failed", { label: accessiblePreview })
     : accessiblePreview;
-  const rowToggleProps = canExpandProjectedItem
-    ? {
-        role: "button" as const,
-        tabIndex: 0 as const,
-        "aria-label": accessibleDisplayText,
-        "aria-expanded": expanded,
-        onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            toggleExpanded();
-          }
-        },
-      }
-    : undefined;
-
   return (
     <WorkLogRow
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       wrapLabel={isQuotaSwitchNotice}
-      onClick={canExpandProjectedItem ? toggleExpanded : undefined}
-      toggle={rowToggleProps}
+      toggle={
+        canExpandProjectedItem
+          ? {
+              "aria-label": accessibleDisplayText,
+              "aria-expanded": expanded,
+              onToggle: toggleExpanded,
+            }
+          : undefined
+      }
       icon={
         <span
           className={iconWrapperClass}
@@ -792,6 +784,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              className={cn(canExpandProjectedItem && "z-20")}
             />
           ) : null}
           {createdThread ? (

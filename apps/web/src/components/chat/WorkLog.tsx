@@ -1,5 +1,3 @@
-
-
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import {
   createContext,
@@ -57,17 +55,13 @@ type RowContent = {
 const focusRingClassName =
   "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
-type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
-
-function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowContent & LineProps) {
+function WorkLogLine({ icon, label, trailing, wrapLabel }: RowContent) {
   const localized = label;
   return (
     <div
-      {...lineProps}
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
-        lineProps.role === "button" && focusRingClassName,
       )}
     >
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
@@ -127,13 +121,11 @@ export function WorkLogButton({
 }
 
 type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
-  toggle?: LineProps | undefined;
+  toggle?:
+    | (Pick<ComponentProps<"button">, "aria-label" | "aria-expanded"> & { onToggle: () => void })
+    | undefined;
 };
 
-/**
- * Div disclosure permits selectable detail and nested actions. `toggle` goes on
- * the header line only: assistive tech hides a button's children.
- */
 export function WorkLogRow({
   icon,
   label,
@@ -143,19 +135,32 @@ export function WorkLogRow({
   children,
   ...rowProps
 }: RowContent & RowProps) {
-  const className = useRowClassName(rowProps.onClick !== undefined, false);
+  const handleRowClick = toggle?.onToggle ?? rowProps.onClick;
+  const className = useRowClassName(handleRowClick !== undefined, false);
   const detailsId = useId();
   return (
-    <div {...rowProps} className={className}>
-      <WorkLogLine
-        aria-controls={toggle ? detailsId : undefined}
-        {...toggle}
-        icon={icon}
-        label={label}
-        trailing={trailing}
-        wrapLabel={wrapLabel}
-      />
-      {toggle ? <div id={detailsId}>{children}</div> : children}
+    <div {...rowProps} className={className} onClick={handleRowClick}>
+      {toggle ? (
+        <>
+          {/* Keep the full-row disclosure beside the links and other independent actions. */}
+          <div className="relative [&>div_:is(a,button,[role=button],[role=link])]:relative [&>div_:is(a,button,[role=button],[role=link])]:z-20">
+            <button
+              aria-label={toggle["aria-label"]}
+              aria-expanded={toggle["aria-expanded"]}
+              type="button"
+              aria-controls={detailsId}
+              className={cn("absolute inset-0 z-10 cursor-pointer", focusRingClassName)}
+            />
+            <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
+          </div>
+          <div id={detailsId}>{children}</div>
+        </>
+      ) : (
+        <>
+          <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
+          {children}
+        </>
+      )}
     </div>
   );
 }

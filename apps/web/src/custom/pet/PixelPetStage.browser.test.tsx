@@ -1,6 +1,6 @@
 import "~/index.css";
 import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { ComposerFloatAnchor } from "~/components/chat/ComposerBannerStack";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
@@ -14,6 +14,10 @@ vi.mock(import("./petPreferences"), async (importOriginal) => ({
   ...(await importOriginal()),
   usePetPreferences: vi.fn(),
 }));
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
 
 function RunningComposer({
   width,
@@ -59,6 +63,17 @@ function RunningComposer({
   );
 }
 
+it("unmounts the pet stage below 640px", async () => {
+  vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode: "vivid" });
+  await page.viewport(640, 800);
+  await using screen = await render(<RunningComposer width={360} />);
+  const stage = () => screen.container.querySelector("[data-pixel-pet-stage]");
+  await vi.waitFor(() => expect(stage()).not.toBeNull());
+
+  await page.viewport(375, 800);
+  await vi.waitFor(() => expect(stage()).toBeNull());
+});
+
 it.each([
   { mode: "vivid", reducedMotion: false, width: 600 },
   { mode: "quiet", reducedMotion: false, width: 600 },
@@ -66,7 +81,11 @@ it.each([
 ] as const)(
   "keeps pets and the running panel operable in $mode mode with reduced motion $reducedMotion",
   async ({ mode, reducedMotion, width }) => {
-    vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode });
+    vi.mocked(usePetPreferences).mockReturnValue({
+      ...DEFAULT_PET_PREFERENCES,
+      mode,
+      enabledPets: ["cat"],
+    });
     using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const matchMedia = window.matchMedia.bind(window);
     using _media = stubGlobal("matchMedia", (query: string) => {
@@ -106,6 +125,7 @@ it.each([
     await userEvent.pointer({ target: pet, keys: "[MouseRight]" });
     await userEvent.click(screen.getByRole("button", { name: "Feed donut" }));
     expect(bubble()).not.toBeNull();
+    expect(petIsClickable()).toBe(true);
 
     const dragStart = pet.getBoundingClientRect();
     try {

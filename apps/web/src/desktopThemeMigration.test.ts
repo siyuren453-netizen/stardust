@@ -20,6 +20,8 @@ describe("Stardust desktop appearance migration", () => {
     expect(getThemeDefinition("t3-chat")?.id).toBe("t3-chat");
     expect(DESKTOP_THEMES.map((theme) => theme.id)).toEqual([
       "stardust",
+      "glimmer-paper",
+      "glimmer-celadon",
       "ink",
       "graphite",
       "mist",
