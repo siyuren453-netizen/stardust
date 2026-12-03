@@ -31,6 +31,7 @@ import type {
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { backgroundSpan } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -913,7 +914,12 @@ export const make = Effect.gen(function* () {
         refreshUpstream: !Duration.isZero(configuredInterval),
         policyCwds: [...demandCwds.keys()],
         inputsAtLocalRead: inputsAtLocalReadRef,
-      }).pipe(Effect.provideService(VcsProcess.Background, true), Effect.exit);
+      }).pipe(
+        Effect.annotateSpans(backgroundSpan),
+        Effect.withSpan("VcsStatusBroadcaster.poll"),
+        Effect.provideService(VcsProcess.Background, true),
+        Effect.exit,
+      );
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
         yield* Ref.set(consecutiveFailuresRef, 0);

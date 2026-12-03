@@ -747,6 +747,14 @@ describe("serverSettings helpers", () => {
     );
   });
 
+  it("fetches every five minutes with the default background policy", () => {
+    expect(
+      Duration.toMillis(
+        resolveServerBackgroundActivitySettings(DEFAULT_SERVER_SETTINGS).automaticGitFetchInterval,
+      ),
+    ).toBe(300_000);
+  });
+
   it("turns legacy interval patches into custom background activity overrides", () => {
     const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       automaticGitFetchInterval: Duration.seconds(15),
