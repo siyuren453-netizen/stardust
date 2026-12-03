@@ -718,22 +718,21 @@
 
 .quota-sidebar-trigger {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
   width: 100%;
   border: 0;
   border-radius: 8px;
-  padding: 8px 9px;
+  padding: 4px 8px;
   background: transparent;
   color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
   outline: none;
   transition: background-color 120ms ease;
-}
-
-.quota-sidebar-trigger[data-collapsed="true"] {
-  padding: 6px 26px 6px 9px;
 }
 
 .quota-sidebar-trigger:hover {
@@ -744,73 +743,8 @@
   box-shadow: inset 0 0 0 1.5px var(--q-cobalt-ring);
 }
 
-.quota-sidebar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-right: 18px;
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-.quota-sidebar-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: var(--q-ink-3);
-  font-weight: 400;
-}
-
-.quota-sidebar-balance {
-  font-family: var(--glimmer-font-num, "SF Pro Rounded", "SF Pro Text", sans-serif);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--q-ink-1);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  min-width: 0;
-  max-width: 68%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 1;
-}
-
-.quota-summary-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  max-height: 120px;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-.quota-summary-row {
-  display: grid;
-  grid-template-columns: minmax(48px, auto) minmax(0, 1fr) max-content;
-  column-gap: 7px;
-  align-items: center;
-  min-height: 16px;
-  font-size: 11px;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-}
-
-.quota-summary-skeleton-row {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) 30px;
-  column-gap: 7px;
-  align-items: center;
-  height: 18px;
-}
-
 .quota-summary-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
   min-width: 0;
-  max-width: 5.5rem;
   color: var(--q-ink-2);
   font-weight: 400;
 }

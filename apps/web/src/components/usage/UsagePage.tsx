@@ -22,7 +22,6 @@ import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
-import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Atom } from "effect/reactivity";
 import {
   USAGE_CONTRACT_VERSION,
@@ -30,7 +29,13 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CircleAlertIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -82,6 +87,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
+import { SidebarInset } from "../ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 import { Toggle } from "../ui/toggle-group";
@@ -89,7 +95,9 @@ import { UsageSegments as ToggleGroup } from "./UsageSegments";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { useCloseAppModal } from "../sidebar/mainAppLocation";
+import { isElectron } from "~/env";
 import { UsageDiskChip } from "./UsageDiskChip";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -213,11 +221,11 @@ export function UsagePage() {
   const metric = preferences.metric === "disk" ? "cost" : preferences.metric;
   const showingLimits = metric === "limits";
   const navigate = useNavigate();
+  const closeUsage = useCloseAppModal();
   const [motionTick, setMotionTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
-  const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
@@ -306,7 +314,7 @@ export function UsagePage() {
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
-      modalActionsRef.current?.close();
+      void closeUsage();
       return;
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
@@ -391,16 +399,8 @@ export function UsagePage() {
       ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12)} ${uiText("to")} ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12)}`
       : `${formatDayShort(shownWindow.sinceDay)} ${uiText("to")} ${formatDayShort(shownWindow.untilDay)}`;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb
-        ariaLabel={copy("Usage breadcrumb")}
-        className="usage-breadcrumb min-w-0"
-      >
-        <li aria-current="page" className="shrink-0 font-medium">
-          <h1>{uiText("Usage")}</h1>
-        </li>
-      </WorkspaceBreadcrumb>
-      <div className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <div className="min-w-0">
           <UsageEnvironmentFilter
             environments={environments}
@@ -421,13 +421,23 @@ export function UsagePage() {
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
         </div>
+        {showingLimits && presentationsWithProviders.size > 0 ? (
+          <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
+            {uiText("Manage providers")}
+          </InlineButton>
+        ) : null}
       </div>
       {!showingLimits ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
         </span>
       ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+      <div
+        className={cn(
+          "ms-auto hidden shrink-0 items-center justify-end gap-2",
+          showingLimits ? "@lg/usage-header:flex" : "@4xl/usage-header:flex",
+        )}
+      >
         {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
@@ -494,7 +504,12 @@ export function UsagePage() {
           </Button>
         )}
       </div>
-      <div className="col-start-2 row-start-1 ms-auto flex flex-wrap items-center justify-end gap-2 @4xl/usage-header:hidden">
+      <div
+        className={cn(
+          "ms-auto flex flex-wrap items-center justify-end gap-2",
+          showingLimits ? "@lg/usage-header:hidden" : "@4xl/usage-header:hidden",
+        )}
+      >
         {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
@@ -575,22 +590,39 @@ export function UsagePage() {
     </div>
   );
   return (
-    <AppRouteModal label={uiText("Usage")} actionsRef={modalActionsRef}>
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <div
         data-usage-page
         className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
       >
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-start gap-1 border-b ps-3 pe-2 @sm/usage-header:ps-5 [&>[data-slot=button]]:mt-2">
-          {topbarContent}
+        <WorkspacePageHeader electron={isElectron} className="border-b">
+          <div className="shrink-0 [-webkit-app-region:no-drag]">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={uiText("Back")}
+              onClick={() => void closeUsage()}
+            >
+              <ArrowLeftIcon aria-hidden />
+            </Button>
+          </div>
+          <WorkspaceBreadcrumb
+            ariaLabel={copy("Usage breadcrumb")}
+            className="usage-breadcrumb min-w-0"
+          >
+            <li aria-current="page" className="shrink-0 font-medium">
+              <h1>{uiText("Usage")}</h1>
+            </li>
+          </WorkspaceBreadcrumb>
           {isRefreshing || showingKept || (shown !== null && isPartial) ? (
             <span className="usage-updating" role="status">
               {uiText("Updating")}
             </span>
           ) : null}
-          <AppRouteModalClose />
-        </header>
+        </WorkspacePageHeader>
         <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer width="wide" data-slot="workspace-page-container">
+          <WorkspacePageContainer width="expanded" data-slot="workspace-page-container">
+            <div className="@container/usage-header min-w-0">{topbarContent}</div>
             <UsageMotion
               replay={usageReplayKey(metric, 0)}
               dataKey={`${shownWindow.sinceDay}:${shownWindow.untilDay}:${shownWindow.sinceTime ?? ""}`}
@@ -681,7 +713,7 @@ export function UsagePage() {
           }}
         />
       ) : null}
-    </AppRouteModal>
+    </SidebarInset>
   );
 }
 function UsageOverview({

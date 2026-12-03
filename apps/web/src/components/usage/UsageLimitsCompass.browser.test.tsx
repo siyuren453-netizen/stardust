@@ -19,7 +19,7 @@ import "./usagePresentation.css";
 
 const mock = vi.hoisted(() => ({
   returnTarget: null as ReturnType<
-    typeof import("../sidebar/mainAppLocation").getAppModalReturnThreadTarget
+    typeof import("../sidebar/mainAppLocation").getUsageReturnThreadTarget
   >,
   threadShells: [] as ReturnType<typeof import("~/state/entities").readThreadShells>,
 }));
@@ -32,7 +32,7 @@ vi.mock(import("../../state/session"), async (original) => ({
 
 vi.mock(import("../sidebar/mainAppLocation"), async (original) => ({
   ...(await original()),
-  getAppModalReturnThreadTarget: () => mock.returnTarget,
+  getUsageReturnThreadTarget: () => mock.returnTarget,
 }));
 
 vi.mock(import("~/state/entities"), async (original) => ({

@@ -13,7 +13,7 @@ import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraf
 import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { useUiText } from "~/i18n/useUiText";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { getAppModalReturnThreadTarget } from "../sidebar/mainAppLocation";
+import { getUsageReturnThreadTarget } from "../sidebar/mainAppLocation";
 import { needsQuotaAttention, summarizeHealth, type PoolHealth } from "./limitsHealthModel";
 
 type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
@@ -181,10 +181,7 @@ function resolveProviderSelectionForEnvironment(
   );
 }
 
-/**
- * Sets the composer draft's model selection on the current or most recent thread
- * without modifying sticky/default model preferences.
- */
+/** Sets the next model on the thread or draft that opened Usage. */
 function applyBackupForNextMessage(
   pool: LimitPool,
   presentations: LimitPresentations,
@@ -201,8 +198,7 @@ function applyBackupForNextMessage(
     return { applied: true, target, selection };
   };
 
-  // 1. Prefer the exact thread or draft over which the Usage modal opened.
-  const returnTarget = getAppModalReturnThreadTarget();
+  const returnTarget = getUsageReturnThreadTarget();
   if (returnTarget?.kind === "server") {
     const applied = tryTarget(returnTarget.threadRef, returnTarget.threadRef.environmentId);
     if (applied) return applied;

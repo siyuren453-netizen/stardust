@@ -55,7 +55,6 @@ const readAccounts: (
 const antigravityDisplayName = "Antigravity (Gemini)";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
-export const SIDEBAR_QUOTA_COLLAPSED_KEY = "stardust:sidebar-quota-collapsed";
 /** Remaining percentage at or below which quota turns amber warning (used >= 70%). */
 export const SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT = 30;
 /** Remaining percentage at or below which quota turns coral-red alert (used >= 85%). */

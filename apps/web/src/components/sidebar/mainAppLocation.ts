@@ -4,14 +4,15 @@ import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
-/** Settings and Usage open as modals over the last main-app view. */
+/** Settings opens as a modal over the last main-app view. */
 export function isAppModalPage(pathname: string) {
-  return pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/usage";
+  return pathname === "/settings" || pathname.startsWith("/settings/");
 }
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
+    pathname === "/usage" ||
     pathname === "/pull-requests" ||
     pathname === "/issues" ||
     pathname === "/workflows" ||
@@ -29,10 +30,15 @@ export function isSidebarUtilityPage(pathname: string) {
 // are still recorded; they are real app URLs, so returning to one is harmless.
 const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
 
+type ReturnLocation = {
+  readonly href: string;
+  readonly historyIndex: number | null;
+  readonly threadTarget: ThreadRouteTarget | null;
+};
+
 let mainAppHref: string | null = null;
-let appModalReturnHref: string | null = null;
-let appModalReturnHistoryIndex: number | null = null;
-let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
+let appModalReturnLocation: ReturnLocation | null = null;
+let usageReturnLocation: ReturnLocation | null = null;
 let initialHistoryIndex = 0;
 
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
@@ -42,22 +48,28 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     const { pathname } = router.state.location;
     if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
-    appModalReturnHref = href;
-    // Only an entry that is exactly the return location can be stepped back to.
-    appModalReturnHistoryIndex =
-      href === router.state.location.href ? router.state.location.state.__TSR_index : null;
-    appModalReturnThreadTarget = resolveThreadRouteTarget(
-      router.state.matches.at(-1)?.params ?? {},
-    );
+    const returnLocation = {
+      href,
+      // Only an entry that is exactly the return location can be stepped back to.
+      historyIndex:
+        href === router.state.location.href ? router.state.location.state.__TSR_index : null,
+      threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+    };
+    appModalReturnLocation = returnLocation;
+    if (pathname !== "/usage") usageReturnLocation = returnLocation;
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
   return router.subscribe("onResolved", record);
 }
 
-/** The thread Settings or Usage opened over, for views mounted while the modal is open. */
+/** The thread Settings opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
-  return appModalReturnThreadTarget;
+  return appModalReturnLocation?.threadTarget ?? null;
+}
+
+export function getUsageReturnThreadTarget() {
+  return usageReturnLocation?.threadTarget ?? null;
 }
 
 export function getMainAppHref() {
@@ -74,8 +86,10 @@ export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
-    const returnIndex = appModalReturnHistoryIndex ?? 0;
+    const returnLocation =
+      router.state.location.pathname === "/usage" ? usageReturnLocation : appModalReturnLocation;
+    const href = returnLocation?.href ?? mainAppHref ?? "/";
+    const returnIndex = returnLocation?.historyIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Stepping back past this document's first entry reloads the page. Written as a negated
     // comparison so a missing (NaN) history index also falls back to client navigation.

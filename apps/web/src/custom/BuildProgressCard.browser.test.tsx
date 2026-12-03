@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { testUiLocale } from "../../test/uiLocale";
@@ -120,10 +121,11 @@ function setup(
 }
 
 describe("BuildProgressCard", () => {
-  it("adds no content when there are no build jobs", async () => {
-    const { sendJobs } = setup();
+  it("has zero footer height when only completed jobs and history remain", async () => {
+    const completed = job({ status: "succeeded", finishedAtMs: SERVER_NOW_MS });
+    const { sendJobs } = setup([completed], [completed]);
     await using screen = await render(<BuildProgressCard />);
-    await act(() => sendJobs([]));
+    await act(() => sendJobs([completed], [completed]));
     expect(screen.container).toBeEmptyDOMElement();
   });
 
@@ -134,6 +136,9 @@ describe("BuildProgressCard", () => {
     const { sendJobs } = setup([initialJob]);
     await using screen = await render(<BuildProgressCard />);
     await expect.element(screen.getByText("42%", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("progressbar")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /42%/ }).click();
+    const details = page.getByRole("dialog");
 
     const secondJob = job({
       jobId: "job-2",
@@ -145,14 +150,14 @@ describe("BuildProgressCard", () => {
     });
     await act(() => sendJobs([{ ...initialJob, stage: "signing", percent: 59 }, secondJob]));
 
-    await expect.element(screen.getByRole("heading", { name: "正在打包 · 2 项" })).toBeVisible();
-    await expect.element(screen.getByText("59%", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("76%", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("签名中", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("预计还需 30 秒", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("预计还需 1 分 30 秒", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /正在打包 · 2 项/ })).toBeVisible();
+    await expect.element(details.getByText("59%", { exact: true })).toBeVisible();
+    await expect.element(details.getByText("76%", { exact: true })).toBeVisible();
+    await expect.element(details.getByText("签名中", { exact: true })).toBeVisible();
+    await expect.element(details.getByText("预计还需 30 秒", { exact: true })).toBeVisible();
+    await expect.element(details.getByText("预计还需 1 分 30 秒", { exact: true })).toBeVisible();
     await expect
-      .element(screen.getByRole("progressbar", { name: "Surge Verge · Windows · v0.8.99" }))
+      .element(details.getByRole("progressbar", { name: "Surge Verge · Windows · v0.8.99" }))
       .toHaveAttribute("aria-valuenow", "76");
   });
 
@@ -163,21 +168,30 @@ describe("BuildProgressCard", () => {
     using _timers = fakeTimers();
     using hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     await act(() => sendJobs([job()]));
-    expect(screen.container.textContent).toContain("预计还需 30 秒");
+    await act(() => screen.container.querySelector("button")!.click());
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 30 秒",
+    );
 
     await act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.container.textContent).toContain("预计还需 29 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 29 秒",
+    );
 
     hidden.mockReturnValue(true);
     await act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
       vi.advanceTimersByTime(3_000);
     });
-    expect(screen.container.textContent).toContain("预计还需 29 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 29 秒",
+    );
 
     hidden.mockReturnValue(false);
     await act(() => document.dispatchEvent(new Event("visibilitychange")));
-    expect(screen.container.textContent).toContain("预计还需 26 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 26 秒",
+    );
   });
 
   it("shows the total time and failure reason and dismisses both records", async () => {
@@ -187,17 +201,19 @@ describe("BuildProgressCard", () => {
       job({ jobId: "job-2", status: "failed", error: "签名失败", estimatedRemainingMs: null }),
     ]);
     await using screen = await render(<BuildProgressCard />);
-    const elapsed = screen.getByText("已完成 · 用时 40 秒");
-    const failure = screen.getByText("签名失败", { exact: true });
+    await screen.getByRole("button").click();
+    const details = page.getByRole("dialog");
+    const elapsed = details.getByText("已完成 · 用时 40 秒");
+    const failure = details.getByText("签名失败", { exact: true });
     await expect.element(elapsed).toBeVisible();
     await expect.element(failure).toBeVisible();
 
-    const dismiss = screen.getByRole("button", { name: "关闭打包记录" }).first();
+    const dismiss = details.getByRole("button", { name: "关闭打包记录" }).first();
     await dismiss.click();
     await expect.element(elapsed).not.toBeInTheDocument();
     await expect.element(failure).toBeVisible();
     await dismiss.click();
-    await expect.element(screen.getByRole("region", { name: "打包进度" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
     for (const jobId of ["job-1", "job-2"]) {
       expect(fetchApi).toHaveBeenCalledWith(
         `${API_BASE}/jobs/${jobId}`,
@@ -232,16 +248,17 @@ describe("BuildProgressCard", () => {
       }),
     ];
     const { fetchApi } = setup([], historyJobs);
-    await using screen = await render(<BuildProgressCard />);
+    await using screen = await render(<BuildProgressCard historyOnly />);
 
-    await screen.getByRole("button", { name: "历史 (2)" }).click();
-    await expect.element(screen.getByText("桌面端安装包")).toBeVisible();
-    await expect.element(screen.getByText("移动端构建")).toBeVisible();
+    await screen.getByRole("button", { name: "打包记录" }).click();
+    const details = page.getByRole("dialog");
+    await expect.element(details.getByText("桌面端安装包")).toBeVisible();
+    await expect.element(details.getByText("移动端构建")).toBeVisible();
 
-    await screen.getByRole("button", { name: "查看尾部报错" }).click();
-    await expect.element(screen.getByText(/Task :app:bundleRelease FAILED/)).toBeVisible();
+    await details.getByRole("button", { name: "查看尾部报错" }).click();
+    await expect.element(details.getByText(/Task :app:bundleRelease FAILED/)).toBeVisible();
 
-    await screen.getByRole("button", { name: "推到中转箱" }).click();
+    await details.getByRole("button", { name: "推到中转箱" }).click();
     expect(fetchApi).toHaveBeenCalledWith(
       `${API_BASE}/hist-ok/push-transfer`,
       expect.objectContaining({
@@ -251,7 +268,7 @@ describe("BuildProgressCard", () => {
     );
 
     const router = screen.router!;
-    await screen.getByRole("button", { name: "来源会话" }).click();
+    await details.getByRole("button", { name: "来源会话" }).click();
     await vi.waitFor(() =>
       expect(router.state.location.pathname).toBe("/build-host/thread-release-1"),
     );
@@ -299,10 +316,11 @@ describe("BuildProgressCard", () => {
       });
 
       await using screen = await render(<BuildProgressCard />);
-      await expect.element(screen.getByText("甲构建")).toBeVisible();
-      await expect.element(screen.getByText("乙构建")).toBeVisible();
-      await expect.element(screen.getByText("主机甲")).toBeVisible();
-      await expect.element(screen.getByText("主机乙")).toBeVisible();
+      await screen.getByRole("button", { name: /正在打包/ }).click();
+      await expect.element(page.getByText("甲构建")).toBeVisible();
+      await expect.element(page.getByText("乙构建")).toBeVisible();
+      await expect.element(page.getByText("主机甲")).toBeVisible();
+      await expect.element(page.getByText("主机乙")).toBeVisible();
     } finally {
       mockHostState.hosts = previousHosts;
     }
@@ -328,21 +346,34 @@ describe("BuildProgressCard", () => {
         }),
       ]),
     );
-    expect(screen.container.textContent).toContain("准备中");
-    expect(screen.container.textContent).toContain("预计还需 2 秒");
+    await act(() => screen.container.querySelector("button")!.click());
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain("准备中");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 2 秒",
+    );
 
     await act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.container.textContent).toContain("准备中");
-    expect(screen.container.textContent).toContain("预计还需 1 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain("准备中");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "预计还需 1 秒",
+    );
 
     await act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.container.textContent).not.toContain("预计还需 0 秒");
-    expect(screen.container.textContent).not.toContain("准备中");
-    expect(screen.container.textContent).toContain("构建中");
-    expect(screen.container.textContent).toContain("已耗时 1 分 00 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "预计还需 0 秒",
+    );
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "准备中",
+    );
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain("构建中");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "已耗时 1 分 00 秒",
+    );
 
     await act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.container.textContent).toContain("已耗时 1 分 01 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "已耗时 1 分 01 秒",
+    );
 
     // 2. Server snapshot already over ETA (estimatedRemainingMs: 0, 11m 20s elapsed) renders "构建中" + "已耗时 11 分 20 秒".
     await act(() =>
@@ -357,13 +388,21 @@ describe("BuildProgressCard", () => {
         }),
       ]),
     );
-    expect(screen.container.textContent).not.toContain("预计还需 0 秒");
-    expect(screen.container.textContent).not.toContain("准备中");
-    expect(screen.container.textContent).toContain("构建中");
-    expect(screen.container.textContent).toContain("已耗时 11 分 20 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "预计还需 0 秒",
+    );
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "准备中",
+    );
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain("构建中");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "已耗时 11 分 20 秒",
+    );
 
     await act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.container.textContent).toContain("已耗时 11 分 21 秒");
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).toContain(
+      "已耗时 11 分 21 秒",
+    );
   });
 
   it("renders English Building and live Elapsed copy when preparing job runs past ETA", async () => {
@@ -379,9 +418,14 @@ describe("BuildProgressCard", () => {
       }),
     ]);
     await using screen = await render(<BuildProgressCard />);
-    await expect.element(screen.getByText("Building", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Elapsed 11m 20s", { exact: true })).toBeVisible();
-    expect(screen.container.textContent).not.toContain("0s left");
-    expect(screen.container.textContent).not.toContain("Preparing");
+    await screen.getByRole("button", { name: /Building/ }).click();
+    await expect.element(page.getByText("Building", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Elapsed 11m 20s", { exact: true })).toBeVisible();
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "0s left",
+    );
+    expect(document.querySelector("[data-slot=popover-popup]")?.textContent).not.toContain(
+      "Preparing",
+    );
   });
 });

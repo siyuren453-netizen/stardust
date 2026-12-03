@@ -227,7 +227,7 @@ function ChatRouteLayout() {
 
   const effectiveWorkbenchKeepAliveHidden = !workbenchVisible && deferredWorkbenchHidden;
 
-  // Keep the last non-modal keep-alive utility page visible behind /settings and /usage modals.
+  // Keep the last non-modal keep-alive utility page visible behind Settings.
   const [backgroundUtilityPage, setBackgroundUtilityPage] = useState<KeepAliveUtilityPage | null>(
     routeKeepAliveUtilityPage,
   );

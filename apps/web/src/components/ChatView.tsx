@@ -36,6 +36,7 @@ import { onToggleThreadPanelRequest } from "../threadPanelBus";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useLocale, useMessages } from "gt-react";
+import { GitCompareArrowsIcon } from "lucide-react";
 import type { ThreadFailureActionKind } from "@t3tools/shared/failureDiagnostics";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
@@ -364,7 +365,8 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ChatHeader } from "./chat/ChatHeader";
 import { TopbarDiffPill } from "./chat/TopbarDiffPill";
-import { QuotaTopbar } from "./usage/QuotaTopbar";
+import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { consumeSideChatComposerFocus, useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -4117,36 +4119,48 @@ export default function ChatView(props: ChatViewProps) {
       showSplitWorkbenchControl={!splitPane && !isMobile}
     />
   );
-  const topbarTelemetryControls = !isMobile ? (
-    <div
-      data-chat-header-telemetry=""
-      className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
-    >
-      <QuotaTopbar />
-      {isServerThread && diffAvailable ? (
-        <TopbarDiffPill
-          environmentId={environmentId}
-          cwd={gitStatusCwd}
-          diffOpen={diffOpen}
-          onToggleDiff={onToggleDiffStable}
-        />
-      ) : null}
-    </div>
-  ) : null;
+  const diffUsesPaneToolbar = splitManagedHeader || paneToolbarTarget !== null;
+  const topbarDiffControl =
+    !isMobile && isServerThread && diffAvailable ? (
+      <>
+        <div
+          className={cn(
+            "hidden",
+            diffUsesPaneToolbar ? "lg:flex" : "@min-[40rem]/quota-header:flex",
+          )}
+        >
+          <TopbarDiffPill
+            environmentId={environmentId}
+            cwd={gitStatusCwd}
+            diffOpen={diffOpen}
+            onToggleDiff={onToggleDiffStable}
+          />
+        </div>
+        <div className={diffUsesPaneToolbar ? "lg:hidden" : "@min-[40rem]/quota-header:hidden"}>
+          <SharedTooltipTrigger
+            label={gt("Toggle code changes panel")}
+            side="bottom"
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-pressed={diffOpen}
+                aria-label={gt("Toggle code changes panel")}
+                onClick={onToggleDiffStable}
+              />
+            }
+          >
+            <GitCompareArrowsIcon aria-hidden />
+          </SharedTooltipTrigger>
+        </div>
+      </>
+    ) : null;
   const paneToolbarControls =
     paneToolbarTarget !== null && !rightPanelControlsInPanel
       ? createPortal(
           <>
-            {!isMobile && !splitPane ? (
-              topbarTelemetryControls
-            ) : !isMobile && isServerThread && diffAvailable ? (
-              <TopbarDiffPill
-                environmentId={environmentId}
-                cwd={gitStatusCwd}
-                diffOpen={diffOpen}
-                onToggleDiff={onToggleDiffStable}
-              />
-            ) : null}
+            {topbarDiffControl}
             {swarmBoardControl}
             {rightPanelOpen && !shouldUsePlanSidebarSheet && !rightPanelFillsPane ? (
               <RightPanelMaximizeControl
@@ -4177,7 +4191,7 @@ export default function ChatView(props: ChatViewProps) {
       onToggleMaximized={toggleRightPanelMaximizedStable}
     >
       <div className="flex h-full items-center gap-1.5">
-        {splitManagedHeader ? topbarTelemetryControls : null}
+        {splitManagedHeader ? topbarDiffControl : null}
         {splitManagedHeader ? swarmBoardControl : null}
         {panelToggleControls}
       </div>
@@ -4287,7 +4301,7 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
-            {!isMobile ? (
+            {topbarDiffControl ? (
               <div
                 data-chat-header-telemetry=""
                 className={cn(
@@ -4295,15 +4309,7 @@ export default function ChatView(props: ChatViewProps) {
                   inlineRightPanelOwnsTitleBar && "pr-10",
                 )}
               >
-                <QuotaTopbar />
-                {isServerThread && diffAvailable ? (
-                  <TopbarDiffPill
-                    environmentId={environmentId}
-                    cwd={gitStatusCwd}
-                    diffOpen={diffOpen}
-                    onToggleDiff={onToggleDiffStable}
-                  />
-                ) : null}
+                {topbarDiffControl}
               </div>
             ) : null}
           </header>
@@ -4870,23 +4876,17 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </ComposerSurface.Host>
                         {isServerThread && serverProjection && activeThreadShell ? (
-                          <div
-                            data-session-stats-dock
-                            className="pointer-events-auto max-md:hidden"
-                          >
-                            <SessionStatsBar
-                              projection={serverProjection}
-                              environmentId={environmentId}
-                              threadId={threadId}
-                              itemCount={activeThreadShell.itemCount}
-                              disconnected={Boolean(activeEnvironmentUnavailable)}
-                              hasComposerContextRing={Boolean(
-                                activeWorkspaceRoot &&
-                                settings.longConversationReminderEnabled &&
-                                activeThread.lineage.relationshipToParent !== "subagent",
-                              )}
-                            />
-                          </div>
+                          <SessionStatsBar
+                            projection={serverProjection}
+                            environmentId={environmentId}
+                            threadId={threadId}
+                            disconnected={Boolean(activeEnvironmentUnavailable)}
+                            hasComposerContextRing={Boolean(
+                              activeWorkspaceRoot &&
+                              settings.longConversationReminderEnabled &&
+                              activeThread.lineage.relationshipToParent !== "subagent",
+                            )}
+                          />
                         ) : null}
                         <div className="min-h-0">
                           <div

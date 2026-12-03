@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
 import { toastManager } from "../components/ui/toast";
 import { useUiText } from "../i18n/useUiText";
 import { setBuildTaskbarProgress } from "../threadNotifications";
@@ -184,7 +185,7 @@ function BuildProgressJobRow({
               </Badge>
             ) : null}
           </div>
-          <p className="wrap-anywhere text-2xs text-sidebar-muted-foreground">
+          <p className="wrap-anywhere text-xs text-sidebar-muted-foreground">
             {job.label ? identity : `${platform} · ${job.version}`}
           </p>
         </div>
@@ -215,13 +216,13 @@ function BuildProgressJobRow({
           >
             <div className="h-full rounded-full bg-info" style={{ width: `${percent}%` }} />
           </div>
-          <div className="flex flex-wrap justify-between gap-x-2 text-2xs text-sidebar-muted-foreground">
+          <div className="flex flex-wrap justify-between gap-x-2 text-xs text-sidebar-muted-foreground">
             <span className="min-w-0 wrap-anywhere">{stageText}</span>
             <span className="shrink-0 tabular-nums">{runningTimeText}</span>
           </div>
         </>
       ) : job.status === "succeeded" ? (
-        <p className="text-2xs text-sidebar-muted-foreground">
+        <p className="text-xs text-sidebar-muted-foreground">
           {text("Completed in {duration}", {
             duration: formatBuildElapsed(
               job.startedAtMs,
@@ -232,7 +233,7 @@ function BuildProgressJobRow({
         </p>
       ) : (
         <div className="space-y-1">
-          <p className="wrap-anywhere text-2xs text-destructive">
+          <p className="wrap-anywhere text-xs text-destructive">
             {job.error || text("Build failed")}
           </p>
           {tailError ? (
@@ -241,7 +242,7 @@ function BuildProgressJobRow({
                 type="button"
                 aria-expanded={tailExpanded}
                 onClick={() => setTailExpanded((prev) => !prev)}
-                className="inline-flex cursor-pointer items-center gap-1 text-2xs text-destructive/90 underline-offset-2 hover:underline"
+                className="inline-flex min-h-6 cursor-pointer items-center gap-1 text-xs text-destructive/90 underline-offset-2 hover:underline"
               >
                 {tailExpanded ? (
                   <ChevronDownIcon className="size-3" aria-hidden />
@@ -255,7 +256,7 @@ function BuildProgressJobRow({
               {tailExpanded ? (
                 <pre
                   data-slot="build-tail-error"
-                  className="max-h-36 overflow-auto rounded-md border border-destructive/20 bg-destructive/5 p-1.5 font-mono text-2xs whitespace-pre-wrap break-all text-destructive"
+                  className="max-h-36 overflow-auto rounded-md border border-destructive/20 bg-destructive/5 p-1.5 font-mono text-xs whitespace-pre-wrap break-all text-destructive"
                 >
                   {tailError}
                 </pre>
@@ -268,14 +269,14 @@ function BuildProgressJobRow({
       {sourceThreadId || (job.status === "succeeded" && artifactPath && canPushTransfer) ? (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {sourceThreadId ? (
-            <Button size="micro" variant="ghost-muted" onClick={openSourceThread}>
+            <Button size="compact" variant="ghost-muted" onClick={openSourceThread}>
               <ExternalLinkIcon aria-hidden />
               <span>{ergonomics("Source thread")}</span>
             </Button>
           ) : null}
           {job.status === "succeeded" && artifactPath && canPushTransfer ? (
             <Button
-              size="micro"
+              size="compact"
               variant="outline"
               disabled={pushing}
               onClick={() => void handlePushTransfer()}
@@ -300,6 +301,7 @@ function BuildProgressMultiHost({
   readableTargets,
   operableIds,
   showHostBadge,
+  historyOnly,
 }: {
   readonly readableTargets: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -307,6 +309,7 @@ function BuildProgressMultiHost({
   }>;
   readonly operableIds: ReadonlySet<EnvironmentId>;
   readonly showHostBadge: boolean;
+  readonly historyOnly: boolean;
 }) {
   const text = useUiText();
   const { t: ergonomics } = useErgonomicsText();
@@ -314,6 +317,7 @@ function BuildProgressMultiHost({
     {},
   );
   const [nowMs, setNowMs] = useState(0);
+  const [open, setOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const envIdsKey = readableTargets.map((target) => target.environmentId).join("\n");
@@ -380,15 +384,18 @@ function BuildProgressMultiHost({
     activeEntries.map((entry) => entry.job),
   );
   const runningCount = taskbarProgress.runningCount;
-  const hasRunningJobs = runningCount > 0;
+  const hasRunningJobs = !historyOnly && runningCount > 0;
+  const hasFailedJobs = activeEntries.some(({ job }) => job.status === "failed");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs aggregate running build progress to the Electron native taskbar bridge
   useEffect(() => {
-    setBuildTaskbarProgress(taskbarProgress.progress, taskbarProgress.runningCount);
-  }, [taskbarProgress.progress, taskbarProgress.runningCount]);
+    if (!historyOnly) setBuildTaskbarProgress(taskbarProgress.progress, runningCount);
+  }, [historyOnly, taskbarProgress.progress, runningCount]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets native taskbar build progress when the build progress card unmounts
-  useEffect(() => () => setBuildTaskbarProgress(null, 0), []);
+  useEffect(() => {
+    if (!historyOnly) return () => setBuildTaskbarProgress(null, 0);
+  }, [historyOnly]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the local ETA only while visible
   useEffect(() => {
@@ -410,87 +417,114 @@ function BuildProgressMultiHost({
     };
   }, [hasRunningJobs]);
 
-  if (activeEntries.length === 0 && recentHistory.length === 0) return null;
+  const finishingOpenJob = open && (activeEntries.length > 0 || recentHistory.length > 0);
+  if (
+    historyOnly
+      ? recentHistory.length === 0
+      : !hasRunningJobs && !hasFailedJobs && !finishingOpenJob
+  ) {
+    return null;
+  }
+  const label = historyOnly
+    ? text("Build records")
+    : hasRunningJobs
+      ? text("Building · {count}", { count: runningCount })
+      : hasFailedJobs
+        ? text("Build failed")
+        : text("Build records");
 
   return (
-    <section
-      aria-label={text("Build progress")}
-      className="space-y-2 rounded-lg border border-sidebar-border bg-sidebar-control-surface p-2.5 text-xs"
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setHistoryOpen(false);
+      }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
-          <PackageIcon className="size-3.5 shrink-0 text-info-foreground" aria-hidden />
-          <span className="truncate">
-            {hasRunningJobs
-              ? text("Building · {count}", { count: runningCount })
-              : text("Build records")}
+      <PopoverTrigger
+        render={<Button size="compact" variant="ghost-muted" className="w-full justify-start" />}
+      >
+        {historyOnly ? <HistoryIcon aria-hidden /> : <PackageIcon aria-hidden />}
+        <span className="min-w-0 truncate">{label}</span>
+        {hasRunningJobs ? (
+          <span className="ml-auto shrink-0 tabular-nums text-info-foreground">
+            {Math.round((taskbarProgress.progress ?? 0) * 100)}%
           </span>
-        </h2>
-        {recentHistory.length > 0 ? (
-          <Button
-            size="micro"
-            variant="ghost-muted"
-            aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen((prev) => !prev)}
-          >
-            <HistoryIcon aria-hidden />
-            <span>{ergonomics("History ({count})", { count: recentHistory.length })}</span>
-          </Button>
         ) : null}
-      </div>
-
-      {activeEntries.length > 0 ? (
-        <ul className="max-h-52 space-y-2 overflow-y-auto">
-          {activeEntries.map((entry) => {
-            const canOperate = operableIds.has(entry.environmentId);
-            return (
-              <BuildProgressJobRow
-                key={`${entry.environmentId}:${entry.job.jobId}`}
-                job={entry.job}
-                serverNowMs={entry.serverNowMs}
-                environmentId={entry.environmentId}
-                hostLabel={entry.hostLabel}
-                showHostBadge={showHostBadge}
-                elapsedSinceSnapshotMs={nowMs - entry.receivedAtMs}
-                canDismiss={canOperate}
-                canPushTransfer={canOperate}
-              />
-            );
-          })}
-        </ul>
-      ) : null}
-
-      {historyOpen && recentHistory.length > 0 ? (
-        <div
-          data-slot="build-history-drawer"
-          className="space-y-1.5 border-sidebar-border border-t pt-2"
-        >
-          <p className="text-2xs font-medium text-sidebar-muted-foreground">
-            {ergonomics("Recent completed builds ({count})", { count: recentHistory.length })}
-          </p>
-          <ul className="max-h-56 space-y-2 overflow-y-auto">
-            {recentHistory.map((entry) => (
-              <BuildProgressJobRow
-                key={`history:${entry.environmentId}:${entry.job.jobId}:${entry.job.finishedAtMs ?? entry.job.updatedAtMs}`}
-                job={entry.job}
-                serverNowMs={entry.serverNowMs}
-                environmentId={entry.environmentId}
-                hostLabel={entry.hostLabel}
-                showHostBadge={showHostBadge}
-                elapsedSinceSnapshotMs={0}
-                canDismiss={false}
-                canPushTransfer={operableIds.has(entry.environmentId)}
-                isHistoryRow
-              />
-            ))}
-          </ul>
+      </PopoverTrigger>
+      <PopoverPopup side="right" align="end" width="sm" padding="compact">
+        <div className="flex items-center justify-between gap-2">
+          <PopoverTitle>
+            {historyOnly ? text("Build records") : text("Build progress")}
+          </PopoverTitle>
+          {!historyOnly && recentHistory.length > 0 ? (
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((prev) => !prev)}
+            >
+              <HistoryIcon aria-hidden />
+              <span>{ergonomics("History ({count})", { count: recentHistory.length })}</span>
+            </Button>
+          ) : null}
         </div>
-      ) : null}
-    </section>
+
+        {!historyOnly && activeEntries.length > 0 ? (
+          <ul className="max-h-52 space-y-2 overflow-y-auto">
+            {activeEntries.map((entry) => {
+              const canOperate = operableIds.has(entry.environmentId);
+              return (
+                <BuildProgressJobRow
+                  key={`${entry.environmentId}:${entry.job.jobId}`}
+                  job={entry.job}
+                  serverNowMs={entry.serverNowMs}
+                  environmentId={entry.environmentId}
+                  hostLabel={entry.hostLabel}
+                  showHostBadge={showHostBadge}
+                  elapsedSinceSnapshotMs={nowMs - entry.receivedAtMs}
+                  canDismiss={canOperate}
+                  canPushTransfer={canOperate}
+                />
+              );
+            })}
+          </ul>
+        ) : null}
+
+        {(historyOnly || historyOpen) && recentHistory.length > 0 ? (
+          <div
+            data-slot="build-history-drawer"
+            className="space-y-1.5 border-sidebar-border border-t pt-2"
+          >
+            <p className="text-xs font-medium text-sidebar-muted-foreground">
+              {ergonomics("Recent completed builds ({count})", { count: recentHistory.length })}
+            </p>
+            <ul className="max-h-56 space-y-2 overflow-y-auto">
+              {recentHistory.map((entry) => (
+                <BuildProgressJobRow
+                  key={`history:${entry.environmentId}:${entry.job.jobId}:${entry.job.finishedAtMs ?? entry.job.updatedAtMs}`}
+                  job={entry.job}
+                  serverNowMs={entry.serverNowMs}
+                  environmentId={entry.environmentId}
+                  hostLabel={entry.hostLabel}
+                  showHostBadge={showHostBadge}
+                  elapsedSinceSnapshotMs={0}
+                  canDismiss={false}
+                  canPushTransfer={operableIds.has(entry.environmentId)}
+                  isHistoryRow
+                />
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </PopoverPopup>
+    </Popover>
   );
 }
 
-export function BuildProgressCard() {
+export function BuildProgressCard({
+  historyOnly = false,
+}: { readonly historyOnly?: boolean } = {}) {
   const { targets, isMultiHost } = useMultiHostEnvironments();
   const { allowedTargets: readableTargets } = useScopedMultiHostTargets(
     targets,
@@ -508,6 +542,7 @@ export function BuildProgressCard() {
       readableTargets={readableTargets}
       operableIds={operableIds}
       showHostBadge={isMultiHost}
+      historyOnly={historyOnly}
     />
   );
 }

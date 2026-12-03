@@ -486,7 +486,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             {showCompactNoticeDot ? (
               <>
                 <div className="mt-2 flex flex-col gap-1.5">
-                  <span className="px-1 text-2xs font-medium text-muted-foreground">
+                  <span className="px-1 text-xs font-medium text-muted-foreground">
                     {customT("Updates & notices")}
                   </span>
                   {hasUpdateNotice ? (
@@ -510,6 +510,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               </>
             ) : null}
             <div className="mt-2 flex flex-col gap-0.5">
+              {moreOpen ? <BuildProgressCard historyOnly /> : null}
               {compactSidebar ? (
                 <Button
                   size="sm"
