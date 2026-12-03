@@ -46,6 +46,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { WorkLogRow } from "./WorkLog";
 import {
   THOUGHT_PREVIEW_MAX_LENGTH,
   THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
@@ -71,6 +72,54 @@ const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
   data: null as unknown,
 }));
+
+it("expands a work log with Enter and Space while keeping row actions independent", async () => {
+  const openChat = vi.fn();
+  function Fixture() {
+    const [expanded, setExpanded] = useState(false);
+    return (
+      <WorkLogRow
+        label="Work log"
+        toggle={{
+          "aria-label": "Work log",
+          "aria-expanded": expanded,
+          onToggle: () => setExpanded((value) => !value),
+        }}
+        trailing={
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              openChat();
+            }}
+          >
+            Open chat
+          </button>
+        }
+      >
+        {expanded ? <p>Tool output</p> : null}
+      </WorkLogRow>
+    );
+  }
+
+  await using screen = await render(<Fixture />);
+  const disclosure = screen.getByRole("button", { name: "Work log" });
+  const action = screen.getByRole("button", { name: "Open chat" });
+  await userEvent.tab();
+  await expect.element(disclosure).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("Tool output")).toBeVisible();
+  await userEvent.keyboard(" ");
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+
+  await userEvent.tab();
+  await expect.element(action).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(action);
+  expect(openChat).toHaveBeenCalledTimes(2);
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+});
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
@@ -1464,7 +1513,7 @@ describe("MessagesTimeline messages", () => {
           '[data-timeline-row-kind="work-toggle"] button',
         )!;
       const rows = screen.container.querySelectorAll<HTMLElement>(
-        '[data-timeline-row-kind="work"] [role="button"]',
+        '[data-timeline-row-kind="work"] button[aria-expanded]',
       );
       if (!rows[0]) throw new Error(screen.text());
       return rows[0];

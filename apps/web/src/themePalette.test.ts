@@ -658,8 +658,8 @@ describe("context chip colors", () => {
 
   it("reads at 5:1 on the default Stardust surfaces as index.css paints them", () => {
     const painted = {
-      light: ["#eef1f6", "#fcfcfd", "#ffffff", "#edf1f7"],
-      dark: ["#13151a", "#191c22", "#1e222a"],
+      light: ["#f5f6f8", "#ffffff", "#eef0f3"],
+      dark: ["#0a0b0d", "#111215", "#1c1d21"],
     } as const;
     const properties = new Map<string, string>();
     vi.stubGlobal("window", { localStorage: { getItem: () => null } });

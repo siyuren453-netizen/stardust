@@ -39,7 +39,7 @@ export function CustomWallpaperLayer() {
     <div
       aria-hidden="true"
       data-slot="stardust-custom-wallpaper"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden [contain:paint]"
     >
       <img
         alt=""

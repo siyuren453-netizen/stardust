@@ -1,3 +1,5 @@
+import { wcagContrast } from "culori/fn";
+import { createElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -7,6 +9,8 @@ import "~/components/usage/costTokensV9.css";
 import "~/components/usage/limitsV9.css";
 import "~/components/usage/usagePresentation.css";
 import { applyThemePalette } from "~/themePalette";
+import { ComposerSurface } from "~/components/chat/ComposerSurface";
+import { render } from "../../test/render";
 
 const root = document.documentElement;
 
@@ -25,10 +29,7 @@ function restoreRootTheme(): Disposable {
   };
 }
 
-function applyThemeMode(
-  themeId: "stardust" | "apple" | "ink" | "pine" | "graphite",
-  appearance: "light" | "dark",
-) {
+function applyThemeMode(themeId: string, appearance: "light" | "dark") {
   root.classList.toggle("dark", appearance === "dark");
   applyThemePalette(themeId, appearance);
 }
@@ -50,18 +51,18 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
 
     applyThemeMode("stardust", "light");
     const stardustLightRoot = getComputedStyle(root);
-    expect(stardustLightRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#eef1f6");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#f5f6f8");
     expect(stardustLightRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
-      "#fcfcfd",
+      "#ffffff",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe(
-      "#f3f5f9",
+      "#f5f6f8",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-sub-header").trim().toLowerCase()).toBe(
-      "#eaeef5",
+      "#eef0f3",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-raise").trim().toLowerCase()).toBe(
-      "#edf1f7",
+      "#eef0f3",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-pick").trim().toLowerCase()).toBe(
       "#ffffff",
@@ -85,11 +86,11 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
 
     applyThemeMode("stardust", "dark");
     const stardustDarkRoot = getComputedStyle(root);
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#0c0d10");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#0a0b0d");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
-      "#13151a",
+      "#111215",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#101216");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#111215");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
       "#fbbf24",
     );
@@ -171,7 +172,7 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     expect(getComputedStyle(holoSpecular).display).toBe("none");
   });
 
-  it("renders Gallery Porcelain 4-tier light separation for code blocks, user bubbles, and floating composer without regressing dark mode", () => {
+  it("keeps code blocks and user messages distinct in both Night Voyage modes", () => {
     using _theme = restoreRootTheme();
     const host = document.createElement("div");
     host.innerHTML = `
@@ -184,11 +185,6 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
       <div data-message-role="user">
         <div data-user-message-bubble class="bg-message">hello</div>
       </div>
-      <div data-slot="composer-shell">
-        <div data-slot="composer-host">
-          <input type="text" />
-        </div>
-      </div>
     `;
     document.body.append(host);
     using _cleanup = { [Symbol.dispose]: () => host.remove() };
@@ -196,23 +192,87 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     const codeblock = host.querySelector<HTMLElement>(".chat-markdown-codeblock")!;
     const codeHeader = host.querySelector<HTMLElement>(".chat-markdown-codeblock-header")!;
     const userBubble = host.querySelector<HTMLElement>("[data-user-message-bubble]")!;
-    const composerHost = host.querySelector<HTMLElement>('[data-slot="composer-host"]')!;
-    const composerInput = host.querySelector<HTMLInputElement>("input")!;
-
     applyThemeMode("stardust", "light");
-    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(243, 245, 249)");
-    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(234, 238, 245)");
-    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(237, 241, 247)");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(245, 246, 248)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(238, 240, 243)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(238, 240, 243)");
     expect(getComputedStyle(userBubble).boxShadow).toContain("inset");
-    expect(getComputedStyle(composerHost).backgroundColor).toBe("rgb(255, 255, 255)");
-    composerHost.style.transition = "none";
-    composerInput.focus();
-    expect(getComputedStyle(composerHost).boxShadow).toContain("0, 113, 227, 0.44");
-
     applyThemeMode("stardust", "dark");
-    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(16, 18, 22)");
-    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(16, 18, 22)");
-    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(30, 34, 42)");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(17, 18, 21)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(17, 18, 21)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(28, 29, 33)");
     expect(getComputedStyle(userBubble).boxShadow).toBe("none");
+  });
+
+  it.each([
+    ["stardust", "light", "#f5f6f8", "#ffffff", "#0071e3"],
+    ["stardust", "dark", "#0a0b0d", "#111215", "#3b9eff"],
+    ["glimmer-paper", "light", "#f2eee6", "#fbf9f4", "#2f4d8a"],
+    ["glimmer-paper", "dark", "#15130f", "#1c1915", "#93ade4"],
+    ["glimmer-celadon", "light", "#edf1ef", "#fafcfb", "#1c7466"],
+    ["glimmer-celadon", "dark", "#0b100e", "#111816", "#55c4b0"],
+  ] as const)(
+    "paints %s in %s with readable text and actions",
+    (theme, appearance, chrome, canvas, accent) => {
+      using _theme = restoreRootTheme();
+      applyThemeMode(theme, appearance);
+
+      expect(root.dataset.themeId).toBe(theme);
+      const styles = getComputedStyle(root);
+      const token = (name: string) => styles.getPropertyValue(name).trim().toLowerCase();
+      expect(token("--app-theme-chrome")).toBe(chrome);
+      expect(token("--app-theme-canvas")).toBe(canvas);
+      expect(token("--app-theme-accent")).toBe(accent);
+      for (const [foreground, background] of [
+        ["text", "canvas"],
+        ["text-muted", "canvas"],
+        ["sidebar-muted-foreground", "sidebar"],
+        ["placeholder", "surface-raised"],
+        ["accent-foreground", "accent"],
+        ["message-foreground", "message-surface"],
+        ["message-action-foreground", "message-action"],
+      ]) {
+        expect(
+          wcagContrast(token(`--app-theme-${foreground}`), token(`--app-theme-${background}`)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  it("keeps the composer and reading surface opaque with wallpaper enabled", async () => {
+    using _theme = restoreRootTheme();
+    root.dataset.stardustWallpaper = "on";
+    using _wallpaper = { [Symbol.dispose]: () => delete root.dataset.stardustWallpaper };
+    await using screen = await render(
+      createElement(
+        "main",
+        { "data-slot": "sidebar-inset" },
+        createElement(
+          ComposerSurface.Shell,
+          null,
+          createElement(ComposerSurface.Host, null, createElement("input")),
+        ),
+      ),
+    );
+
+    for (const appearance of ["light", "dark"] as const) {
+      applyThemeMode("stardust", appearance);
+      const inset = screen.container.querySelector("main")!;
+      const host = inset.querySelector('[data-slot="composer-host"]')!;
+      expect(getComputedStyle(inset).backgroundColor).toBe(
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(17, 18, 21)",
+      );
+      expect(getComputedStyle(host).backgroundColor).toBe(
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(28, 29, 33)",
+      );
+      expect(getComputedStyle(inset).backdropFilter).toBe("none");
+      expect(getComputedStyle(host).backdropFilter).toBe("none");
+      expect(getComputedStyle(host, "::after").borderTopWidth).toBe("1px");
+      inset.querySelector("input")!.focus();
+      expect(getComputedStyle(host, "::after").borderTopColor).toBe(
+        appearance === "light" ? "rgb(0, 113, 227)" : "rgb(59, 158, 255)",
+      );
+      inset.querySelector("input")!.blur();
+    }
   });
 });

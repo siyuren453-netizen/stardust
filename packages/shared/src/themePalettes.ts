@@ -3,7 +3,17 @@ export const MOBILE_DEFAULT_THEME_ID = "rainy-window";
 export const ENABLE_STARDUST_THEME_MIGRATION = true;
 
 const BUILT_IN_THEME_IDS = ["grove", "ocean", "ember"] as const;
-const SKIN_THEME_IDS = ["harbor", "mist", "graphite", "ink", "apple"] as const;
+const PAPER_THEME_ID = "glimmer-paper";
+const CELADON_THEME_ID = "glimmer-celadon";
+const SKIN_THEME_IDS = [
+  "harbor",
+  "mist",
+  "graphite",
+  "ink",
+  "apple",
+  PAPER_THEME_ID,
+  CELADON_THEME_ID,
+] as const;
 export const MOBILE_NAMED_THEME_IDS = [
   "t3-code",
   "t3-chat",
@@ -1633,23 +1643,23 @@ const APPLE_THEME: ThemeDefinition = {
 /** Desktop skins share the built-in theme machinery but stay out of mobile theme lists. */
 export const STARDUST_THEME: ThemeDefinition = {
   id: STARDUST_THEME_ID,
-  label: "Glimmer",
-  labelZh: "微光",
+  label: "Night Voyage",
+  labelZh: "夜航",
   appearance: "light",
   colors: {
     ...APPLE_THEME.colors,
-    canvas: "#FCFCFD",
-    chrome: "#EEF1F6",
-    toolbar: "#F6F8FB",
+    canvas: "#FFFFFF",
+    chrome: "#F5F6F8",
+    toolbar: "#FFFFFF",
     surface: "#FFFFFF",
     surfaceRaised: "#FFFFFF",
     surfaceOverlay: "#FFFFFF",
-    codeBackground: "#F3F5F9",
+    codeBackground: "#F5F6F8",
     codeForeground: "#111317",
-    messageSurface: "#EDF1F7",
+    messageSurface: "#EEF0F3",
     messageForeground: "#111317",
-    muted: "#EEF1F6",
-    secondary: "#EEF1F6",
+    muted: "#F5F6F8",
+    secondary: "#F5F6F8",
     secondaryForeground: "#111317",
     text: "#111317",
     textMuted: "#4E5562",
@@ -1676,7 +1686,7 @@ export const STARDUST_THEME: ThemeDefinition = {
     warning: "#D97706",
     warningForeground: "#9A4306",
     warningSurface: "rgba(154, 67, 6, 0.1)",
-    sidebar: "#EEF1F6",
+    sidebar: "#F5F6F8",
     sidebarBorder: "rgba(15, 23, 36, 0.095)",
     sidebarControlSurface: "rgba(15, 23, 36, 0.07)",
     sidebarForeground: "#111317",
@@ -1689,7 +1699,7 @@ export const STARDUST_THEME: ThemeDefinition = {
     toolbarControlForeground: "#111317",
     toolbarControlHover: "rgba(15, 23, 36, 0.105)",
     toolbarForeground: "#111317",
-    terminalBackground: "#F6F8FB",
+    terminalBackground: "#FFFFFF",
     terminalForeground: "#111317",
     terminalCursor: "#0071E3",
     terminalSelection: "rgba(0, 113, 227, 0.16)",
@@ -1699,20 +1709,20 @@ export const STARDUST_THEME: ThemeDefinition = {
   variants: {
     dark: {
       ...APPLE_THEME.variants!.dark!,
-      canvas: "#13151A",
-      chrome: "#0C0D10",
-      toolbar: "#0C0D10",
-      surface: "#15171D",
-      surfaceRaised: "#191C22",
-      surfaceOverlay: "#191C22",
+      canvas: "#111215",
+      chrome: "#0A0B0D",
+      toolbar: "#0A0B0D",
+      surface: "#111215",
+      surfaceRaised: "#1C1D21",
+      surfaceOverlay: "#1C1D21",
       text: "#F3F5F8",
       textMuted: "#A0A7B4",
       mutedForeground: "#A0A7B4",
-      placeholder: "#6E7685",
+      placeholder: "#858E9E",
       secondaryLabel: "#A0A7B4",
-      iconMuted: "#6E7685",
-      border: "rgba(255, 255, 255, 0.075)",
-      input: "rgba(255, 255, 255, 0.13)",
+      iconMuted: "#858E9E",
+      border: "#1C1D21",
+      input: "#2A2C31",
       accent: "#3B9EFF",
       accentForeground: "#08111F",
       accentSurface: "rgba(59, 158, 255, 0.14)",
@@ -1730,31 +1740,157 @@ export const STARDUST_THEME: ThemeDefinition = {
       warning: "#FBBF24",
       warningForeground: "#FBBF24",
       warningSurface: "rgba(251, 191, 36, 0.13)",
-      secondary: "#191C22",
+      secondary: "#1C1D21",
       secondaryForeground: "#F3F5F8",
-      muted: "#191C22",
-      codeBackground: "#101216",
+      muted: "#1C1D21",
+      codeBackground: "#111215",
       codeForeground: "#F3F5F8",
-      messageSurface: "#1E222A",
+      messageSurface: "#1C1D21",
       messageForeground: "#F3F5F8",
-      sidebar: "#0C0D10",
-      sidebarBorder: "rgba(255, 255, 255, 0.075)",
+      sidebar: "#0A0B0D",
+      sidebarBorder: "#1C1D21",
       sidebarControlSurface: "rgba(255, 255, 255, 0.06)",
       sidebarForeground: "#F3F5F8",
       sidebarMutedForeground: "#A0A7B4",
-      sidebarRowActive: "#1D2028",
+      sidebarRowActive: "#1C1D21",
       sidebarRowHover: "rgba(255, 255, 255, 0.052)",
-      sidebarRowSelected: "#1D2028",
-      toolbarBorder: "rgba(255, 255, 255, 0.075)",
+      sidebarRowSelected: "#1C1D21",
+      toolbarBorder: "#1C1D21",
       toolbarControl: "rgba(255, 255, 255, 0.06)",
       toolbarControlForeground: "#A0A7B4",
       toolbarControlHover: "rgba(255, 255, 255, 0.1)",
       toolbarForeground: "#F3F5F8",
-      terminalBackground: "#101216",
+      terminalBackground: "#111215",
       terminalForeground: "#F3F5F8",
       terminalCursor: "#3B9EFF",
       terminalSelection: "rgba(59, 158, 255, 0.22)",
     },
+  },
+};
+
+function glimmerPalette(
+  base: ThemeColors,
+  palette: {
+    chrome: string;
+    canvas: string;
+    raised: string;
+    line: string;
+    text: string;
+    mutedText: string;
+    accent: string;
+    accentForeground: string;
+  },
+): ThemeColors {
+  const { chrome, canvas, raised, line, text, mutedText, accent, accentForeground } = palette;
+  return {
+    ...base,
+    chrome,
+    canvas,
+    toolbar: canvas,
+    surface: canvas,
+    surfaceRaised: raised,
+    surfaceOverlay: raised,
+    codeBackground: chrome,
+    codeForeground: text,
+    messageSurface: raised,
+    messageForeground: text,
+    muted: chrome,
+    secondary: chrome,
+    secondaryForeground: text,
+    text,
+    textMuted: mutedText,
+    mutedForeground: mutedText,
+    placeholder: mutedText,
+    secondaryLabel: mutedText,
+    iconMuted: mutedText,
+    border: line,
+    input: line,
+    accent,
+    accentForeground,
+    focus: accent,
+    accentSurface: `${accent}14`,
+    accentSurfaceForeground: accent,
+    messageAction: accent,
+    messageActionForeground: accentForeground,
+    messageActionHover: accent,
+    update: accent,
+    updateForeground: accent,
+    updateSurface: `${accent}14`,
+    sidebar: chrome,
+    sidebarBorder: line,
+    sidebarForeground: text,
+    sidebarMutedForeground: mutedText,
+    sidebarControlSurface: `${text}10`,
+    sidebarRowActive: raised,
+    sidebarRowHover: `${text}10`,
+    sidebarRowSelected: raised,
+    toolbarBorder: line,
+    toolbarControl: `${text}10`,
+    toolbarControlForeground: text,
+    toolbarControlHover: `${text}1A`,
+    toolbarForeground: text,
+    terminalBackground: canvas,
+    terminalForeground: text,
+    terminalCursor: accent,
+    terminalSelection: `${accent}28`,
+  };
+}
+
+const PAPER_THEME: ThemeDefinition = {
+  id: PAPER_THEME_ID,
+  label: "Paper",
+  labelZh: "书页",
+  appearance: "light",
+  colors: glimmerPalette(STARDUST_THEME.colors, {
+    chrome: "#F2EEE6",
+    canvas: "#FBF9F4",
+    raised: "#FFFFFF",
+    line: "#DED7CB",
+    text: "#27231E",
+    mutedText: "#62594C",
+    accent: "#2F4D8A",
+    accentForeground: "#FFFFFF",
+  }),
+  variants: {
+    dark: glimmerPalette(STARDUST_THEME.variants!.dark!, {
+      chrome: "#15130F",
+      canvas: "#1C1915",
+      raised: "#25211B",
+      line: "#373128",
+      text: "#EDE5D7",
+      mutedText: "#B6A999",
+      accent: "#93ADE4",
+      accentForeground: "#15130F",
+    }),
+  },
+};
+
+const CELADON_THEME: ThemeDefinition = {
+  id: CELADON_THEME_ID,
+  label: "Celadon",
+  labelZh: "青瓷",
+  appearance: "light",
+  colors: glimmerPalette(STARDUST_THEME.colors, {
+    chrome: "#EDF1EF",
+    canvas: "#FAFCFB",
+    raised: "#FFFFFF",
+    line: "#D7E0DC",
+    text: "#182824",
+    mutedText: "#50615B",
+    accent: "#1C7466",
+    accentForeground: "#FFFFFF",
+  }),
+  variants: {
+    dark: glimmerPalette(STARDUST_THEME.variants!.dark!, {
+      chrome: "#0B100E",
+      canvas: "#111816",
+      raised: "#1B2521",
+      line: "#283A34",
+      text: "#E4EDE8",
+      mutedText: "#A1B6AE",
+      accent: "#55C4B0",
+      accentForeground: "#0B100E",
+    }),
   },
 };
 
@@ -1910,6 +2046,8 @@ export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
 
 export const DESKTOP_THEMES: ReadonlyArray<ThemeDefinition> = [
   STARDUST_THEME,
+  PAPER_THEME,
+  CELADON_THEME,
   INK_THEME,
   GRAPHITE_THEME,
   MIST_THEME,
@@ -1926,7 +2064,7 @@ export const LEGACY_DESKTOP_THEMES: ReadonlyArray<ThemeDefinition> = [
   DARKROOM_THEME,
 ];
 
-// Explicit older selections still resolve without cluttering the six-theme library.
+// Explicit older selections still resolve without cluttering the desktop theme library.
 export const HIDDEN_DESKTOP_THEMES = [T3_CHAT_THEME, IRIS_THEME];
 
 export function themeDisplayLabel(

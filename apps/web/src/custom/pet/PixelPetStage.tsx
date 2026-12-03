@@ -476,7 +476,10 @@ export function PixelPetStage({
   overlayHost,
   ...props
 }: PixelPetStageContentProps & { readonly overlayHost: HTMLElement | null }) {
-  return overlayHost ? createPortal(<PixelPetStageContent {...props} />, overlayHost) : null;
+  const canShowPet = useMediaQuery("sm");
+  return overlayHost && canShowPet
+    ? createPortal(<PixelPetStageContent {...props} />, overlayHost)
+    : null;
 }
 
 const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetStageContentProps) {

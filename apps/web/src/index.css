@@ -3280,9 +3280,7 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   }
 }
 .stardust-project-name {
-  background: linear-gradient(90deg, #4d7dff, #8b6bff, #d86fb4);
-  background-clip: text;
-  color: transparent;
+  color: var(--foreground);
 }
 .stardust-project-name [data-draft-project-trigger] {
   color: inherit;
@@ -3450,7 +3448,7 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   }
 }
 
-/* Theme-adaptive defaults for Glimmer semantic tokens; Glimmer B-Cobalt values live strictly under [data-theme-id="stardust"]. */
+/* Theme-adaptive defaults for Glimmer semantic tokens. */
 :root {
   --glimmer-bg: var(--background);
   --glimmer-desk: var(--background);
@@ -3698,6 +3696,13 @@ html:root[data-theme-id="stardust"]
   }
 }
 
+[data-slot="sidebar-header-collapse"],
+[data-split-workbench-toggle],
+[data-split-workbench-menu] {
+  min-width: 24px;
+  min-height: 24px;
+}
+
 /* Theme-safe custom wallpaper stacking: leaves every theme CSS variable untouched. */
 html[data-stardust-wallpaper="on"] [data-slot="stardust-root-shell"],
 html[data-stardust-wallpaper="on"] [data-slot="sidebar-wrapper"] {
@@ -3708,56 +3713,16 @@ html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="sidebar-wrapper"][data-slot="sidebar-wrapper"] {
   background-color: transparent;
 }
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"] [data-primary-activity-rail] {
-  background-color: color-mix(in srgb, var(--glimmer-bg) 56%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.08);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.08);
-}
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-primary-activity-rail] {
-  background-color: color-mix(in srgb, var(--glimmer-bg) 52%, transparent);
-}
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
+html[data-stardust-wallpaper="on"] [data-primary-activity-rail],
+html[data-stardust-wallpaper="on"]
   [data-slot="sidebar-container"][data-app-sidebar]
   > [data-slot="sidebar-inner"] {
-  background-color: color-mix(in srgb, var(--glimmer-bg) 56%, transparent);
+  background-color: color-mix(in srgb, var(--sidebar) 85%, transparent);
 }
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-slot="sidebar-container"][data-app-sidebar]
-  > [data-slot="sidebar-inner"] {
-  background-color: color-mix(in srgb, var(--glimmer-bg) 52%, transparent);
+html[data-stardust-wallpaper="on"] [data-slot="sidebar-inset"] {
+  background-color: var(--glimmer-desk);
 }
-html[data-stardust-wallpaper="on"] [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
-  [data-slot="sidebar-wrapper"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
-  [data-slot="workspace-content-slot"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
-  [data-slot="workspace-utility-slot"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
-  [data-slot="split-workbench-host"]
-  [data-slot="sidebar-inset"] {
-  background-color: color-mix(in srgb, var(--glimmer-desk) 82%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.1);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.1);
-}
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-slot="sidebar-wrapper"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-slot="workspace-content-slot"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-slot="workspace-utility-slot"]
-  > [data-slot="sidebar-inset"],
-html:root[data-theme-id="stardust"].dark[data-stardust-wallpaper="on"]
-  [data-slot="split-workbench-host"]
-  [data-slot="sidebar-inset"] {
-  background-color: color-mix(in srgb, var(--glimmer-desk) 78%, transparent);
-}
+
 html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   :is([data-chat-header], [data-liquid-workspace-header]) {
   background-color: color-mix(in srgb, var(--glimmer-desk) 74%, transparent);

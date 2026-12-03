@@ -251,7 +251,7 @@ export function StardustStart({
             {uiText("Frequent starters")}
           </h2>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {frequent.map(([name, count], index) => {
+            {frequent.map(([name, count]) => {
               const skill = skills.find((s) => s.name === name);
               return (
                 <button
@@ -267,14 +267,8 @@ export function StardustStart({
                   }}
                 >
                   <span
-                    className="flex size-8 shrink-0 items-center justify-center rounded-lg text-white"
-                    style={{
-                      background: [
-                        "linear-gradient(180deg,#ffb340,#ff8a00)",
-                        "linear-gradient(180deg,#5ac8fa,#007aff)",
-                        "linear-gradient(180deg,#c48cff,#8e44ec)",
-                      ][index],
-                    }}
+                    aria-hidden
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground"
                   >
                     <BotIcon className="size-4" strokeWidth={1.7} />
                   </span>

@@ -963,6 +963,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         ? "font-medium text-sidebar-foreground"
                         : "font-normal text-sidebar-foreground/85",
                     )}
+                    // oxlint-disable-next-line t3code/no-native-title-tooltip -- The legacy sidebar exposes truncated names through a native hover title.
+                    title={displayThreadTitle(thread.title)}
                     data-testid={`thread-title-${thread.id}`}
                   >
                     {thread.archivedAt ? uiText("[Archived] ") : ""}
@@ -2861,6 +2863,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       );
     }
   };
+  const newConversationLabel = uiText("New conversation ({key} to choose a folder)", {
+    key: isMacPlatform(platformProfile.platform) ? "⌥" : "Alt",
+  });
   return (
     <>
       <ThreadProjectDropTarget project={project}>
@@ -2930,6 +2935,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                     ? "font-normal text-sidebar-foreground/80"
                     : "font-semibold text-sidebar-foreground/90",
                 )}
+                // oxlint-disable-next-line t3code/no-native-title-tooltip -- The legacy sidebar exposes truncated names through a native hover title.
+                title={stardustDisplayText(project.displayName)}
               >
                 {stardustDisplayText(project.displayName)}
               </span>
@@ -3018,7 +3025,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                 <div className="pointer-events-none absolute top-[calc(50%+1px)] right-0.5 -translate-y-1/2 opacity-0 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none max-sm:pointer-events-auto max-sm:opacity-100 group-hover/project-header:pointer-events-auto group-hover/project-header:opacity-100 group-focus-within/project-header:pointer-events-auto group-focus-within/project-header:opacity-100">
                   <button
                     type="button"
-                    aria-label={uiText("New conversation (⌥ to choose a folder)")}
+                    aria-label={newConversationLabel}
                     data-testid="new-thread-button"
                     className={SIDEBAR_ICON_ACTION_BUTTON_CLASS}
                     onClick={handleCreateThreadClick}
@@ -3028,9 +3035,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                 </div>
               }
             />
-            <TooltipPopup side="top">
-              {uiText("New conversation (⌥ to choose a folder)")}
-            </TooltipPopup>
+            <TooltipPopup side="top">{newConversationLabel}</TooltipPopup>
           </Tooltip>
         </div>
       </ThreadProjectDropTarget>
