@@ -877,6 +877,8 @@ describe("readAntigravityUsage", () => {
 
         yield* fileSystem.remove(corruptOld);
         const full = yield* readAntigravityUsage(dir, 0, cache);
+        const narrowed = yield* readAntigravityUsage(dir, sinceMs, cache);
+        assert.deepStrictEqual(narrowed, windowed);
         assert.deepStrictEqual(full.errors, []);
         assert.deepStrictEqual(
           records(full).map((record) => [record.sessionId, record.totals.uncachedInputTokens]),
