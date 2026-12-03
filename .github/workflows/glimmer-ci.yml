@@ -1,0 +1,72 @@
+name: Glimmer checks
+
+# ci.yml only runs for main and pull requests, on Blacksmith runners a fork
+# cannot use. This checks every push to my-custom on GitHub-hosted runners,
+# scoped to what the push changed (scripts/check-changed.ts).
+on:
+  push:
+    branches:
+      - my-custom
+  pull_request:
+    branches:
+      - my-custom
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Commit to compare against (default HEAD~1)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: glimmer-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changed:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 300
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Resolve base commit
+        id: base
+        shell: bash
+        env:
+          INPUT_BASE: ${{ inputs.base }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base="${INPUT_BASE:-${PR_BASE:-$PUSH_BEFORE}}"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD~1)"
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "Comparing against $base"
+
+      - name: Check changed files
+        run: vp run check:changed ${{ steps.base.outputs.sha }}
