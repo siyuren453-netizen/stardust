@@ -898,20 +898,15 @@ export function GroupChatRoomsPage() {
               <span className="text-xs font-semibold text-foreground">
                 {t("Rooms sidebar title")}
               </span>
-              <Button size="xs" variant="outline" onClick={handleCreateRoom}>
-                <PlusIcon aria-hidden />
-                <span>{t("New room")}</span>
-              </Button>
+              {roomsState.rooms.length > 0 ? (
+                <Button size="xs" variant="outline" onClick={handleCreateRoom}>
+                  <PlusIcon aria-hidden />
+                  <span>{t("New room")}</span>
+                </Button>
+              ) : null}
             </div>
 
-            {roomsState.rooms.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 px-4 py-4 text-center md:py-6">
-                <p className="text-xs font-medium text-foreground">{t("No rooms yet")}</p>
-                <p className="text-2xs leading-relaxed text-muted-foreground">
-                  {t("No rooms hint")}
-                </p>
-              </div>
-            ) : (
+            {roomsState.rooms.length > 0 ? (
               <ul className="flex flex-row gap-1.5 overflow-x-auto p-2 [-webkit-overflow-scrolling:touch] md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
                 {roomsState.rooms.map((room) => {
                   const selected = activeRoom?.id === room.id;
@@ -1022,7 +1017,7 @@ export function GroupChatRoomsPage() {
                   );
                 })}
               </ul>
-            )}
+            ) : null}
           </aside>
 
           {/* Right active room workspace */}
