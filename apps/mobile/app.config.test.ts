@@ -405,3 +405,10 @@ it("preserves mobile version and Android versionCode overrides", async () => {
   expect(ignored.version).toBe(releaseConfig.version);
   expect(ignored.android?.versionCode).toBeUndefined();
 });
+
+it("extracts native libraries so the arm64-only APK runs on x86_64 emulators", async () => {
+  const config = await loadConfig({ APP_VARIANT: "production" });
+  const entry = findPluginEntry(config.plugins, "expo-build-properties");
+  const options = Array.isArray(entry) ? entry[1] : undefined;
+  expect(options?.android?.useLegacyPackaging).toBe(true);
+});

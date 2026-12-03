@@ -473,6 +473,9 @@ const config: ExpoConfig = {
       {
         android: {
           minSdkVersion: 24,
+          // The APK ships arm64 only. Extracted libraries let x86_64 emulators run it through ARM
+          // translation; SoLoader looks in the APK's missing x86_64 folder otherwise.
+          useLegacyPackaging: true,
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
