@@ -5,8 +5,6 @@ name: Glimmer iOS screens
 
 on:
   push:
-    branches:
-      - glimmer-ios-shots
     tags:
       - "ios-shots-*"
   workflow_dispatch:
@@ -41,6 +39,8 @@ jobs:
       T3CODE_IOS_PERSONAL_TEAM: "1"
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: com.siyu.glimmer
       # Lets the capture pair through a glimmer://connections/new link (devAutoConnect.ts).
+      # The build below is signed ad hoc: an unsigned app cannot use the keychain, so saved
+      # environments never finish loading.
       EXPO_PUBLIC_T3_BEHAVIOR_PROBE: "1"
       EXPO_NO_GIT_STATUS: "1"
       COPYFILE_DISABLE: "1"
@@ -107,7 +107,10 @@ jobs:
             -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
             RCT_NO_LAUNCH_PACKAGER=1 \
             build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
           status=$?
