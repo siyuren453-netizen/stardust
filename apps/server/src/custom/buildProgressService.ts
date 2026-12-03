@@ -8,7 +8,6 @@ import { BuildProgressReport, BuildProgressTimestamp } from "@t3tools/contracts"
 import { backgroundSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,9 +28,10 @@ const CLOCK_GAP_MS = 30_000;
 const MIN_REMAINING_MS = 5_000;
 const MAX_BUILD_PROGRESS_HISTORY = 20;
 
-class BuildProgressWatchError extends Data.TaggedError("BuildProgressWatchError")<{
-  readonly cause: unknown;
-}> {}
+class BuildProgressWatchError extends Schema.TaggedError<BuildProgressWatchError>()(
+  "BuildProgressWatchError",
+  { cause: Schema.Defect() },
+) {}
 
 type Report = BuildProgressReport;
 export type BuildProgressJobRecord = Report & {
