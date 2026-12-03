@@ -4609,7 +4609,7 @@ export default function ChatView(props: ChatViewProps) {
                     ) : null}
 
                     <div className="relative">
-                      {composerMounted ? (
+                      {composerMounted && !assistantConversation ? (
                         <div
                           ref={setPetStageHost}
                           inert={queuedRunEdit.isSaving}
@@ -4679,7 +4679,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                petStageHost={petStageHost}
+                                petStageHost={assistantConversation ? null : petStageHost}
                                 footerLeading={
                                   <>
                                     {isServerThread &&

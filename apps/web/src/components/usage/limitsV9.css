@@ -1687,8 +1687,7 @@ html:root[data-theme-id]
 }
 [data-lv9-root] [data-lv9~="limit-4grid"] [data-lv9~="compass-badges"] {
   margin-top: 6px;
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
 }
 [data-lv9-root] [data-lv9~="limit-4grid"] [data-lv9~="compass-sub-list"] {
   gap: 5px;

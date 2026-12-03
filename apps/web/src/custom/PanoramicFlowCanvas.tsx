@@ -793,7 +793,7 @@ function SessionFlowCard({
       </div>
 
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
-        <span className="inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
+        <span className="inline-flex max-w-60 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
             displayName={providerDisplay.displayName}
@@ -803,9 +803,11 @@ function SessionFlowCard({
             size="compact"
             iconClassName="size-3"
           />
-          <span className="truncate">{modelText}</span>
+          <span className="min-w-0 truncate">{modelText}</span>
           {effort ? (
-            <span className="font-mono text-2xs text-muted-foreground/90">{effort}</span>
+            <span className="shrink-0 font-mono text-2xs whitespace-nowrap text-muted-foreground/90">
+              {effort}
+            </span>
           ) : null}
         </span>
 
@@ -898,7 +900,6 @@ function SubagentCapsuleCard({
       data-flow-running={isRunning ? "true" : undefined}
       data-subagent-status={child.status.column}
       aria-label={tooltipParts.join(" · ")}
-      onClick={() => onOpenThread(child.thread)}
       onMouseEnter={() => onHoverChange(child.nodeId)}
       onMouseLeave={() => onHoverChange(null)}
       onFocus={() => onHoverChange(child.nodeId)}
@@ -930,7 +931,7 @@ function SubagentCapsuleCard({
         render={
           <button
             type="button"
-            aria-label={tooltipParts.join(" ? ")}
+            aria-label={tooltipParts.join(" · ")}
             onClick={() => onOpenThread(child.thread)}
             className={cn(
               "min-w-0 cursor-pointer truncate text-start text-xs outline-none after:absolute after:inset-0 focus-visible:underline",

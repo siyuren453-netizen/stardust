@@ -1208,13 +1208,14 @@ const AssistantHubContent = memo(function AssistantHubContent({
                       type="button"
                       aria-label={t("Add specialist")}
                       className={cn(
-                        "inline-flex h-7.5 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-stardust-body font-medium text-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        ASSISTANT_SHORTCUT_CLASS,
+                        "cursor-pointer",
                         presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
                       )}
                     />
                   }
                 >
-                  <PlusIcon className="size-4 shrink-0" aria-hidden />
+                  <PlusIcon className="size-3.5 shrink-0" aria-hidden />
                   <span className="truncate">{t("Add specialist")}</span>
                 </PopoverTrigger>
                 <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
