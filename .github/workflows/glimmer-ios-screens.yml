@@ -1,0 +1,210 @@
+name: Glimmer iOS screens
+
+# Builds the current branch for the iOS simulator and screenshots every main screen in light
+# and dark against a seeded fixture server, for reviewing the phone app without a Mac.
+
+on:
+  push:
+    tags:
+      - "ios-shots-*"
+  workflow_dispatch:
+    inputs:
+      app_run_id:
+        description: Reuse the simulator app built by this earlier run (blank builds a new one)
+        required: false
+        default: ""
+        type: string
+      devices:
+        description: Simulator models, comma separated
+        required: false
+        default: "iPhone 17 Pro"
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: glimmer-ios-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-app:
+    name: Build the simulator app
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.app_run_id == '' }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      APP_VARIANT: production
+      T3CODE_IOS_PERSONAL_TEAM: "1"
+      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: com.siyu.glimmer
+      # Lets the capture pair through a glimmer://connections/new link (devAutoConnect.ts).
+      # The build below is signed ad hoc: an unsigned app cannot use the keychain, so saved
+      # environments never finish loading.
+      EXPO_PUBLIC_T3_BEHAVIOR_PROBE: "1"
+      EXPO_NO_GIT_STATUS: "1"
+      COPYFILE_DISABLE: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)"
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          vp exec expo prebuild --clean --platform ios --no-install
+          printf 'export NODE_BINARY=%q\n' "$(command -v node)" > ios/.xcode.env.local
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('apps/mobile/ios/Podfile', 'apps/mobile/package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-cocoapods-
+
+      - name: Install CocoaPods dependencies
+        working-directory: apps/mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          pod install --ansi
+
+      - name: Build the Release simulator app
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d -print -quit)"
+          project="$(find ios -maxdepth 1 -name '*.xcodeproj' -type d -print -quit)"
+          scheme="$(xcodebuild -list -json -project "$project" | jq -r '.project.schemes[] | select(test("Tests") | not)' | head -n 1)"
+          echo "Building $workspace with scheme $scheme"
+          set +e
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            RCT_NO_LAUNCH_PACKAGER=1 \
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          set -e
+          grep -E "BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/xcodebuild.log" || true
+          if [[ $status -ne 0 ]]; then
+            grep -nE "error:|The following build commands failed:" "$RUNNER_TEMP/xcodebuild.log" | head -n 40
+            tail -n 80 "$RUNNER_TEMP/xcodebuild.log"
+            exit "$status"
+          fi
+
+      - name: Package the simulator app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$GITHUB_WORKSPACE/.build/ios/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          test -n "$app" && test -f "$app/main.jsbundle"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/glimmer-sim-app.zip"
+
+      - name: Upload the simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmer-ios-sim-app
+          path: ${{ runner.temp }}/glimmer-sim-app.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  capture:
+    name: Capture the screens
+    needs: build-app
+    if: ${{ always() && (needs.build-app.result == 'success' || needs.build-app.result == 'skipped') }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)"
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Install AXe
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew tap cameroncooke/axe
+          if brew commands | grep -qx trust; then brew trust --formula cameroncooke/axe/axe; fi
+          brew install cameroncooke/axe/axe
+          axe --version
+
+      - name: Download the app from this run
+        if: ${{ needs.build-app.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: glimmer-ios-sim-app
+          path: ${{ runner.temp }}/app-zip
+
+      - name: Download the app from an earlier run
+        if: ${{ needs.build-app.result == 'skipped' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: glimmer-ios-sim-app
+          path: ${{ runner.temp }}/app-zip
+          run-id: ${{ inputs.app_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Unpack the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/app"
+          ditto -x -k "$RUNNER_TEMP/app-zip/glimmer-sim-app.zip" "$RUNNER_TEMP/app"
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          echo "GLIMMER_APP_PATH=$app" >> "$GITHUB_ENV"
+
+      - name: Capture
+        env:
+          GLIMMER_SHOTS_DIR: artifacts/glimmer-ios-shots
+          GLIMMER_SHOTS_DEVICES: ${{ inputs.devices || 'iPhone 17 Pro' }}
+        run: node scripts/glimmer-ios-screens.ts
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmer-ios-shots
+          path: artifacts/glimmer-ios-shots
+          if-no-files-found: warn
+          retention-days: 14
