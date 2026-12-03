@@ -1,6 +1,6 @@
 import "~/index.css";
 import { useState } from "react";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { ComposerFloatAnchor } from "~/components/chat/ComposerBannerStack";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
@@ -15,9 +15,14 @@ vi.mock(import("./petPreferences"), async (importOriginal) => ({
   usePetPreferences: vi.fn(),
 }));
 
-beforeEach(async () => {
-  await page.viewport(1280, 800);
-});
+async function useViewport(width: number, height: number): Promise<AsyncDisposable> {
+  await page.viewport(width, height);
+  return {
+    async [Symbol.asyncDispose]() {
+      await page.viewport(1280, 800);
+    },
+  };
+}
 
 function RunningComposer({
   width,
@@ -65,7 +70,7 @@ function RunningComposer({
 
 it("unmounts the pet stage below 640px", async () => {
   vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode: "vivid" });
-  await page.viewport(640, 800);
+  await using _viewport = await useViewport(640, 800);
   await using screen = await render(<RunningComposer width={360} />);
   const stage = () => screen.container.querySelector("[data-pixel-pet-stage]");
   await vi.waitFor(() => expect(stage()).not.toBeNull());
