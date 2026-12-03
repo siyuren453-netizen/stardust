@@ -3,6 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./file-transfer/queue": {
+      "types": "./src/fileTransfer/queue.ts",
+      "default": "./src/fileTransfer/queue.ts"
+    },
+    "./file-transfer/state": {
+      "types": "./src/fileTransfer/state.ts",
+      "default": "./src/fileTransfer/state.ts"
+    },
+    "./file-transfer/http": {
+      "types": "./src/fileTransfer/http.ts",
+      "default": "./src/fileTransfer/http.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

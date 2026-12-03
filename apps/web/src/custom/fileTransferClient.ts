@@ -1,3 +1,23 @@
+import { transferFraction } from "@t3tools/client-runtime/file-transfer/queue";
+import {
+  FILE_TRANSFER_API_BASE,
+  HOST_FS_API_BASE,
+  DEFAULT_MAX_FILE_BYTES,
+  DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
+  buildFileTransferItemPath,
+  requestFileTransferList,
+  parseHostFsBreadcrumb,
+  readFileTransferResponse,
+  isAuthFailureStatus,
+  buildFileTransferUploadPath,
+  buildFileTransferDownloadPath,
+  parseFileTransferItem,
+  parseHostFsRoot,
+  parseHostFsEntry,
+  readServerErrorMessage,
+  isAbortLikeError,
+} from "@t3tools/client-runtime/file-transfer/http";
+export { DEFAULT_MAX_FILE_BYTES, DEFAULT_HOST_FS_MAX_UPLOAD_BYTES };
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -15,39 +35,17 @@ import {
 } from "./customHttpClient";
 import { fileTransferText } from "./i18n/fileTransferText";
 
-export type FileTransferItemKind = "file" | "text";
-
-export type FileTransferSourceClient =
-  | "windows-desktop"
-  | "web"
-  | "ios"
-  | "android"
-  | "desktop"
-  | "unknown";
-
-export interface FileTransferItem {
-  readonly id: string;
-  readonly kind: FileTransferItemKind;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  readonly textContent?: string | undefined;
-  readonly textPreview?: string | undefined;
-  readonly textSizeBytes?: number | undefined;
-  readonly hasFullText?: boolean | undefined;
-  readonly isImage: boolean;
-  readonly sourceClient: FileTransferSourceClient;
-  readonly sourceLabel: string;
-  readonly createdAt: string;
-  readonly expiresAt: string;
-}
-
-export interface FileTransferListPayload {
-  readonly version: number;
-  readonly retentionDays: number;
-  readonly maxFileBytes: number;
-  readonly items: readonly FileTransferItem[];
-}
+import type {
+  FileTransferSourceClient,
+  FileTransferItem,
+  FileTransferListPayload,
+} from "@t3tools/contracts/file-transfer";
+export type {
+  FileTransferItemKind,
+  FileTransferSourceClient,
+  FileTransferItem,
+  FileTransferListPayload,
+} from "@t3tools/contracts/file-transfer";
 
 export type FileTransferListResult =
   | { readonly ok: true; readonly data: FileTransferListPayload }
@@ -142,31 +140,20 @@ export interface ClipboardTransferPayload {
   readonly text: string;
 }
 
-export type HostFsRootKind = "shortcut" | "drive";
-export type HostFsEntryKind = "directory" | "file";
-export type HostFsSort = "mtime" | "name";
-
-export interface HostFsRoot {
-  readonly id: string;
-  readonly label: string;
-  readonly path: string;
-  readonly kind: HostFsRootKind;
-}
-
-export interface HostFsBreadcrumb {
-  readonly name: string;
-  readonly path: string;
-}
-
-export interface HostFsEntry {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: HostFsEntryKind;
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly isImage: boolean;
-  readonly relativePath?: string | undefined;
-}
+import type {
+  HostFsSort,
+  HostFsRoot,
+  HostFsBreadcrumb,
+  HostFsEntry,
+} from "@t3tools/contracts/file-transfer";
+export type {
+  HostFsRootKind,
+  HostFsEntryKind,
+  HostFsSort,
+  HostFsRoot,
+  HostFsBreadcrumb,
+  HostFsEntry,
+} from "@t3tools/contracts/file-transfer";
 
 export interface HostFsTextPreviewPayload {
   readonly kind: "text";
@@ -271,24 +258,11 @@ export interface HostFsDownloadHandle {
   readonly cancel: () => void;
 }
 
-const FILE_TRANSFER_API_BASE = "/api/custom/file-transfer";
-const HOST_FS_API_BASE = `${FILE_TRANSFER_API_BASE}/host-fs`;
-export const DEFAULT_MAX_FILE_BYTES = 500 * 1024 * 1024;
-export const DEFAULT_HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const SAVE_FILE_PICKER_STREAM_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 7;
 const SSE_INITIAL_RETRY_MS = 1_000;
 const SSE_MAX_RETRY_MS = 30_000;
 const FOCUS_REFRESH_THROTTLE_MS = 1_500;
-
-const VALID_SOURCE_CLIENTS = new Set<FileTransferSourceClient>([
-  "windows-desktop",
-  "web",
-  "ios",
-  "android",
-  "desktop",
-  "unknown",
-]);
 
 interface ActiveFileTransferSubscriptionRecovery {
   readonly environmentId: EnvironmentId | null;
@@ -297,10 +271,6 @@ interface ActiveFileTransferSubscriptionRecovery {
 
 const activeFileTransferSubscriptions = new Set<ActiveFileTransferSubscriptionRecovery>();
 
-function isAuthFailureStatus(status: number | undefined): boolean {
-  return status === 401 || status === 403;
-}
-
 function createAbortError(): Error {
   if (typeof DOMException !== "undefined") {
     return new DOMException("The operation was aborted.", "AbortError");
@@ -308,60 +278,6 @@ function createAbortError(): Error {
   const error = new Error("The operation was aborted.");
   error.name = "AbortError";
   return error;
-}
-
-function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true;
-  return error instanceof Error && error.name === "AbortError";
-}
-
-function normalizeSourceClient(value: unknown): FileTransferSourceClient {
-  if (typeof value === "string" && VALID_SOURCE_CLIENTS.has(value as FileTransferSourceClient)) {
-    return value as FileTransferSourceClient;
-  }
-  return "unknown";
-}
-
-function parseFileTransferItem(raw: unknown): FileTransferItem | null {
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  const id = typeof record.id === "string" ? record.id : "";
-  const kind = record.kind === "file" || record.kind === "text" ? record.kind : null;
-  if (!id || !kind) return null;
-
-  return {
-    id,
-    kind,
-    name: typeof record.name === "string" ? record.name : "",
-    mimeType: typeof record.mimeType === "string" ? record.mimeType : "application/octet-stream",
-    sizeBytes:
-      typeof record.sizeBytes === "number" && Number.isFinite(record.sizeBytes)
-        ? Math.max(0, record.sizeBytes)
-        : 0,
-    ...(typeof record.textContent === "string" ? { textContent: record.textContent } : {}),
-    ...(typeof record.textPreview === "string" ? { textPreview: record.textPreview } : {}),
-    ...(typeof record.textSizeBytes === "number" && Number.isFinite(record.textSizeBytes)
-      ? { textSizeBytes: Math.max(0, Math.trunc(record.textSizeBytes)) }
-      : {}),
-    ...(typeof record.hasFullText === "boolean" ? { hasFullText: record.hasFullText } : {}),
-    isImage: record.isImage === true,
-    sourceClient: normalizeSourceClient(record.sourceClient),
-    sourceLabel: typeof record.sourceLabel === "string" ? record.sourceLabel : "",
-    createdAt: typeof record.createdAt === "string" ? record.createdAt : "",
-    expiresAt: typeof record.expiresAt === "string" ? record.expiresAt : "",
-  };
-}
-
-function readServerErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
-  if (payload) {
-    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
-      return payload.error.trim();
-    }
-    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
-      return payload.message.trim();
-    }
-  }
-  return fallback;
 }
 
 export function detectFileTransferSourceClient(input?: {
@@ -423,11 +339,11 @@ export function buildFileTransferUploadUrl(input: {
   readonly httpBaseUrl?: string | null | undefined;
   readonly fallbackOrigin?: string | undefined;
 }): string {
-  const params = new URLSearchParams();
-  params.set("name", input.fileName || "file");
-  params.set("sourceClient", input.sourceClient);
-  params.set("mimeType", input.mimeType?.trim() || "application/octet-stream");
-  const pathname = `${FILE_TRANSFER_API_BASE}/upload?${params.toString()}`;
+  const pathname = buildFileTransferUploadPath(
+    input.fileName || "file",
+    input.sourceClient,
+    input.mimeType?.trim() || "application/octet-stream",
+  );
   return buildFileTransferUrl(pathname, input.httpBaseUrl, input.fallbackOrigin);
 }
 
@@ -440,16 +356,7 @@ export function buildFileTransferDownloadUrl(
     readonly fallbackOrigin?: string | undefined;
   },
 ): string {
-  const params = new URLSearchParams();
-  if (options?.inline) {
-    params.set("inline", "1");
-  }
-  if (options?.ticket) {
-    params.set("ticket", options.ticket);
-  }
-  const query = params.toString();
-  const suffix = query.length > 0 ? `?${query}` : "";
-  const pathname = `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/download${suffix}`;
+  const pathname = buildFileTransferDownloadPath(id, options);
   return buildFileTransferUrl(pathname, options?.httpBaseUrl, options?.fallbackOrigin);
 }
 
@@ -460,7 +367,7 @@ export function buildFileTransferTextUrl(
     readonly fallbackOrigin?: string | undefined;
   },
 ): string {
-  const pathname = `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/text`;
+  const pathname = buildFileTransferItemPath(id) + "/text";
   return buildFileTransferUrl(pathname, options?.httpBaseUrl, options?.fallbackOrigin);
 }
 
@@ -942,7 +849,7 @@ function createXhrUploadFetchImpl(
       xhr.upload.onprogress = (event) => {
         const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
         const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
-        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        const percent = Math.round((transferFraction(loaded, total) ?? 0) * 100);
         onProgress?.({ loaded, total, percent });
       };
 
@@ -988,24 +895,23 @@ export async function listFileTransferItems(options?: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<FileTransferListResult> {
   try {
-    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/items`, {
-      method: "GET",
-      environmentId: options?.environmentId,
-      headers: { Accept: "application/json" },
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.items)) {
+    const result = await requestFileTransferList(
+      (pathname) =>
+        fetchWebCustomApi(pathname, {
+          method: "GET",
+          environmentId: options?.environmentId,
+          headers: { Accept: "application/json" },
+          ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+        }),
+      parseFileTransferItem,
+    );
+    if (!result.ok) {
       return {
         ok: false,
-        error: readServerErrorMessage(payload, fileTransferText("List load error")),
+        error: readServerErrorMessage(result.payload, fileTransferText("List load error")),
       };
     }
-    const items: FileTransferItem[] = [];
-    for (const rawItem of payload.items) {
-      const parsed = parseFileTransferItem(rawItem);
-      if (parsed) items.push(parsed);
-    }
+    const { payload, items } = result;
     notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
@@ -1136,20 +1042,21 @@ export async function sendFileTransferText(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
 }): Promise<FileTransferSendTextResult> {
   try {
-    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/text`, {
-      method: "POST",
-      environmentId: input.environmentId,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        text: input.text,
-        ...(input.title ? { title: input.title } : {}),
-        sourceClient: input.sourceClient ?? detectFileTransferSourceClient(),
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/text`, {
+        method: "POST",
+        environmentId: input.environmentId,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          text: input.text,
+          ...(input.title ? { title: input.title } : {}),
+          sourceClient: input.sourceClient ?? detectFileTransferSourceClient(),
+        }),
       }),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    );
     const item = payload ? parseFileTransferItem(payload.item) : null;
     if (!response.ok || !payload || payload.ok !== true || !item) {
       return {
@@ -1204,16 +1111,17 @@ export async function clearFileTransferItems(
   options?: { readonly environmentId?: EnvironmentId | null | undefined },
 ): Promise<FileTransferClearResult> {
   try {
-    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/clear`, {
-      method: "POST",
-      environmentId: options?.environmentId,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ scope }),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/clear`, {
+        method: "POST",
+        environmentId: options?.environmentId,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ scope }),
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true) {
       return {
         ok: false,
@@ -1275,13 +1183,14 @@ export async function fetchFileTransferItemText(
   },
 ): Promise<FileTransferTextContentResult> {
   try {
-    const response = await fetchWebCustomApi(buildFileTransferTextUrl(id), {
-      method: "GET",
-      environmentId: options?.environmentId,
-      headers: { Accept: "application/json" },
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(buildFileTransferTextUrl(id), {
+        method: "GET",
+        environmentId: options?.environmentId,
+        headers: { Accept: "application/json" },
+        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      }),
+    );
     if (
       !response.ok ||
       !payload ||
@@ -1326,17 +1235,18 @@ async function requestFileTransferDownloadTicket(
   },
 ): Promise<DownloadTicketRequestResult> {
   try {
-    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/download-ticket`, {
-      method: "POST",
-      environmentId: options?.environmentId,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(target),
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/download-ticket`, {
+        method: "POST",
+        environmentId: options?.environmentId,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(target),
+        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      }),
+    );
     const ticket = typeof payload?.ticket === "string" ? payload.ticket.trim() : "";
     if (!response.ok || !payload || payload.ok !== true || ticket.length === 0) {
       return {
@@ -1743,52 +1653,6 @@ function readShowSaveFilePicker(): ShowSaveFilePickerFn | null {
   return typeof candidate === "function" ? (candidate as ShowSaveFilePickerFn) : null;
 }
 
-function parseHostFsRoot(raw: unknown): HostFsRoot | null {
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  const id = typeof record.id === "string" ? record.id : "";
-  const label = typeof record.label === "string" ? record.label : "";
-  const path = typeof record.path === "string" ? record.path : "";
-  const kind = record.kind === "shortcut" || record.kind === "drive" ? record.kind : null;
-  if (!id || !label || !path || !kind) return null;
-  return { id, label, path, kind };
-}
-
-function parseHostFsBreadcrumb(raw: unknown): HostFsBreadcrumb | null {
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  const name = typeof record.name === "string" ? record.name : "";
-  const path = typeof record.path === "string" ? record.path : "";
-  if (!name || !path) return null;
-  return { name, path };
-}
-
-function parseHostFsEntry(raw: unknown): HostFsEntry | null {
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  const name = typeof record.name === "string" ? record.name : "";
-  const path = typeof record.path === "string" ? record.path : "";
-  const kind = record.kind === "directory" || record.kind === "file" ? record.kind : null;
-  if (!name || !path || !kind) return null;
-  return {
-    name,
-    path,
-    kind,
-    size:
-      typeof record.size === "number" && Number.isFinite(record.size)
-        ? Math.max(0, record.size)
-        : 0,
-    mtimeMs:
-      typeof record.mtimeMs === "number" && Number.isFinite(record.mtimeMs)
-        ? Math.max(0, record.mtimeMs)
-        : 0,
-    isImage: record.isImage === true,
-    ...(typeof record.relativePath === "string" && record.relativePath.length > 0
-      ? { relativePath: record.relativePath }
-      : {}),
-  };
-}
-
 export function buildHostFsRootsUrl(options?: {
   readonly httpBaseUrl?: string | null | undefined;
   readonly fallbackOrigin?: string | undefined;
@@ -1879,13 +1743,14 @@ export async function fetchHostFsRoots(options?: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<HostFsRootsResult> {
   try {
-    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/roots`, {
-      method: "GET",
-      environmentId: options?.environmentId,
-      headers: { Accept: "application/json" },
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${HOST_FS_API_BASE}/roots`, {
+        method: "GET",
+        environmentId: options?.environmentId,
+        headers: { Accept: "application/json" },
+        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.roots)) {
       return {
         ok: false,
@@ -1932,13 +1797,14 @@ export async function listHostFsDirectory(input: {
       sort: input.sort,
       cursor: input.cursor,
     });
-    const response = await fetchWebCustomApi(pathname, {
-      method: "GET",
-      environmentId: input.environmentId,
-      headers: { Accept: "application/json" },
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(pathname, {
+        method: "GET",
+        environmentId: input.environmentId,
+        headers: { Accept: "application/json" },
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
       return {
         ok: false,
@@ -1998,13 +1864,14 @@ export async function previewHostFsText(input: {
     const params = new URLSearchParams();
     params.set("path", input.path);
     params.set("mode", "text");
-    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/preview?${params.toString()}`, {
-      method: "GET",
-      environmentId: input.environmentId,
-      headers: { Accept: "application/json" },
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${HOST_FS_API_BASE}/preview?${params.toString()}`, {
+        method: "GET",
+        environmentId: input.environmentId,
+        headers: { Accept: "application/json" },
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      }),
+    );
     if (
       !response.ok ||
       !payload ||
@@ -2055,13 +1922,14 @@ export async function searchHostFs(input: {
     params.set("root", input.root);
     params.set("q", input.q.trim());
     params.set("recursive", input.recursive === false ? "0" : "1");
-    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/search?${params.toString()}`, {
-      method: "GET",
-      environmentId: input.environmentId,
-      headers: { Accept: "application/json" },
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${HOST_FS_API_BASE}/search?${params.toString()}`, {
+        method: "GET",
+        environmentId: input.environmentId,
+        headers: { Accept: "application/json" },
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
       return {
         ok: false,
@@ -2101,20 +1969,21 @@ export async function createHostFsFolder(input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<HostFsMutationResult> {
   try {
-    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/mkdir`, {
-      method: "POST",
-      environmentId: input.environmentId,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        parentPath: input.parentPath,
-        name: input.name,
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${HOST_FS_API_BASE}/mkdir`, {
+        method: "POST",
+        environmentId: input.environmentId,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          parentPath: input.parentPath,
+          name: input.name,
+        }),
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
       }),
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    );
     const entry = payload ? parseHostFsEntry(payload.entry) : null;
     if (!response.ok || !payload || payload.ok !== true || !entry) {
       return {
@@ -2140,20 +2009,21 @@ export async function renameHostFsEntry(input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<HostFsMutationResult> {
   try {
-    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/rename`, {
-      method: "POST",
-      environmentId: input.environmentId,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        path: input.path,
-        newName: input.newName,
+    const { response, payload } = await readFileTransferResponse(
+      fetchWebCustomApi(`${HOST_FS_API_BASE}/rename`, {
+        method: "POST",
+        environmentId: input.environmentId,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          path: input.path,
+          newName: input.newName,
+        }),
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
       }),
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    );
     const entry = payload ? parseHostFsEntry(payload.entry) : null;
     if (!response.ok || !payload || payload.ok !== true || !entry) {
       return {
@@ -2373,7 +2243,8 @@ export function downloadHostFsFile(
         if (!value || value.byteLength === 0) continue;
         loaded += value.byteLength;
         await writableStream.write(value);
-        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+        const fraction = transferFraction(loaded, total);
+        const percent = fraction === null ? null : Math.round(fraction * 100);
         options?.onProgress?.({ loaded, total, percent });
       }
 

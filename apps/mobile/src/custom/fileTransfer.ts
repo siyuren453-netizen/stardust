@@ -1,3 +1,28 @@
+import {
+  retryUnauthorizedTransfer,
+  transferFraction,
+} from "@t3tools/client-runtime/file-transfer/queue";
+import {
+  FILE_TRANSFER_API_BASE,
+  HOST_FS_API_BASE,
+  DEFAULT_MAX_FILE_BYTES,
+  DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
+  buildFileTransferItemPath,
+  requestFileTransferList,
+  parseHostFsBreadcrumb,
+  readFileTransferResponse,
+  isAuthFailureStatus,
+  buildFileTransferUploadPath as buildUploadPath,
+  buildFileTransferDownloadPath as buildDownloadPath,
+  isAbortLikeError as isTransferAbort,
+  isRecord,
+  readString,
+  readFiniteNumber,
+  parseFileTransferItem as parseTransferItem,
+  parseHostFsRoot as parseRoot,
+  parseHostFsEntry as parseEntry,
+  readServerErrorMessage as readError,
+} from "@t3tools/client-runtime/file-transfer/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 
 import {
@@ -23,47 +48,37 @@ import {
   type PublicDownloadInfo,
 } from "./downloadedFiles";
 
-export const MOBILE_FILE_TRANSFER_BASE_PATH = "/api/custom/file-transfer";
+export const MOBILE_FILE_TRANSFER_BASE_PATH = FILE_TRANSFER_API_BASE;
 export const MOBILE_FILE_TRANSFER_ITEMS_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/items`;
 export const MOBILE_FILE_TRANSFER_UPLOAD_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/upload`;
 export const MOBILE_FILE_TRANSFER_TEXT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/text`;
 export const MOBILE_FILE_TRANSFER_CLEAR_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/clear`;
 export const MOBILE_FILE_TRANSFER_WAIT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/wait`;
 
-export const MOBILE_HOST_FS_BASE_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/host-fs`;
+export const MOBILE_HOST_FS_BASE_PATH = HOST_FS_API_BASE;
 export const MOBILE_HOST_FS_ROOTS_PATH = `${MOBILE_HOST_FS_BASE_PATH}/roots`;
 export const MOBILE_HOST_FS_LIST_PATH = `${MOBILE_HOST_FS_BASE_PATH}/list`;
 export const MOBILE_HOST_FS_DOWNLOAD_PATH = `${MOBILE_HOST_FS_BASE_PATH}/download`;
 export const MOBILE_HOST_FS_UPLOAD_PATH = `${MOBILE_HOST_FS_BASE_PATH}/upload`;
 
-export const MOBILE_FILE_TRANSFER_MAX_BYTES = 500 * 1024 * 1024;
-export const MOBILE_HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+export const MOBILE_FILE_TRANSFER_MAX_BYTES = DEFAULT_MAX_FILE_BYTES;
+export const MOBILE_HOST_FS_MAX_UPLOAD_BYTES = DEFAULT_HOST_FS_MAX_UPLOAD_BYTES;
 export const MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS = 25_000;
 
-export type HostFsRootKind = "shortcut" | "drive";
-export type HostFsEntryKind = "directory" | "file";
-export type HostFsSort = "mtime" | "name";
-
-export interface HostFsRoot {
-  readonly id: string;
-  readonly label: string;
-  readonly path: string;
-  readonly kind: HostFsRootKind;
-}
-
-export interface HostFsBreadcrumb {
-  readonly name: string;
-  readonly path: string;
-}
-
-export interface HostFsEntry {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: HostFsEntryKind;
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly isImage: boolean;
-}
+import type {
+  HostFsSort,
+  HostFsRoot,
+  HostFsBreadcrumb,
+  HostFsEntry,
+} from "@t3tools/contracts/file-transfer";
+export type {
+  HostFsRootKind,
+  HostFsEntryKind,
+  HostFsSort,
+  HostFsRoot,
+  HostFsBreadcrumb,
+  HostFsEntry,
+} from "@t3tools/contracts/file-transfer";
 
 export type MobileHostFsRootsResult =
   | {
@@ -106,31 +121,12 @@ export type MobileHostFsUploadResult =
       readonly statusCode?: number | undefined;
     };
 
-export type FileTransferKind = "file" | "text";
-
-export type FileTransferSourceClient =
-  | "windows-desktop"
-  | "web"
-  | "ios"
-  | "android"
-  | "desktop"
-  | "unknown";
-
-export interface FileTransferItem {
-  readonly id: string;
-  readonly kind: FileTransferKind;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  readonly textContent?: string | undefined;
-  readonly textPreview?: string | undefined;
-  readonly hasFullText?: boolean | undefined;
-  readonly isImage: boolean;
-  readonly sourceClient: FileTransferSourceClient;
-  readonly sourceLabel: string;
-  readonly createdAt: string;
-  readonly expiresAt: string;
-}
+import type { FileTransferSourceClient, FileTransferItem } from "@t3tools/contracts/file-transfer";
+export type {
+  FileTransferItemKind as FileTransferKind,
+  FileTransferSourceClient,
+  FileTransferItem,
+} from "@t3tools/contracts/file-transfer";
 
 export interface MobileFileTransferProgress {
   readonly bytesTransferred: number;
@@ -257,34 +253,8 @@ export type MobileFileTransferDownloadTransport = (
   input: MobileFileTransferDownloadTransportInput,
 ) => Promise<MobileFileTransferDownloadTransportOutput>;
 
-const VALID_SOURCE_CLIENTS: ReadonlySet<FileTransferSourceClient> = new Set([
-  "windows-desktop",
-  "web",
-  "ios",
-  "android",
-  "desktop",
-  "unknown",
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function readFiniteNumber(value: unknown, fallback = 0): number {
-  if (typeof value === "bigint") {
-    return Number(value);
-  }
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
 function isAbortLikeError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (error.name === "AbortError") return true;
-  return /cancel|abort/iu.test(error.message);
+  return isTransferAbort(error, undefined, true);
 }
 
 function extractHttpStatusFromError(error: unknown): number | null {
@@ -304,19 +274,11 @@ function readServerErrorMessage(
   status: number,
   fallback: string,
 ): string {
-  if (payload && typeof payload.error === "string" && payload.error.trim().length > 0) {
-    return payload.error.trim();
-  }
-  if (payload && typeof payload.message === "string" && payload.message.trim().length > 0) {
-    return payload.message.trim();
-  }
-  if (status === 413) {
-    return "文件超过 500 MB 上限，无法上传。";
-  }
-  if (status === 401 || status === 403) {
-    return "鉴权已过期或无权限，请检查主机连接状态。";
-  }
-  return `${fallback}（HTTP ${status}）。`;
+  return readError(payload, () => {
+    if (status === 413) return "文件超过 500 MB 上限，无法上传。";
+    if (isAuthFailureStatus(status)) return "鉴权已过期或无权限，请检查主机连接状态。";
+    return fallback + "（HTTP " + status + "）。";
+  });
 }
 
 export function resolveMobileSourceClient(os?: string): FileTransferSourceClient {
@@ -433,45 +395,7 @@ export function sanitizeFileTransferLocalName(name: string, fallback = "file"): 
 }
 
 export function parseFileTransferItem(raw: unknown): FileTransferItem | null {
-  if (!isRecord(raw)) return null;
-  const id = readString(raw.id).trim();
-  if (id.length === 0) return null;
-  const kind: FileTransferKind = raw.kind === "text" ? "text" : "file";
-  const name = readString(raw.name).trim() || (kind === "text" ? "文本片段" : "未命名文件");
-  const mimeType =
-    readString(raw.mimeType).trim() ||
-    (kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream");
-  const sizeBytes = Math.max(0, readFiniteNumber(raw.sizeBytes, 0));
-  const rawSource = readString(raw.sourceClient, "unknown") as FileTransferSourceClient;
-  const sourceClient: FileTransferSourceClient = VALID_SOURCE_CLIENTS.has(rawSource)
-    ? rawSource
-    : "unknown";
-  const textContent = typeof raw.textContent === "string" ? raw.textContent : undefined;
-  const textPreview =
-    typeof raw.textPreview === "string"
-      ? raw.textPreview
-      : textContent !== undefined
-        ? textContent.slice(0, 200)
-        : undefined;
-  const hasFullText = typeof raw.hasFullText === "boolean" ? raw.hasFullText : undefined;
-  const isImage =
-    raw.isImage === true || (kind === "file" && mimeType.toLowerCase().startsWith("image/"));
-
-  return {
-    id,
-    kind,
-    name,
-    mimeType,
-    sizeBytes,
-    ...(textContent !== undefined ? { textContent } : {}),
-    ...(textPreview !== undefined ? { textPreview } : {}),
-    ...(hasFullText !== undefined ? { hasFullText } : {}),
-    isImage,
-    sourceClient,
-    sourceLabel: readString(raw.sourceLabel).trim(),
-    createdAt: readString(raw.createdAt),
-    expiresAt: readString(raw.expiresAt),
-  };
+  return parseTransferItem(raw, { text: "文本片段", file: "未命名文件" });
 }
 
 export function needsFileTransferFullText(
@@ -481,7 +405,7 @@ export function needsFileTransferFullText(
 }
 
 export function buildFileTransferTextPath(id: string): string {
-  return `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodeURIComponent(id)}/text`;
+  return buildFileTransferItemPath(id) + "/text";
 }
 
 export function buildFileTransferUploadPath(input: {
@@ -491,22 +415,14 @@ export function buildFileTransferUploadPath(input: {
 }): string {
   const safeName = input.name.trim() || "file";
   const sourceClient = input.sourceClient ?? resolveMobileSourceClient();
-  const params = new URLSearchParams();
-  params.set("name", safeName);
-  params.set("sourceClient", sourceClient);
-  if (input.mimeType && input.mimeType.trim().length > 0) {
-    params.set("mimeType", input.mimeType.trim());
-  }
-  return `${MOBILE_FILE_TRANSFER_UPLOAD_PATH}?${params.toString()}`;
+  return buildUploadPath(safeName, sourceClient, input.mimeType?.trim());
 }
 
 export function buildFileTransferDownloadPath(
   id: string,
   options?: { readonly inline?: boolean | undefined },
 ): string {
-  const encodedId = encodeURIComponent(id);
-  const query = options?.inline ? "?inline=1" : "";
-  return `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodedId}/download${query}`;
+  return buildDownloadPath(id, options);
 }
 
 export function buildFileTransferDownloadUrl(
@@ -568,34 +484,32 @@ export async function listMobileFileTransferItems(input: {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<MobileFileTransferListResult> {
-  if (
-    !input.connection ||
-    !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_ITEMS_PATH)
-  ) {
+  const connection = input.connection;
+  if (!connection || !buildCustomApiUrl(connection.httpBaseUrl, MOBILE_FILE_TRANSFER_ITEMS_PATH)) {
     return { ok: false, error: "当前未连接任何环境。" };
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname: MOBILE_FILE_TRANSFER_ITEMS_PATH,
-      method: "GET",
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!response.ok || !payload || payload.ok !== true) {
+    const result = await requestFileTransferList(
+      (pathname) =>
+        fetchCustomApi({
+          connection,
+          pathname,
+          method: "GET",
+          fetchImpl: input.fetchImpl,
+          signal: input.signal,
+        }),
+      parseFileTransferItem,
+      true,
+    );
+    if (!result.ok) {
       return {
         ok: false,
-        statusCode: response.status,
-        error: readServerErrorMessage(payload, response.status, "读取文件互传列表失败"),
+        statusCode: result.status,
+        error: readServerErrorMessage(result.payload, result.status, "读取文件互传列表失败"),
       };
     }
-    const items = Array.isArray(payload.items)
-      ? payload.items
-          .map(parseFileTransferItem)
-          .filter((entry): entry is FileTransferItem => entry !== null)
-      : [];
+    const { payload, items } = result;
     return {
       ok: true,
       version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
@@ -642,16 +556,17 @@ export async function sendMobileFileTransferText(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname: MOBILE_FILE_TRANSFER_TEXT_PATH,
-      method: "POST",
-      includeJsonContentType: true,
-      body: JSON.stringify(body),
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname: MOBILE_FILE_TRANSFER_TEXT_PATH,
+        method: "POST",
+        includeJsonContentType: true,
+        body: JSON.stringify(body),
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true) {
       return {
         ok: false,
@@ -769,16 +684,17 @@ export async function deleteMobileFileTransferItem(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname,
-      method: "POST",
-      includeJsonContentType: true,
-      body: "{}",
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname,
+        method: "POST",
+        includeJsonContentType: true,
+        body: "{}",
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true) {
       return {
         ok: false,
@@ -813,16 +729,17 @@ export async function clearMobileFileTransferItems(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname: MOBILE_FILE_TRANSFER_CLEAR_PATH,
-      method: "POST",
-      includeJsonContentType: true,
-      body: JSON.stringify({ scope: input.scope }),
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname: MOBILE_FILE_TRANSFER_CLEAR_PATH,
+        method: "POST",
+        includeJsonContentType: true,
+        body: JSON.stringify({ scope: input.scope }),
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true) {
       return {
         ok: false,
@@ -862,14 +779,15 @@ export async function waitForMobileFileTransferChange(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname,
-      method: "GET",
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname,
+        method: "GET",
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true) {
       return {
         ok: false,
@@ -897,7 +815,7 @@ function normalizeProgress(
 ): MobileFileTransferProgress {
   const bytesTransferred = Math.max(0, Number(transferredRaw) || 0);
   const totalBytes = Number(totalRaw) > 0 ? Number(totalRaw) : 0;
-  const fraction = totalBytes > 0 ? Math.max(0, Math.min(1, bytesTransferred / totalBytes)) : null;
+  const fraction = transferFraction(bytesTransferred, totalBytes);
   return { bytesTransferred, totalBytes, fraction };
 }
 
@@ -1205,6 +1123,76 @@ function parseJsonRecord(text: string): Record<string, unknown> | null {
   }
 }
 
+async function runMobileUpload(
+  input: {
+    readonly connection: CustomServerConnection;
+    readonly fileUri: string;
+    readonly signal?: AbortSignal | undefined;
+    readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  },
+  pathname: string,
+  initialUrl: string,
+  runTransport: MobileFileTransferUploadTransport,
+) {
+  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+    signal: input.signal,
+  });
+  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
+  const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+    method: "POST",
+    url: resolvedInitialUrl,
+    ...(resolvedTarget.accessToken !== null
+      ? { accessTokenOverride: resolvedTarget.accessToken }
+      : {}),
+  });
+  initialHeaders["Content-Type"] = "application/octet-stream";
+
+  let result = await runTransport({
+    url: resolvedInitialUrl,
+    fileUri: input.fileUri,
+    headers: initialHeaders,
+    signal: input.signal,
+    onProgress: input.onProgress,
+  });
+
+  const connection = input.connection;
+  const dpop = connection.dpop;
+  if (dpop) {
+    result =
+      (await retryUnauthorizedTransfer(
+        result.status,
+        input.signal,
+        async () => {
+          const renewed = await refreshCustomDpopConnection(connection, {
+            rejectedAccessToken: resolvedTarget.accessToken ?? dpop.accessToken,
+            reason: "unauthorized",
+          });
+          return renewed?.accessToken.trim() ? renewed : null;
+        },
+        async (renewed) => {
+          const retryBaseUrl = renewed.httpBaseUrl?.trim()
+            ? renewed.httpBaseUrl
+            : resolvedTarget.httpBaseUrl;
+          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
+          const retryHeaders = await buildCustomRequestHeadersAsync(connection, {
+            method: "POST",
+            url: retryUrl,
+            accessTokenOverride: renewed.accessToken,
+          });
+          retryHeaders["Content-Type"] = "application/octet-stream";
+          return runTransport({
+            url: retryUrl,
+            fileUri: input.fileUri,
+            headers: retryHeaders,
+            signal: input.signal,
+            onProgress: input.onProgress,
+          });
+        },
+      )) ?? result;
+  }
+  return result;
+}
+
 export async function uploadMobileFileTransferItem(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly fileUri: string;
@@ -1248,55 +1236,12 @@ export async function uploadMobileFileTransferItem(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
-    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-      signal: input.signal,
-    });
-    const resolvedInitialUrl =
-      buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
-    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-      method: "POST",
-      url: resolvedInitialUrl,
-      ...(resolvedTarget.accessToken !== null
-        ? { accessTokenOverride: resolvedTarget.accessToken }
-        : {}),
-    });
-    initialHeaders["Content-Type"] = "application/octet-stream";
-
-    let result = await runTransport({
-      url: resolvedInitialUrl,
-      fileUri: input.fileUri,
-      headers: initialHeaders,
-      signal: input.signal,
-      onProgress: input.onProgress,
-    });
-
-    if (result.status === 401 && input.connection.dpop && !input.signal?.aborted) {
-      const renewed = await refreshCustomDpopConnection(input.connection, {
-        rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
-        reason: "unauthorized",
-      });
-      if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
-        const retryBaseUrl =
-          renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-            ? renewed.httpBaseUrl
-            : resolvedTarget.httpBaseUrl;
-        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
-        const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-          method: "POST",
-          url: retryUrl,
-          accessTokenOverride: renewed.accessToken,
-        });
-        retryHeaders["Content-Type"] = "application/octet-stream";
-        result = await runTransport({
-          url: retryUrl,
-          fileUri: input.fileUri,
-          headers: retryHeaders,
-          signal: input.signal,
-          onProgress: input.onProgress,
-        });
-      }
-    }
-
+    const result = await runMobileUpload(
+      { ...input, connection: input.connection },
+      pathname,
+      initialUrl,
+      runTransport,
+    );
     const payload = parseJsonRecord(result.body);
     if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
       return {
@@ -1453,38 +1398,14 @@ export async function downloadMobileFileTransferItem(input: {
   }
 }
 
-export function parseHostFsRoot(raw: unknown): HostFsRoot | null {
-  if (!isRecord(raw)) return null;
-  const id = readString(raw.id).trim();
-  const label = readString(raw.label).trim();
-  const path = readString(raw.path);
-  const kind = raw.kind === "shortcut" || raw.kind === "drive" ? raw.kind : null;
-  if (!id || !label || !path || !kind) return null;
-  return { id, label, path, kind };
-}
+export { parseHostFsBreadcrumb };
 
-export function parseHostFsBreadcrumb(raw: unknown): HostFsBreadcrumb | null {
-  if (!isRecord(raw)) return null;
-  const name = readString(raw.name);
-  const path = readString(raw.path);
-  if (!name || !path) return null;
-  return { name, path };
+export function parseHostFsRoot(raw: unknown): HostFsRoot | null {
+  return parseRoot(raw, true);
 }
 
 export function parseHostFsEntry(raw: unknown): HostFsEntry | null {
-  if (!isRecord(raw)) return null;
-  const name = readString(raw.name);
-  const path = readString(raw.path);
-  const kind = raw.kind === "directory" || raw.kind === "file" ? raw.kind : null;
-  if (!name || !path || !kind) return null;
-  return {
-    name,
-    path,
-    kind,
-    size: Math.max(0, readFiniteNumber(raw.size, 0)),
-    mtimeMs: Math.max(0, readFiniteNumber(raw.mtimeMs, 0)),
-    isImage: raw.isImage === true,
-  };
+  return parseEntry(raw, false);
 }
 
 export function buildHostFsListPath(input: {
@@ -1570,14 +1491,15 @@ export async function fetchMobileHostFsRoots(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname: MOBILE_HOST_FS_ROOTS_PATH,
-      method: "GET",
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname: MOBILE_HOST_FS_ROOTS_PATH,
+        method: "GET",
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.roots)) {
       return {
         ok: false,
@@ -1586,7 +1508,7 @@ export async function fetchMobileHostFsRoots(input: {
       };
     }
     const roots = payload.roots
-      .map(parseHostFsRoot)
+      .map((root) => parseHostFsRoot(root))
       .filter((entry): entry is HostFsRoot => entry !== null);
     const defaultPath = readString(payload.defaultPath) || (roots[0]?.path ?? "");
     return {
@@ -1626,14 +1548,15 @@ export async function listMobileHostFsDirectory(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname,
-      method: "GET",
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { response, payload } = await readFileTransferResponse(
+      fetchCustomApi({
+        connection: input.connection,
+        pathname,
+        method: "GET",
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      }),
+    );
     if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
       return {
         ok: false,
@@ -1647,7 +1570,7 @@ export async function listMobileHostFsDirectory(input: {
           .filter((entry): entry is HostFsBreadcrumb => entry !== null)
       : [];
     const entries = payload.entries
-      .map(parseHostFsEntry)
+      .map((entry) => parseHostFsEntry(entry))
       .filter((entry): entry is HostFsEntry => entry !== null);
     const totalCount = Math.max(
       0,
@@ -1858,55 +1781,12 @@ export async function uploadMobileHostFsFile(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
-    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-      signal: input.signal,
-    });
-    const resolvedInitialUrl =
-      buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
-    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-      method: "POST",
-      url: resolvedInitialUrl,
-      ...(resolvedTarget.accessToken !== null
-        ? { accessTokenOverride: resolvedTarget.accessToken }
-        : {}),
-    });
-    initialHeaders["Content-Type"] = "application/octet-stream";
-
-    let result = await runTransport({
-      url: resolvedInitialUrl,
-      fileUri: input.fileUri,
-      headers: initialHeaders,
-      signal: input.signal,
-      onProgress: input.onProgress,
-    });
-
-    if (result.status === 401 && input.connection.dpop && !input.signal?.aborted) {
-      const renewed = await refreshCustomDpopConnection(input.connection, {
-        rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
-        reason: "unauthorized",
-      });
-      if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
-        const retryBaseUrl =
-          renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-            ? renewed.httpBaseUrl
-            : resolvedTarget.httpBaseUrl;
-        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
-        const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-          method: "POST",
-          url: retryUrl,
-          accessTokenOverride: renewed.accessToken,
-        });
-        retryHeaders["Content-Type"] = "application/octet-stream";
-        result = await runTransport({
-          url: retryUrl,
-          fileUri: input.fileUri,
-          headers: retryHeaders,
-          signal: input.signal,
-          onProgress: input.onProgress,
-        });
-      }
-    }
-
+    const result = await runMobileUpload(
+      { ...input, connection: input.connection },
+      pathname,
+      initialUrl,
+      runTransport,
+    );
     const payload = parseJsonRecord(result.body);
     if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
       return {

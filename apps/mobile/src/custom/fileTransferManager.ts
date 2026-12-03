@@ -1,3 +1,14 @@
+import {
+  takeNextTransfer,
+  transferFraction,
+  hasTransferProgressChanged,
+  TRANSFER_PROGRESS_THROTTLE_MS,
+} from "@t3tools/client-runtime/file-transfer/queue";
+import {
+  resolveFileTransferEnvironmentId,
+  resolveFileTransferHostKey,
+  type FileTransferAddedDropboxRecord,
+} from "@t3tools/client-runtime/file-transfer/state";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer manager intentionally uses concise Chinese status and error copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useSyncExternalStore } from "react";
@@ -99,13 +110,8 @@ export interface FileTransferLifecycleSnapshot {
   readonly failedTransfers: ReadonlyArray<FailedFileTransfer>;
 }
 
-export const FILE_TRANSFER_PROGRESS_THROTTLE_MS = 120;
-export const FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA = 1;
-
-export interface FileTransferAddedDropboxRecord {
-  readonly item: FileTransferItem;
-  readonly version: number;
-}
+export const FILE_TRANSFER_PROGRESS_THROTTLE_MS = TRANSFER_PROGRESS_THROTTLE_MS;
+export { TRANSFER_PROGRESS_MIN_PERCENT_DELTA as FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA } from "@t3tools/client-runtime/file-transfer/queue";
 
 export interface FileTransferDownloadedFilePayload {
   readonly localUri: string;
@@ -136,144 +142,16 @@ export interface StartedFileTransfer {
   readonly promise: Promise<FileTransferCompletionEvent>;
 }
 
-export interface ScopedDropboxSyncState {
-  readonly hostKey: string;
-  readonly environmentId: EnvironmentId | null;
-  readonly version: number;
-  readonly retentionDays: number;
-  readonly maxFileBytes: number;
-  readonly items: ReadonlyArray<FileTransferItem>;
-  readonly loaded: boolean;
-  readonly error: string | null;
-}
-
-export type ScopedDropboxStateMap = Readonly<Record<string, ScopedDropboxSyncState>>;
-
-export function resolveFileTransferEnvironmentId(
-  explicitEnvironmentId?: EnvironmentId | null | undefined,
-  connection?: CustomServerConnection | null | undefined,
-): EnvironmentId | null {
-  if (explicitEnvironmentId !== undefined && explicitEnvironmentId !== null) {
-    const trimmed = String(explicitEnvironmentId).trim();
-    if (trimmed.length > 0) {
-      return explicitEnvironmentId;
-    }
-  }
-  const dpopEnvId = connection?.dpop?.environmentId;
-  if (dpopEnvId !== undefined && String(dpopEnvId).trim().length > 0) {
-    return dpopEnvId;
-  }
-  return null;
-}
-
-export function resolveFileTransferHostKey(
-  explicitEnvironmentId?: EnvironmentId | null | undefined,
-  connection?: CustomServerConnection | null | undefined,
-): string | null {
-  const environmentId = resolveFileTransferEnvironmentId(explicitEnvironmentId, connection);
-  if (environmentId !== null) {
-    return `env:${String(environmentId)}`;
-  }
-  const baseUrl = connection?.httpBaseUrl?.trim().replace(/\/+$/u, "");
-  if (baseUrl && baseUrl.length > 0) {
-    return `url:${baseUrl}`;
-  }
-  return null;
-}
-
-export function doesFileTransferCompletionMatchHost(
-  event: Pick<FileTransferCompletionEvent, "environmentId" | "hostKey">,
-  activeHostKey: string | null,
-  activeEnvironmentId?: EnvironmentId | null,
-): boolean {
-  if (
-    activeEnvironmentId !== undefined &&
-    activeEnvironmentId !== null &&
-    event.environmentId !== null
-  ) {
-    return event.environmentId === activeEnvironmentId;
-  }
-  return activeHostKey !== null && event.hostKey === activeHostKey;
-}
-
-export function mergeDropboxItemsForHost(
-  prevByHost: ScopedDropboxStateMap,
-  input: {
-    readonly hostKey: string;
-    readonly environmentId: EnvironmentId | null;
-    readonly addedRecords: ReadonlyArray<FileTransferAddedDropboxRecord>;
-    readonly fallbackRetentionDays: number;
-    readonly fallbackMaxFileBytes: number;
-  },
-): {
-  readonly nextByHost: ScopedDropboxStateMap;
-  readonly nextVersion: number;
-} {
-  const prev = prevByHost[input.hostKey];
-  if (input.addedRecords.length === 0) {
-    return {
-      nextByHost: prevByHost,
-      nextVersion: prev?.version ?? 0,
-    };
-  }
-  let maxVersion = prev?.version ?? 0;
-  for (const record of input.addedRecords) {
-    maxVersion = Math.max(maxVersion, record.version);
-  }
-  const baseItems = prev?.items ?? [];
-  const addedIds = new Set(input.addedRecords.map((record) => record.item.id));
-  const addedList = [...input.addedRecords].reverse().map((record) => record.item);
-  const nextEntry: ScopedDropboxSyncState = {
-    hostKey: input.hostKey,
-    environmentId: input.environmentId ?? prev?.environmentId ?? null,
-    version: maxVersion,
-    retentionDays: prev?.retentionDays ?? input.fallbackRetentionDays,
-    maxFileBytes: prev?.maxFileBytes ?? input.fallbackMaxFileBytes,
-    items: [...addedList, ...baseItems.filter((existing) => !addedIds.has(existing.id))],
-    loaded: true,
-    error: null,
-  };
-  return {
-    nextByHost: {
-      ...prevByHost,
-      [input.hostKey]: nextEntry,
-    },
-    nextVersion: maxVersion,
-  };
-}
-
-export function applyFileTransferCompletionToDropboxStates(
-  prevByHost: ScopedDropboxStateMap,
-  event: FileTransferCompletionEvent,
-  options: {
-    readonly fallbackRetentionDays: number;
-    readonly fallbackMaxFileBytes: number;
-  },
-): {
-  readonly nextByHost: ScopedDropboxStateMap;
-  readonly updatedHostKey: string | null;
-  readonly nextVersion: number | null;
-} {
-  if (event.addedDropboxItems.length === 0) {
-    return {
-      nextByHost: prevByHost,
-      updatedHostKey: null,
-      nextVersion: null,
-    };
-  }
-  const merged = mergeDropboxItemsForHost(prevByHost, {
-    hostKey: event.hostKey,
-    environmentId: event.environmentId,
-    addedRecords: event.addedDropboxItems,
-    fallbackRetentionDays: options.fallbackRetentionDays,
-    fallbackMaxFileBytes: options.fallbackMaxFileBytes,
-  });
-  return {
-    nextByHost: merged.nextByHost,
-    updatedHostKey: event.hostKey,
-    nextVersion: merged.nextVersion,
-  };
-}
+export {
+  resolveFileTransferEnvironmentId,
+  resolveFileTransferHostKey,
+  doesFileTransferCompletionMatchHost,
+  mergeDropboxItemsForHost,
+  applyFileTransferCompletionToDropboxStates,
+  type FileTransferAddedDropboxRecord,
+  type ScopedDropboxStateMap,
+  type ScopedDropboxSyncState,
+} from "@t3tools/client-runtime/file-transfer/state";
 
 interface ManagedTransferSlot {
   readonly taskId: string;
@@ -509,7 +387,7 @@ function computeProgressMetrics(
   if (progress.fraction !== null && Number.isFinite(progress.fraction)) {
     fraction = Math.max(0, Math.min(1, progress.fraction));
   } else if (totalBytes > 0 && bytesTransferred > 0) {
-    fraction = Math.max(0, Math.min(1, bytesTransferred / totalBytes));
+    fraction = transferFraction(bytesTransferred, totalBytes);
   }
 
   const percent = fraction !== null ? Math.max(0, Math.min(100, Math.round(fraction * 100))) : null;
@@ -584,11 +462,10 @@ function updateActiveTaskProgress(
   }
   const nowMs = managerNowMs();
   const elapsedMs = nowMs - slot.lastProgressEmitAtMs;
-  const percentChanged =
-    metrics.percent !== null &&
-    (slot.lastEmittedProgressPercent === null ||
-      Math.abs(metrics.percent - slot.lastEmittedProgressPercent) >=
-        FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA);
+  const percentChanged = hasTransferProgressChanged(
+    slot.lastEmittedProgressPercent,
+    metrics.percent,
+  );
   const reachedCompletion = metrics.percent === 100 || metrics.fraction === 1;
   if (
     !reachedCompletion &&
@@ -1054,11 +931,12 @@ export function startDropboxUploadBatch(input: {
     };
     const addedItems: FileTransferAddedDropboxRecord[] = [];
     let cancelledFromIndex = entries.length;
+    const queue = [...entries];
 
     try {
-      for (let index = 0; index < entries.length; index += 1) {
-        const entry = entries[index];
-        if (!entry) continue;
+      for (let index = 0; ; index += 1) {
+        const entry = takeNextTransfer(queue, 0, 1);
+        if (!entry) break;
         if (controller.signal.aborted) {
           cancelledByUser = true;
           cancelledFromIndex = index;
@@ -1242,11 +1120,12 @@ export function startHostFsUploadBatch(input: {
       });
     };
     let cancelledFromIndex = entries.length;
+    const queue = [...entries];
 
     try {
-      for (let index = 0; index < entries.length; index += 1) {
-        const entry = entries[index];
-        if (!entry) continue;
+      for (let index = 0; ; index += 1) {
+        const entry = takeNextTransfer(queue, 0, 1);
+        if (!entry) break;
         if (controller.signal.aborted) {
           cancelledByUser = true;
           cancelledFromIndex = index;
