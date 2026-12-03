@@ -1,0 +1,65 @@
+﻿#requires -Version 5.1
+
+function Get-GlimmerVersion {
+    param([string]$Root, [string]$Version)
+    if (-not $Version) {
+        $Version = (Get-Content -LiteralPath (Join-Path $Root 'stardust.version.json') -Raw -Encoding UTF8 |
+            ConvertFrom-Json).version
+    }
+    if ($Version -cnotmatch '\A[1-9][0-9]{0,4}\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z' -or
+        ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
+        throw '版本号必须是三段数字，例如 2.7.9，第一段须大于零，每段最多 65535，且不能有前导零。'
+    }
+    return $Version
+}
+
+function Get-GlimmerReleaseNotes {
+    param([string]$Changelog, [string]$Version)
+    $Headings = [regex]::Matches($Changelog, '(?m)^##[ \t]+.+\r?$')
+    $Pattern = '^## v' + [regex]::Escape($Version) + '（(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})）[ \t]*\r?$'
+    $Date = [datetime]::MinValue
+    if ($Headings.Count -eq 0 -or $Headings[0].Value -cnotmatch $Pattern -or
+        -not [datetime]::TryParseExact($Matches.date, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$Date)) {
+        throw "请先在 GLIMMER_CHANGELOG.md 最上方写好 ## v$Version（年-月-日）和本版更新内容。"
+    }
+    $Start = $Headings[0].Index
+    $End = if ($Headings.Count -gt 1) { $Headings[1].Index } else { $Changelog.Length }
+    $Notes = $Changelog.Substring($Start, $End - $Start).Trim()
+    $Notes = ($Notes -replace '\r?\n[ \t]*---[ \t]*\z', '').TrimEnd()
+    if ($Notes -notmatch '(?m)^[-*][ \t]+\S') {
+        throw "请在 GLIMMER_CHANGELOG.md 的 v$Version 条目下写明使用者能看到的变化。"
+    }
+    return $Notes
+}
+
+function Get-GlimmerAssetNames {
+    param([string]$Version)
+    return @{
+        win = "Glimmer-Windows-v$Version-x64-Setup.exe"
+        android = "Glimmer-Android-v$Version.apk"
+        ios = "Glimmer-iOS-v$Version.ipa"
+    }
+}
+
+function Test-GlimmerUploadedAsset {
+    param($Asset, [string]$Name, [string]$Hash)
+    return ($null -ne $Asset -and $Asset.name -ceq $Name -and $Asset.state -ceq 'uploaded' -and
+        $Asset.size -gt 0 -and $Asset.digest -ceq "sha256:$($Hash.ToLowerInvariant())" -and
+        $Hash -match '\A[0-9a-f]{64}\z')
+}
+
+function Test-GlimmerLatest {
+    param([string[]]$Platforms, $WindowsAsset, [string]$Version, [string]$WindowsHash, [string]$CurrentLatestTag)
+    if ('win' -notin $Platforms -or -not (Test-GlimmerUploadedAsset $WindowsAsset (Get-GlimmerAssetNames $Version).win $WindowsHash)) {
+        return $false
+    }
+    return ($CurrentLatestTag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$' -or
+        [version]$Matches[1] -le [version]$Version)
+}
+
+function Test-GlimmerPortableVersion {
+    param([string]$ExePath, [string]$Version)
+    return ((Test-Path -LiteralPath $ExePath -PathType Leaf) -and
+        (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion -in @($Version, "$Version.0"))
+}

@@ -1,0 +1,63 @@
+﻿#requires -Version 5.1
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'glimmer-release-common.ps1')
+
+function Assert-Fails {
+    param([scriptblock]$Action, [string]$Message)
+    try { & $Action | Out-Null } catch { return }
+    throw $Message
+}
+
+$Root = Join-Path ([IO.Path]::GetTempPath()) ("glimmer-release-test-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Root | Out-Null
+try {
+    $Manifest = Join-Path $Root 'stardust.version.json'
+    [IO.File]::WriteAllText($Manifest, '{"version":"2.7.8","channel":"stable"}')
+    if ((Get-GlimmerVersion $Root) -cne '2.7.8' -or (Get-GlimmerVersion $Root '2.7.9') -cne '2.7.9') {
+        throw '发版版本没有正确读取。'
+    }
+    foreach ($Invalid in @('v2.7.9', '0.7.9', '2.7', '2.7.9-rc.1', '2.07.9', '2.7.9 ', '2.7.65536', '2.7.九')) {
+        Assert-Fails { Get-GlimmerVersion $Root $Invalid } "接受了无效版本 $Invalid。"
+    }
+    [IO.File]::WriteAllText($Manifest, '{"version":"1.2"}')
+    Assert-Fails { Get-GlimmerVersion $Root } '接受了无效的版本清单。'
+} finally {
+    Remove-Item -LiteralPath $Manifest
+    Remove-Item -LiteralPath $Root
+}
+
+$Header = '## v2.7.9（2026-12-04）'
+$Content = @($Header, '', '### 桌面端', '', '- 修好了更新。') -join [Environment]::NewLine
+$Changelog = @('# 微光更新记录', '', $Content, '', '---', '', '## v2.7.8（2026-12-03）', '', '- 旧版。') -join [Environment]::NewLine
+if ((Get-GlimmerReleaseNotes $Changelog '2.7.9') -cne $Content) { throw '提取的更新记录文字不一致。' }
+if ((Get-GlimmerReleaseNotes ($Content -replace '\r\n', [char]10) '2.7.9') -cne ($Content -replace '\r\n', [char]10)) {
+    throw '无法提取仅有一条且使用 LF 的更新记录。'
+}
+Assert-Fails { Get-GlimmerReleaseNotes $Changelog '2.7.8' } '旧条目不能用来发版。'
+Assert-Fails { Get-GlimmerReleaseNotes ($Content -replace '2026-12-04', '2026-02-30') '2.7.9' } '接受了无效日期。'
+Assert-Fails { Get-GlimmerReleaseNotes $Header '2.7.9' } '接受了只有标题的更新记录。'
+
+$Names = Get-GlimmerAssetNames '2.7.9'
+if ($Names.win -cne 'Glimmer-Windows-v2.7.9-x64-Setup.exe' -or
+    $Names.android -cne 'Glimmer-Android-v2.7.9.apk' -or $Names.ios -cne 'Glimmer-iOS-v2.7.9.ipa') {
+    throw '安装包命名不符合约定。'
+}
+$Windows = @{ name = $Names.win; size = 1024; state = 'uploaded'; digest = ('sha256:' + ('a' * 64)) }
+$Hash = 'A' * 64
+if (-not (Test-GlimmerLatest @('win', 'ios') $Windows '2.7.9' $Hash 'v2.7.8')) {
+    throw '已核对 Windows 包的新版应当可设为最新。'
+}
+if ((Test-GlimmerLatest @('ios') $Windows '2.7.9' $Hash) -or
+    (Test-GlimmerLatest @('win') $null '2.7.9' $Hash) -or
+    (Test-GlimmerLatest @('win') $Windows '2.7.9' ('B' * 64)) -or
+    (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash 'v2.7.10')) {
+    throw '错误地将缺少本次 Windows 包、校验失败或较旧的发布设为最新。'
+}
+$Windows.state = 'starter'
+if (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash) { throw '未上传完整的包不能用来设为最新。' }
+$Windows.state = 'uploaded'
+$Windows.size = 0
+if (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash) { throw '空包不能用来设为最新。' }
+
+Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'
