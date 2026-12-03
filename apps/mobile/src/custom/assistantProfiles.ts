@@ -1,4 +1,4 @@
-import { latestAssistantReplyText } from "@t3tools/shared/markdownPipeline";
+import { latestAssistantReplyText } from "@t3tools/shared/markdownPlainText";
 import {
   ThreadId,
   type AssistantPreset,

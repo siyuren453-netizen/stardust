@@ -1,4 +1,4 @@
-import { latestAssistantReplyText } from "@t3tools/shared/markdownPipeline";
+import { latestAssistantReplyText } from "@t3tools/shared/markdownPlainText";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
