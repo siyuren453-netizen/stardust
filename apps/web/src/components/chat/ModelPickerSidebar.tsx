@@ -5,42 +5,24 @@ import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo } from "react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { cn } from "~/lib/utils";
+import { ChevronRightIcon, StarIcon } from "lucide-react";
 import "./composerV9.css";
-import {
-  isProviderInstancePickerReady,
-  shouldShowInstanceBadge,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 
 export type ModelPickerTabId = ProviderInstanceId | "favorites" | "all";
 
-function scrollProviderTabsWithWheel(tabs: HTMLElement | null) {
-  if (!tabs) return;
-  const scroll = (event: WheelEvent) => {
-    if (
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.deltaX !== 0 ||
-      event.deltaY === 0 ||
-      tabs.scrollWidth <= tabs.clientWidth
-    )
-      return;
+export type ModelPickerAgent = {
+  key: string;
+  entry: ProviderInstanceEntry;
+  label: string;
+  model: string | undefined;
+  channel?: string | null;
+  selected: boolean;
+  disabled: boolean;
+  reason?: string;
+};
 
-    const scale =
-      event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? tabs.clientWidth
-        : event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 16
-          : 1;
-    event.preventDefault();
-    tabs.scrollLeft += event.deltaY * scale * (getComputedStyle(tabs).direction === "rtl" ? -1 : 1);
-  };
-  tabs.addEventListener("wheel", scroll, { passive: false });
-  return () => tabs.removeEventListener("wheel", scroll);
-}
-
-function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
+export function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
   const label = entry.displayName;
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
   if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
@@ -56,89 +38,43 @@ function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
 }
 
 export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
-  selectedInstanceId: ModelPickerTabId;
-  onSelectInstance: (instanceId: ModelPickerTabId) => void;
-  onFocusSearch: () => void;
-  instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
-  showFavorites?: boolean;
-  showAll?: boolean;
-  disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
-  selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
-  getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
+  agents: ReadonlyArray<ModelPickerAgent>;
+  showFavorites: boolean;
+  onSelectAgent: (agent: ModelPickerAgent) => void;
+  onSelectFavorites: () => void;
 }) {
   const uiText = useUiText();
-  const handleSelect = (instanceId: ModelPickerTabId) => {
-    props.onSelectInstance(instanceId);
-  };
-  const showFavorites = props.showFavorites ?? true;
-  const showAll = props.showAll ?? true;
-
   return (
     <Toolbar.Root
-      ref={scrollProviderTabsWithWheel}
       data-model-picker-sidebar="true"
-      data-v9-mp-tabs
-      aria-label={uiText("Providers")}
-      orientation="horizontal"
-      onKeyDown={(event) => {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "ArrowDown") {
-          event.preventDefault();
-          props.onFocusSearch();
-        }
-      }}
+      data-v9-mp-agents
+      aria-label={uiText("Agents")}
+      orientation="vertical"
     >
-      {showFavorites ? (
+      {props.showFavorites && (
         <Toolbar.Button
+          data-v9-mp-agent
           data-model-picker-provider="favorites"
-          data-v9-mp-tab
-          type="button"
-          aria-pressed={props.selectedInstanceId === "favorites"}
-          onClick={() => handleSelect("favorites")}
+          onClick={props.onSelectFavorites}
         >
-          <span>{uiText("Frequent")}</span>
+          <StarIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{uiText("Frequent")}</span>
+          <ChevronRightIcon className="size-4 shrink-0 opacity-50" />
         </Toolbar.Button>
-      ) : null}
-
-      {showAll ? (
-        <Toolbar.Button
-          data-model-picker-provider="all"
-          data-v9-mp-tab
-          type="button"
-          aria-pressed={props.selectedInstanceId === "all"}
-          onClick={() => handleSelect("all")}
-        >
-          <span>{uiText("All")}</span>
-        </Toolbar.Button>
-      ) : null}
-
-      {props.instanceEntries.map((entry) => {
-        const isUnavailable = !isProviderInstancePickerReady(entry);
-        const isContextDisabled = props.disabledInstanceIds?.has(entry.instanceId) ?? false;
-        const unavailableSelectionIsReachable =
-          props.selectableUnavailableInstanceIds?.has(entry.instanceId) ?? false;
-        const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
-        const isSelected = props.selectedInstanceId === entry.instanceId;
-        const showInstanceBadge = shouldShowInstanceBadge(entry, props.instanceEntries);
-
-        const tooltip = isUnavailable
-          ? describeUnavailableInstance(entry)
-          : isContextDisabled
-            ? (props.getDisabledInstanceTooltip?.(entry) ?? entry.displayName)
-            : null;
-
+      )}
+      {props.agents.map((agent) => {
+        const { entry } = agent;
         const button = (
           <Toolbar.Button
-            key={entry.instanceId}
+            key={agent.key}
+            data-v9-mp-agent
             data-model-picker-provider={entry.instanceId}
-            data-provider-accent-color={entry.accentColor}
-            data-v9-mp-tab
-            type="button"
-            disabled={isDisabled}
-            focusableWhenDisabled={!isDisabled}
-            aria-pressed={isSelected}
-            aria-label={tooltip ?? entry.displayName}
-            onClick={() => !isDisabled && handleSelect(entry.instanceId)}
+            aria-pressed={agent.selected}
+            aria-label={agent.label}
+            aria-description={agent.reason ?? agent.model}
+            disabled={agent.disabled}
+            focusableWhenDisabled={false}
+            onClick={() => props.onSelectAgent(agent)}
           >
             <ProviderInstanceIcon
               driverKind={entry.driverKind}
@@ -146,28 +82,24 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               accentColor={entry.accentColor}
               acpRegistryAgentId={entry.acpRegistryAgentId}
               acpRegistryIconUrl={entry.acpRegistryIconUrl}
-              showBadge={showInstanceBadge}
               size="compact"
-              className="size-3"
-              iconClassName={cn("size-3")}
+              className="size-4 shrink-0"
+              iconClassName="size-4"
             />
-            <span>{entry.displayName}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{agent.label}</span>
+              <span className="block truncate text-xs opacity-70">{agent.model}</span>
+            </span>
+            <ChevronRightIcon className="size-4 shrink-0 opacity-50" />
           </Toolbar.Button>
         );
-
-        if (!tooltip) {
-          return button;
-        }
-
-        return (
-          <Tooltip key={entry.instanceId}>
-            <TooltipTrigger
-              render={isDisabled ? <span className="inline-flex shrink-0">{button}</span> : button}
-            />
-            <TooltipPopup side="top" align="center">
-              {tooltip}
-            </TooltipPopup>
+        return agent.reason ? (
+          <Tooltip key={agent.key}>
+            <TooltipTrigger render={<span className="block">{button}</span>} />
+            <TooltipPopup>{agent.reason}</TooltipPopup>
           </Tooltip>
+        ) : (
+          button
         );
       })}
     </Toolbar.Root>

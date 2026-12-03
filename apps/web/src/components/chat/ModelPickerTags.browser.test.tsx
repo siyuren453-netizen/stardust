@@ -204,7 +204,9 @@ it("renders real-data speed/price tags and respects low-quota priority in ModelP
       { router: false },
     );
 
-    // Antigravity tab: Neon shows 剩 98%, Flash shows Fast & Low-cost (quota 98% > 20%).
+    await screen.getByRole("button", { name: "Gemini" }).click();
+
+    // Antigravity: Neon shows 剩 98%, Flash shows Fast & Low-cost (quota 98% > 20%).
     const metas = [...screen.container.querySelectorAll<HTMLElement>("[data-v9-mp-meta]")].map(
       (node) => node.textContent,
     );
@@ -221,6 +223,7 @@ it("renders real-data speed/price tags and respects low-quota priority in ModelP
     expect(search?.querySelector("[data-v9-mp-search-kbd]")?.textContent).toBeTruthy();
 
     // Codex tab: quota is 5% (<= 20%), so even Low-cost gpt-5.4-mini MUST show 剩 5% with data-low.
+    await screen.getByRole("button", { name: "返回智能体" }).click();
     const codexTab = screen.getByRole("button", { name: "Codex" });
     await codexTab.click();
     const codexMetaEls = [...screen.container.querySelectorAll<HTMLElement>("[data-v9-mp-meta]")];

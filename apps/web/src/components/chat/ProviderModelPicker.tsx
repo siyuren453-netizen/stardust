@@ -536,7 +536,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={() => {
+          if (isCoarsePointer) return popupRef.current;
+          const sidebar = popupRef.current?.querySelector("[data-model-picker-sidebar]");
+          return (
+            sidebar?.querySelector<HTMLButtonElement>(
+              'button[aria-pressed="true"]:not(:disabled)',
+            ) ??
+            sidebar?.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+            searchInputRef.current
+          );
+        }}
         align={props.popupAlign ?? "start"}
         data-v9-model-picker-popup
         data-align={props.popupAlign ?? "start"}

@@ -31,6 +31,7 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import {
+  useIsFocused,
   useNavigation,
   useRoute,
   type RouteProp,
@@ -71,6 +72,7 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
   groupByProvider,
+  modelPickerProviderGroups,
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
@@ -143,6 +145,9 @@ import {
   modelFavoriteKey,
   pendingModelAfterPress,
   providerSectionIsCollapsed,
+  singleAvailableThreadModelAgent,
+  threadModelAgents,
+  type ThreadModelAgent,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
 import {
@@ -347,6 +352,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly agentGroups: ReadonlyArray<ProviderGroup>;
   readonly effectiveDefaultModelKey: string | null;
   readonly codexPoolSummary: CodexQuotaPoolSummary | null;
   readonly quotaOverview: ThreadQuotaOverview;
@@ -372,9 +378,6 @@ type ThreadSettingsSessionValue = {
   readonly providerExpansionOverrides: ReadonlySet<string>;
   readonly hasLegacyModels: boolean;
   readonly pendingModel: ModelOption | null;
-  readonly favoritesOnly: boolean;
-  readonly providerFilter: string | null;
-  readonly searchQuery: string;
   readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
   readonly commitPendingModel: () => boolean;
@@ -382,12 +385,10 @@ type ThreadSettingsSessionValue = {
   readonly isApplied: (option: ModelOption) => boolean;
   readonly isDisplayed: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
-  readonly setFavoritesOnly: (favoritesOnly: boolean) => void;
-  readonly setProviderFilter: (providerKey: string | null) => void;
-  readonly setSearchQuery: (query: string) => void;
   readonly setShowLegacy: (showLegacy: boolean) => void;
   readonly toggleProvider: (providerKey: string) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
+  readonly cwd: string | null;
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
 };
 
@@ -603,9 +604,6 @@ function ThreadSettingsSessionProvider(
     });
   };
   const [showLegacyToggle, setShowLegacyToggle] = useState(false);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [providerFilter, setProviderFilter] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -816,13 +814,7 @@ function ThreadSettingsSessionProvider(
       )
     : (catalogModels.find((option) => option.isDefault) ?? catalogModels[0]);
   const environmentId = props.environmentId;
-  // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
-  const scannedInstanceId =
-    providerFilter !== null
-      ? providerFilter === CODEX_QUOTA_POOL_GROUP_KEY
-        ? (collapsedCodex.representativeInstanceId ?? props.providerInstanceId)
-        : ProviderInstanceId.make(providerFilter)
-      : props.providerInstanceId;
+  const scannedInstanceId = props.providerInstanceId ?? activeSelection?.instanceId;
   const workspaceScan =
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
@@ -830,6 +822,12 @@ function ThreadSettingsSessionProvider(
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
+    agentGroups: modelPickerProviderGroups(
+      config,
+      providerGroups,
+      props.projectId,
+      collapsedCodex.pooledCodexInstanceIds,
+    ),
     effectiveDefaultModelKey: effectiveDefaultModel?.key ?? null,
     codexPoolSummary,
     quotaOverview,
@@ -854,9 +852,6 @@ function ThreadSettingsSessionProvider(
     providerExpansionOverrides,
     hasLegacyModels,
     pendingModel,
-    favoritesOnly,
-    providerFilter,
-    searchQuery,
     showLegacy: showLegacyToggle,
     applyOptionChange,
     commitPendingModel,
@@ -864,25 +859,15 @@ function ThreadSettingsSessionProvider(
     isApplied,
     isDisplayed,
     pressModel,
-    setFavoritesOnly,
-    setProviderFilter,
-    setSearchQuery,
     setShowLegacy: setShowLegacyToggle,
     toggleProvider,
     toggleFavorite,
+    cwd: props.cwd,
     workspaceScan,
   } satisfies ThreadSettingsSessionValue;
 
   return (
     <ThreadSettingsSessionContext.Provider value={value}>
-      {environmentId && workspaceScan ? (
-        <ProviderWorkspaceSnapshotScan
-          key={workspaceScan.instanceId}
-          environmentId={environmentId}
-          instanceId={workspaceScan.instanceId}
-          cwd={workspaceScan.cwd}
-        />
-      ) : null}
       {props.children}
     </ThreadSettingsSessionContext.Provider>
   );
@@ -930,15 +915,8 @@ type ThreadSettingsCatalogItem =
       readonly kind: "quickControls";
       readonly key: "quick-controls";
     }
-  | {
-      readonly kind: "filterBar";
-      readonly key: "filter-bar";
-    }
-  | {
-      readonly kind: "favoritesHeader";
-      readonly key: "favorites-header";
-      readonly count: number;
-    }
+  | { readonly kind: "agent"; readonly key: string; readonly agent: ThreadModelAgent }
+  | { readonly kind: "favorites"; readonly key: "favorites" }
   | {
       readonly kind: "provider";
       readonly key: string;
@@ -1403,139 +1381,53 @@ function ThreadSettingsQuickControlsCard(props: {
   );
 }
 
-function ThreadSettingsProviderFilterBar() {
-  const tPool = useCodexQuotaPoolText();
-  const session = useThreadSettingsSession();
-  const favoriteCount = session.providerGroups.reduce(
-    (sum, group) =>
-      sum +
-      group.models.filter(
-        (model) => session.favoriteKeys.has(model.key) && !model.isUnavailable && !model.isHidden,
-      ).length,
-    0,
-  );
-  const allSelected = !session.favoritesOnly && session.providerFilter === null;
-
+function ThreadSettingsAgentRow(props: {
+  readonly agent?: ThreadModelAgent;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const { agent } = props;
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 6 }}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{
+        selected: agent?.selected ?? false,
+        disabled: agent?.disabled ?? false,
+      }}
+      accessibilityHint={agent?.reason}
+      disabled={agent?.disabled}
+      onPress={props.onPress}
+      className={cn(
+        "mx-4 my-0.5 min-h-12 flex-row items-center gap-3 rounded-xl px-3 py-2 active:opacity-75",
+        agent?.selected ? "bg-primary/15" : "bg-grouped-card",
+        agent?.disabled && "opacity-55",
+      )}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ selected: allSelected }}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          session.setFavoritesOnly(false);
-          session.setProviderFilter(null);
-        }}
-        className={cn(
-          "h-[32px] shrink-0 flex-row items-center gap-1 rounded-full px-3 active:opacity-75",
-          allSelected ? "bg-primary" : "bg-grouped-card",
-        )}
-      >
-        <Text
-          className={cn(
-            "text-xs font-t3-medium",
-            allSelected ? "text-primary-foreground" : "text-foreground",
-          )}
-        >
-          {tPool("All")}
+      {agent ? (
+        <ProviderIcon
+          provider={
+            agent.model?.providerDriver ??
+            agent.group.providerSnapshot?.driver ??
+            agent.group.providerKey
+          }
+          iconUrl={agent.model?.providerIconUrl ?? agent.group.providerSnapshot?.iconUrl}
+          size={20}
+        />
+      ) : (
+        <SymbolView name="star.fill" size={20} tintColorClassName="accent-icon" />
+      )}
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+          {agent?.label ?? gt("Frequent models")}
         </Text>
-      </Pressable>
-
-      {favoriteCount > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: session.favoritesOnly }}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            const next = !session.favoritesOnly;
-            session.setFavoritesOnly(next);
-            if (next) session.setProviderFilter(null);
-          }}
-          className={cn(
-            "h-[32px] shrink-0 flex-row items-center gap-1 rounded-full px-3 active:opacity-75",
-            session.favoritesOnly ? "bg-primary" : "bg-grouped-card",
-          )}
-        >
-          <SymbolView
-            name="star.fill"
-            size={11}
-            tintColorClassName={session.favoritesOnly ? "accent-primary-foreground" : "accent-icon"}
-            type="monochrome"
-          />
-          <Text
-            className={cn(
-              "text-xs font-t3-medium tabular-nums",
-              session.favoritesOnly ? "text-primary-foreground" : "text-foreground",
-            )}
-          >
-            {tPool("Favorites")} {favoriteCount}
+        {agent && (agent.model || agent.disabled) ? (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {agent.reason ?? (agent.disabled ? gt("Model unavailable") : agent.model?.label)}
           </Text>
-        </Pressable>
-      ) : null}
-
-      {session.providerGroups.map((group) => {
-        const selected = !session.favoritesOnly && session.providerFilter === group.providerKey;
-        const driver = group.models[0]?.providerDriver ?? group.providerKey;
-        const iconUrl = group.models[0]?.providerIconUrl;
-        const quotaCard = session.quotaOverview.byProviderKey.get(group.providerKey);
-        const shortName =
-          group.providerKey === CODEX_QUOTA_POOL_GROUP_KEY
-            ? "Codex"
-            : (quotaCard?.shortLabel ?? group.providerLabel);
-        return (
-          <Pressable
-            key={group.providerKey}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              session.setFavoritesOnly(false);
-              session.setProviderFilter(selected ? null : group.providerKey);
-            }}
-            className={cn(
-              "h-[32px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75",
-              selected ? "bg-primary" : "bg-grouped-card",
-            )}
-          >
-            <ProviderIcon iconUrl={iconUrl} provider={driver} size={13} />
-            <Text
-              numberOfLines={1}
-              className={cn(
-                "text-xs font-t3-medium",
-                selected ? "text-primary-foreground" : "text-foreground",
-              )}
-            >
-              {shortName}
-            </Text>
-            {quotaCard && quotaCard.headlinePercent !== null ? (
-              <View className="flex-row items-center gap-1">
-                <View
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    selected
-                      ? "bg-primary-foreground/85"
-                      : CODEX_POOL_TONE_DOT_CLASS[quotaCard.tone],
-                  )}
-                />
-                <Text
-                  className={cn(
-                    "text-2xs font-t3-semibold tabular-nums",
-                    selected ? "text-primary-foreground" : "text-foreground-muted",
-                  )}
-                >
-                  {quotaCard.headlinePercent}%
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+        ) : null}
+      </View>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon" />
+    </Pressable>
   );
 }
 
@@ -1543,7 +1435,6 @@ function ThreadSettingsModelListRow(props: {
   readonly option: ModelOption;
   readonly isFirst: boolean;
   readonly isLast: boolean;
-  readonly showDefaultBadge?: boolean;
   readonly onSelectedAndClose: () => void;
 }) {
   const session = useThreadSettingsSession();
@@ -1568,9 +1459,7 @@ function ThreadSettingsModelListRow(props: {
       }
       hiddenUpdatePending={session.pendingHiddenKeys.has(props.option.key)}
       option={props.option}
-      showDefaultBadge={
-        props.showDefaultBadge === true && props.option.key === session.effectiveDefaultModelKey
-      }
+      showDefaultBadge={props.option.key === session.effectiveDefaultModelKey}
       selected={session.isDisplayed(props.option)}
     />
   );
@@ -1632,7 +1521,7 @@ const modelItems = (models: ReadonlyArray<ModelOption>) =>
  * Search and Favorites stay flat.
  */
 function subProviderCatalogItems(
-  session: ThreadSettingsSessionValue,
+  session: ThreadSettingsCatalogSession,
   group: ProviderGroup,
   models: ReadonlyArray<ModelOption>,
 ): ReadonlyArray<ThreadSettingsCatalogItem> | null {
@@ -1678,8 +1567,14 @@ function subProviderCatalogItems(
   ];
 }
 
+type ThreadSettingsCatalogSession = ThreadSettingsSessionValue & {
+  readonly favoritesOnly: boolean;
+  readonly providerFilter: string | null;
+  readonly searchQuery: string;
+};
+
 function buildThreadSettingsCatalogItems(
-  session: ThreadSettingsSessionValue,
+  session: ThreadSettingsCatalogSession,
   resolve: MessageResolver,
   locale: string,
   tPool: ReturnType<typeof useCodexQuotaPoolText>,
@@ -1826,12 +1721,33 @@ function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
   readonly onSelectedAndClose: () => void;
+  readonly agent: ThreadModelAgent | undefined;
+  readonly agents: ReadonlyArray<ThreadModelAgent>;
+  readonly favoritesOnly: boolean;
+  readonly searchQuery: string;
+  readonly onOpenAgent: (agent?: ThreadModelAgent) => void;
+  readonly refreshOnMount: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const tPool = useCodexQuotaPoolText();
-  const session = useThreadSettingsSession();
+  const sharedSession = useThreadSettingsSession();
+  const focused = useIsFocused();
+  const agentInstanceId = props.agent?.model?.selection.instanceId;
+  const workspaceScan =
+    sharedSession.cwd && agentInstanceId
+      ? { cwd: sharedSession.cwd, instanceId: agentInstanceId }
+      : sharedSession.workspaceScan;
+  const agentGroup = !sharedSession.manageHidden ? props.agent?.group : undefined;
+  const session = {
+    ...sharedSession,
+    providerGroups: agentGroup ? [agentGroup] : sharedSession.providerGroups,
+    providerFilter: agentGroup?.providerKey ?? null,
+    favoritesOnly: !sharedSession.manageHidden && props.favoritesOnly,
+    searchQuery: props.searchQuery,
+    workspaceScan,
+  };
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1847,8 +1763,8 @@ function ThreadSettingsMainContent(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
   useEffect(() => {
-    refreshModelCatalog();
-  }, []);
+    if (props.refreshOnMount) refreshModelCatalog();
+  }, [props.refreshOnMount]);
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const refreshProviders = () => {
     if (!session.environmentId || isRefreshingProviders) return;
@@ -1878,44 +1794,28 @@ function ThreadSettingsMainContent(props: {
   const reducedMotion = useReducedMotion();
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
-  const catalogItems = buildThreadSettingsCatalogItems(session, m, locale, tPool);
   const hasActiveCatalogFilter =
     session.favoritesOnly ||
     session.providerFilter !== null ||
     session.searchQuery.trim().length > 0;
-  const showQuickControls = session.searchQuery.trim().length === 0 && !session.manageHidden;
-  const showFilterBar = !session.manageHidden && session.providerGroups.length > 0;
-  const pinnedFavoriteModels =
-    !hasActiveCatalogFilter && !session.manageHidden
-      ? session.providerGroups.flatMap((group) =>
-          group.models.filter(
-            (model) =>
-              session.favoriteKeys.has(model.key) && !model.isUnavailable && !model.isHidden,
-          ),
-        )
-      : [];
-  const pinnedFavoriteItems: ReadonlyArray<ThreadSettingsCatalogItem> =
-    pinnedFavoriteModels.length > 0
-      ? [
-          {
-            kind: "favoritesHeader" as const,
-            key: "favorites-header" as const,
-            count: pinnedFavoriteModels.length,
-          },
-          ...pinnedFavoriteModels.map((option, index) => ({
-            kind: "model" as const,
-            key: `fav-model:${option.key}`,
-            option,
-            isFirst: index === 0,
-            isLast: index === pinnedFavoriteModels.length - 1,
-          })),
-        ]
-      : [];
+  const showAgents = !hasActiveCatalogFilter && !session.manageHidden;
+  const showQuickControls =
+    !props.favoritesOnly && session.searchQuery.trim().length === 0 && !session.manageHidden;
+  const hasFavorites = session.providerGroups.some((group) =>
+    group.models.some(
+      (model) => session.favoriteKeys.has(model.key) && !model.isUnavailable && !model.isHidden,
+    ),
+  );
+  const catalogItems = showAgents
+    ? [
+        ...(hasFavorites ? [{ kind: "favorites", key: "favorites" } as const] : []),
+        ...props.agents.map((agent) => ({ kind: "agent" as const, key: agent.key, agent })),
+      ]
+    : buildThreadSettingsCatalogItems(session, m, locale, tPool);
   const listItems = [
+    ...catalogItems,
+    ...(catalogItems.length === 0 ? ([{ kind: "empty", key: "empty" }] as const) : []),
     ...(showQuickControls ? ([{ kind: "quickControls", key: "quick-controls" }] as const) : []),
-    ...(showFilterBar ? ([{ kind: "filterBar", key: "filter-bar" }] as const) : []),
-    ...pinnedFavoriteItems,
-    ...(catalogItems.length === 0 ? ([{ kind: "empty", key: "empty" }] as const) : catalogItems),
     { kind: "options", key: "options" },
   ] satisfies ReadonlyArray<ThreadSettingsCatalogItem>;
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
@@ -1924,23 +1824,12 @@ function ThreadSettingsMainContent(props: {
 
     if (item.kind === "quickControls") {
       content = <ThreadSettingsQuickControlsCard onOpenSubmenu={props.onOpenSubmenu} />;
-    } else if (item.kind === "filterBar") {
-      content = <ThreadSettingsProviderFilterBar />;
-    } else if (item.kind === "favoritesHeader") {
+    } else if (item.kind === "agent") {
       content = (
-        <View className="mx-4 min-h-9 flex-row items-center gap-1.5 px-1 pt-1">
-          <SymbolView
-            name="star.fill"
-            size={13}
-            tintColorClassName="accent-icon"
-            type="monochrome"
-          />
-          <Text className="text-sm font-t3-medium text-foreground-muted">
-            {tPool("Pinned favorites")}
-          </Text>
-          <Text className="text-2xs tabular-nums text-foreground-muted">{item.count}</Text>
-        </View>
+        <ThreadSettingsAgentRow agent={item.agent} onPress={() => props.onOpenAgent(item.agent)} />
       );
+    } else if (item.kind === "favorites") {
+      content = <ThreadSettingsAgentRow onPress={() => props.onOpenAgent()} />;
     } else if (item.kind === "provider") {
       content = <ThreadSettingsProviderListHeader provider={item.provider} />;
     } else if (item.kind === "subProvider") {
@@ -1951,7 +1840,6 @@ function ThreadSettingsMainContent(props: {
           isFirst={item.isFirst}
           isLast={item.isLast}
           option={item.option}
-          showDefaultBadge={!item.key.startsWith("fav-model:")}
           onSelectedAndClose={props.onSelectedAndClose}
         />
       );
@@ -1988,8 +1876,8 @@ function ThreadSettingsMainContent(props: {
     );
   };
 
-  return (
-    // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
+  const list = (
+    // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content owns its header.
     <AnimatedLegendList
       alwaysBounceVertical
       automaticallyAdjustsScrollIndicatorInsets
@@ -2016,6 +1904,19 @@ function ThreadSettingsMainContent(props: {
       renderItem={renderCatalogItem}
       showsVerticalScrollIndicator={false}
     />
+  );
+  return (
+    <>
+      {focused && session.environmentId && workspaceScan ? (
+        <ProviderWorkspaceSnapshotScan
+          key={workspaceScan.instanceId}
+          environmentId={session.environmentId}
+          instanceId={workspaceScan.instanceId}
+          cwd={workspaceScan.cwd}
+        />
+      ) : null}
+      {list}
+    </>
   );
 }
 
@@ -2125,6 +2026,7 @@ function ThreadSettingsChoiceContent(props: {
 
 type ThreadSettingsPickerStackParams = {
   ThreadSettingsModels: undefined;
+  ThreadSettingsAgent: { readonly agentKey: string | null; readonly title: string };
   ThreadSettingsChoice: ThreadSettingsSubmenuPage & { readonly title: string };
 };
 
@@ -2151,80 +2053,65 @@ function ThreadSettingsModelsScreen() {
   const session = useThreadSettingsSession();
   const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
-  const hasCustomCatalogFilter =
-    session.favoritesOnly || session.providerFilter !== null || session.showLegacy;
+  const route =
+    useRoute<
+      RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsModels" | "ThreadSettingsAgent">
+    >();
+  const [searchQuery, setSearchQuery] = useState("");
+  const agents = threadModelAgents(session.agentGroups, session.isApplied);
+  const isAgentPage = route.name === "ThreadSettingsAgent";
+  const agent = isAgentPage
+    ? agents.find((item) => item.key === route.params?.agentKey)
+    : singleAvailableThreadModelAgent(agents);
+  const favoritesOnly = isAgentPage && route.params?.agentKey === null;
+  const title = session.manageHidden
+    ? gt("Manage hidden models")
+    : (agent?.label ?? (favoritesOnly ? gt("Frequent models") : gt("Agents")));
   const commitAndClose = useEffectEvent(() => {
     if (!session.commitPendingModel()) return;
     presentation.onClose();
   });
   const search: AppBarSearch = {
-    value: session.searchQuery,
-    onChangeText: session.setSearchQuery,
+    value: searchQuery,
+    onChangeText: setSearchQuery,
     placeholder: gt("Find a model"),
     clearAccessibilityLabel: gt("Clear model search"),
     mode: "inline",
     compactToolbar: true,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
-  const providerFilters = [
-    { id: "all-providers", title: gt("All providers"), value: null },
-    ...session.providerGroups.map((group) => ({
-      id: `provider:${group.providerKey}`,
-      title: group.providerLabel,
-      value: group.providerKey,
-    })),
-  ];
-
   return (
     <>
       <AppBar
-        title={gt("Thread settings")}
-        onClose={presentation.onClose}
-        closeAccessibilityLabel={gt("Cancel thread settings")}
+        title={title}
+        {...(isAgentPage
+          ? { onBack: () => navigation.goBack() }
+          : {
+              onClose: presentation.onClose,
+              closeAccessibilityLabel: gt("Cancel thread settings"),
+            })}
         search={search}
-        menus={[
-          {
-            title: gt("Model filters"),
-            icon: hasCustomCatalogFilter
-              ? "line.3.horizontal.decrease.circle.fill"
-              : "line.3.horizontal.decrease",
-            items: [
-              {
-                id: "favorites-only",
-                title: gt("Favorites only"),
-                selected: session.favoritesOnly,
-                onPress: () => session.setFavoritesOnly(!session.favoritesOnly),
-              },
-              {
-                id: "provider",
-                title: gt("Provider"),
-                items: providerFilters.map((filter) => ({
-                  id: filter.id,
-                  title: filter.title,
-                  selected: session.providerFilter === filter.value,
-                  onPress: () => session.setProviderFilter(filter.value),
-                })),
-              },
-              ...(session.hasLegacyModels
-                ? [
+        menus={
+          session.hasLegacyModels
+            ? [
+                {
+                  title: gt("Model filters"),
+                  icon: session.showLegacy
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease",
+                  items: [
                     {
                       id: "show-legacy",
                       title: gt("Show legacy models"),
                       selected: session.showLegacy,
                       onPress: () => session.setShowLegacy(!session.showLegacy),
                     },
-                  ]
-                : []),
-            ],
-          },
-        ]}
-        optionsVersion={[
-          session.favoritesOnly,
-          session.providerFilter,
-          session.providerGroups.map((group) => group.providerKey),
-          session.showLegacy,
-          session.hasLegacyModels,
-        ]}
+                  ],
+                },
+              ]
+            : []
+        }
+        optionsVersion={[session.showLegacy, session.hasLegacyModels]}
         confirm={{
           label: session.pendingModel
             ? gt("Save", { $context: "verb, button" })
@@ -2236,6 +2123,18 @@ function ThreadSettingsModelsScreen() {
       <ScreenContent>
         <ThreadSettingsMainContent
           bottomInset={searchToolbarInset}
+          agent={agent}
+          agents={agents}
+          refreshOnMount={!isAgentPage}
+          favoritesOnly={favoritesOnly}
+          searchQuery={searchQuery}
+          onOpenAgent={(item) => {
+            void Haptics.selectionAsync();
+            navigation.push("ThreadSettingsAgent", {
+              agentKey: item?.key ?? null,
+              title: item?.label ?? gt("Frequent models"),
+            });
+          }}
           onSelectedAndClose={presentation.onClose}
           onOpenSubmenu={(submenu) => {
             const title =
@@ -2286,6 +2185,11 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
           name="ThreadSettingsModels"
           component={ThreadSettingsModelsScreen}
           options={{ headerBackVisible: false, title: gt("Thread settings") }}
+        />
+        <ThreadSettingsPickerStack.Screen
+          name="ThreadSettingsAgent"
+          component={ThreadSettingsModelsScreen}
+          options={({ route }) => ({ title: route.params.title })}
         />
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsChoice"

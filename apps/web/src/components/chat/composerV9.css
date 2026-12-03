@@ -244,64 +244,52 @@ html:root[data-theme-id="stardust"].dark [data-v9-mp-search] input:focus-visible
 
 /* ==================== 3. Horizontal Provider Pill Tabs (V9 .mp-tabs / .mp-tab) ==================== */
 
-[data-v9-mp-tabs] {
+[data-v9-mp-agents] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+[data-v9-mp-agent] {
   display: flex;
   align-items: center;
-  gap: 3px;
-  overflow-x: auto;
-  padding-bottom: 7px;
-  margin-bottom: 6px;
-  border-bottom: 0.5px solid var(--v9-hair);
-  scrollbar-width: none;
-}
-
-[data-v9-mp-tabs]::-webkit-scrollbar {
-  height: 0;
-  display: none;
-}
-
-[data-v9-mp-tab] {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 550;
-  line-height: 1.35;
-  color: var(--v9-fg-2);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  transition:
-    background 150ms ease,
-    color 150ms ease;
-}
-
-[data-v9-mp-tab]:hover:not(:disabled) {
-  background: var(--v9-fill);
+  gap: 10px;
+  min-height: 40px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
   color: var(--v9-fg);
+  text-align: start;
+  font-size: 13px;
+  cursor: pointer;
 }
 
-[data-v9-mp-tab][aria-pressed="true"] {
-  background: var(--v9-fg);
-  color: var(--v9-surface);
+[data-v9-mp-agent]:hover:not(:disabled),
+[data-v9-mp-agent]:focus-visible,
+[data-v9-mp-agent][aria-pressed="true"] {
+  background: var(--v9-fill);
 }
 
-[data-v9-mp-tab]:disabled {
+[data-v9-mp-agent]:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-[data-v9-mp-tab] svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
+@media (prefers-reduced-motion: no-preference) {
+  [data-v9-mp-page] {
+    animation: model-picker-enter 120ms ease-out both;
+  }
 }
 
-/* ==================== 4. Model List & Row (V9 .mp-list / .mp-item / .logo-chip) ==================== */
+@keyframes model-picker-enter {
+  from {
+    opacity: 0;
+    transform: translateX(5px);
+  }
+}
 
 [data-v9-mp-list-wrap] {
   max-height: 146px;
