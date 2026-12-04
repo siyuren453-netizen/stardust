@@ -390,7 +390,7 @@ function BoardKpiGrid(props: {
                   style={{
                     fontSize: 11.5,
                     lineHeight: 15,
-                    color: selected ? accentColor : tokens.t3,
+                    color: selected ? colors.accentColor : tokens.t3,
                     includeFontPadding: false,
                   }}
                 >

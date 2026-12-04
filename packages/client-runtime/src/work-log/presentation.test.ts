@@ -397,7 +397,6 @@ describe("notificationSummaryLabel", () => {
       notificationSummaryLabel(
         notificationItem("T3 Code restarted and resumed this turn", {
           kind: "background_task",
-          taskId: "bg-1",
         }),
         zhResolve,
       ),
