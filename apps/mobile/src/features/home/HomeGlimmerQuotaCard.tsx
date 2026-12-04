@@ -25,6 +25,10 @@ import {
 } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
+import {
+  resolveAccountRowSubtitle,
+  suppressDuplicateSubtitle,
+} from "./homeGlimmerQuotaPresentation";
 
 type HomeQuotaRingKind = "claude" | "codex" | "gemini" | "other";
 
@@ -263,6 +267,17 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             .sort((a, b) => (b.remaining ?? 0) - (a.remaining ?? 0))[0];
           const quick = low && backup;
           const hasNextRow = index < primaryCardByDriver.length - 1 || extraCount > 0;
+          const rowTitle = primaryDisplayNames[index]!;
+          const unavailableLabel = gt("Unavailable");
+          const subtitle = resolveAccountRowSubtitle({
+            title: rowTitle,
+            accountName: account?.identity.name,
+            displayName: selected?.displayName,
+            plan: selected?.auth.label ?? account?.identity.plan,
+            email: selected?.auth.email,
+            statusText: card?.statusText,
+            redundantLabels: percent == null ? [unavailableLabel] : undefined,
+          });
           const row = (
             <Pressable
               onPress={
@@ -277,15 +292,12 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             >
               <ProviderIcon provider={driver} size={19} />
               <View className="min-w-0 flex-1">
-                <RNText className="font-t3-semibold text-base text-foreground">
-                  {primaryDisplayNames[index]}
-                </RNText>
-                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                  {account?.identity.name ??
-                    selected?.displayName ??
-                    card?.statusText ??
-                    gt("Unavailable")}
-                </RNText>
+                <RNText className="font-t3-semibold text-base text-foreground">{rowTitle}</RNText>
+                {subtitle ? (
+                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                    {subtitle}
+                  </RNText>
+                ) : null}
                 {low ? (
                   <RNText
                     numberOfLines={1}
@@ -302,7 +314,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 }
                 className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
               >
-                {percent == null ? gt("Unavailable") : `${percent}%`}
+                {percent == null ? unavailableLabel : `${percent}%`}
               </RNText>
               <RNText className="text-sm text-primary-text">
                 {quick ? gt("Switch to backup") : choices.length > 1 ? gt("Switch") : gt("Manage")}
@@ -334,10 +346,15 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           const low = percent != null && percent <= 25;
           const lowColor = percent != null && percent <= 15 ? tokens.bad : tokens.warn;
           const hasNextRow = index < extraHttpCards.length - 1 || customApiSites.length > 0;
-          const subtitle =
+          const rightValueLabel =
+            percent == null ? (card.statusText ?? gt("Unavailable")) : `${percent}%`;
+          const subtitle = suppressDuplicateSubtitle(
+            card.title,
             card.accountCount > 1
               ? gt("{count} accounts", { count: card.accountCount })
-              : (card.primaryWindows[0]?.label ?? card.statusText ?? gt("Pool"));
+              : (card.primaryWindows[0]?.label ?? card.statusText ?? gt("Pool")),
+            percent == null ? [rightValueLabel] : undefined,
+          );
           return (
             <Pressable
               key={card.id}
@@ -356,9 +373,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
                   {card.title}
                 </RNText>
-                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                  {subtitle}
-                </RNText>
+                {subtitle ? (
+                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                    {subtitle}
+                  </RNText>
+                ) : null}
                 {low ? (
                   <RNText
                     numberOfLines={1}
@@ -375,7 +394,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 }
                 className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
               >
-                {percent == null ? (card.statusText ?? gt("Unavailable")) : `${percent}%`}
+                {rightValueLabel}
               </RNText>
               <RNText className="text-sm text-primary-text">{gt("Details")}</RNText>
             </Pressable>
@@ -392,6 +411,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 : site.checking
                   ? gt("Checking…")
                   : gt("Unavailable"));
+          const siteSubtitle = suppressDuplicateSubtitle(
+            site.siteName,
+            site.planName ?? (site.unlimited ? gt("Unlimited") : (site.host ?? gt("Custom API"))),
+            [valueLabel],
+          );
           return (
             <Pressable
               key={site.key}
@@ -406,10 +430,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
                   {site.siteName}
                 </RNText>
-                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                  {site.planName ??
-                    (site.unlimited ? gt("Unlimited") : (site.host ?? gt("Custom API")))}
-                </RNText>
+                {siteSubtitle ? (
+                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                    {siteSubtitle}
+                  </RNText>
+                ) : null}
               </View>
               <RNText style={GLIMMER_TABULAR_NUM_STYLE} className="text-sm text-foreground">
                 {valueLabel}
