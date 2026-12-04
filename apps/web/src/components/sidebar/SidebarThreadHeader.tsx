@@ -68,7 +68,7 @@ export function SidebarThreadHeader({
         <span>{text("Threads")}</span>
         <span className="shell-folder-count">{threadCount}</span>
         <Button
-          size="icon-xs"
+          size="icon-sm"
           variant="ghost-muted"
           aria-expanded={searchOpen || isSearching}
           aria-label={gt("Search threads")}
@@ -100,7 +100,7 @@ export function SidebarThreadHeader({
           }
           render={
             <Button
-              size="icon-xs"
+              size="icon-sm"
               variant="secondary"
               aria-label={gt("New thread")}
               data-slot="sidebar-new-thread-button"

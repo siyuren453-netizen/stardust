@@ -18,11 +18,13 @@ import { type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "re
 import { useClientSettings } from "../../hooks/useSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { useUiText } from "../../i18n/useUiText";
+import { uiText } from "../../i18n";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
+import { SidebarStatusGlyph, type SidebarGlyphStatus } from "../shell/AgentStatusMark";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -40,7 +42,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
     stackedThreadToast({
       type: "error",
       title,
-      description: error instanceof Error ? error.message : "An error occurred.",
+      description: error instanceof Error ? error.message : uiText("An error occurred."),
     }),
   );
 }
@@ -82,7 +84,7 @@ export function InboxQuickActions(props: {
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
       });
-      if (result._tag === "Failure") reportFailure("Failed to stop thread", result);
+      if (result._tag === "Failure") reportFailure(text("Failed to stop thread"), result);
     })();
   };
   const archive = () => {
@@ -90,11 +92,13 @@ export function InboxQuickActions(props: {
       if (confirmArchive) {
         const api = readLocalApi();
         if (!api) return;
-        const confirmed = await api.dialogs.confirm(`Archive thread "${props.title}"?`);
+        const confirmed = await api.dialogs.confirm(
+          text("Archive thread “{title}”?", { title: props.title }),
+        );
         if (!confirmed) return;
       }
       const result = await archiveThread(threadRef);
-      if (result._tag === "Failure") reportFailure("Failed to archive thread", result);
+      if (result._tag === "Failure") reportFailure(text("Failed to archive thread"), result);
     })();
   };
   const snooze = (presetId: string) => {
@@ -102,13 +106,13 @@ export function InboxQuickActions(props: {
     if (!picked) return;
     void (async () => {
       const result = await snoozeThread(threadRef, picked.snoozedUntil);
-      if (result._tag === "Failure") reportFailure("Failed to snooze thread", result);
+      if (result._tag === "Failure") reportFailure(text("Failed to snooze thread"), result);
     })();
   };
   const remove = () => {
     void (async () => {
       const result = await confirmAndDeleteThread(threadRef);
-      if (result._tag === "Failure") reportFailure("Failed to delete thread", result);
+      if (result._tag === "Failure") reportFailure(text("Failed to delete thread"), result);
     })();
   };
 
@@ -131,7 +135,7 @@ export function InboxQuickActions(props: {
               onClick(event);
             }}
             className={cn(
-              "inline-flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-[color,background-color,scale] duration-(--motion-press) ease-standard hover:bg-foreground/8 hover:text-sidebar-foreground active:scale-94 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-[color,background-color,scale] duration-(--motion-press) ease-standard hover:bg-foreground/8 hover:text-sidebar-foreground active:scale-94 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               tone === "done" && "hover:bg-success/12 hover:text-success-foreground",
               tone === "stop" &&
                 "text-destructive-foreground/80 hover:bg-destructive/10 hover:text-destructive-foreground",
@@ -215,7 +219,7 @@ export function InboxQuickActions(props: {
                     aria-label={text("More")}
                     data-inbox-quick-action="more"
                     onClick={(event) => event.stopPropagation()}
-                    className="inline-flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-press) ease-standard hover:bg-foreground/8 hover:text-sidebar-foreground active:bg-foreground/12 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-press) ease-standard hover:bg-foreground/8 hover:text-sidebar-foreground active:bg-foreground/12 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               />
@@ -257,12 +261,12 @@ export function InboxQuickActions(props: {
 
 export type InboxStatus = "running" | "needs-you" | "result" | "failed" | "done";
 
-const STATUS_DOT: Record<InboxStatus, string> = {
-  running: "bg-info",
-  "needs-you": "bg-warning",
-  result: "bg-success",
-  failed: "bg-destructive",
-  done: "bg-success",
+const INBOX_GLYPH_STATUS: Record<InboxStatus, SidebarGlyphStatus> = {
+  running: "running",
+  "needs-you": "waiting",
+  result: "unread",
+  failed: "error",
+  done: "done",
 };
 
 /**
@@ -295,7 +299,7 @@ export function InboxStatusDot(props: {
     if (!picked) return;
     void (async () => {
       const result = await snoozeThread(props.threadRef, picked.snoozedUntil);
-      if (result._tag === "Failure") reportFailure("Failed to snooze thread", result);
+      if (result._tag === "Failure") reportFailure(text("Failed to snooze thread"), result);
     })();
   };
   const current = props.status;
@@ -330,34 +334,25 @@ export function InboxStatusDot(props: {
             aria-label={text("Change task status")}
             data-inbox-status={current}
             onClick={(event) => event.stopPropagation()}
-            className="group/status-dot absolute start-0.75 top-1.5 z-10 grid size-5 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group/status-dot absolute start-0.5 top-1 z-10 grid size-6 cursor-pointer place-items-center rounded-full outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >
         <span aria-hidden data-sidebar-status-slot className="grid w-3.5 place-items-center">
-          <span
-            className={cn(
-              // The dot keeps its hover look while its menu is open, so the menu reads as the dot's.
-              "size-1.5 rounded-full transition-[box-shadow,scale,background-color] duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/status-dot:scale-125 group-hover/status-dot:ring-3 group-hover/status-dot:ring-current/20 group-data-popup-open/status-dot:scale-125 group-data-popup-open/status-dot:ring-3 group-data-popup-open/status-dot:ring-current/20",
-              STATUS_DOT[current],
-              current === "done" || current === "result"
-                ? "text-success"
-                : current === "running"
-                  ? "text-primary"
-                  : "text-warning",
-            )}
-          />
+          <span className="inline-flex items-center justify-center transition-transform duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/status-dot:scale-110 group-data-popup-open/status-dot:scale-110">
+            <SidebarStatusGlyph status={INBOX_GLYPH_STATUS[current]} />
+          </span>
         </span>
       </MenuTrigger>
       <MenuPopup side="bottom" align="start">
         <MenuItem disabled>
-          <span aria-hidden className="size-2 rounded-full bg-info" />
+          <SidebarStatusGlyph status="running" />
           {text("In progress")}
           <MenuItemDetail>{text("Follows the agent")}</MenuItemDetail>
           {mark(current === "running", true)}
         </MenuItem>
         <MenuItem disabled={isTodo || !props.onMarkTodo} onClick={() => props.onMarkTodo?.()}>
-          <span aria-hidden className="size-2 rounded-full bg-warning" />
+          <SidebarStatusGlyph status="waiting" />
           {text("Needs me")}
           {mark(isTodo)}
         </MenuItem>
@@ -365,7 +360,7 @@ export function InboxStatusDot(props: {
           disabled={current === "done" || current === "needs-you" || !props.onMarkDone}
           onClick={() => props.onMarkDone?.()}
         >
-          <span aria-hidden className="size-2 rounded-full bg-success" />
+          <SidebarStatusGlyph status="done" />
           {text("Done")}
           {current === "needs-you" ? (
             <MenuItemDetail>{text("Answer the request first")}</MenuItemDetail>

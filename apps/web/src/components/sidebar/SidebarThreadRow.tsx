@@ -1,5 +1,6 @@
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import {
+  resolvePreviousProviderNames,
   ThreadListMark,
   ThreadListTime,
   ThreadStatusLine,
@@ -243,9 +244,12 @@ function SidebarThreadTooltip({
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
-  const previousProviderNames = thread.providerInstanceHistory
-    .filter((instanceId) => instanceId !== modelInstanceId)
-    .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
+  const previousProviderNames = resolvePreviousProviderNames(
+    thread.providerInstanceHistory,
+    modelInstanceId,
+    providerEntry,
+    providerEntryByInstanceId,
+  );
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -1462,59 +1466,52 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ) : (
             <span
               className={cn(
-                "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
+                "relative ml-auto flex min-h-5 shrink-0 items-center justify-end",
                 props.sweepAction !== null && "hidden",
                 jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
               )}
             >
-              <span
-                className={cn(
-                  "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                  !isWoke && "group-any-hover/sidebar-row:hidden",
-                )}
-              >
-                {pendingSync ? (
-                  <PendingSyncLabel />
-                ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
-                    {/* The clock tells a wake time from an age at a glance. */}
-                    <AlarmClockIcon aria-hidden className="size-3" />
-                    {props.snoozeWakeLabelText}
-                  </span>
-                ) : (inFolder ? isWokeStatus : isWoke) ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          aria-label={gt("Dismiss Woke notification")}
-                          onClick={handleAcknowledgeWokeClick}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                        >
-                          <AlarmClockIcon aria-hidden className="size-3" />
-                          <span role="status">
-                            <T context="thread status: woke from snooze">Woke</T>
-                          </span>
-                        </button>
-                      }
-                    />
-                    <TooltipPopup side="top">
-                      <T>Dismiss Woke notification</T>
-                    </TooltipPopup>
-                  </Tooltip>
-                ) : (
-                  <span className="glimmer-num text-xs text-(--glimmer-t3) tabular-nums">
-                    <ThreadListTime
-                      environmentId={thread.environmentId}
-                      timestamp={
-                        variantAction === "unsettle"
-                          ? resolveSettledThreadTimestamp(thread)
-                          : resolveThreadActivityTimestamp(thread)
-                      }
-                    />
-                  </span>
-                )}
-              </span>
+              {pendingSync ||
+              (variantAction === "unsnooze" && props.snoozeWakeLabelText !== null) ||
+              (inFolder ? isWokeStatus : isWoke) ? (
+                <span
+                  className={cn(
+                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    !isWoke && "group-any-hover/sidebar-row:hidden",
+                  )}
+                >
+                  {pendingSync ? (
+                    <PendingSyncLabel />
+                  ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                      {/* The clock tells a wake time from an age at a glance. */}
+                      <AlarmClockIcon aria-hidden className="size-3" />
+                      {props.snoozeWakeLabelText}
+                    </span>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={gt("Dismiss Woke notification")}
+                            onClick={handleAcknowledgeWokeClick}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <AlarmClockIcon aria-hidden className="size-3" />
+                            <span role="status">
+                              <T context="thread status: woke from snooze">Woke</T>
+                            </span>
+                          </button>
+                        }
+                      />
+                      <TooltipPopup side="top">
+                        <T>Dismiss Woke notification</T>
+                      </TooltipPopup>
+                    </Tooltip>
+                  )}
+                </span>
+              ) : null}
               {variantAction === "unsnooze" ? (
                 !props.snoozeSupported ? null : (
                   <button
@@ -1533,13 +1530,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span
                   className={cn(
-                    // Sits over the time label (hidden on hover) and the title's tail; the row's
-                    // hover fill keeps the title from showing through.
-                    // V14: on hover the strip joins the row's flow (the time label steps out), so the
-                    // title gives up its tail instead of being covered.
+                    // On hover or keyboard focus, quick actions step into flow so the title yields cleanly.
                     "pointer-events-none absolute inset-y-0 right-0 -mr-1 flex items-center opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 motion-reduce:transition-none",
                     isWoke && "group-any-hover/sidebar-row:static",
-                    snoozeMenuOpen && "pointer-events-auto opacity-100",
+                    snoozeMenuOpen && "pointer-events-auto static opacity-100",
                   )}
                 >
                   {hasUnsentDraft ? (
@@ -1595,6 +1589,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {terminalStatusIcon}
           {issueBadge}
           {prBadge}
+          {!pendingSync &&
+          !(variantAction === "unsnooze" && props.snoozeWakeLabelText !== null) &&
+          !(inFolder ? isWokeStatus : isWoke) ? (
+            <span className="glimmer-num ml-auto shrink-0 text-xs text-(--glimmer-t3) tabular-nums">
+              <ThreadListTime
+                environmentId={thread.environmentId}
+                timestamp={
+                  variantAction === "unsettle"
+                    ? resolveSettledThreadTimestamp(thread)
+                    : resolveThreadActivityTimestamp(thread)
+                }
+              />
+            </span>
+          ) : null}
         </div>
       </ThreadHoverCardTrigger>
     </li>

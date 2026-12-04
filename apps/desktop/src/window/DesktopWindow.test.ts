@@ -1382,12 +1382,12 @@ describe("DesktopWindow", () => {
     {
       shouldUseDarkColors: false,
       expectedBackground: "#F7F7F8",
-      expectedOverlay: { color: "#00000000", height: 40, symbolColor: "#3A474E" },
+      expectedOverlay: { color: "#00000000", height: 46, symbolColor: "#3A474E" },
     },
     {
       shouldUseDarkColors: true,
       expectedBackground: "#18191C",
-      expectedOverlay: { color: "#00000000", height: 40, symbolColor: "#C8D8EC" },
+      expectedOverlay: { color: "#00000000", height: 46, symbolColor: "#C8D8EC" },
     },
   ])(
     "updates title bar overlays only on windows created with one (dark: $shouldUseDarkColors)",

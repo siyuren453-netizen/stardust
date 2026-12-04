@@ -124,6 +124,81 @@ it("renders live second-precision elapsed time, dual stacked provider icons when
     screen.container.querySelector('[data-testid="switched"] [data-provider-stack="true"]'),
   ).not.toBeNull();
   expect(
+    screen.container
+      .querySelector('[data-testid="switched"] [data-provider-stack="true"]')
+      ?.getAttribute("aria-label"),
+  ).toBe("由 Codex 切换至 Claude");
+  expect(
     screen.container.querySelector('[data-testid="single"] [data-provider-stack="true"]'),
   ).toBeNull();
+});
+
+it("skips retired same-driver instance IDs and unrecognized IDs instead of rendering two-letter initials", async () => {
+  using _locale = testUiLocale("zh-CN");
+  const baseThread = makeThreadFixture();
+  const codexId = ProviderInstanceId.make("codex");
+  const antigravityId = ProviderInstanceId.make("antigravity");
+  const retiredClaudeId = ProviderInstanceId.make(
+    "claudeAgent-c53fcf97-0403-4af1-8c39-cb34a9a173fe",
+  );
+  const currentClaudeId = ProviderInstanceId.make("claudeAgent");
+  const unknownId = ProviderInstanceId.make("legacy-removed-unknown-123");
+  const providerMap = new Map([
+    [codexId, { driverKind: ProviderDriverKind.make("codex"), displayName: "Codex" }],
+    [
+      antigravityId,
+      { driverKind: ProviderDriverKind.make("antigravity"), displayName: "Antigravity" },
+    ],
+    [
+      currentClaudeId,
+      { driverKind: ProviderDriverKind.make("claudeAgent"), displayName: "Claude" },
+    ],
+  ]);
+
+  const retiredSameDriverThread = {
+    ...baseThread,
+    modelSelection: { instanceId: currentClaudeId, model: "claude-sonnet" },
+    providerInstanceHistory: [codexId, antigravityId, retiredClaudeId, currentClaudeId],
+  };
+  const unknownHistoryThread = {
+    ...baseThread,
+    modelSelection: { instanceId: currentClaudeId, model: "claude-sonnet" },
+    providerInstanceHistory: [unknownId, currentClaudeId],
+  };
+
+  await using screen = await render(
+    <div>
+      <div data-testid="retired-same-driver">
+        <ThreadListMark
+          thread={retiredSameDriverThread}
+          provider={providerMap.get(currentClaudeId)}
+          providerEntryByInstanceId={providerMap}
+          status="idle"
+        />
+      </div>
+      <div data-testid="unknown-history">
+        <ThreadListMark
+          thread={unknownHistoryThread}
+          provider={providerMap.get(currentClaudeId)}
+          providerEntryByInstanceId={providerMap}
+          status="idle"
+        />
+      </div>
+    </div>,
+  );
+
+  const stack = screen.container.querySelector(
+    '[data-testid="retired-same-driver"] [data-provider-stack="true"]',
+  );
+  expect(stack).not.toBeNull();
+  expect(stack?.getAttribute("aria-label")).toBe("由 Antigravity 切换至 Claude");
+  expect(stack?.textContent?.trim()).toBe("");
+
+  const unknownStack = screen.container.querySelector(
+    '[data-testid="unknown-history"] [data-provider-stack="true"]',
+  );
+  expect(unknownStack).toBeNull();
+  expect(
+    screen.container.querySelector('[data-testid="unknown-history"]')?.textContent?.trim(),
+  ).toBe("");
 });

@@ -14,11 +14,13 @@ import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { providerClients } from "../settings/providerDriverMeta";
 import {
   resolveSidebarThreadStatus,
   resolveWorkingStartedAt,
   type SidebarThreadStatus,
 } from "../Sidebar.logic";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AgentStatusMark, type AgentStatus } from "./AgentStatusMark";
 
 export interface ThreadListProviderEntry {
@@ -26,6 +28,114 @@ export interface ThreadListProviderEntry {
   readonly displayName: string;
   readonly acpRegistryAgentId?: string | null | undefined;
   readonly acpRegistryIconUrl?: string | null | undefined;
+}
+
+const EXTRA_KNOWN_DRIVER_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["openai", "OpenAI"],
+  ["anthropic", "Anthropic"],
+  ["openrouter", "OpenRouter"],
+  ["ollama", "Ollama"],
+];
+
+const INSTANCE_ID_DRIVER_ALIASES: ReadonlyArray<readonly [string, string, string]> = [
+  ["claude-code", "claudeAgent", "Claude"],
+  ["claude", "claudeAgent", "Claude"],
+];
+
+function matchesDriverPrefix(instanceId: string, prefix: string): boolean {
+  return (
+    instanceId === prefix ||
+    instanceId.startsWith(`${prefix}-`) ||
+    instanceId.startsWith(`${prefix}_`)
+  );
+}
+
+/**
+ * Resolves a provider instance ID (including retired multi-account IDs like
+ * `claudeAgent-<uuid>` or `acpRegistry_<agent>`) into a known iconable entry,
+ * returning null for unrecognized IDs so the sidebar never shows raw initials.
+ */
+function resolveThreadProviderEntry(
+  instanceId: string | null | undefined,
+  providerEntryByInstanceId?: ReadonlyMap<string, ThreadListProviderEntry> | null,
+): ThreadListProviderEntry | null {
+  const trimmed = instanceId?.trim();
+  if (!trimmed) return null;
+  const exact = providerEntryByInstanceId?.get(trimmed);
+  if (exact) return exact;
+
+  if (trimmed.startsWith("acpRegistry_") || trimmed.startsWith("acpRegistry-")) {
+    const agentId = trimmed.slice("acpRegistry_".length).trim();
+    if (!agentId) return null;
+    return {
+      driverKind: ProviderDriverKind.make("acpRegistry"),
+      displayName: agentId,
+      acpRegistryAgentId: agentId,
+    };
+  }
+
+  for (const definition of providerClients.definitions) {
+    if (definition.driverKind === "acpRegistry") continue;
+    if (matchesDriverPrefix(trimmed, definition.driverKind)) {
+      return {
+        driverKind: definition.driverKind,
+        displayName: definition.label,
+      };
+    }
+  }
+
+  for (const [driver, label] of EXTRA_KNOWN_DRIVER_LABELS) {
+    if (matchesDriverPrefix(trimmed, driver)) {
+      return {
+        driverKind: ProviderDriverKind.make(driver),
+        displayName: label,
+      };
+    }
+  }
+
+  for (const [alias, driver, label] of INSTANCE_ID_DRIVER_ALIASES) {
+    if (matchesDriverPrefix(trimmed, alias)) {
+      return {
+        driverKind: ProviderDriverKind.make(driver),
+        displayName: label,
+      };
+    }
+  }
+
+  return null;
+}
+
+function isSameVisualProvider(
+  left: ThreadListProviderEntry,
+  right: ThreadListProviderEntry,
+): boolean {
+  if (left.driverKind !== right.driverKind) return false;
+  if (left.driverKind === "acpRegistry") {
+    return (left.acpRegistryAgentId ?? null) === (right.acpRegistryAgentId ?? null);
+  }
+  return true;
+}
+
+export function resolvePreviousProviderNames(
+  history: readonly string[],
+  currentInstanceId: string,
+  currentEntry: ThreadListProviderEntry | null | undefined,
+  providerEntryByInstanceId?: ReadonlyMap<string, ThreadListProviderEntry> | null,
+): string[] {
+  const resolvedCurrent =
+    currentEntry ?? resolveThreadProviderEntry(currentInstanceId, providerEntryByInstanceId);
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const instanceId of history) {
+    if (instanceId === currentInstanceId) continue;
+    const entry = resolveThreadProviderEntry(instanceId, providerEntryByInstanceId);
+    if (!entry) continue;
+    if (resolvedCurrent && isSameVisualProvider(entry, resolvedCurrent)) continue;
+    if (seen.has(entry.displayName)) continue;
+    seen.add(entry.displayName);
+    names.push(entry.displayName);
+  }
+  return names;
 }
 
 export function threadListStatus(thread: SidebarThreadSummary): SidebarThreadStatus {
@@ -53,39 +163,78 @@ export function ThreadListMark({
   providerEntryByInstanceId?: ReadonlyMap<string, ThreadListProviderEntry> | null;
   status: AgentStatus;
 }) {
+  const text = useUiText();
   const stack = resolveThreadProviderStack(thread);
   const currentId =
     stack.at(-1) ?? thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const previousId = stack.length >= 2 ? stack[stack.length - 2] : null;
-  const previousEntry = previousId ? providerEntryByInstanceId?.get(previousId) : null;
+  const inferredCurrent = resolveThreadProviderEntry(currentId, providerEntryByInstanceId);
+  const currentEntry: ThreadListProviderEntry = provider
+    ? {
+        ...provider,
+        driverKind:
+          resolveThreadProviderEntry(provider.driverKind, providerEntryByInstanceId)?.driverKind ??
+          inferredCurrent?.driverKind ??
+          provider.driverKind,
+      }
+    : (inferredCurrent ?? {
+        driverKind: ProviderDriverKind.make(currentId),
+        displayName: thread.runtime?.providerName ?? currentId,
+      });
+
+  let previousEntry: ThreadListProviderEntry | null = null;
+  for (let index = stack.length - 2; index >= 0; index -= 1) {
+    const candidate = resolveThreadProviderEntry(stack[index], providerEntryByInstanceId);
+    if (!candidate || isSameVisualProvider(candidate, currentEntry)) continue;
+    previousEntry = candidate;
+    break;
+  }
+
   const mark = (
     <AgentStatusMark
       status={status}
-      driverKind={provider?.driverKind ?? ProviderDriverKind.make(currentId)}
-      displayName={provider?.displayName ?? thread.runtime?.providerName ?? currentId}
-      {...(previousId ? {} : { className: "shell-thread-mark" })}
+      driverKind={currentEntry.driverKind}
+      displayName={currentEntry.displayName}
+      acpRegistryAgentId={currentEntry.acpRegistryAgentId}
+      acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
+      {...(previousEntry ? {} : { className: "shell-thread-mark" })}
     />
   );
 
-  if (!previousId) {
+  if (!previousEntry) {
     return mark;
   }
 
+  const switchLabel = text("Switched from {previous} to {current}", {
+    previous: previousEntry.displayName,
+    current: currentEntry.displayName,
+  });
+
   return (
-    <span className="shell-thread-mark shell-thread-mark-stack" data-provider-stack="true">
+    <SharedTooltipTrigger
+      side="right"
+      label={switchLabel}
+      render={
+        <span
+          role="img"
+          aria-label={switchLabel}
+          className="shell-thread-mark shell-thread-mark-stack"
+          data-provider-stack="true"
+        />
+      }
+    >
       <span className="shell-thread-mark-previous">
         <ProviderInstanceIcon
-          driverKind={previousEntry?.driverKind ?? ProviderDriverKind.make(previousId)}
-          displayName={previousEntry?.displayName ?? previousId}
-          acpRegistryAgentId={previousEntry?.acpRegistryAgentId ?? undefined}
-          acpRegistryIconUrl={previousEntry?.acpRegistryIconUrl ?? undefined}
+          driverKind={previousEntry.driverKind}
+          displayName={previousEntry.displayName}
+          acpRegistryAgentId={previousEntry.acpRegistryAgentId ?? undefined}
+          acpRegistryIconUrl={previousEntry.acpRegistryIconUrl ?? undefined}
           showBadge={false}
           size="compact"
           iconClassName="size-3"
         />
       </span>
       {mark}
-    </span>
+    </SharedTooltipTrigger>
   );
 }
 

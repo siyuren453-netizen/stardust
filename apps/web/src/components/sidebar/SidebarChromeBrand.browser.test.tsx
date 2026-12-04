@@ -80,6 +80,23 @@ describe("sidebar brand", () => {
       }
     },
   );
+
+  it("hides the duplicate star mark in the sidebar header when the left rail owns it", async () => {
+    await page.viewport(1280, 800);
+    using _locale = testUiLocale("zh-CN");
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="w-full bg-sidebar text-foreground" data-app-sidebar="">
+          <SidebarChromeHeader isElectron={false} showBrandMark={false} />
+        </div>
+      </SidebarProvider>,
+      { container: frame(236) },
+    );
+    const link = screen.container.querySelector<HTMLElement>("a[href='/']");
+    expect(link).not.toBeNull();
+    expect(link!.querySelector("[data-stardust-mark]")).toBeNull();
+    expect(link!.querySelector("[data-stardust-label]")?.textContent).toBe("微光");
+  });
 });
 
 describe("shell navigation", () => {
@@ -107,9 +124,14 @@ describe("shell navigation", () => {
       ]);
       expect(
         navItems
-          .find((item) => item.getAttribute("data-activity-rail-item") === "board")
+          .find((item) => item.getAttribute("data-activity-rail-item") === "overview")
           ?.getAttribute("aria-current"),
       ).toBe("page");
+      expect(
+        navItems
+          .find((item) => item.getAttribute("data-activity-rail-item") === "board")
+          ?.getAttribute("aria-current"),
+      ).toBeNull();
       expect(navItems.every((item) => item.getBoundingClientRect().height === 34)).toBe(true);
       expect(
         screen.container.querySelector('[data-activity-rail-item="quick-prompts"]'),

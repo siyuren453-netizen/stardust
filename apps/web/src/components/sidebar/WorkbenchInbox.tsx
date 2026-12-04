@@ -57,6 +57,7 @@ import {
 import { DisclosureChevron, WorkbenchDisclosure, disclosureProps } from "./WorkbenchDisclosure";
 import { ActiveWorkOverview } from "./ActiveWorkOverview";
 import { InboxQuickActions, InboxStatusDot } from "./InboxQuickActions";
+import { SidebarStatusGlyph } from "../shell/AgentStatusMark";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { cn } from "../../lib/utils";
 import { onOpenRecentWork } from "../../workbenchNavigation";
@@ -569,9 +570,7 @@ export function WorkbenchInbox({
                                 data-sidebar-status-slot
                                 className="absolute start-1.5 top-2.25 grid size-3.5 place-items-center"
                               >
-                                <span
-                                  className={`size-1.5 rounded-full ${failed ? "bg-destructive" : "bg-warning"}`}
-                                />
+                                <SidebarStatusGlyph status={failed ? "error" : "waiting"} />
                               </span>
                             )}
                             <span
@@ -582,7 +581,7 @@ export function WorkbenchInbox({
                               )}
                               data-actions={isResult || failed ? undefined : "needs-you"}
                             >
-                              <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+                              <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
                                 {stardustDisplayText(label.title)}
                               </span>
                               <span
@@ -662,6 +661,7 @@ export function WorkbenchInbox({
               <button
                 type="button"
                 aria-expanded={showDoneToday}
+                data-sidebar-cap=""
                 onClick={() => setShowDoneToday(!showDoneToday)}
                 className="flex w-full items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-2xs tracking-wider text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               >
@@ -695,7 +695,7 @@ export function WorkbenchInbox({
                           className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left opacity-65 outline-none transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none hover:bg-sidebar-row-hover hover:opacity-100 active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-sidebar-row-active aria-[current=page]:opacity-100"
                         >
                           <span className="workbench-row-fade flex min-w-0 items-baseline gap-2">
-                            <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+                            <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 text-sidebar-foreground">
                               {stardustDisplayText(thread.title) || uiText("Untitled thread")}
                             </span>
                             <span className="workbench-row-time shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
