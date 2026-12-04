@@ -1,3 +1,4 @@
+import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useAtomValue } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
 import * as Dialog from "../../components/ui/Dialog";
@@ -199,7 +200,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
   let content: React.ReactNode;
 
   if (assistantProfile !== undefined) {
-    const preset = assistantProfile.kind === "butler" ? "butler" : assistantProfile.preset;
+    const preset = assistantAvatarPreset(assistantProfile);
     const visual = resolveAssistantVisual(preset, props.thread.id);
     const primaryHex = (isDark ? visual.palette.dark : visual.palette.light)[0];
     backgroundColor = props.selected

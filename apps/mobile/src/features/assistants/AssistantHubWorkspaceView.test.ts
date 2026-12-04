@@ -1,4 +1,3 @@
-vi.mock("../../custom/localAssistantProfile", () => ({ useLocalAssistantAvatar: () => undefined }));
 vi.mock("./room-store", () => ({ useDiscussionRooms: () => [] }));
 vi.mock("../../custom/useFileTransferBadge", () => ({ useUnreadFileTransferCount: () => 0 }));
 import * as NodeFS from "node:fs";

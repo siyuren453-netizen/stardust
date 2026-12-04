@@ -1,3 +1,6 @@
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import type { ReactNode } from "react";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
@@ -5,11 +8,17 @@ import {
   resolveProviderOptionDescriptors,
   applyProviderOptionSelection,
 } from "../../lib/providerOptions";
-import { ALL_ASSISTANT_PRESETS, createAssistantPresetDraft } from "../../custom/assistantProfiles";
 import {
-  localAssistantProfile,
-  saveLocalAssistantProfile,
-} from "../../custom/localAssistantProfile";
+  ALL_ASSISTANT_PRESETS,
+  assistantAvatarPreset,
+  assistantAllowsDelegation,
+  createAssistantPresetDraft,
+} from "../../custom/assistantProfiles";
+import {
+  resolveProviderSkillsForCwd,
+  isProviderSkillUserInvocable,
+} from "@t3tools/client-runtime/providerSkills";
+import { useComposerPathSearch } from "../../state/queries";
 import { useEnvironmentScope } from "../../state/session";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -29,13 +38,11 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 import { buildModelOptions } from "../../lib/modelOptions";
-import { useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-
-const NO_DELEGATION = "Decline tasks delegated by the butler and invitations to group discussions.";
 
 export function AssistantSettingsScreen({
   route,
@@ -45,6 +52,7 @@ export function AssistantSettingsScreen({
   const threadId = ThreadId.make(route.params.threadId);
   const state = useEnvironmentThread(environmentId, threadId);
   const thread = Option.getOrNull(state.data)?.thread;
+  const projects = useProjects();
   if (!thread?.assistantProfile)
     return (
       <SettingsScreen title={gt("Bot settings")}>
@@ -62,6 +70,12 @@ export function AssistantSettingsScreen({
       key={JSON.stringify([environmentId, threadId])}
       environmentId={environmentId}
       threadId={threadId}
+      cwd={
+        thread.worktreePath ??
+        projects.find((p) => p.id === thread.projectId && p.environmentId === environmentId)
+          ?.workspaceRoot ??
+        null
+      }
       initialName={thread.title}
       profile={thread.assistantProfile}
       model={thread.modelSelection}
@@ -73,6 +87,7 @@ function AssistantSettingsForm(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   initialName: string;
+  cwd: string | null;
   profile: AssistantProfile;
   model: ModelSelection;
 }) {
@@ -82,25 +97,14 @@ function AssistantSettingsForm(props: {
   const options = buildModelOptions(config, props.model, undefined, null).filter(
     (option) => !option.isUnavailable,
   );
-  const [local] = useState(() => localAssistantProfile(props.environmentId, props.threadId));
-  const [avatar, setAvatar] = useState(
-    local?.avatar ??
-      props.profile.preset ??
-      (props.profile.kind === "butler" ? "butler" : "development"),
-  );
+  const [avatar, setAvatar] = useState(assistantAvatarPreset(props.profile) ?? "development");
   const [name, setName] = useState(props.initialName);
   const [role, setRole] = useState(props.profile.role);
-  const [instructions, setInstructions] = useState(
-    props.profile.instructions
-      .split("\n")
-      .filter((line) => line !== NO_DELEGATION)
-      .join("\n"),
-  );
+  const [instructions, setInstructions] = useState(props.profile.instructions);
   const [references, setReferences] = useState(props.profile.references ?? "");
   const [rules, setRules] = useState(props.profile.rules ?? "");
-  const [delegate, setDelegate] = useState(
-    local?.acceptsTasks ?? !props.profile.instructions.split("\n").includes(NO_DELEGATION),
-  );
+  const [materialEditor, setMaterialEditor] = useState<"files" | "skills" | null>(null);
+  const [delegate, setDelegate] = useState(assistantAllowsDelegation(props.profile));
   const [model, setModel] = useState(props.model);
   const [busy, setBusy] = useState(false);
   const update = useAtomCommand(threadEnvironment.updateMetadata);
@@ -109,6 +113,25 @@ function AssistantSettingsForm(props: {
     ...new Map(options.map((option) => [option.providerKey, option])).values(),
   ];
   const models = options.filter((option) => option.selection.instanceId === model.instanceId);
+  const provider = config?.providers.find((p) => p.instanceId === model.instanceId);
+  const skills = provider
+    ? resolveProviderSkillsForCwd(provider, props.cwd).filter(isProviderSkillUserInvocable)
+    : [];
+  const entries = references
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const skillPaths = new Set(skills.map((skill) => skill.path));
+  const files = entries.filter((path) => !skillPaths.has(path));
+  const selectedSkills = skills.filter((skill) => entries.includes(skill.path));
+  const toggleReference = (path: string) =>
+    setReferences((previous) => {
+      const values = previous.split(/\r?\n/).filter(Boolean);
+      const next = (
+        values.includes(path) ? values.filter((item) => item !== path) : [...values, path]
+      ).join("\n");
+      return next.length <= 4000 ? next : previous;
+    });
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: models.find((o) => o.selection.model === model.model)?.capabilities,
     selections: model.options,
@@ -117,33 +140,25 @@ function AssistantSettingsForm(props: {
     (d) =>
       d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
   );
-  const nextInstructions = [instructions.trim(), ...(delegate ? [] : [NO_DELEGATION])]
-    .filter(Boolean)
-    .join("\n");
-  const valid = permitted && !!name.trim() && !!role.trim() && nextInstructions.length <= 4000;
+  const valid = permitted && !!name.trim() && !!role.trim();
   async function save() {
     if (!valid || busy) return;
     setBusy(true);
+    const assistantSettings = {
+      role: role.trim(),
+      instructions: instructions.trim(),
+      references: references.trim(),
+      rules: rules.trim(),
+      avatarPreset: avatar,
+      allowDelegation: delegate,
+      modelSelection: model,
+    };
     const result = await update({
       environmentId: props.environmentId,
-      input: {
-        threadId: props.threadId,
-        title: name.trim(),
-        assistantSettings: {
-          role: role.trim(),
-          instructions: nextInstructions,
-          references: references.trim(),
-          rules: rules.trim(),
-          modelSelection: model,
-        },
-      },
+      input: { threadId: props.threadId, title: name.trim(), assistantSettings },
     });
     setBusy(false);
     if (result._tag === "Success") {
-      saveLocalAssistantProfile(props.environmentId, props.threadId, {
-        avatar,
-        acceptsTasks: delegate,
-      });
       navigation.goBack();
     }
   }
@@ -168,6 +183,7 @@ function AssistantSettingsForm(props: {
     </View>
   );
   const picker = (
+    icon: ReactNode,
     label: string,
     value: string,
     items: readonly { id: string; title: string }[],
@@ -177,50 +193,78 @@ function AssistantSettingsForm(props: {
       <Pressable
         accessibilityRole="button"
         disabled={!permitted || busy}
-        className="min-h-12 flex-row items-center gap-4 px-3.5"
+        className="min-h-14 flex-row items-center gap-3.5 px-4 py-2"
       >
-        <Text className="flex-1 text-foreground">{label}</Text>
-        <Text className="shrink text-sm text-primary-text" numberOfLines={1}>
-          {value} ›
-        </Text>
+        {icon}
+        <View className="flex-1 gap-0.5">
+          <Text className="text-foreground">{label}</Text>
+          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+            {value}
+          </Text>
+        </View>
+        <Text className="text-foreground-muted">›</Text>
       </Pressable>
     </Menu>
   );
   return (
-    <SettingsScreen title={gt("Bot settings")}>
+    <SettingsScreen
+      title={gt("Bot settings")}
+      confirm={{
+        label: gt("Save"),
+        disabled: !valid || busy,
+        loading: busy,
+        onPress: () => void save(),
+      }}
+    >
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-4 px-4 py-4"
       >
-        <SettingsSection title={gt("Identity and appearance")}>
-          <Menu
-            actions={ALL_ASSISTANT_PRESETS.map((id) => ({
-              id,
-              title: createAssistantPresetDraft(id).name,
-            }))}
-            onPressAction={({ nativeEvent }) => {
-              const preset = ALL_ASSISTANT_PRESETS.find((p) => p === nativeEvent.event);
-              if (preset && permitted && !busy) setAvatar(preset);
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              disabled={!permitted || busy}
-              className="flex-row items-center gap-3 px-3.5 py-3"
+        <SettingsSection>
+          <View className="flex-row items-center gap-3 px-3.5 py-3">
+            <Menu
+              actions={ALL_ASSISTANT_PRESETS.map((id) => ({
+                id,
+                title: createAssistantPresetDraft(id).name,
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const preset = ALL_ASSISTANT_PRESETS.find((p) => p === nativeEvent.event);
+                if (preset && permitted && !busy) setAvatar(preset);
+              }}
             >
-              <AssistantAvatarSvg preset={avatar} size={38} hideStatusDot />
-              <View className="flex-1">
-                <Text className="font-t3-semibold text-base text-foreground">{name}</Text>
-                <Text className="text-sm text-foreground-muted">{gt("Change appearance")}</Text>
-              </View>
-              <Text className="text-foreground-muted">›</Text>
-            </Pressable>
-          </Menu>
-          {field(gt("Name"), name, setName, false, 100)}
+              <Pressable
+                accessibilityRole="button"
+                disabled={!permitted || busy}
+                accessibilityLabel={gt("Change appearance")}
+                className="h-11 w-11 items-center justify-center"
+              >
+                <AssistantAvatarSvg preset={avatar} size={38} hideStatusDot />
+              </Pressable>
+            </Menu>
+            <View className="flex-1 gap-0.5">
+              <AppTextInput
+                accessibilityLabel={gt("Name")}
+                value={name}
+                onChangeText={setName}
+                maxLength={100}
+                editable={permitted && !busy}
+                className="font-t3-semibold text-base text-foreground"
+              />
+              <AppTextInput
+                accessibilityLabel={gt("Role")}
+                value={role}
+                onChangeText={setRole}
+                maxLength={100}
+                editable={permitted && !busy}
+                className="text-sm text-foreground-muted"
+              />
+            </View>
+          </View>
         </SettingsSection>
-        <SettingsSection title={gt("Agent and model")}>
+        <SettingsSection title={gt("Agent and model")} showDividers dividerInsetLeft={14}>
           {picker(
+            <ProviderIcon provider={provider?.driver ?? model.instanceId} size={16} />,
             gt("Agent"),
             models[0]?.providerLabel ?? model.instanceId,
             providerChoices.map((o) => ({ id: o.providerKey, title: o.providerLabel })),
@@ -230,6 +274,11 @@ function AssistantSettingsForm(props: {
             },
           )}
           {picker(
+            <SymbolView
+              name="slider.horizontal.3"
+              size={16}
+              tintColorClassName="accent-icon-muted"
+            />,
             gt("Model"),
             models.find((o) => o.selection.model === model.model)?.label ?? model.model,
             models.map((o) => ({ id: o.key, title: o.label })),
@@ -240,6 +289,11 @@ function AssistantSettingsForm(props: {
           )}
           {effort?.type === "select"
             ? picker(
+                <SymbolView
+                  name="slider.horizontal.3"
+                  size={16}
+                  tintColorClassName="accent-icon-muted"
+                />,
                 effort.label,
                 getProviderOptionCurrentLabel(effort, model) ?? gt("Default"),
                 selectableProviderOptionChoices(effort).map((o) => ({ id: o.id, title: o.label })),
@@ -252,7 +306,8 @@ function AssistantSettingsForm(props: {
                 },
               )
             : null}
-          <View className="min-h-12 flex-row items-center px-3.5">
+          <View className="min-h-12 flex-row items-center gap-3.5 px-4">
+            <SymbolView name="person.2" size={16} tintColorClassName="accent-icon-muted" />
             <Text className="flex-1 text-foreground">
               {gt("Accept delegated work and group chats")}
             </Text>
@@ -265,22 +320,158 @@ function AssistantSettingsForm(props: {
           </View>
         </SettingsSection>
         <SettingsSection title={gt("Responsibilities")}>
-          {field(gt("Role"), role, setRole, false, 100)}
-          {field(gt("Instructions"), instructions, setInstructions, true)}
+          <AppTextInput
+            accessibilityLabel={gt("Instructions")}
+            value={instructions}
+            onChangeText={setInstructions}
+            multiline
+            maxLength={4000}
+            editable={permitted && !busy}
+            className="min-h-14 px-3.5 py-3 text-base text-foreground"
+          />
         </SettingsSection>
-        <SettingsSection title={gt("Knowledge and skills")}>
-          {field(gt("Reference materials"), references, setReferences, true)}
-          {field(gt("Rules"), rules, setRules, true)}
-        </SettingsSection>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!valid || busy}
-          onPress={() => void save()}
-          className={`items-center rounded-2xl bg-primary py-3 ${!valid || busy ? "opacity-50" : ""}`}
+        <SettingsSection
+          title={gt("Knowledge and skills")}
+          showDividers
+          dividerInsetLeft={46}
+          trailing={
+            permitted ? (
+              <Menu
+                actions={[
+                  { id: "files", title: gt("Reference materials") },
+                  { id: "skills", title: gt("Skills") },
+                ]}
+                onPressAction={({ nativeEvent }) =>
+                  setMaterialEditor(nativeEvent.event === "skills" ? "skills" : "files")
+                }
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Add")}
+                  className="px-2 py-1"
+                >
+                  <Text className="text-sm text-primary-text">{gt("Add")}</Text>
+                </Pressable>
+              </Menu>
+            ) : undefined
+          }
         >
-          <Text className="font-t3-semibold text-primary-foreground">{gt("Save")}</Text>
-        </Pressable>
+          {(["files", "skills"] as const).map((kind) => {
+            const title = kind === "files" ? gt("Reference materials") : gt("Skills");
+            const values = kind === "files" ? files : selectedSkills.map((skill) => skill.name);
+            return (
+              <Pressable
+                key={kind}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: materialEditor === kind }}
+                onPress={() => setMaterialEditor(materialEditor === kind ? null : kind)}
+                className="min-h-12 flex-row items-center gap-3 px-3.5 py-2"
+              >
+                <SymbolView
+                  name={kind === "files" ? "doc" : "bolt.circle"}
+                  size={16}
+                  tintColorClassName="accent-icon-muted"
+                />
+                <View className="flex-1">
+                  <Text className="text-foreground">
+                    {title} {values.length}
+                  </Text>
+                  {values.length ? (
+                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                      {values.join(" · ")}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text className="text-foreground-muted">›</Text>
+              </Pressable>
+            );
+          })}
+          {materialEditor === "files" ? (
+            <>
+              {field(gt("Reference materials"), references, setReferences, true)}
+              {props.cwd && permitted && !busy ? (
+                <ReferenceFileSearch
+                  environmentId={props.environmentId}
+                  cwd={props.cwd}
+                  selected={entries}
+                  onSelect={toggleReference}
+                />
+              ) : null}
+              {field(gt("Rules"), rules, setRules, true)}
+            </>
+          ) : null}
+          {materialEditor === "skills" ? (
+            skills.length ? (
+              skills.map((skill) => (
+                <View key={skill.path} className="min-h-12 flex-row items-center gap-3 px-3.5">
+                  <Text className="flex-1 text-foreground">{skill.name}</Text>
+                  <ThemedSwitch
+                    accessibilityLabel={skill.name}
+                    value={entries.includes(skill.path)}
+                    disabled={
+                      !permitted ||
+                      busy ||
+                      (!entries.includes(skill.path) &&
+                        references.length + 1 + skill.path.length > 4000)
+                    }
+                    onValueChange={() => toggleReference(skill.path)}
+                  />
+                </View>
+              ))
+            ) : (
+              <Text className="p-3.5 text-foreground-muted">{gt("No skills available")}</Text>
+            )
+          ) : null}
+        </SettingsSection>
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+function ReferenceFileSearch(props: {
+  environmentId: EnvironmentId;
+  cwd: string;
+  selected: readonly string[];
+  onSelect: (path: string) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const result = useComposerPathSearch({
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    query: query.trim() || null,
+  });
+  return (
+    <View className="gap-2 px-3.5 py-2">
+      <AppTextInput
+        accessibilityLabel={gt("Search files")}
+        placeholder={gt("Search files")}
+        value={query}
+        onChangeText={setQuery}
+        className="text-foreground"
+      />
+      {query.trim() && result.error ? (
+        <Text className="text-danger-foreground">{result.error}</Text>
+      ) : null}
+      {query.trim()
+        ? result.entries
+            .filter((entry) => entry.kind === "file")
+            .slice(0, 8)
+            .map((entry) => (
+              <Pressable
+                key={entry.path}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: props.selected.includes(entry.path) }}
+                onPress={() => props.onSelect(entry.path)}
+                className="min-h-11 flex-row items-center gap-3"
+              >
+                <Text className="flex-1 text-foreground">{entry.path}</Text>
+                <Text className="text-primary-text">
+                  {props.selected.includes(entry.path) ? "✓" : "+"}
+                </Text>
+              </Pressable>
+            ))
+        : null}
+    </View>
   );
 }

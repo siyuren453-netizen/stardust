@@ -32,6 +32,7 @@ vi.mock("@expo/ui/community/datetime-picker", () => ({ DateTimePicker: () => nul
 vi.mock("../../i18n/I18nProvider", () => ({ useFormattingLocale: () => "en" }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,

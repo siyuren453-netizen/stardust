@@ -1,3 +1,4 @@
+import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useGT } from "gt-react-native";
 import { EnvironmentId, ThreadId, type AssistantPreset } from "@t3tools/contracts";
 import {
@@ -58,12 +59,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
   const profile = assistantShell?.assistantProfile;
   const isButler =
     profile !== undefined ? profile.kind === "butler" : route.params.isButler === true;
-  const preset: AssistantPreset | undefined =
-    profile !== undefined
-      ? profile.kind === "butler"
-        ? "butler"
-        : profile.preset
-      : route.params.preset;
+  const preset: AssistantPreset | undefined = assistantAvatarPreset(profile) ?? route.params.preset;
   const chat: ActiveMobileAssistantChat = {
     environmentId,
     assistantThreadId,

@@ -1,3 +1,4 @@
+import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
@@ -3204,7 +3205,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       conversationThreadId: payload.latestConversationId,
       name: payload.assistant.title,
       role: profile?.role ?? "",
-      preset: isButler ? "butler" : profile?.preset,
+      preset: assistantAvatarPreset(profile),
       isButler,
     });
   };
@@ -3277,7 +3278,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       conversationThreadId: String(nextThreadId),
       name: assistant.title,
       role: profile?.role ?? "",
-      preset: isButler ? "butler" : profile?.preset,
+      preset: assistantAvatarPreset(profile),
       isButler,
     });
   };
@@ -3862,7 +3863,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             conversationThreadId: conversationId,
             name: assistant.title,
             role: profile?.role ?? "",
-            preset: isButler ? "butler" : profile?.preset,
+            preset: assistantAvatarPreset(profile),
             isButler,
           });
         }}

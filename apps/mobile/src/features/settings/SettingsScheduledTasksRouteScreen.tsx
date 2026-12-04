@@ -1,3 +1,4 @@
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -1665,6 +1666,15 @@ function EnvironmentTasks({
           : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
       }
     >
+      <View
+        className={
+          task.enabled
+            ? "h-7 w-7 items-center justify-center rounded-full border border-primary-text"
+            : "h-7 w-7 items-center justify-center"
+        }
+      >
+        <ProviderIcon provider={task.modelSelection.instanceId} size={16} />
+      </View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("Edit {title}", { title: task.title })}
@@ -1788,7 +1798,7 @@ function EnvironmentTasks({
         <>
           {groups.map((group) =>
             group.items.length ? (
-              <SettingsSection key={group.title} title={group.title}>
+              <SettingsSection key={group.title} title={`${group.title}  ${group.items.length}`}>
                 {group.items.map(renderTask)}
               </SettingsSection>
             ) : null,
@@ -1802,6 +1812,19 @@ function EnvironmentTasks({
                   onPress={() => onEdit(task)}
                   className="flex-row items-center gap-3 border-b border-border px-4 py-3"
                 >
+                  <SymbolView
+                    name={
+                      task.lastRunStatus === "failed"
+                        ? "exclamationmark.circle"
+                        : task.lastRunStatus === "running"
+                          ? "clock"
+                          : "checkmark"
+                    }
+                    size={14}
+                    tintColorClassName={
+                      task.lastRunStatus === "failed" ? "accent-danger-foreground" : "accent-icon"
+                    }
+                  />
                   <Text numberOfLines={1} className="flex-1 text-foreground">
                     {task.title}
                   </Text>
@@ -1814,7 +1837,14 @@ function EnvironmentTasks({
                   >
                     {task.lastRunError
                       ? gt("Error")
-                      : new Date(task.lastRunAt!).toLocaleString(locale)}
+                      : new Date(task.lastRunAt!).toLocaleString(locale, {
+                          ...(new Date(task.lastRunAt!).toDateString() ===
+                          new Date(now).toDateString()
+                            ? {}
+                            : { month: "short", day: "numeric" }),
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                   </Text>
                 </Pressable>
               ))}

@@ -1,4 +1,4 @@
-import { useLocalAssistantAvatar } from "./localAssistantProfile";
+import { assistantAvatarPreset } from "./assistantProfiles";
 import { useGT } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import { memo, useState, type ReactNode } from "react";
@@ -121,8 +121,6 @@ export interface AssistantAvatarSvgProps {
   readonly mood?: AssistantMood | undefined;
   readonly appearance?: MobileThemeAppearance | undefined;
   readonly eyeColor?: string | undefined;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly assistantId?: string | undefined;
   readonly customEmoji?: string | undefined;
   readonly hideStatusDot?: boolean | undefined;
 }
@@ -135,17 +133,14 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
   mood = "idle",
   appearance,
   eyeColor,
-  environmentId,
-  assistantId,
   customEmoji,
   hideStatusDot = false,
 }: AssistantAvatarSvgProps) {
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance = appearance ?? systemScheme;
   const tokens = getGlimmerDepthTokens(resolvedAppearance);
-  const localAvatar = useLocalAssistantAvatar(environmentId, assistantId);
   const visual = resolveGlimmerAvatarVisual({
-    preset: localAvatar ?? preset,
+    preset,
     seed,
     slotIndex,
     appearance: resolvedAppearance,
@@ -608,8 +603,6 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             avatar={
               <AssistantAvatarSvg
                 preset={card.preset}
-                environmentId={card.thread.environmentId}
-                assistantId={card.thread.id}
                 appearance={props.appearance}
                 slotIndex={index}
                 size={30}
@@ -685,9 +678,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             .join(" · ")}
           avatar={
             <AssistantAvatarSvg
-              preset={task.assistant.assistantProfile?.preset}
-              environmentId={task.assistant.environmentId}
-              assistantId={task.assistant.id}
+              preset={assistantAvatarPreset(task.assistant.assistantProfile)}
               appearance={props.appearance}
               size={30}
               hideStatusDot

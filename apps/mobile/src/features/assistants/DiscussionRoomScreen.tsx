@@ -23,7 +23,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { createNewTaskDraft, mergeComposerDraftContent } from "../../state/use-composer-drafts";
 import { uuidv4 } from "../../lib/uuid";
 import { buildThreadFeed } from "../../lib/threadActivity";
-import { localAssistantProfile } from "../../custom/localAssistantProfile";
+import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { editDiscussionRooms, useDiscussionRooms, type DiscussionRoom } from "./room-store";
 
 type Params = { environmentId: string; roomId?: string };
@@ -36,8 +36,7 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   const assistants = threads.filter(
     (t) =>
       t.environmentId === environmentId &&
-      t.assistantProfile &&
-      localAssistantProfile(environmentId, t.id)?.acceptsTasks !== false &&
+      assistantAllowsDelegation(t.assistantProfile) &&
       !t.archivedAt &&
       !t.deletedAt,
   );
@@ -292,7 +291,7 @@ function Discussion({
             !source ||
             source.deletedAt ||
             source.archivedAt ||
-            localAssistantProfile(environmentId, source.id)?.acceptsTasks === false
+            !assistantAllowsDelegation(source.assistantProfile)
           ) {
             fail(gt("Assistant unavailable"));
             return;
@@ -350,17 +349,21 @@ function Discussion({
     const thread = threads.find((t) => t.id === assistantId && t.environmentId === environmentId);
     return (
       <AssistantAvatarSvg
-        environmentId={environmentId}
-        assistantId={assistantId}
         seed={assistantId}
-        preset={thread?.assistantProfile?.preset}
+        preset={assistantAvatarPreset(thread?.assistantProfile)}
         size={size}
         hideStatusDot
       />
     );
   };
   return (
-    <SettingsScreen title={room.title}>
+    <SettingsScreen
+      title={room.title}
+      subtitle={gt("{members} members · {rounds} rounds", {
+        members: room.members.length,
+        rounds: room.rounds.length,
+      })}
+    >
       <ScreenScrollView
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
