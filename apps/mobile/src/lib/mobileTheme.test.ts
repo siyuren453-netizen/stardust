@@ -226,11 +226,11 @@ describe("mobile themes", () => {
     }
   });
 
-  it("defaults fresh installs to rainy-window and preserves independent theme choices", () => {
+  it("defaults fresh installs to Night Voyage and preserves independent theme choices", () => {
     expect(DEFAULT_MOBILE_THEME_ID).toBe("rainy-window");
     expect(resolveMobileThemeIds({})).toEqual({
-      light: "rainy-window",
-      dark: "rainy-window",
+      light: "stardust",
+      dark: "stardust",
     });
     expect(resolveMobileThemeIds({ themeId: "t3-code" })).toEqual({
       light: "t3-code",

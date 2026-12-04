@@ -1,3 +1,4 @@
+import { isGlimmerPalette } from "./glimmerPalettes";
 import { resolveTextScaleVariables } from "./appearancePreferences";
 import { MOBILE_NAMED_THEME_IDS, type MobileNamedThemeId } from "@t3tools/shared/themePalettes";
 import {
@@ -42,7 +43,9 @@ export function getMobileUniwindThemeName(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
-  return themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you"
+  return isGlimmerPalette(themeId) ||
+    themeId === DEFAULT_MOBILE_THEME_ID ||
+    themeId === "material-you"
     ? appearance
     : `${themeId}-${appearance}`;
 }
