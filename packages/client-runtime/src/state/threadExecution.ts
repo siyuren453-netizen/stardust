@@ -315,6 +315,79 @@ export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
   "thought_level",
 ];
 
+const REASONING_EFFORT_LEVEL_LABELS: Readonly<Record<string, string>> = {
+  none: msg("None", { $context: "reasoning effort level" }),
+  off: msg("Off", { $context: "reasoning effort level" }),
+  minimal: msg("Minimal", { $context: "reasoning effort level" }),
+  low: msg("Low", { $context: "reasoning effort level" }),
+  medium: msg("Medium", { $context: "reasoning effort level" }),
+  moderate: msg("Medium", { $context: "reasoning effort level" }),
+  high: msg("High", { $context: "reasoning effort level" }),
+  xhigh: msg("Extra High", { $context: "reasoning effort level" }),
+  extrahigh: msg("Extra High", { $context: "reasoning effort level" }),
+  veryhigh: msg("Extra High", { $context: "reasoning effort level" }),
+  extra: msg("Extra High", { $context: "reasoning effort level" }),
+  max: msg("Max", { $context: "reasoning effort level" }),
+  maximum: msg("Max", { $context: "reasoning effort level" }),
+  extreme: msg("Extreme", { $context: "reasoning effort level" }),
+  ultra: msg("Ultra", { $context: "reasoning effort level" }),
+  default: msg("Default", { $context: "reasoning effort level" }),
+  auto: msg("Auto", { $context: "reasoning effort level" }),
+  automatic: msg("Auto", { $context: "reasoning effort level" }),
+  adaptive: msg("Adaptive", { $context: "reasoning effort level" }),
+};
+
+const CAPPED_EFFORT_PATTERN = /^(.+?)\s*\(capped to (.+)\)$/i;
+
+/** Localizes a raw effort id (e.g. `xhigh`) or catalog label (e.g. `Extra High`) for display. */
+export function localizeReasoningEffortLabel(
+  value: string | null | undefined,
+  resolve: MFunctionType = mFallback,
+): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const capped = CAPPED_EFFORT_PATTERN.exec(trimmed);
+  if (capped) {
+    const effort = localizeReasoningEffortLabel(capped[1], resolve) ?? capped[1]!.trim();
+    const cap = localizeReasoningEffortLabel(capped[2], resolve) ?? capped[2]!.trim();
+    return resolve(msg("{effort} (capped to {cap})", { effort, cap }));
+  }
+  const key = trimmed.toLowerCase().replace(/[\s_-]+/g, "");
+  const template = REASONING_EFFORT_LEVEL_LABELS[key];
+  return template !== undefined ? resolve(template) : trimmed;
+}
+
+const REASONING_DESCRIPTOR_LABELS: Readonly<Record<string, string>> = {
+  reasoning: msg("Reasoning", { $context: "reasoning effort control title" }),
+  effort: msg("Effort", { $context: "reasoning effort control title" }),
+  reasoningeffort: msg("Reasoning effort", { $context: "reasoning effort control title" }),
+  reasoninglevel: msg("Reasoning level", { $context: "reasoning effort control title" }),
+  thinking: msg("Thinking", { $context: "reasoning effort control title" }),
+  thinkinglevel: msg("Thinking level", { $context: "reasoning effort control title" }),
+  thoughtlevel: msg("Thinking level", { $context: "reasoning effort control title" }),
+};
+
+export function localizeReasoningDescriptorLabel(
+  label: string,
+  resolve: MFunctionType = mFallback,
+): string {
+  const key = label
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  const template = REASONING_DESCRIPTOR_LABELS[key];
+  return template !== undefined ? resolve(template) : label;
+}
+
+export function isReasoningEffortDescriptor(
+  descriptor: Pick<ProviderOptionDescriptor, "id" | "role" | "type">,
+): boolean {
+  return (
+    descriptor.type === "select" &&
+    (descriptor.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(descriptor.id))
+  );
+}
+
 export function formatModelSelectionEffort(
   selection: ModelSelection,
   models: ReadonlyArray<ServerProviderModel> = [],

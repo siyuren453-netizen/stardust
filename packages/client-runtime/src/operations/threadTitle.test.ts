@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { MFunctionType } from "gt-i18n/types";
 
-import { threadTitleTextFromPrompt } from "./threadTitle.ts";
+import {
+  DEFAULT_THREAD_TITLE,
+  displayThreadTitle,
+  threadTitleTextFromPrompt,
+} from "./threadTitle.ts";
+
+describe("displayThreadTitle", () => {
+  it("resolves the server default title through the message resolver", () => {
+    const zhResolver = (() => "新会话") as unknown as MFunctionType;
+    expect(displayThreadTitle(DEFAULT_THREAD_TITLE)).toBe("New thread");
+    expect(displayThreadTitle(DEFAULT_THREAD_TITLE, zhResolver)).toBe("新会话");
+    expect(displayThreadTitle("前端体验评估与优化建议", zhResolver)).toBe("前端体验评估与优化建议");
+    expect(displayThreadTitle("New thread draft", zhResolver)).toBe("New thread draft");
+  });
+});
 
 describe("threadTitleTextFromPrompt", () => {
   it("names a mentioned model by its slug, without the reference syntax", () => {

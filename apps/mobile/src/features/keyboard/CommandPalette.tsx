@@ -9,6 +9,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
@@ -228,6 +229,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -464,12 +466,13 @@ export function CommandPalette(props: {
         const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
         const environment =
           savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+        const title = displayThreadTitle(thread.title, m);
         return {
           key: scopedThreadKey(thread.environmentId, thread.id),
           kind: "thread",
-          title: thread.title || gt("Untitled thread"),
+          title: title || gt("Untitled thread"),
           detail: [project?.title, environment].filter(Boolean).join(" · "),
-          searchTerms: [],
+          searchTerms: title !== thread.title ? [title] : [],
           threadSearch: threadSearchSubject(
             thread,
             project?.title,
@@ -510,6 +513,7 @@ export function CommandPalette(props: {
     delegatedUnderParent,
     triageEnvironmentId,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

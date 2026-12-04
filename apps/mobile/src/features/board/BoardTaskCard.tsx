@@ -1,7 +1,8 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board task card intentionally uses concise Chinese UI copy */
 import type { MenuAction } from "@react-native-menu/menu";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
@@ -21,6 +22,7 @@ import {
   type BoardItem,
 } from "../../custom/panoramicBoard";
 import { formatGlimmerClockDuration } from "../../lib/glimmerDepthSurface";
+import { m as resolveMessage } from "../../i18n/messages";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadHasUnseenCompletion } from "../threads/threadListV2";
@@ -252,7 +254,9 @@ function dispatchThreadMenuEvent(
     return;
   }
   if (eventId === "copy-title") {
-    void Clipboard.setStringAsync(thread.title).catch(() => undefined);
+    void Clipboard.setStringAsync(displayThreadTitle(thread.title, resolveMessage)).catch(
+      () => undefined,
+    );
     void Haptics.selectionAsync().catch(() => undefined);
   }
 }
@@ -268,7 +272,9 @@ function BoardChildRow(props: {
   readonly actions: BoardThreadActionHandlers;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { child, surface } = props;
+  const childTitle = displayThreadTitle(child.thread.title, m);
   const { tokens } = surface;
   const indent = resolveBoardChildIndentMetrics(child.depth);
   const isRunning = child.status === "running";
@@ -305,7 +311,7 @@ function BoardChildRow(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("Open subtask {title}, {status}", {
-          title: child.thread.title,
+          title: childTitle,
           status: statusLabel,
         })}
         onPress={() => {
@@ -385,7 +391,7 @@ function BoardChildRow(props: {
                 </View>
               ) : null}
               <HighlightedTitleText
-                text={child.thread.title}
+                text={childTitle}
                 query={props.query}
                 numberOfLines={1}
                 surface={surface}
@@ -538,7 +544,9 @@ export interface BoardTaskCardProps {
 }
 
 export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardProps) {
+  const m = useMessages();
   const { item, surface, actions } = props;
+  const threadDisplayTitle = displayThreadTitle(item.thread.title, m);
   const { tokens } = surface;
   const isRunning = item.status === "running";
   const isNeedsYou = item.status === "needs_you";
@@ -596,7 +604,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
   const isSettled = item.thread.settledOverride === "settled";
   const primarySwipeAction = isRunning
     ? {
-        accessibilityLabel: `停止任务 ${item.thread.title}`,
+        accessibilityLabel: `停止任务 ${threadDisplayTitle}`,
         icon: "stop.fill" as const,
         label: "停止",
         destructive: true,
@@ -604,20 +612,20 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
       }
     : isNeedsYou
       ? {
-          accessibilityLabel: `处理任务 ${item.thread.title}`,
+          accessibilityLabel: `处理任务 ${threadDisplayTitle}`,
           icon: "checkmark.circle" as const,
           label: "处理",
           onPress: () => actions.onOpenThread(item.thread.environmentId, item.thread.id),
         }
       : isError
         ? {
-            accessibilityLabel: `重试任务 ${item.thread.title}`,
+            accessibilityLabel: `重试任务 ${threadDisplayTitle}`,
             icon: "arrow.clockwise" as const,
             label: "重试",
             onPress: () => actions.onOpenThread(item.thread.environmentId, item.thread.id),
           }
         : {
-            accessibilityLabel: `归档任务 ${item.thread.title}`,
+            accessibilityLabel: `归档任务 ${threadDisplayTitle}`,
             icon: "archivebox" as const,
             label: "归档",
             onPress: () => {
@@ -630,7 +638,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
     : isDone
       ? isSettled
         ? {
-            accessibilityLabel: `恢复任务 ${item.thread.title}`,
+            accessibilityLabel: `恢复任务 ${threadDisplayTitle}`,
             icon: "arrow.uturn.backward" as const,
             label: "恢复",
             onPress: () => {
@@ -638,7 +646,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
             },
           }
         : {
-            accessibilityLabel: `完结任务 ${item.thread.title}`,
+            accessibilityLabel: `完结任务 ${threadDisplayTitle}`,
             icon: "checkmark" as const,
             label: "完结",
             onPress: () => {
@@ -647,7 +655,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
           }
       : canArchive
         ? {
-            accessibilityLabel: `归档任务 ${item.thread.title}`,
+            accessibilityLabel: `归档任务 ${threadDisplayTitle}`,
             icon: "archivebox" as const,
             label: "归档",
             onPress: () => {
@@ -682,7 +690,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
       primaryAction={primarySwipeAction}
       secondaryAction={secondarySwipeAction}
       threadKey={item.threadKey}
-      threadTitle={item.thread.title}
+      threadTitle={threadDisplayTitle}
     >
       {() => (
         <View style={{ position: "relative" }}>
@@ -709,7 +717,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`打开任务 ${item.thread.title}，状态 ${item.statusLabel}`}
+              accessibilityLabel={`打开任务 ${threadDisplayTitle}，状态 ${item.statusLabel}`}
               onPress={() => {
                 void Haptics.selectionAsync().catch(() => undefined);
                 actions.onOpenThread(item.thread.environmentId, item.thread.id);
@@ -741,7 +749,7 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
                 </View>
 
                 <HighlightedTitleText
-                  text={item.thread.title}
+                  text={threadDisplayTitle}
                   query={props.query}
                   numberOfLines={2}
                   surface={surface}

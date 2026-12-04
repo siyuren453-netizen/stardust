@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -12,7 +13,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -95,6 +96,7 @@ import {
   resolveBoardBottomPadding,
   resolveBoardChildIndentMetrics,
   resolveBoardItemRunningStartedAt,
+  resolveBoardKpiTileColors,
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
@@ -132,6 +134,7 @@ export {
   resolveBoardBottomPadding,
   resolveBoardChildIndentMetrics,
   resolveBoardItemRunningStartedAt,
+  resolveBoardKpiTileColors,
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
@@ -240,32 +243,8 @@ function BoardKpiGrid(props: {
           {row.map((tile) => {
             const selected = activeBucket === tile.bucket;
             const dimmed = hasFilter && !selected;
-            const isWarn = tile.tone === "warn";
             const isLive = tile.tone === "live";
-            const isError = tile.tone === "error";
-            const accentColor = isWarn
-              ? tokens.warn
-              : isLive
-                ? tokens.statusLiveColor
-                : isError
-                  ? tile.count > 0 || selected
-                    ? tokens.bad
-                    : tokens.ok
-                  : tokens.t1;
-            const selectedBorderColor = isWarn
-              ? surface.warnBorderColor
-              : isLive
-                ? tokens.statusLiveColor
-                : isError
-                  ? surface.errorBorderColor
-                  : surface.accentBorderColor;
-            const selectedBgColor = isWarn
-              ? tokens.statusWarnBg
-              : isLive
-                ? tokens.statusLiveBg
-                : isError
-                  ? tokens.statusErrorBg
-                  : tokens.statusAccentBg;
+            const colors = resolveBoardKpiTileColors({ tile, selected, surface });
 
             return (
               <Pressable
@@ -294,14 +273,8 @@ function BoardKpiGrid(props: {
                     paddingVertical: 11,
                     justifyContent: "space-between",
                     gap: 4,
-                    borderColor: selected
-                      ? selectedBorderColor
-                      : isWarn && tile.count > 0
-                        ? surface.warnBorderColor
-                        : isError && tile.count > 0
-                          ? surface.errorBorderColor
-                          : tokens.line,
-                    backgroundColor: selected ? selectedBgColor : tokens.sheet,
+                    borderColor: colors.borderColor,
+                    backgroundColor: colors.backgroundColor,
                   },
                   dimmed ? { opacity: 0.54 } : undefined,
                 ]}
@@ -336,14 +309,7 @@ function BoardKpiGrid(props: {
                           width: 7,
                           height: 7,
                           borderRadius: 4,
-                          backgroundColor:
-                            isWarn && tile.count > 0
-                              ? tokens.warn
-                              : isError && tile.count > 0
-                                ? tokens.bad
-                                : isError
-                                  ? tokens.ok
-                                  : tokens.t4,
+                          backgroundColor: colors.dotColor,
                         }}
                       />
                     )}
@@ -353,13 +319,7 @@ function BoardKpiGrid(props: {
                         fontSize: 13,
                         lineHeight: 18,
                         fontWeight: "600",
-                        color: selected
-                          ? accentColor
-                          : isWarn && tile.count > 0
-                            ? tokens.warn
-                            : isError && tile.count > 0
-                              ? tokens.bad
-                              : tokens.t2,
+                        color: colors.labelColor,
                         includeFontPadding: false,
                       }}
                     >
@@ -401,12 +361,7 @@ function BoardKpiGrid(props: {
                         fontSize: 24,
                         lineHeight: 28,
                         fontWeight: "700",
-                        color:
-                          tile.count === 0 && !selected && !isError
-                            ? tokens.t3
-                            : isError && tile.count === 0 && !selected
-                              ? tokens.t2
-                              : accentColor,
+                        color: colors.countColor,
                       },
                     ]}
                   >
@@ -435,7 +390,7 @@ function BoardKpiGrid(props: {
                   style={{
                     fontSize: 11.5,
                     lineHeight: 15,
-                    color: selected ? accentColor : tokens.t3,
+                    color: selected ? colors.accentColor : tokens.t3,
                     includeFontPadding: false,
                   }}
                 >
@@ -1240,6 +1195,7 @@ function createScreenTaskRefreshController(
 
 export function PanoramicBoardScreen() {
   const gt = useGT();
+  const m = useMessages();
   const isFocused = useIsFocused();
   const navigation = useNavigation();
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -1617,7 +1573,9 @@ export function PanoramicBoardScreen() {
     }
     Dialog.confirm({
       title: gt("Stop this task?"),
-      message: gt("This will interrupt the current turn in {title}.", { title: thread.title }),
+      message: gt("This will interrupt the current turn in {title}.", {
+        title: displayThreadTitle(thread.title, m),
+      }),
       confirmText: gt("Stop"),
       destructive: true,
       onConfirm: () => {

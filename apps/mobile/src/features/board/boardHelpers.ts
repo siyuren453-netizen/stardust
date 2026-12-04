@@ -322,6 +322,67 @@ export function selectBoardKpiTiles(input: {
   ];
 }
 
+export function resolveBoardKpiTileColors(input: {
+  readonly tile: Pick<BoardKpiTile, "tone" | "count">;
+  readonly selected: boolean;
+  readonly surface: Pick<
+    BoardSurface,
+    "tokens" | "accentBorderColor" | "warnBorderColor" | "errorBorderColor"
+  >;
+}) {
+  const { tile, selected, surface } = input;
+  const { tokens } = surface;
+  const isWarn = tile.tone === "warn";
+  const isLive = tile.tone === "live";
+  const isError = tile.tone === "error";
+  const isZero = tile.count === 0;
+
+  const accentColor = isWarn
+    ? tokens.warn
+    : isLive
+      ? tokens.statusLiveColor
+      : isError
+        ? tokens.bad
+        : tokens.t1;
+
+  const selectedBorderColor = isWarn
+    ? surface.warnBorderColor
+    : isLive
+      ? tokens.statusLiveColor
+      : isError
+        ? surface.errorBorderColor
+        : surface.accentBorderColor;
+
+  const selectedBgColor = isWarn
+    ? tokens.statusWarnBg
+    : isLive
+      ? tokens.statusLiveBg
+      : isError
+        ? tokens.statusErrorBg
+        : tokens.statusAccentBg;
+
+  return {
+    accentColor,
+    dotColor: isWarn && !isZero ? tokens.warn : isError && !isZero ? tokens.bad : tokens.t4,
+    labelColor: selected
+      ? accentColor
+      : isWarn && !isZero
+        ? tokens.warn
+        : isError && !isZero
+          ? tokens.bad
+          : tokens.t2,
+    countColor: isZero && !selected ? tokens.t3 : accentColor,
+    borderColor: selected
+      ? selectedBorderColor
+      : isWarn && !isZero
+        ? surface.warnBorderColor
+        : isError && !isZero
+          ? surface.errorBorderColor
+          : tokens.line,
+    backgroundColor: selected ? selectedBgColor : tokens.sheet,
+  };
+}
+
 export interface BoardChildIndentMetrics {
   readonly indentLeft: number;
   readonly showGuideRail: boolean;

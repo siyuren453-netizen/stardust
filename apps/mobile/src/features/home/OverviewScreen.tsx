@@ -12,7 +12,8 @@ import {
   canResumeThread,
   deriveResumableRunId,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { useGT } from "gt-react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState, type ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable, View } from "react-native";
@@ -108,6 +109,7 @@ function AttentionRow({
   now: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const ref = { environmentId: thread.environmentId, threadId: thread.id };
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const detail = useAtomValue(environmentThreadDetails.threadAtom(ref));
@@ -187,7 +189,7 @@ function AttentionRow({
         </View>
         <View className="min-w-0 flex-1">
           <Text numberOfLines={1} className="text-base text-foreground">
-            {thread.title}
+            {displayThreadTitle(thread.title, m)}
           </Text>
           <Text
             numberOfLines={1}
@@ -245,6 +247,7 @@ function AttentionRow({
 
 export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const { themeAppearance } = useAppearancePreferences();
@@ -354,7 +357,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                   <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
                   <View className="min-w-0 flex-1">
                     <Text numberOfLines={1} className="text-base text-foreground">
-                      {thread.title}
+                      {displayThreadTitle(thread.title, m)}
                     </Text>
                     <Text numberOfLines={1} className="text-sm text-foreground-muted">
                       {[project?.title, modelDisplayName].filter(Boolean).join(" · ")}

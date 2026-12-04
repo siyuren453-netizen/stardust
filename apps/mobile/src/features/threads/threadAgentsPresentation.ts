@@ -11,7 +11,10 @@ import {
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  isReasoningEffortDescriptor,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
@@ -216,15 +219,17 @@ export function workflowMemberMetadata(
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)
     ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
-      descriptor.type === "select" &&
-      (descriptor.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(descriptor.id))
+      isReasoningEffortDescriptor(descriptor) && descriptor.type === "select"
         ? descriptor.options
         : [],
     )
     .find((option) => option.id === member.effort);
   return {
     model,
-    effort: member.effort ? (effortChoice?.label ?? capitalize(member.effort)) : null,
+    effort: member.effort
+      ? (localizeReasoningEffortLabel(effortChoice?.label ?? member.effort, resolve) ??
+        capitalize(member.effort))
+      : null,
     speed: member.speed ? capitalize(member.speed) : null,
     fast: member.speed === "fast",
   };

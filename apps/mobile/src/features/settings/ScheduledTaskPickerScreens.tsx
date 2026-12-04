@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
@@ -241,14 +242,18 @@ export function ScheduledTaskThreadPickerRouteScreen() {
           thread.id !== threadId &&
           thread.archivedAt === null &&
           isListedThreadLineage(thread.lineage) &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          (thread.title.toLocaleLowerCase().includes(needle) ||
+            displayThreadTitle(thread.title, m).toLocaleLowerCase().includes(needle)),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((thread) => ({
-        key: thread.id,
-        title: thread.title.trim() || gt("Untitled thread"),
-        thread,
-      })),
+      .map((thread) => {
+        const trimmed = thread.title.trim();
+        return {
+          key: thread.id,
+          title: trimmed ? displayThreadTitle(trimmed, m) : gt("Untitled thread"),
+          thread,
+        };
+      }),
   ];
   const selectedKey = threadId ?? (editor.draft.threadMode === "new_thread" ? "new-thread" : null);
 

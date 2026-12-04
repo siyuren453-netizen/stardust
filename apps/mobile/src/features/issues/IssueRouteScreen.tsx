@@ -14,6 +14,7 @@ import type {
   IssueSummary,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
@@ -308,6 +309,7 @@ function LinkedPullRequests(props: {
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { environmentId, input } = issueTarget(props.params);
   const listsThreads =
@@ -339,7 +341,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
         <T>Linked threads</T>
       </PullRequestSectionHeading>
       {threads.map((thread) => {
-        const title = thread.title || gt("Untitled thread");
+        const title = displayThreadTitle(thread.title, m) || gt("Untitled thread");
         return (
           <Pressable
             key={thread.id}

@@ -1,4 +1,5 @@
-import { T, useGT, Var } from "gt-react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 
 import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
@@ -106,6 +107,7 @@ export function ComposerContextSheet(props: {
         : undefined,
   });
   const gt = useGT();
+  const m = useMessages();
   const reviewColors = useReviewCommentColors();
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance } = useAppearancePreferences();
@@ -373,7 +375,10 @@ export function ComposerContextSheet(props: {
             ) : null}
             {record.kind === "thread" ? (
               <View className="gap-3">
-                <ContextField label={gt("Thread", { $context: "noun" })} value={record.title} />
+                <ContextField
+                  label={gt("Thread", { $context: "noun" })}
+                  value={displayThreadTitle(record.title, m)}
+                />
                 {props.onOpenThread ? (
                   <Button
                     label={gt("Open thread")}

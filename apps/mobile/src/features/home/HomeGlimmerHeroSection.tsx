@@ -1,6 +1,7 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 
 import { AppText } from "../../components/ui/AppText";
@@ -19,6 +20,7 @@ export function HomeGlimmerHeroSection(props: {
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const tokens = getGlimmerDepthTokens(props.appearance);
   const activities = [
@@ -50,7 +52,7 @@ export function HomeGlimmerHeroSection(props: {
             <RunningStatusRing appearance={props.appearance} size={13} strokeWidth={1.8} />
           )}
           <AppText numberOfLines={1} className="flex-1 font-t3-medium text-foreground">
-            {thread.title}
+            {displayThreadTitle(thread.title, m)}
           </AppText>
           <AppText
             textRole="micro"

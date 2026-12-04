@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -32,7 +33,7 @@ export function pullRequestAgentThreadActions(
   for (const thread of threads) {
     const action = {
       id: `${task}:${thread.id}`,
-      title: thread.title,
+      title: displayThreadTitle(thread.title, resolve),
       subtitle: thread.archivedAt
         ? resolve(msg("Archived thread"))
         : thread.settled

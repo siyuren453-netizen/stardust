@@ -36,6 +36,7 @@ import {
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
@@ -1153,9 +1154,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const timeLabel = pendingSync ? gt("Waiting to sync") : props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
     props.snoozeWakeLabelText === undefined ? undefined : m(props.snoozeWakeLabelText);
+  const displayTitle = displayThreadTitle(thread.title, m);
   const rowAccessibilityLabel = threadListV2RowAccessibilityLabel(
     {
-      title: thread.title,
+      title: displayTitle,
       variant,
       woke: showsWoke,
       // Working and waiting rows show only an icon and a duration, so name them for speech.
@@ -1502,7 +1504,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "copy-thread") {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
-          thread.title,
+          displayThreadTitle(thread.title, m),
           undefined,
           m,
         );
@@ -1565,9 +1567,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
   );
   const primaryAction = useMemo(() => {
+    const title = displayThreadTitle(thread.title, m);
     if (swipeActions.primary === "archive") {
       return {
-        accessibilityLabel: gt("Archive {title}", { title: thread.title }),
+        accessibilityLabel: gt("Archive {title}", { title }),
         icon: "archivebox" as const,
         label: gt("Archive", { $context: "verb, thread action" }),
         swipeHint: gt("Opens the thread. Swipe left to archive."),
@@ -1577,7 +1580,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     if (swipeActions.primary === "unsnooze") {
       return {
-        accessibilityLabel: gt("Wake {title} now", { title: thread.title }),
+        accessibilityLabel: gt("Wake {title} now", { title }),
         icon: "clock" as const,
         label: gt("Wake", { $context: "verb, thread action" }),
         swipeHint: gt("Opens the thread. Swipe left to wake."),
@@ -1587,7 +1590,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     return swipeActions.primary === "unsettle"
       ? {
-          accessibilityLabel: gt("Un-settle {title}", { title: thread.title }),
+          accessibilityLabel: gt("Un-settle {title}", { title }),
           icon: "arrow.uturn.backward" as const,
           label: gt("Un-settle", { $context: "verb, thread action" }),
           swipeHint: gt("Opens the thread. Swipe left to un-settle."),
@@ -1595,7 +1598,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           onPress: handleUnsettle,
         }
       : {
-          accessibilityLabel: gt("Settle {title}", { title: thread.title }),
+          accessibilityLabel: gt("Settle {title}", { title }),
           icon: "checkmark" as const,
           label: gt("Settle", { $context: "verb, thread action" }),
           swipeHint: gt("Opens the thread. Swipe left to settle."),
@@ -1608,6 +1611,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     handleSettle,
     handleUnsettle,
     handleUnsnooze,
+    m,
     swipeActions.primary,
     thread.title,
   ]);
@@ -1615,7 +1619,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     () =>
       swipeActions.secondary === "snooze"
         ? {
-            accessibilityLabel: gt("Choose when to snooze {title}", { title: thread.title }),
+            accessibilityLabel: gt("Choose when to snooze {title}", {
+              title: displayThreadTitle(thread.title, m),
+            }),
             icon: "clock" as const,
             label: gt("Snooze", { $context: "verb, thread action" }),
             menu: {
@@ -1626,7 +1632,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             onPress: () => undefined,
           }
         : null,
-    [gt, handleMenuAction, snoozePresetActions, swipeActions.secondary, thread.title],
+    [gt, handleMenuAction, m, snoozePresetActions, swipeActions.secondary, thread.title],
   );
   const canSwipe =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
@@ -1711,7 +1717,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             )}
             numberOfLines={1}
           >
-            {thread.title}
+            {displayTitle}
           </Text>
           <View className="shrink-0 flex-row items-center gap-1.5">
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
@@ -2046,7 +2052,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 )}
                 numberOfLines={1}
               >
-                {thread.title}
+                {displayTitle}
               </Text>
               {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
               <Text
@@ -2123,7 +2129,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         secondaryAction={secondaryAction}
         resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
-        threadTitle={thread.title}
+        threadTitle={displayTitle}
       >
         {(close) => (
           <Menu

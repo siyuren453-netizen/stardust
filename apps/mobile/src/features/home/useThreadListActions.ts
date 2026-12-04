@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -231,7 +232,7 @@ function confirmThreadDeletion(
   const title = m(msg("Delete thread?"));
   const message = m(
     msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
+      title: displayThreadTitle(thread.title, m),
     }),
   );
   Dialog.confirm({

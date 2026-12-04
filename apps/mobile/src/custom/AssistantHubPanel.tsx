@@ -1,5 +1,6 @@
 import { assistantAvatarPreset } from "./assistantProfiles";
-import { useGT } from "gt-react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { useGT, useMessages } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import { memo, useState, type ReactNode } from "react";
 import { Pressable, useColorScheme, View, type ViewStyle } from "react-native";
@@ -516,6 +517,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   props: AssistantHubPanelProps<T>,
 ) {
   const gt = useGT();
+  const m = useMessages();
   const colorScheme = useColorScheme();
   const resolvedAppearance: MobileThemeAppearance =
     props.appearance ?? (colorScheme === "light" ? "light" : "dark");
@@ -674,7 +676,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {tasks.map((task) => (
         <FeedRow
           key={task.key}
-          name={task.thread.title}
+          name={displayThreadTitle(task.thread.title, m)}
           time={formatAssistantListTime(task.thread.updatedAt, now)}
           mood={
             task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status

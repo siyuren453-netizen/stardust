@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +15,7 @@ import { RowPressable } from "../components/ui/RowPressable";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../components/ui/ThemedSwitch";
 import { SettingsSection } from "../features/settings/components/SettingsSection";
+import { m } from "../i18n/messages";
 import { serverEnvironment } from "../state/server";
 import { usePreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -619,7 +621,7 @@ function ThreadRow(props: {
   const { thread } = props;
   const protectedThread = isSessionDataThreadProtected(thread);
   const checked = props.selected && !protectedThread;
-  const title = thread.title || "无标题会话";
+  const title = thread.title ? displayThreadTitle(thread.title, m) : "无标题会话";
   const otherProtectionReasons = [thread.pinned ? "置顶" : "", thread.active ? "运行中" : ""]
     .filter(Boolean)
     .join("、");

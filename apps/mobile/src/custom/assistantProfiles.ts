@@ -1,3 +1,5 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { m } from "../i18n/messages";
 import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { latestAssistantReplyText } from "@t3tools/shared/markdownPlainText";
 import {
@@ -550,7 +552,7 @@ export function buildAssistantConversationItems<T extends MobileAssistantThread>
   const items = matched.map((thread): AssistantConversationItem<T> => {
     const id = String(thread.id);
     const isRoot = id === input.assistantThreadId;
-    const rawTitle = thread.title.trim();
+    const rawTitle = displayThreadTitle(thread.title.trim(), m);
     const hasIndependentTitle =
       rawTitle.length > 0 &&
       (normalizedAssistantName.length === 0 || rawTitle !== normalizedAssistantName);
@@ -1031,7 +1033,12 @@ export function filterMobileAssistantHub<T extends MobileAssistantThread>(input:
                 card.modelLabel,
               ) ||
               card.history.some((thread) =>
-                matchesSearch(normalizedQuery, thread.title, thread.assistantReply?.text),
+                matchesSearch(
+                  normalizedQuery,
+                  thread.title,
+                  displayThreadTitle(thread.title, m),
+                  thread.assistantReply?.text,
+                ),
               ),
           ),
     presets:
@@ -1047,6 +1054,7 @@ export function filterMobileAssistantHub<T extends MobileAssistantThread>(input:
             matchesSearch(
               normalizedQuery,
               task.thread.title,
+              displayThreadTitle(task.thread.title, m),
               task.assistant.title,
               task.thread.modelSelection?.model,
             ),

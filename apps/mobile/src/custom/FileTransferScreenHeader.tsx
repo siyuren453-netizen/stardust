@@ -10,6 +10,7 @@ import { Chip } from "../components/ui/Chip";
 import { formatFileTransferSize } from "./fileTransfer";
 import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
+import { buildFileTransferStatusHeader } from "./fileTransferScreenPresentation";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 
@@ -63,6 +64,17 @@ export function fileTransferScreenHeaderContent({
     | "refreshDownloadedFilesNow"
     | "handleCancelActiveTransfer"
   > & { onText: () => void }) {
+  const statusHeader = buildFileTransferStatusHeader({
+    environmentLabel: props.environmentLabel,
+    isConnected,
+    activeTab,
+    onlineLabel: m(msg("Online")),
+    offlineLabel: m(msg("Offline")),
+    maxSizeLabel: m(msg("Max {size}", { size: formatFileTransferSize(maxFileBytes) })),
+    retentionLabel: m(msg("Kept {days}d", { days: retentionDays })),
+    liveSyncLabel: m(msg("Live syncing")),
+  });
+
   const sharedTopHeader = (
     <View className="gap-3">
       <View className="min-h-11 flex-row items-center gap-2">
@@ -108,32 +120,27 @@ export function fileTransferScreenHeaderContent({
           </Pressable>
         </Menu>
       </View>
-      <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-        <View className="flex-row items-center gap-1.5">
-          <SymbolView
-            name={isConnected ? "checkmark.circle.fill" : "wifi.slash"}
-            size={12}
-            tintColorClassName={
-              isConnected ? "accent-adaptive-emerald-600-400" : "accent-icon-muted"
-            }
-          />
-          <AppText className="text-xs text-foreground-secondary">
-            {props.environmentLabel
-              ? `${props.environmentLabel} · ${isConnected ? m(msg("Online")) : m(msg("Offline"))}`
-              : isConnected
-                ? m(msg("Online"))
-                : m(msg("Offline"))}
-          </AppText>
+      <View className="gap-1">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <SymbolView
+              name={isConnected ? "checkmark.circle.fill" : "wifi.slash"}
+              size={12}
+              tintColorClassName={
+                isConnected ? "accent-adaptive-emerald-600-400" : "accent-icon-muted"
+              }
+            />
+            <AppText numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-secondary">
+              {statusHeader.connectionLine}
+            </AppText>
+          </View>
+          {statusHeader.liveSyncBadge ? (
+            <AppText className="shrink-0 font-t3-medium text-xs text-adaptive-emerald-600-400">
+              {statusHeader.liveSyncBadge}
+            </AppText>
+          ) : null}
         </View>
-        <AppText className="text-xs text-foreground-muted">
-          · {m(msg("Max {size}", { size: formatFileTransferSize(maxFileBytes) }))} ·{" "}
-          {m(msg("Kept {days}d", { days: retentionDays }))}
-        </AppText>
-        {isConnected && activeTab === "dropbox" ? (
-          <AppText className="font-t3-medium text-xs text-adaptive-emerald-600-400">
-            · {m(msg("Live syncing"))}
-          </AppText>
-        ) : null}
+        <AppText className="text-xs text-foreground-muted">{statusHeader.policyLine}</AppText>
       </View>
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
         <ScrollView
