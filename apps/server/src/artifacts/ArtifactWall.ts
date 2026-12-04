@@ -90,6 +90,9 @@ export class ArtifactWall extends Context.Service<
   }
 >()("t3/artifacts/ArtifactWall") {}
 const MAX_THREAD_ARTIFACT_HINTS_CACHE = 256;
+const MAX_ARTIFACT_PATH_RESOLUTION_CACHE = 4096;
+const MAX_ARTIFACT_DIRECTORY_CACHE = 2048;
+const MISSING_ARTIFACT_DIRECTORY_TTL_MS = 1_000;
 const PAYLOAD_BATCH_BYTES = 512 * 1024;
 const PAYLOAD_BATCH_ROWS = 128;
 
@@ -146,6 +149,8 @@ const make = Effect.gen(function* () {
       readonly hints: ExtractedThreadArtifactHints;
     }
   >();
+  const artifactPathResolutionCache = new Map<string, string>();
+  const missingDirectoryCache = new Map<string, number>();
   const extraRoots = (yield* Config.String("T3CODE_ARTIFACT_EXCLUDE_DIRS").pipe(
     Config.withDefault(""),
   ))
@@ -298,33 +303,55 @@ const make = Effect.gen(function* () {
     const statsByCanonicalPath = new Map<string, Promise<NodeFS.BigIntStats>>();
     const directoryChecks = new Map<string, Promise<boolean>>();
     const directoryProbes = new Map<string, number>();
-    const directoryNames = new Map<string, Promise<Set<string> | null>>();
-    const namesFor = async (directory: string): Promise<Set<string> | null> => {
+    const realDirectories = new Map<string, Promise<string | null>>();
+    const directoryNames = new Map<
+      string,
+      Promise<{ exact: Set<string>; folded: Set<string> } | null>
+    >();
+    const resolutionTime = yield* Clock.currentTimeMillis;
+    const namesFor = (directory: string) => {
+      let pending = directoryNames.get(directory);
+      if (!pending) {
+        pending = readDirectoryNames(directory);
+        directoryNames.set(directory, pending);
+      }
+      return pending;
+    };
+    const readDirectoryNames = async (directory: string) => {
       try {
-        const names = new Set<string>();
+        const exact = new Set<string>();
+        const folded = new Set<string>();
         const entries = await NodeFSP.opendir(directory);
         for await (const entry of entries) {
-          if (names.size >= 4096) return null;
-          names.add(entry.name.normalize("NFC").toUpperCase());
+          if (exact.size >= 4096) return null;
+          exact.add(entry.name);
+          folded.add(entry.name.normalize("NFC").toUpperCase());
         }
-        return names;
+        return { exact, folded };
       } catch {
         return null;
       }
     };
     const directoryMayExist = (directory: string): Promise<boolean> => {
-      const cached = directoryChecks.get(directory);
-      if (cached) return cached;
+      const expiresAt = missingDirectoryCache.get(directory);
+      if (expiresAt !== undefined && expiresAt > resolutionTime) return Promise.resolve(false);
+      if (expiresAt !== undefined) missingDirectoryCache.delete(directory);
+      const pending = directoryChecks.get(directory);
+      if (pending) return pending;
       const parent = NodePath.dirname(directory);
       if (directory === parent) return Promise.resolve(true);
       const request = directoryMayExist(parent).then(async (parentExists) => {
         if (!parentExists) return false;
         try {
-          return (await NodeFSP.stat(directory)).isDirectory();
+          if ((await NodeFSP.stat(directory)).isDirectory()) return true;
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
-          return code !== "ENOENT" && code !== "ENOTDIR";
+          if (code !== "ENOENT" && code !== "ENOTDIR") return true;
         }
+        missingDirectoryCache.set(directory, resolutionTime + MISSING_ARTIFACT_DIRECTORY_TTL_MS);
+        if (missingDirectoryCache.size > MAX_ARTIFACT_DIRECTORY_CACHE)
+          missingDirectoryCache.delete(missingDirectoryCache.keys().next().value!);
+        return false;
       });
       directoryChecks.set(directory, request);
       return request;
@@ -336,23 +363,40 @@ const make = Effect.gen(function* () {
           isFile: async (path) => {
             if (!NodePath.isAbsolute(path) || excludedArtifactPath(path, extraRoots)) return false;
             const directory = NodePath.dirname(path);
-            if (!(await directoryMayExist(directory))) return false;
-            const probes = directoryProbes.get(directory) ?? 0;
-            directoryProbes.set(directory, probes + 1);
-            if (probes >= 4) {
-              const name = NodePath.basename(path);
-              // Windows short names and alternate data streams need a direct lookup.
-              if (!/[~:]/.test(name)) {
-                let pending = directoryNames.get(directory);
-                if (!pending) {
-                  pending = namesFor(directory);
-                  directoryNames.set(directory, pending);
-                }
-                const names = await pending;
-                if (names && !names.has(name.normalize("NFC").toUpperCase())) return false;
-              }
-            }
+            const name = NodePath.basename(path);
+            // Windows short names and alternate data streams need a direct lookup.
+            const directLookup = /[~:]/.test(name);
             try {
+              const cached = artifactPathResolutionCache.get(path);
+              if (cached !== undefined) {
+                let realDirectory = realDirectories.get(directory);
+                if (!realDirectory) {
+                  realDirectory = NodeFSP.realpath(directory).catch(() => null);
+                  realDirectories.set(directory, realDirectory);
+                }
+                // Inode equality alone cannot detect a link retargeted to another hard link.
+                if (
+                  (await realDirectory) === NodePath.dirname(cached) &&
+                  (await namesFor(directory))?.exact.has(name)
+                ) {
+                  const stat = await NodeFSP.lstat(path, { bigint: true });
+                  if (stat.isFile() && stat.ino !== 0n) {
+                    if (excludedArtifactPath(cached, extraRoots)) return false;
+                    artifactPathResolutionCache.delete(path);
+                    artifactPathResolutionCache.set(path, cached);
+                    inspected.set(path, { canonical: cached, stat });
+                    return true;
+                  }
+                }
+                artifactPathResolutionCache.delete(path);
+              }
+              if (!(await directoryMayExist(directory))) return false;
+              const probes = directoryProbes.get(directory) ?? 0;
+              directoryProbes.set(directory, probes + 1);
+              if (probes >= 4 && !directLookup) {
+                const names = await namesFor(directory);
+                if (names && !names.folded.has(name.normalize("NFC").toUpperCase())) return false;
+              }
               const canonical = await NodeFSP.realpath(path);
               if (excludedArtifactPath(canonical, extraRoots)) return false;
               let statRequest = statsByCanonicalPath.get(canonical);
@@ -360,9 +404,16 @@ const make = Effect.gen(function* () {
                 statRequest = NodeFSP.stat(canonical, { bigint: true });
                 statsByCanonicalPath.set(canonical, statRequest);
               }
-              const stat = await statRequest;
-              if (!stat.isFile() || stat.ino === 0n) return false;
-              inspected.set(path, { canonical, stat });
+              const canonicalStat = await statRequest;
+              if (!canonicalStat.isFile() || canonicalStat.ino === 0n) return false;
+              if (!directLookup && name === NodePath.basename(canonical)) {
+                artifactPathResolutionCache.set(path, canonical);
+                if (artifactPathResolutionCache.size > MAX_ARTIFACT_PATH_RESOLUTION_CACHE)
+                  artifactPathResolutionCache.delete(
+                    artifactPathResolutionCache.keys().next().value!,
+                  );
+              }
+              inspected.set(path, { canonical, stat: canonicalStat });
               return true;
             } catch {
               return false;

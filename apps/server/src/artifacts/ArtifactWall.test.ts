@@ -11,9 +11,19 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ArtifactWall from "./ArtifactWall.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return {
+    ...actual,
+    realpath: vi.fn(actual.realpath),
+  };
+});
+
 const db = NodeSqliteClient.layer({ filename: ":memory:" });
 const config = Layer.unwrap(
   Effect.gen(function* () {
@@ -118,6 +128,95 @@ describe("ArtifactWall service", () => {
       expect(yield* wall.list("one", "thread")).toEqual([]);
       expect((yield* wall.list("other", "project")).map((entry) => entry.name)).toEqual([
         "other.pdf",
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refreshes cached paths after edits and removes them after deletion", () =>
+    Effect.gen(function* () {
+      const { cwd, sql } = yield* fixture;
+      const path = NodePath.join(cwd, "cached.pdf");
+      yield* Effect.promise(() => NodeFSP.writeFile(path, "first"));
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=${JSON.stringify({ role: "assistant", text: "./cached.pdf" })}
+        WHERE thread_id='one'`;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const first = (yield* wall.list("one", "thread"))[0]!;
+      yield* Effect.promise(() => NodeFSP.writeFile(path, "second and changed"));
+      const changed = (yield* wall.list("one", "thread"))[0]!;
+      expect(changed.revision).not.toBe(first.revision);
+      yield* Effect.promise(() => NodeFSP.unlink(path));
+      expect(yield* wall.list("one", "thread")).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("skips file realpath calls on the second listing of unchanged paths", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* fixture;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const path = NodePath.join(cwd, "two.pdf");
+      vi.mocked(NodeFSP.realpath).mockClear();
+      const first = yield* wall.list("two", "thread");
+      expect(NodeFSP.realpath).toHaveBeenCalledWith(path);
+      vi.mocked(NodeFSP.realpath).mockClear();
+      expect(yield* wall.list("two", "thread")).toEqual(first);
+      expect(vi.mocked(NodeFSP.realpath).mock.calls).toEqual([[cwd]]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("follows a retargeted directory link even when the file inode is unchanged", () =>
+    Effect.gen(function* () {
+      const { cwd, sql } = yield* fixture;
+      const link = NodePath.join(cwd, "cached-link");
+      const firstDirectory = NodePath.join(cwd, "first");
+      const secondDirectory = NodePath.join(cwd, "second");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(firstDirectory);
+        await NodeFSP.mkdir(secondDirectory);
+        await NodeFSP.writeFile(NodePath.join(firstDirectory, "linked.pdf"), "linked");
+        await NodeFSP.link(
+          NodePath.join(firstDirectory, "linked.pdf"),
+          NodePath.join(secondDirectory, "linked.pdf"),
+        );
+        await NodeFSP.symlink(firstDirectory, link, "junction");
+      });
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=${JSON.stringify({ role: "assistant", text: "./cached-link/linked.pdf" })}
+        WHERE thread_id='one'`;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const [first] = yield* wall.list("one", "thread");
+      expect(first?.path).toBe(
+        yield* Effect.promise(() => NodeFSP.realpath(NodePath.join(firstDirectory, "linked.pdf"))),
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.unlink(link);
+        await NodeFSP.symlink(secondDirectory, link, "junction");
+      });
+      const [changed] = yield* wall.list("one", "thread");
+      expect(changed?.path).toBe(
+        yield* Effect.promise(() => NodeFSP.realpath(NodePath.join(secondDirectory, "linked.pdf"))),
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("discovers a directory created after the missing-directory cache expires", () =>
+    Effect.gen(function* () {
+      const { cwd, sql } = yield* fixture;
+      const directory = NodePath.join(cwd, "created-later");
+      const path = NodePath.join(directory, "later.pdf");
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=${JSON.stringify({ role: "assistant", text: "./created-later/later.pdf" })}
+        WHERE thread_id='one'`;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      expect(yield* wall.list("one", "thread")).toEqual([]);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(directory);
+        await NodeFSP.writeFile(path, "created");
+      });
+      expect(yield* wall.list("one", "thread")).toEqual([]);
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* wall.list("one", "thread")).map((artifact) => artifact.name)).toEqual([
+        "later.pdf",
       ]);
     }).pipe(Effect.provide(layer)),
   );
