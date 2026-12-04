@@ -391,6 +391,31 @@ const resolveWithServe = (probeStatus: number) =>
   );
 
 describe("DirectEndpoints Tailscale Serve", () => {
+  effectIt.effect("stops probing a missing Tailscale executable for the server lifetime", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          calls += 1;
+          return Effect.die(Object.assign(new Error("missing executable"), { code: "ENOENT" }));
+        }),
+      );
+      const dependencies = Layer.mergeAll(
+        layerServeConfig(),
+        layerServeProbe(200),
+        NodeFileSystem.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const service = yield* DirectEndpoints.make.pipe(Effect.provide(dependencies));
+      expect(yield* service.resolve()).toEqual([]);
+      expect(yield* service.resolve()).toEqual([]);
+      expect(calls).toBe(1);
+      const restarted = yield* DirectEndpoints.make.pipe(Effect.provide(dependencies));
+      expect(yield* restarted.resolve()).toEqual([]);
+      expect(calls).toBe(2);
+    }),
+  );
+
   effectIt.effect("lists the tailnet name once Serve answers for this server", () =>
     Effect.gen(function* () {
       expect(yield* resolveWithServe(200)).toEqual([

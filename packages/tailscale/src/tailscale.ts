@@ -5,6 +5,7 @@ import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClas
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -85,6 +86,19 @@ export class TailscaleCommandSpawnError extends Schema.TaggedError<TailscaleComm
   override get message(): string {
     return `Failed to spawn tailscale ${this.subcommand}.`;
   }
+}
+
+const isTailscaleSpawnError = Schema.is(TailscaleCommandSpawnError);
+export function isTailscaleMissing(error: unknown): boolean {
+  if (!isTailscaleSpawnError(error)) return false;
+  const cause = error.cause;
+  // A non-directory final PATH entry can make Node throw instead of reporting a platform error.
+  return (
+    (PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound") ||
+    (cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "ENOENT" || cause.code === "ENOTDIR"))
+  );
 }
 
 class TailscaleCommandOutputError extends Schema.TaggedError<TailscaleCommandOutputError>()(

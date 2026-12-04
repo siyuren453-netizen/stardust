@@ -1,6 +1,7 @@
 import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
+  isTailscaleMissing,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
@@ -189,6 +190,7 @@ export const make = Effect.gen(function* () {
   yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const tailscaleMissing = yield* Ref.make(false);
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
@@ -214,9 +216,15 @@ export const make = Effect.gen(function* () {
 
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled) {
+    if (config.tailscaleServeEnabled && !(yield* Ref.get(tailscaleMissing))) {
       const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
+        Effect.catchTags({
+          TailscaleCommandSpawnError: (error) =>
+            isTailscaleMissing(error)
+              ? Ref.set(tailscaleMissing, true).pipe(Effect.as(null))
+              : Effect.fail(error),
+        }),
+        Effect.map((status) => status?.magicDnsName ?? null),
         Effect.flatMap((magicDnsName) => {
           if (magicDnsName === null) return Effect.succeed(null);
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({

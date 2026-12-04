@@ -19,6 +19,67 @@ import {
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 
+const OAuthWindow = Schema.Struct({
+  utilization: Schema.NullOr(Schema.Number),
+  resets_at: Schema.NullOr(Schema.String),
+});
+export const ClaudeOAuthUsage = Schema.Struct({
+  five_hour: Schema.optional(Schema.NullOr(OAuthWindow)),
+  seven_day: Schema.optional(Schema.NullOr(OAuthWindow)),
+  spend: Schema.optional(Schema.Unknown),
+  extra_usage: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        is_enabled: Schema.Boolean,
+        monthly_limit: Schema.NullOr(Schema.Number),
+        used_credits: Schema.NullOr(Schema.Number),
+        utilization: Schema.NullOr(Schema.Number),
+      }),
+    ),
+  ),
+  limits: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.String,
+        percent: Schema.optional(Schema.NullOr(Schema.Number)),
+        resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+        scope: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              model: Schema.optional(Schema.NullOr(Schema.Struct({ display_name: Schema.String }))),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+  cedar_ember: Schema.optional(Schema.Unknown),
+});
+
+export function claudeOAuthUsageToResponse(usage: typeof ClaudeOAuthUsage.Type) {
+  const model_scoped = (usage.limits ?? []).flatMap((limit) =>
+    limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
+      ? [
+          {
+            display_name: limit.scope.model.display_name,
+            utilization: limit.percent,
+            resets_at: limit.resets_at ?? null,
+          },
+        ]
+      : [],
+  );
+  return {
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: usage.five_hour ?? null,
+      seven_day: usage.seven_day ?? null,
+      model_scoped,
+      spend: usage.spend,
+      extra_usage: usage.extra_usage ?? null,
+    },
+  };
+}
+
 const WINDOWS: Readonly<
   Record<string, Pick<ServerProviderUsageWindow, "kind" | "label" | "windowDurationMins">>
 > = {

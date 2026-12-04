@@ -325,6 +325,7 @@ export type ClaudeCapabilitiesProbe = {
   /** Undefined means get_usage failed; absent windows on success mean no subscription windows, as with API keys. */
   readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
   readonly usageCheckedAt?: string;
+  readonly resetCredits?: ServerProviderResetCredits | undefined;
   /** Each settings source's `maxEffortLevel` caps; Claude Code clamps every higher effort. */
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
 };
@@ -493,6 +494,9 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus = true,
+  readOAuthUsage?: Effect.Effect<
+    Pick<ClaudeCapabilitiesProbe, "usage" | "usageCheckedAt" | "resetCredits"> | undefined
+  >,
 ) => {
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
@@ -550,20 +554,41 @@ const probeClaudeCapabilities = (
         // Only the rate limits are read, so skip the local transcript scan that fills
         // `behaviors`: with a few GB of transcripts it outlasts the deadline.
         // The effort caps are read in parallel under the same deadline; workspace probes skip both.
-        const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
         const { getSettings } = q as ClaudeSettingsQuery;
         const customApi = usesClaudeCustomApi(claudeSettings);
+        const account = init.account;
+        const sdkUsage = Effect.gen(function* () {
+          const usage = yield* Effect.tryPromise({
+            try: () =>
+              q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+            catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
+          }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS));
+          return {
+            usage: {
+              rate_limits_available: usage.rate_limits_available,
+              rate_limits: usage.rate_limits,
+            },
+            usageCheckedAt: DateTime.formatIso(yield* DateTime.now),
+          };
+        });
+        const nativeOAuth =
+          account?.subscriptionType &&
+          (account.apiProvider === undefined || account.apiProvider === "firstParty") &&
+          (account.tokenSource === undefined ||
+            account.tokenSource === "claude.ai" ||
+            account.tokenSource === "oauth");
         const [usageResult, settingsResult] = yield* Effect.all(
           [
             includeStatus && !customApi
-              ? Effect.tryPromise({
-                  try: () =>
-                    q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-                      skipBehaviors: true,
-                    }),
-                  catch: (cause) =>
-                    new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
-                }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
+              ? (nativeOAuth && readOAuthUsage
+                  ? readOAuthUsage.pipe(
+                      Effect.filterOrElse(
+                        (reading) => reading !== undefined,
+                        () => sdkUsage,
+                      ),
+                    )
+                  : sdkUsage
+                ).pipe(Effect.result)
               : Effect.undefined,
             includeStatus && getSettings
               ? Effect.tryPromise({
@@ -575,25 +600,9 @@ const probeClaudeCapabilities = (
           ],
           { concurrency: "unbounded" },
         );
-        const usage =
-          usageResult && Result.isSuccess(usageResult)
-            ? {
-                rate_limits_available: usageResult.success.rate_limits_available,
-                rate_limits: usageResult.success.rate_limits,
-              }
-            : undefined;
         const effortCapSources = parseClaudeEffortCapSources(
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined,
         );
-        const account = init.account as
-          | {
-              readonly email?: string;
-              readonly subscriptionType?: string;
-              readonly tokenSource?: string;
-              readonly apiKeySource?: string;
-              readonly apiProvider?: string;
-            }
-          | undefined;
         return {
           email: account?.email,
           subscriptionType: account?.subscriptionType,
@@ -602,7 +611,7 @@ const probeClaudeCapabilities = (
           apiProvider: account?.apiProvider,
           slashCommands: parseClaudeInitializationCommands(init.commands),
           ...(init.models?.length ? { models: init.models } : {}),
-          ...(usage ? { usage, usageCheckedAt } : {}),
+          ...(usageResult && Result.isSuccess(usageResult) ? usageResult.success : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }).pipe(
@@ -671,13 +680,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
     claudeSettings: ClaudeSettings,
+    version: string | null,
   ) => Effect.Effect<ClaudeCapabilitiesProbe | undefined, ClaudeCapabilitiesProbeError>,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -784,7 +793,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
 
   const probeResult = resolveCapabilities
-    ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result)
+    ? yield* resolveCapabilities(claudeSettings, parsedVersion).pipe(Effect.result)
     : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
@@ -888,14 +897,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const resetCredits =
-    !customApiEndpoint &&
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usageLimits.unavailable &&
-    parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
-      : undefined;
+  const resetCredits = usageLimits.unavailable ? undefined : capabilities.resetCredits;
   return buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
