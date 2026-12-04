@@ -1,3 +1,4 @@
+import { decodeOptions } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -5,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
+  notificationSummaryLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolItemForDisplay,
@@ -331,5 +333,74 @@ describe("workEntriesViewedImages", () => {
         read("again", "/repo/a.png", "completed"),
       ]),
     ).toEqual(["/repo/a.png", "/repo/b.png"]);
+  });
+});
+
+describe("notificationSummaryLabel", () => {
+  const notificationItem = (
+    summary: string,
+    source: Extract<OrchestrationV2TurnItem, { type: "notification" }>["source"] = {
+      kind: "system",
+    },
+  ): Extract<OrchestrationV2TurnItem, { type: "notification" }> => ({
+    id: TurnItemId.make("notification-1"),
+    threadId: ThreadId.make("thread-1"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-09-08T00:00:00.000Z"),
+    type: "notification",
+    source,
+    outcome: "updated",
+    summary,
+  });
+
+  it("localizes server restart continuation system notices while preserving other notices", () => {
+    const zhMap: Record<string, string> = {
+      "The agent runtime exited and stopped background work": "智能体进程退出，已停止后台任务",
+      "T3 Code restarted and stopped background work": "微光重启，已停止后台任务",
+      "T3 Code restarted and resumed this turn": "微光重启后接着跑完了这一轮",
+    };
+    const zhResolve = ((message: string) => {
+      const decoded = decodeOptions(message);
+      const source = typeof decoded?.$_source === "string" ? decoded.$_source : message;
+      return zhMap[source] ?? source;
+    }) as Parameters<typeof notificationSummaryLabel>[1];
+
+    expect(
+      notificationSummaryLabel(
+        notificationItem("The agent runtime exited and stopped background work"),
+        zhResolve,
+      ),
+    ).toBe("智能体进程退出，已停止后台任务");
+    expect(
+      notificationSummaryLabel(
+        notificationItem("T3 Code restarted and stopped background work"),
+        zhResolve,
+      ),
+    ).toBe("微光重启，已停止后台任务");
+    expect(
+      notificationSummaryLabel(
+        notificationItem("T3 Code restarted and resumed this turn"),
+        zhResolve,
+      ),
+    ).toBe("微光重启后接着跑完了这一轮");
+    expect(
+      notificationSummaryLabel(
+        notificationItem("T3 Code restarted and resumed this turn", {
+          kind: "background_task",
+          taskId: "bg-1",
+        }),
+        zhResolve,
+      ),
+    ).toBe("T3 Code restarted and resumed this turn");
   });
 });
