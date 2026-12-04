@@ -48,13 +48,15 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     "utf8",
   );
 
-  it("bans both Reanimated withRepeat and Animated.loop across home and thread list items, using static GlimmerLampDot", () => {
+  it("bans both Reanimated withRepeat and Animated.loop directly inside home and thread list items, delegating running spinners to RunningStatusRing", () => {
     for (const source of [itemsSource, statusBarSource, heroSectionSource]) {
       expect(source).not.toContain("react-native-reanimated");
       expect(source).not.toContain("withRepeat");
       expect(source).not.toContain("Animated.loop");
-      expect(source).toContain("GlimmerLampDot");
     }
+    expect(itemsSource).toContain("RunningStatusRing");
+    expect(heroSectionSource).toContain("RunningStatusRing");
+    expect(statusBarSource).toContain("GlimmerLampDot");
   });
 
   it("removes full-width section rules, avatar hard borders, and stacked provider pills in thread rows", () => {

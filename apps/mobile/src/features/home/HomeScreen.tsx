@@ -8,6 +8,7 @@ import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
+import { buildThreadSubagentSummaryByParentKey } from "../threads/threadSubagentSummary";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
@@ -635,6 +636,10 @@ export function HomeScreen(props: HomeScreenProps) {
   });
 
   const { projects, selectedEnvironmentId, projectGroupingMode, threads } = props;
+  const subagentSummaryByParentKey = useMemo(
+    () => buildThreadSubagentSummaryByParentKey(threads),
+    [threads],
+  );
   const sessionThreads = useMemo(() => filterHomeThreadsByScope(threads, "sessions"), [threads]);
   const assistantThreadCount = useMemo(
     () =>
@@ -794,8 +799,17 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const nowMs = Date.parse(now);
   const displayListItems = useMemo(() => {
-    if (!isRainyWindow) return threadListV2Items;
-    const filtered = threadListV2Items;
+    const filtered =
+      heroPartition.heroThreadKeys.size > 0
+        ? threadListV2Items.filter(
+            (entry) =>
+              entry.type !== "v2-thread" ||
+              !heroPartition.heroThreadKeys.has(
+                scopedThreadKey(entry.item.thread.environmentId, entry.item.thread.id),
+              ),
+          )
+        : threadListV2Items;
+    if (!isRainyWindow) return filtered;
     return filtered.map((entry, index): ThreadListV2ListItem => {
       if (entry.type === "v2-pending") {
         const next = filtered[index + 1];
@@ -831,7 +845,7 @@ export function HomeScreen(props: HomeScreenProps) {
       }
       return { ...entry, showTrailingDivider, timeLabel };
     });
-  }, [isRainyWindow, nowMs, threadListV2Items]);
+  }, [heroPartition.heroThreadKeys, isRainyWindow, nowMs, threadListV2Items]);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -931,6 +945,9 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        subagentSummary={subagentSummaryByParentKey.get(
+          scopedThreadKey(thread.environmentId, thread.id),
+        )}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
@@ -1200,7 +1217,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && displayListItems.length === 0) {
+  if (
+    Platform.OS === "android" &&
+    displayListItems.length === 0 &&
+    heroPartition.heroThreadKeys.size === 0
+  ) {
     return (
       <ScreenContent surface="screen">
         <View className="flex-1" style={{ paddingBottom: insets.bottom }}>

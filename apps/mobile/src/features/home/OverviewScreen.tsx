@@ -19,6 +19,7 @@ import { Pressable, View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { buildThreadFeed } from "../../lib/threadActivity";
 import {
@@ -324,9 +325,10 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                   onPress={() => open(thread)}
                   className="flex-row items-center gap-3 border-b border-border px-3.5 py-3"
                 >
-                  <View className="size-7 items-center justify-center rounded-full border-2 border-transparent border-r-foreground-muted border-t-foreground-muted">
-                    <ProviderIcon provider={thread.providerInstanceId} size={16} />
+                  <View className="size-7 items-center justify-center">
+                    <ProviderIcon provider={thread.providerInstanceId} size={18} />
                   </View>
+                  <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
                   <View className="min-w-0 flex-1">
                     <Text numberOfLines={1} className="text-base text-foreground">
                       {thread.title}

@@ -61,6 +61,9 @@ vi.mock("../../components/ui/GlimmerHeaderTitle", () => ({
 vi.mock("../../components/ui/GlimmerLampDot", () => ({
   GlimmerLampDot: () => null,
 }));
+vi.mock("../../components/ui/RunningStatusRing", () => ({
+  RunningStatusRing: () => null,
+}));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({ children }: { readonly children?: unknown }) => children ?? null,
 }));

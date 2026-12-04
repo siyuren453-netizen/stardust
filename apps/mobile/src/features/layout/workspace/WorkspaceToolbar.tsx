@@ -12,11 +12,9 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
 import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
-import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
-import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "../../settings/settings-environment-filter";
 import type { SearchBarCommands } from "react-native-screens";
@@ -50,9 +48,6 @@ export function WorkspaceToolbar(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const workspace = useWorkspaceTabs()!;
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
   const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -241,7 +236,6 @@ export function WorkspaceToolbar(props: {
                 identifier="workspace-file-transfer"
                 accessibilityLabel={gt("File Transfer")}
                 icon="arrow.left.arrow.right"
-                tintColor={rainyTokens?.accent}
                 separateBackground
                 onPress={() => navigation.navigate("FileTransfer")}
               />
