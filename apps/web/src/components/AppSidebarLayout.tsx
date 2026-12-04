@@ -178,6 +178,22 @@ function readWindowMaximized(): boolean {
   return windowMaximizedSnapshot;
 }
 
+function subscribeToWindowFocused(onChange: () => void): () => void {
+  window.addEventListener("focus", onChange);
+  window.addEventListener("blur", onChange);
+  document.addEventListener("visibilitychange", onChange);
+  return () => {
+    window.removeEventListener("focus", onChange);
+    window.removeEventListener("blur", onChange);
+    document.removeEventListener("visibilitychange", onChange);
+  };
+}
+
+function readWindowFocused(): boolean {
+  if (typeof document === "undefined") return true;
+  return document.hasFocus();
+}
+
 function readInitialThreadSidebarWidth(): number {
   try {
     return resolveInitialThreadSidebarWidth(
@@ -613,6 +629,7 @@ export function AppSidebarLayout({
     readWindowFullscreen,
   );
   const isWindowMaximized = useSyncExternalStore(subscribeToWindowMaximized, readWindowMaximized);
+  const isWindowFocused = useSyncExternalStore(subscribeToWindowFocused, readWindowFocused);
   const isWindowFrameRounded = isElectron && !isWindowFullscreen && !isWindowMaximized;
   const showMacosTrafficLightsInset = isMacosDesktop && !isWindowFullscreen;
   const windowControlsInsetStyle = (
@@ -647,6 +664,7 @@ export function AppSidebarLayout({
         className="relative h-dvh! min-h-0!"
         data-glimmer-shell={showSidebar || undefined}
         data-window-frame={isElectron ? (isWindowFrameRounded ? "rounded" : "flat") : undefined}
+        data-window-focused={isWindowFocused ? "true" : "false"}
         data-has-activity-rail={showSidebar && !isMobileViewport ? "true" : undefined}
         data-utility-sidebar-hidden={isUtilitySidebarHidden ? "true" : undefined}
         data-macos-window-controls-inset={showMacosTrafficLightsInset ? "" : undefined}
@@ -684,7 +702,11 @@ export function AppSidebarLayout({
               }}
               style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
-              <SidebarChromeHeader isElectron={isElectron} showQuickPrompts={isMobileViewport} />
+              <SidebarChromeHeader
+                isElectron={isElectron}
+                showQuickPrompts={isMobileViewport}
+                showBrandMark={isMobileViewport}
+              />
               {isMobileViewport ? <PrimaryActivityRail mobileDrawer /> : null}
               <div className="shell-sidebar-body">
                 <div className="shell-sidebar-column">

@@ -87,9 +87,11 @@ import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPrefe
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
   showQuickPrompts = true,
+  showBrandMark = true,
 }: {
   isElectron: boolean;
   showQuickPrompts?: boolean;
+  showBrandMark?: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -116,7 +118,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   return (
     <div className={cn("shell-brand", isElectron && "drag-region")}>
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <SidebarBrand onBackdrop={backdropVariant !== null} />
+      <SidebarBrand onBackdrop={backdropVariant !== null} showBrandMark={showBrandMark} />
       {pillLabel && (
         <span data-environment-identification="pill" className="shell-stage-chip">
           {pillLabel}
@@ -136,7 +138,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
               align="end"
               trigger={
                 <Button
-                  size="icon-xs"
+                  size="icon-sm"
                   variant={actionButtonVariant}
                   aria-label={customT("Quick prompts")}
                   data-sidebar-header-action="quick-prompts"
@@ -154,7 +156,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         render={
           <Button
             type="button"
-            size="icon-xs"
+            size="icon-sm"
             variant={actionButtonVariant}
             aria-label={toggleLabel}
             data-sidebar="trigger"
@@ -195,7 +197,7 @@ function HistoryNavigationButton({
           )}
           disabled={!enabled}
           onClick={() => navigateHistory(direction)}
-          size="icon-xs"
+          size="icon-sm"
           variant={onBackdrop ? "media-navigation" : "ghost-muted"}
         />
       }
@@ -212,7 +214,13 @@ function HistoryNavigationButton({
   );
 }
 
-function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrand({
+  onBackdrop,
+  showBrandMark = true,
+}: {
+  onBackdrop: boolean;
+  showBrandMark?: boolean;
+}) {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
   const goHome = useNavigateToMainApp();
@@ -230,19 +238,25 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       }}
       to="/"
     >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
+      <SidebarBrandMark onBackdrop={onBackdrop} showBrandMark={showBrandMark} />
     </Link>
   );
 }
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark({
+  onBackdrop,
+  showBrandMark = true,
+}: {
+  onBackdrop: boolean;
+  showBrandMark?: boolean;
+}) {
   const uiText = useUiText();
   return (
     <span
       data-stardust-wordmark
       data-on-backdrop={onBackdrop || undefined}
-      className="inline-flex items-center gap-1.5 text-sm leading-5 font-medium tracking-wide"
+      className="inline-flex items-center gap-1.5 text-sm leading-5 font-semibold tracking-wide"
     >
-      <StardustMark tone="neutral" className="shell-brand-mark" />
+      {showBrandMark ? <StardustMark tone="neutral" className="shell-brand-mark" /> : null}
       <span data-stardust-label="" className="whitespace-nowrap">
         {uiText("Glimmer")}
       </span>
