@@ -1,13 +1,22 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "lucide-react";
+import { RotateCcwIcon, XIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
+import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
+import { SettingsTopBarContext } from "../components/settings/SettingsTopBarContext";
 
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { PageTopBar } from "../components/shell/PageTopBar";
+import { useCloseSettings } from "../components/sidebar/mainAppLocation";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useUiText } from "../i18n/useUiText";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isModelPickerOpen } from "../modelPickerVisibility";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { SidebarInset } from "../components/ui/sidebar";
 
 import { SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
@@ -45,6 +54,27 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
         <T>Restore device defaults</T>
       </span>
     </Button>
+  );
+}
+
+function CloseSettingsButton() {
+  const gt = useGT();
+  const closeSettings = useCloseSettings();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt("Close settings")}
+          onClick={() => void closeSettings()}
+        />
+      }
+      label={<T>Close settings (Esc)</T>}
+      side="bottom"
+    >
+      <XIcon />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -158,37 +188,92 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const closeSettings = useCloseSettings();
+  const handleEscapeClose = useStableCallback(() => {
+    void closeSettings();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Escape while settings are open so Esc returns to the prior conversation
+  useEffect(() => {
+    return registerCommands(
+      {},
+      {
+        observe: (event, consumed) => {
+          if (
+            consumed ||
+            event.defaultPrevented ||
+            event.repeat ||
+            event.isComposing ||
+            event.keyCode === 229
+          ) {
+            return;
+          }
+          if (
+            event.key !== "Escape" ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
+          if (isCommandPaletteOpen() || isModelPickerOpen()) return;
+          if (
+            document.querySelector(
+              '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-slot$="popup"][data-open], [data-keybinding-capture]',
+            )
+          ) {
+            return;
+          }
+          const activeElement = document.activeElement;
+          if (isEditableFocused(activeElement)) {
+            if (activeElement instanceof HTMLElement) activeElement.blur();
+            return;
+          }
+          event.preventDefault();
+          handleEscapeClose();
+        },
+      },
+    );
+  }, [handleEscapeClose]);
 
   const section = Object.entries(SETTINGS_SECTION_LABELS).find(([path]) => path === pathname)?.[1];
+  const sectionTitle =
+    pathname === "/settings/appearance"
+      ? text("Appearance")
+      : section
+        ? text(messages(section))
+        : text("Settings");
+  const topBarOverride = {
+    title: <SettingsBreadcrumb pathname={pathname} />,
+    trailingAction: <CloseSettingsButton />,
+  };
+
   return (
     <SidebarInset {...contentArea} className="min-h-0 overflow-hidden">
-      {pathname === "/settings/accounts" ? null : (
-        <PageTopBar
-          title={
-            pathname === "/settings/appearance"
-              ? text("Appearance and colors")
-              : section
-                ? messages(section)
-                : gt("Settings")
-          }
-          actions={
-            pathname === "/settings/general" ? (
-              <RestoreDeviceDefaultsButton
-                onRestored={() => setRestoreSignal((value) => value + 1)}
-              />
-            ) : undefined
-          }
-        />
-      )}
-      <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-        {pathname === "/settings/accounts" ? (
-          <Outlet />
-        ) : (
-          <SettingsScopeBoundary pathname={pathname}>
-            <Outlet />
-          </SettingsScopeBoundary>
+      <SettingsTopBarContext value={topBarOverride}>
+        {pathname === "/settings/accounts" ? null : (
+          <PageTopBar
+            title={sectionTitle}
+            actions={
+              pathname === "/settings/general" ? (
+                <RestoreDeviceDefaultsButton
+                  onRestored={() => setRestoreSignal((value) => value + 1)}
+                />
+              ) : undefined
+            }
+          />
         )}
-      </div>
+        <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
+          {pathname === "/settings/accounts" ? (
+            <Outlet />
+          ) : (
+            <SettingsScopeBoundary pathname={pathname}>
+              <Outlet />
+            </SettingsScopeBoundary>
+          )}
+        </div>
+      </SettingsTopBarContext>
     </SidebarInset>
   );
 }
