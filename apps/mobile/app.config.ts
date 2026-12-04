@@ -458,7 +458,7 @@ const config: ExpoConfig = {
         imageWidth: 220,
         dark: {
           image: assets.splashIcon,
-          backgroundColor: "#0c0d10",
+          backgroundColor: "#18191c",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.

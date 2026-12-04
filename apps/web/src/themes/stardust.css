@@ -7,7 +7,7 @@ html:root[data-theme-id="stardust"] {
   --glimmer-bg: #f5f6f8;
   --glimmer-desk: #ffffff;
   --glimmer-sub: #f5f6f8;
-  --glimmer-sub-header: #eef0f3;
+  --glimmer-sub-header: #f2f2f4;
   --glimmer-elev: #ffffff;
   --glimmer-raise: #eef0f3;
   --glimmer-raise-strong: #ffffff;
@@ -18,7 +18,7 @@ html:root[data-theme-id="stardust"] {
   --glimmer-t2: #4e5562;
   --glimmer-t3: #5e6674;
   /* Non-text only (rails and icon borders, 3.04:1). Never use for text. */
-  --glimmer-t4: #8891a0;
+  --glimmer-t4: #8b8d94;
   --glimmer-pick: #ffffff;
   --glimmer-pick-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.09), 0 1px 3px rgba(15, 23, 36, 0.07);
   --glimmer-pick-desk: rgba(15, 23, 36, 0.065);
@@ -123,10 +123,10 @@ html:root[data-theme-id="stardust"].dark {
   --glimmer-bg: #0a0b0d;
   --glimmer-desk: #111215;
   --glimmer-sub: #111215;
-  --glimmer-sub-header: #111215;
+  --glimmer-sub-header: #1e1f23;
   --glimmer-elev: #1c1d21;
   --glimmer-raise: #1c1d21;
-  --glimmer-raise-strong: #1c1d21;
+  --glimmer-raise-strong: #27292e;
   --glimmer-line: #1c1d21;
   --glimmer-line-strong: #2a2c31;
   --glimmer-hair: var(--glimmer-line);
@@ -134,7 +134,7 @@ html:root[data-theme-id="stardust"].dark {
   --glimmer-t2: #a0a7b4;
   --glimmer-t3: #858e9e;
   /* Non-text only (rails and icon borders, 3.01:1). Never use for text. */
-  --glimmer-t4: #555e6e;
+  --glimmer-t4: #5d6068;
   --glimmer-pick: #1c1d21;
   --glimmer-pick-shadow:
     0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);

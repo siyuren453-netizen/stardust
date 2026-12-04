@@ -10,7 +10,7 @@ export function WorkspaceThemeCards() {
       id: "stardust",
       title: text("Night Voyage"),
       detail: text("Neutral graphite · Default"),
-      colors: ["bg-[#0A0B0D]", "bg-[#5B97FF]"],
+      colors: ["bg-[#18191C]", "bg-[#6EA2FF]"],
     },
     {
       id: "glimmer-paper",

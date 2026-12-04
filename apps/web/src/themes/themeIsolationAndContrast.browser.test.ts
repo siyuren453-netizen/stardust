@@ -51,18 +51,18 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
 
     applyThemeMode("stardust", "light");
     const stardustLightRoot = getComputedStyle(root);
-    expect(stardustLightRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#f5f6f8");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#f7f7f8");
     expect(stardustLightRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
       "#ffffff",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe(
-      "#f5f6f8",
+      "#f7f7f8",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-sub-header").trim().toLowerCase()).toBe(
-      "#eef0f3",
+      "#f2f2f4",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-raise").trim().toLowerCase()).toBe(
-      "#eef0f3",
+      "#f2f2f4",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-pick").trim().toLowerCase()).toBe(
       "#ffffff",
@@ -71,35 +71,35 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
       "#0d7a4a",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
-      "#d98200",
+      "#d97706",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe(
-      "#cf3329",
+      "#dc2626",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
-      "#1f6feb",
+      "#2563eb",
     );
-    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#6c707a");
-    expect(stardustLightRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#8891a0");
-    expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#1f6feb");
-    expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#1f6feb");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#76787f");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#8b8d94");
+    expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
+    expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
 
     applyThemeMode("stardust", "dark");
     const stardustDarkRoot = getComputedStyle(root);
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#0a0b0d");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-bg").trim().toLowerCase()).toBe("#18191c");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-desk").trim().toLowerCase()).toBe(
-      "#111215",
+      "#1e1f23",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#111215");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#1e1f23");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
-      "#f2b347",
+      "#f0b44c",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe("#f2675c");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe("#f26b60");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
-      "#5b97ff",
+      "#6ea2ff",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#80848d");
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#555e6e");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#868990");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#5d6068");
 
     for (const themeId of ["ink", "pine", "graphite"] as const) {
       for (const appearance of ["light", "dark"] as const) {
@@ -109,8 +109,8 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
         const ctv9Ac = getComputedStyle(ctv9).getPropertyValue("--ac").trim();
         expect(lv9Ac).toBe(rootPrimary);
         expect(ctv9Ac).toBe(rootPrimary);
-        expect(lv9Ac.toLowerCase()).not.toBe("#1f6feb");
-        expect(lv9Ac.toLowerCase()).not.toBe("#5b97ff");
+        expect(lv9Ac.toLowerCase()).not.toBe("#2563eb");
+        expect(lv9Ac.toLowerCase()).not.toBe("#6ea2ff");
         expect(lv9Ac.toLowerCase()).not.toBe("#ff5a1f");
         expect(ctv9Ac.toLowerCase()).not.toBe("#ff5a1f");
       }
@@ -193,20 +193,20 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     const codeHeader = host.querySelector<HTMLElement>(".chat-markdown-codeblock-header")!;
     const userBubble = host.querySelector<HTMLElement>("[data-user-message-bubble]")!;
     applyThemeMode("stardust", "light");
-    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(245, 246, 248)");
-    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(238, 240, 243)");
-    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(238, 240, 243)");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(247, 247, 248)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(242, 242, 244)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(242, 242, 244)");
     expect(getComputedStyle(userBubble).boxShadow).toContain("inset");
     applyThemeMode("stardust", "dark");
-    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(17, 18, 21)");
-    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(17, 18, 21)");
-    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(28, 29, 33)");
+    expect(getComputedStyle(codeblock).backgroundColor).toBe("rgb(30, 31, 35)");
+    expect(getComputedStyle(codeHeader).backgroundColor).toBe("rgb(30, 31, 35)");
+    expect(getComputedStyle(userBubble).backgroundColor).toBe("rgb(39, 41, 46)");
     expect(getComputedStyle(userBubble).boxShadow).toBe("none");
   });
 
   it.each([
-    ["stardust", "light", "#f5f6f8", "#ffffff", "#1f6feb"],
-    ["stardust", "dark", "#0a0b0d", "#111215", "#5b97ff"],
+    ["stardust", "light", "#f7f7f8", "#ffffff", "#2563eb"],
+    ["stardust", "dark", "#18191c", "#1e1f23", "#6ea2ff"],
     ["glimmer-paper", "light", "#f2eee6", "#fbf9f4", "#2f4d8a"],
     ["glimmer-paper", "dark", "#15130f", "#1c1915", "#93ade4"],
     ["glimmer-celadon", "light", "#edf1ef", "#fafcfb", "#1c7466"],
@@ -260,10 +260,10 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
       const inset = screen.container.querySelector("main")!;
       const host = inset.querySelector('[data-slot="composer-host"]')!;
       expect(getComputedStyle(inset).backgroundColor).toBe(
-        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(17, 18, 21)",
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(30, 31, 35)",
       );
       expect(getComputedStyle(host).backgroundColor).toBe(
-        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(17, 18, 21)",
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(30, 31, 35)",
       );
       expect(getComputedStyle(inset).backdropFilter).toBe("none");
       expect(getComputedStyle(host).backdropFilter).toBe("none");
