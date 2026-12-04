@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   GitManagerError,
@@ -197,6 +198,20 @@ export const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const checkoutHeadPath = Effect.fn("GitWorkflowService.checkoutHeadPath")(
+    function* (rootPath: string) {
+      const entry = path.join(rootPath, ".git");
+      const info = yield* fileSystem.stat(entry);
+      if (info.type === "Directory") return path.join(entry, "HEAD");
+      if (info.type !== "File") return null;
+      const gitfile = yield* fileSystem.readFileString(entry);
+      const target = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(gitfile)?.[1];
+      return target ? path.resolve(rootPath, target, "HEAD") : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
@@ -242,25 +257,26 @@ export const make = Effect.gen(function* () {
     return handle;
   });
 
-  const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
-    function* (operation: string, cwd: string) {
-      const handle = yield* registry.detect({ cwd }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitManagerError({
-              operation,
-              cwd,
-              detail: "Failed to detect a VCS repository for this Git workflow.",
-              cause,
-            }),
-        ),
-      );
-      if (!handle) {
-        return false;
-      }
-      return true;
-    },
-  );
+  const detectStatusRepository = Effect.fn("GitWorkflowService.detectStatusRepository")(function* (
+    operation: string,
+    cwd: string,
+  ) {
+    const handle = yield* registry.detect({ cwd }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitManagerError({
+            operation,
+            cwd,
+            detail: "Failed to detect a VCS repository for this Git workflow.",
+            cause,
+          }),
+      ),
+    );
+    return handle?.repository ?? null;
+  });
+
+  const detectGitRepositoryForStatus = (operation: string, cwd: string) =>
+    detectStatusRepository(operation, cwd).pipe(Effect.map((repository) => repository !== null));
 
   const detectGitRepositoryForCommand = Effect.fn(
     "GitWorkflowService.detectGitRepositoryForCommand",
@@ -356,8 +372,31 @@ export const make = Effect.gen(function* () {
       );
     }),
     currentBranch: Effect.fn("GitWorkflowService.currentBranch")(function* (cwd) {
-      if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
-        return null;
+      const repository = yield* detectStatusRepository("GitWorkflowService.currentBranch", cwd);
+      if (repository === null) return null;
+      const headPath = yield* checkoutHeadPath(repository.rootPath);
+      if (headPath !== null && repository.metadataPath !== null) {
+        const head = yield* fileSystem
+          .readFileString(headPath)
+          .pipe(Effect.orElseSucceed(() => ""));
+        const ref = /^ref: (refs\/heads\/[^\r\n]+)\r?\n?$/.exec(head)?.[1];
+        if (
+          ref &&
+          !/[\x00-\x20\x7f~^:?*[\\\ufffd]|\.\.|@\{/.test(ref) &&
+          !ref.endsWith(".") &&
+          ref.split("/").every((part) => part && !part.startsWith(".") && !part.endsWith(".lock"))
+        ) {
+          // Git follows symbolic ref chains. Reftable's placeholder HEAD also goes through Git.
+          const target = yield* fileSystem
+            .readFileString(path.resolve(cwd, repository.metadataPath, ref))
+            .pipe(
+              Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+              Effect.orElseSucceed(() => null),
+            );
+          if (target === undefined || /^(?:[0-9a-f]{40}|[0-9a-f]{64})\r?\n?$/.test(target ?? "")) {
+            return ref.slice("refs/heads/".length);
+          }
+        }
       }
       const result = yield* git.execute({
         operation: "GitWorkflowService.currentBranch",
@@ -408,6 +447,13 @@ export const make = Effect.gen(function* () {
     headPath: Effect.fn("GitWorkflowService.headPath")(function* (cwd) {
       // Clients keep watching threads whose worktree was removed; spawning there fails noisily.
       if (!(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true)))) return null;
+      const repository = yield* detectStatusRepository("GitWorkflowService.headPath", cwd).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (repository !== null) {
+        const headPath = yield* checkoutHeadPath(repository.rootPath);
+        if (headPath !== null) return headPath;
+      }
       return yield* git
         .execute({
           operation: "GitWorkflowService.headPath",

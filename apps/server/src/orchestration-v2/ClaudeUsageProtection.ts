@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -131,6 +132,7 @@ const make = Effect.gen(function* () {
     WHERE r.status IN ('preparing','starting','running','waiting','queued')
     AND t.deleted_at IS NULL AND t.archived_at IS NULL
     AND (r.status != 'queued' OR json_extract(r.payload_json, '$.queueHeld') IS NOT 1)`.pipe(
+    NodeSqliteClient.readOnly,
     Effect.orDie,
   );
   const quota = Effect.fn("ClaudeUsageProtection.quota")(function* (id: string) {
@@ -150,7 +152,7 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<{ id: string; parent: string | null }>`SELECT thread_id AS id,
       CASE WHEN json_extract(payload_json,'$.lineage.relationshipToParent')='subagent'
       THEN json_extract(payload_json,'$.lineage.parentThreadId') ELSE NULL END AS parent
-      FROM orchestration_v2_projection_threads`.pipe(Effect.orDie);
+      FROM orchestration_v2_projection_threads`.pipe(NodeSqliteClient.readOnly, Effect.orDie);
     const parents = new Map(rows.flatMap((r) => (r.parent ? [[r.id, r.parent] as const] : [])));
     return accountHasCapacity(
       threadId,

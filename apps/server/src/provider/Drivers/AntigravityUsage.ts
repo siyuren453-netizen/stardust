@@ -7,8 +7,10 @@ import type {
   ProviderUsageScan,
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -31,12 +33,27 @@ export class AntigravityUsage extends Context.Service<
   }
 >()("t3/provider/Drivers/AntigravityUsage") {}
 
+function scanKey(home: string, input: Parameters<AntigravityUsage["Service"]["scan"]>[0]) {
+  return JSON.stringify([
+    home,
+    input.windowStartMs,
+    input.instances.map(({ instanceId, environment }) => [
+      instanceId,
+      environment["ANTIGRAVITY_DATA_DIR"] ?? "",
+    ]),
+  ]);
+}
+
 const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
+  const inFlight = new Map<
+    string,
+    Deferred.Deferred<ReadonlyArray<ProviderUsageScan>, UsageReadError>
+  >();
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
@@ -62,10 +79,11 @@ const make = Effect.gen(function* () {
     return [...canonical];
   });
 
-  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
+  const scanSources = Effect.fn("AntigravityUsage.scanSources")(function* ({
     instances,
     windowStartMs,
-  }) {
+  }: Parameters<AntigravityUsage["Service"]["scan"]>[0]) {
+    const startedAt = yield* Clock.currentTimeNanos;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -105,10 +123,13 @@ const make = Effect.gen(function* () {
         : resolvedRoot;
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
+    const resolvedAt = yield* Clock.currentTimeNanos;
     const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+    const readAt = yield* Clock.currentTimeNanos;
+    const filesByRoot = Map.groupBy(result.files, (file) => file.root);
     const scanned: ProviderUsageScan[] = [];
     for (const dir of conversationDirs) {
       const exists = yield* fileSystem
@@ -119,13 +140,48 @@ const make = Effect.gen(function* () {
       );
       scanned.push({
         dir,
-        files: !exists && !failed ? null : result.files.filter((file) => file.root === dir),
+        files: !exists && !failed ? null : (filesByRoot.get(dir) ?? []),
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
       });
     }
+    const finishedAt = yield* Clock.currentTimeNanos;
+    yield* Effect.annotateCurrentSpan({
+      sourceCount: conversationDirs.size,
+      resolveSourcesMs: Number(resolvedAt - startedAt) / 1e6,
+      readSourcesMs: Number(readAt - resolvedAt) / 1e6,
+      formatSourcesMs: Number(finishedAt - readAt) / 1e6,
+    });
     return scanned;
   });
+
+  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(
+    function* (input) {
+      const home = yield* HostProcess.HomeDirectory;
+      const key = scanKey(home, input);
+      const deferred = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const existing = inFlight.get(key);
+          if (existing !== undefined) return existing;
+          const created = Deferred.makeUnsafe<ReadonlyArray<ProviderUsageScan>, UsageReadError>();
+          inFlight.set(key, created);
+          // A caller closing its window can leave the same scan running for other callers.
+          yield* scanSources(input).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.interruptible,
+            Effect.onExit((exit) =>
+              Effect.sync(() => inFlight.delete(key)).pipe(
+                Effect.andThen(Deferred.done(created, exit)),
+              ),
+            ),
+            Effect.forkDetach,
+          );
+          return created;
+        }),
+      );
+      return yield* Deferred.await(deferred);
+    },
+  );
 
   return AntigravityUsage.of({ scan });
 });

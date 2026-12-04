@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS } from "@t3tools/shared/desktopBootstrapToken";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
+import { probeAvailableEditors } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as Clock from "effect/Clock";
@@ -492,7 +492,7 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
   }),
 });
 
-const REMOTE_EDITOR_PROBE_CONCURRENCY = 8;
+const REMOTE_EDITORS = EDITORS.filter((editor) => REMOTE_CAPABLE_EDITOR_IDS.includes(editor.id));
 
 export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL,
@@ -500,17 +500,8 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
   result: Schema.Array(EditorId),
   handler: Effect.fn("desktop.ipc.window.probeRemoteEditors")(function* () {
     const env = yield* HostProcess.Environment;
-    const resolved = yield* Effect.forEach(
-      REMOTE_CAPABLE_EDITOR_IDS,
-      (editorId) => {
-        const editor = EDITORS.find((editor) => editor.id === editorId);
-        return editor
-          ? resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome))
-          : Effect.succeed(false);
-      },
-      { concurrency: REMOTE_EDITOR_PROBE_CONCURRENCY },
-    );
-    return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
+    const resolved = yield* probeAvailableEditors(REMOTE_EDITORS, env);
+    return resolved.map((editor) => editor.id);
   }),
 });
 

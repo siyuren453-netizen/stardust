@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
@@ -423,10 +424,9 @@ describe("installLocalBootstrapForwarding", () => {
               }),
               Layer.mock(ElectronWindow.ElectronWindow)({
                 sendAll: (_channel, entries) =>
-                  Queue.offer(
-                    publications,
-                    entries as readonly DesktopEnvironmentBootstrap[],
-                  ).pipe(Effect.asVoid),
+                  Queue.offer(publications, entries as readonly DesktopEnvironmentBootstrap[]).pipe(
+                    Effect.asVoid,
+                  ),
               }),
             ),
           ),
@@ -495,10 +495,9 @@ describe("installLocalBootstrapForwarding", () => {
             }),
             Layer.mock(ElectronWindow.ElectronWindow)({
               sendAll: (_channel, entries) =>
-                Queue.offer(
-                  publications,
-                  entries as readonly DesktopEnvironmentBootstrap[],
-                ).pipe(Effect.asVoid),
+                Queue.offer(publications, entries as readonly DesktopEnvironmentBootstrap[]).pipe(
+                  Effect.asVoid,
+                ),
             }),
           ),
         ),
@@ -894,6 +893,11 @@ describe("probeRemoteEditors PATH scan", () => {
       yield* fs.writeFileString(file, "#!/bin/sh\n");
       if (platform !== "win32") yield* fs.chmod(file, 0o755);
     }
+    if (platform === "win32") {
+      const install = path.join(root, "Programs", "Microsoft VS Code Insiders", "bin");
+      yield* fs.makeDirectory(install, { recursive: true });
+      yield* fs.writeFileString(path.join(install, "CODE.CMD"), "");
+    }
     // A listing of a directory changed moments ago is not kept, so age them past that window.
     for (const dir of dirs) yield* fs.utimes(dir, FIXTURE_MTIME, FIXTURE_MTIME);
     yield* TestClock.setTime((FIXTURE_MTIME + 60) * 1000);
@@ -902,6 +906,7 @@ describe("probeRemoteEditors PATH scan", () => {
       env: {
         HOME: root,
         USERPROFILE: root,
+        LOCALAPPDATA: root,
         PATH: dirs.join(platform === "win32" ? ";" : ":"),
         PATHEXT: ".COM;.EXE;.BAT;.CMD",
       },
@@ -935,38 +940,62 @@ describe("probeRemoteEditors PATH scan", () => {
       return available;
     });
 
-  it.effect("finds the editors a serial scan finds, listing each PATH directory at most once", () =>
-    Effect.gen(function* () {
-      const { env: baseEnv } = yield* makeFakePath();
-      const delimiter = platform === "win32" ? ";" : ":";
-      const reads = new Map<string, number>();
-      // Distinct PATH values keep one scan from answering the other out of the resolution cache.
-      const serialEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x1` };
-      const probeEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x2` };
-      const serial = yield* serialReference(serialEnv).pipe(
-        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-      );
-      const probed = yield* probeRemoteEditors
-        .handler(undefined)
-        .pipe(
-          Effect.provideService(HostProcess.Environment, probeEnv),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provide(countingFileSystem(reads)),
+  it.effect(
+    "finds the same editors with one listing per PATH directory and at most 15 Windows command lookups",
+    () =>
+      Effect.gen(function* () {
+        const { env: baseEnv } = yield* makeFakePath();
+        const delimiter = platform === "win32" ? ";" : ":";
+        const reads = new Map<string, number>();
+        let commandLookups = 0;
+        const tracer = Tracer.make({
+          span: (options) => {
+            if (
+              options.name === "shell.resolveCommandPath" ||
+              options.name === "shell.resolveCommandPaths"
+            ) {
+              commandLookups++;
+            }
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        // Distinct PATH values keep one scan from answering the other out of the resolution cache.
+        const serialEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x1` };
+        const probeEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x2` };
+        const serial = yield* serialReference(serialEnv).pipe(
           Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+          Effect.withTracer(tracer),
         );
-      // The host can add editors from app folders the fixture can't redirect (e.g. /Applications).
-      const fixtureEditors = ["cursor", "vscode", "zed", "webstorm"];
-      assert.deepStrictEqual(
-        serial.filter((id) => fixtureEditors.includes(id)),
-        fixtureEditors,
-      );
-      assert.deepStrictEqual(probed, serial);
-      // Only PATH entries count: resolveEditorCommand also reads app folders such as /Applications
-      // on macOS. PATH directories are listed on Windows only, once even for concurrent probes.
-      const pathReads = probeEnv.PATH.split(delimiter)
-        .filter((entry) => entry.length > 0)
-        .map((entry) => reads.get(entry) ?? 0);
-      assert.strictEqual(Math.max(...pathReads), platform === "win32" ? 1 : 0);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const serialLookups = commandLookups;
+        commandLookups = 0;
+        const probed = yield* probeRemoteEditors
+          .handler(undefined)
+          .pipe(
+            Effect.provideService(HostProcess.Environment, probeEnv),
+            Effect.provideService(HostProcess.Platform, platform),
+            Effect.provide(countingFileSystem(reads)),
+            Effect.withTracer(tracer),
+          );
+        // The host can add editors from app folders the fixture can't redirect (e.g. /Applications).
+        const fixtureEditors =
+          platform === "win32"
+            ? ["cursor", "vscode", "vscode-insiders", "zed", "webstorm"]
+            : ["cursor", "vscode", "zed", "webstorm"];
+        assert.deepStrictEqual(
+          serial.filter((id) => fixtureEditors.includes(id)),
+          fixtureEditors,
+        );
+        assert.deepStrictEqual(probed, serial);
+        // Only PATH entries count: resolveEditorCommand also reads app folders such as /Applications
+        // on macOS. PATH directories are listed on Windows only, once even for concurrent probes.
+        const pathReads = probeEnv.PATH.split(delimiter)
+          .filter((entry) => entry.length > 0)
+          .map((entry) => reads.get(entry) ?? 0);
+        assert.strictEqual(Math.max(...pathReads), platform === "win32" ? 1 : 0);
+        if (platform === "win32") {
+          assert.isAtMost(commandLookups, 15);
+          assert.isBelow(commandLookups, serialLookups);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

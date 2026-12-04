@@ -6,7 +6,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem cannot create Windows junctions.
-import * as NodeFSP from "node:fs/promises";
+import NodeFSP from "node:fs/promises";
+import { vi } from "vite-plus/test";
 
 import { CodexSettings } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -49,7 +50,7 @@ const writeTextFile = Effect.fn("CodexHomeLayout.test.writeTextFile")(function* 
 
 const materializeWithWindowsFallback = Effect.fn(
   "CodexHomeLayout.test.materializeWithWindowsFallback",
-)(function* (layout: CodexHomeLayout, allowHardLinks = true) {
+)(function* (layout: CodexHomeLayout, allowHardLinks = true, onHardLinkAttempt = () => {}) {
   const fileSystem = yield* FileSystem.FileSystem;
   yield* materializeCodexShadowHome(layout).pipe(
     Effect.provideService(HostProcess.Platform, "win32"),
@@ -67,17 +68,20 @@ const materializeWithWindowsFallback = Effect.fn(
       link: allowHardLinks
         ? fileSystem.link
         : (_target, link) =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "link",
-                pathOrDescriptor: link,
-                cause: Object.assign(new Error("Cross-device link not permitted"), {
-                  code: "EXDEV",
+            Effect.suspend(() => {
+              onHardLinkAttempt();
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "link",
+                  pathOrDescriptor: link,
+                  cause: Object.assign(new Error("Cross-device link not permitted"), {
+                    code: "EXDEV",
+                  }),
                 }),
-              }),
-            ),
+              );
+            }),
     }),
   );
 });
@@ -946,6 +950,66 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             (yield* fileSystem.readDirectory(home)).some((name) => name.includes(".orphaned-")),
           ).toBe(false);
         }
+      }),
+    );
+
+    it.effect("keeps unchanged cross-volume copies and only copies changed content", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+        const sharedFile = path.join(sharedHome, "AGENTS.md");
+        const shadowFile = path.join(shadowHome, "AGENTS.md");
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        yield* writeTextFile(sharedFile, "old instructions");
+        yield* fileSystem.utimes(sharedFile, earlierMtime, earlierMtime);
+        yield* writeTextFile(path.join(sharedHome, "config.toml.bak"), "old backup");
+        yield* writeTextFile(path.join(sharedHome, "sandbox.audit.log"), "old log");
+        const stat = NodeFSP.stat.bind(NodeFSP);
+        const lstat = NodeFSP.lstat.bind(NodeFSP);
+        using _stat = vi.spyOn(NodeFSP, "stat").mockImplementation((file, options) =>
+          stat(file, options).then((info) => {
+            if (file === shadowHome)
+              info.dev = typeof info.dev === "bigint" ? info.dev + 1n : info.dev + 1;
+            return info;
+          }),
+        );
+        using _lstat = vi.spyOn(NodeFSP, "lstat").mockImplementation((file, options) =>
+          lstat(file, options).then((info) => {
+            if (file === shadowFile)
+              info.dev = typeof info.dev === "bigint" ? info.dev + 1n : info.dev + 1;
+            return info;
+          }),
+        );
+        let hardLinkAttempts = 0;
+        const materialize = materializeWithWindowsFallback(layout, false, () => {
+          hardLinkAttempts++;
+        });
+        using copyFile = vi.spyOn(NodeFSP, "copyFile");
+
+        yield* materialize;
+        yield* materialize;
+        expect(yield* fileSystem.readFileString(shadowFile)).toBe("old instructions");
+        expect(copyFile).toHaveBeenCalledTimes(1);
+        expect(hardLinkAttempts).toBe(0);
+        expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml.bak"))).toBe(false);
+        expect(yield* fileSystem.exists(path.join(shadowHome, "sandbox.audit.log"))).toBe(false);
+
+        yield* writeTextFile(sharedFile, "new instructions");
+        yield* fileSystem.utimes(sharedFile, laterMtime, laterMtime);
+        yield* materialize;
+        yield* materialize;
+        expect(yield* fileSystem.readFileString(shadowFile)).toBe("new instructions");
+        expect(hardLinkAttempts).toBe(0);
+        expect(copyFile).toHaveBeenCalledTimes(2);
+        expect(
+          (yield* fileSystem.readDirectory(shadowHome)).filter((name) =>
+            name.includes(".orphaned-"),
+          ),
+        ).toHaveLength(1);
       }),
     );
 

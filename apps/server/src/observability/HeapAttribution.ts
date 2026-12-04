@@ -1,7 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:v8 exposes a heap reading cheap enough to take per span.
+// @effect-diagnostics nodeBuiltinImport:off - use V8's live heap size for attribution.
 import * as NodeV8 from "node:v8";
 
+import { isRoutineSpanSample } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 
@@ -25,7 +27,16 @@ interface Growth {
  * Heap growth is approximate: it includes other fibers' allocations and GC, so it names
  * suspects, not culprits. A spike lists what was open or just grew.
  */
-export const make = (tracer: Tracer.Tracer, heapUsed: () => number = readHeapUsed) =>
+export const make = (
+  tracer: Tracer.Tracer,
+  {
+    sampleNestedSpans,
+    heapUsed = readHeapUsed,
+  }: {
+    readonly sampleNestedSpans: boolean;
+    readonly heapUsed?: () => number;
+  },
+) =>
   Effect.sync(() => {
     const open = new Map<
       Tracer.Span,
@@ -40,6 +51,15 @@ export const make = (tracer: Tracer.Tracer, heapUsed: () => number = readHeapUse
       ...(tracer.context === undefined ? {} : { context: tracer.context }),
       span(options) {
         const span = tracer.span(options);
+        if (
+          !span.sampled ||
+          (sampleNestedSpans &&
+            span.kind === "internal" &&
+            Option.isSome(span.parent) &&
+            !isRoutineSpanSample(span.spanId))
+        ) {
+          return span;
+        }
         const startHeap = heapUsed();
         open.set(span, { name: options.name, startHeap, startTick: tick });
         const end = span.end.bind(span);

@@ -934,7 +934,7 @@ it.layer(
       }),
     );
 
-    it.effect("shows Codex usage that answers after three seconds inside the probe budget", () =>
+    it.effect("publishes Codex quota before a nine-second skill lookup would finish", () =>
       Effect.gen(function* () {
         const usageRequested = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make(() =>
@@ -955,12 +955,17 @@ it.layer(
                 requiresOpenaiAuth: true,
               },
               "config/read": { config: {}, origins: {} },
-              "skills/list": { data: [] },
               "model/list": { data: [] },
             };
             const answer = (line: string) => {
               const { id, method } = JSON.parse(line) as { id?: number; method?: string };
               if (id === undefined || method === undefined) return Effect.void;
+              if (method === "skills/list") {
+                return Effect.sleep("9 seconds").pipe(
+                  Effect.andThen(send({ id, result: { data: [] } })),
+                  Effect.forkIn(scope),
+                );
+              }
               if (method !== "account/rateLimits/read") {
                 return send({ id, result: results[method] ?? {} });
               }
@@ -1005,7 +1010,8 @@ it.layer(
           Effect.forkChild,
         );
         yield* Deferred.await(usageRequested);
-        yield* TestClock.adjust("25 seconds");
+        yield* TestClock.adjust("4 seconds");
+        expect(fiber.pollUnsafe()).toBeDefined();
         const status = yield* Fiber.join(fiber);
 
         assert.strictEqual(status.auth.status, "authenticated");

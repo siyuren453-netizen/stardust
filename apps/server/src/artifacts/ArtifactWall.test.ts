@@ -91,24 +91,31 @@ describe("ArtifactWall service", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("refreshes references when an earlier streaming row changes in place", () =>
+  it.effect("refreshes a same-size earlier row and discards deleted references", () =>
     Effect.gen(function* () {
       const { cwd, sql } = yield* fixture;
       const wall = yield* ArtifactWall.ArtifactWall;
       yield* Effect.promise(() =>
-        NodeFSP.writeFile(NodePath.join(cwd, "installer.apk"), "fiction"),
+        NodeFSP.writeFile(NodePath.join(cwd, "文档🚀.apk"), new Uint8Array([0, 255, 128])),
       );
+      const first = JSON.stringify({ role: "assistant", text: "./one.pdf 中文🚀 " });
+      const second = JSON.stringify({ role: "assistant", text: "./文档🚀.apk     " });
+      expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second));
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=${first} WHERE thread_id='one'`;
       yield* sql`INSERT INTO orchestration_v2_projection_messages
         (thread_id,role,created_at,payload_json,updated_at) VALUES
-        ('one','assistant','2026-10-06',${JSON.stringify({ role: "assistant", text: "Later" })},'2026-10-06T12:00:00Z')`;
+        ('one','assistant','2026-10-06',${JSON.stringify({ role: "assistant", text: "" })},'2026-10-06T12:00:00Z')`;
       expect((yield* wall.list("one", "thread")).map((entry) => entry.name)).toEqual(["one.pdf"]);
       yield* sql`UPDATE orchestration_v2_projection_messages
-        SET payload_json=${JSON.stringify({ role: "assistant", text: "./installer.apk" })},
+        SET payload_json=${second},
             updated_at='2026-10-06T02:00:00Z'
         WHERE rowid=(SELECT min(rowid) FROM orchestration_v2_projection_messages WHERE thread_id='one')`;
       expect((yield* wall.list("one", "thread")).map((entry) => entry.name)).toEqual([
-        "installer.apk",
+        "文档🚀.apk",
       ]);
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id='one'`;
+      expect(yield* wall.list("one", "thread")).toEqual([]);
       expect((yield* wall.list("other", "project")).map((entry) => entry.name)).toEqual([
         "other.pdf",
       ]);

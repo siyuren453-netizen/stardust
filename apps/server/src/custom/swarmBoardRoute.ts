@@ -25,6 +25,9 @@ const MAX_MESSAGE_TEXT_CHARS = 2_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_CACHE_TTL_MS = 2_500;
 const MAX_CACHE_ENTRIES = 64;
+const MAX_CACHED_FILES = 512;
+const MAX_CACHED_FILE_BYTES = 8 * 1024 * 1024;
+const BRAIN_SCAN_CONCURRENCY = 8;
 const MAX_PROFILES_PER_ROOT = 64;
 const MAX_BRAINS_PER_PROFILE = 500;
 const IDLE_NO_RUNNING_TIMEOUT_MS = 30 * 60 * 1000;
@@ -109,6 +112,8 @@ export interface SwarmBoardsResponse {
 }
 
 interface ScanSwarmBoardsOptions {
+  readonly fileCache?: SwarmFileCache | undefined;
+  readonly fresh?: boolean | undefined;
   readonly appDataRoots?: ReadonlyArray<string> | undefined;
   readonly limit?: number | undefined;
   readonly boardTail?: number | undefined;
@@ -188,137 +193,120 @@ async function readDirNamesBounded(dirPath: string, maxEntries: number): Promise
   }
 }
 
-async function readRealJsonFile(
-  filePath: string,
-  rootRealPath: string,
-): Promise<{ readonly data: unknown; readonly mtimeMs: number } | null> {
-  let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
-  try {
-    stat = await NodeFSP.lstat(filePath);
-  } catch {
-    return null;
-  }
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_FILE_BYTES) {
-    return null;
-  }
-
-  let realFile: string;
-  try {
-    realFile = await NodeFSP.realpath(filePath);
-  } catch {
-    return null;
-  }
-  if (!isPathInsideRoot(rootRealPath, realFile)) {
-    return null;
-  }
-
-  let handle: NodeFSP.FileHandle | null = null;
-  try {
-    handle = await NodeFSP.open(realFile, "r");
-    const length = Math.min(stat.size, MAX_FILE_BYTES);
-    const buffer = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, 0);
-    const raw = buffer.subarray(0, bytesRead).toString("utf8");
-    const data: unknown = JSON.parse(raw);
-    return { data, mtimeMs: stat.mtimeMs };
-  } catch {
-    return null;
-  } finally {
-    if (handle !== null) {
-      await handle.close().catch(() => undefined);
-    }
-  }
-}
-
-async function readBoardTail(
-  filePath: string,
-  rootRealPath: string,
-  boardTail: number,
-): Promise<{
-  readonly messages: ReadonlyArray<SwarmBoardMessage>;
-  readonly totalParsedCount: number;
-  readonly lastSeq: number;
-  readonly truncated: boolean;
+interface CachedSwarmFile<A> {
+  readonly revision: string;
+  readonly realPath: string;
+  readonly size: number;
+  readonly data: A;
   readonly mtimeMs: number;
-} | null> {
-  let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
-  try {
-    stat = await NodeFSP.lstat(filePath);
-  } catch {
-    return null;
-  }
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    return null;
-  }
-
-  let realFile: string;
-  try {
-    realFile = await NodeFSP.realpath(filePath);
-  } catch {
-    return null;
-  }
-  if (!isPathInsideRoot(rootRealPath, realFile)) {
-    return null;
-  }
-
-  let handle: NodeFSP.FileHandle | null = null;
-  try {
-    handle = await NodeFSP.open(realFile, "r");
-    const readFromTail = stat.size > MAX_FILE_BYTES;
-    const length = readFromTail ? MAX_FILE_BYTES : stat.size;
-    const startOffset = readFromTail ? stat.size - length : 0;
-    const buffer = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, startOffset);
-    let raw = buffer.subarray(0, bytesRead).toString("utf8");
-    if (readFromTail) {
-      // Drop the potentially split leading line when slicing from the tail of a large file.
-      const firstNewline = raw.indexOf("\n");
-      raw = firstNewline >= 0 ? raw.slice(firstNewline + 1) : "";
-    }
-
-    const parsedMessages: SwarmBoardMessage[] = [];
-    let lastSeq = 0;
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (trimmed.length === 0) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        continue;
-      }
-      if (!isRecord(parsed)) continue;
-      const seq =
-        typeof parsed.seq === "number" && Number.isFinite(parsed.seq) ? Math.trunc(parsed.seq) : 0;
-      const agent = readNonEmptyString(parsed.agent) ?? "unknown";
-      const rawText = typeof parsed.text === "string" ? parsed.text : "";
-      const { text, truncated: textTruncated } = truncateMessageText(rawText);
-      const time = readNonEmptyString(parsed.time) ?? "";
-      const kind = readNonEmptyString(parsed.kind);
-      if (seq > lastSeq) lastSeq = seq;
-      parsedMessages.push(
-        textTruncated
-          ? { seq, agent, text, time, kind, truncated: true }
-          : { seq, agent, text, time, kind },
-      );
-    }
-
-    const sliced = boardTail === 0 ? [] : parsedMessages.slice(-boardTail);
-    return {
-      messages: sliced,
-      totalParsedCount: parsedMessages.length,
-      lastSeq,
-      truncated: readFromTail || parsedMessages.length > boardTail,
-      mtimeMs: stat.mtimeMs,
-    };
-  } catch {
-    return null;
-  } finally {
-    if (handle !== null) {
-      await handle.close().catch(() => undefined);
-    }
-  }
 }
+
+function makeSwarmFileReader<A>(parse: (raw: string, readFromTail: boolean) => A, tail: boolean) {
+  const cache = new Map<string, CachedSwarmFile<A>>();
+  let cachedBytes = 0;
+  const evict = (path: string) => {
+    const entry = cache.get(path);
+    if (entry !== undefined) {
+      cachedBytes -= entry.size;
+      cache.delete(path);
+    }
+  };
+  return async (
+    filePath: string,
+    rootRealPath: string,
+    fresh: boolean,
+  ): Promise<CachedSwarmFile<A> | null> => {
+    try {
+      const stat = await NodeFSP.lstat(filePath, { bigint: true });
+      if (!stat.isFile() || (!tail && stat.size > MAX_FILE_BYTES)) return null;
+      const revision = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+      const cached = cache.get(filePath);
+      if (
+        !fresh &&
+        cached?.revision === revision &&
+        isPathInsideRoot(rootRealPath, cached.realPath)
+      ) {
+        cache.delete(filePath);
+        cache.set(filePath, cached);
+        return cached;
+      }
+
+      const realPath = await NodeFSP.realpath(filePath);
+      if (!isPathInsideRoot(rootRealPath, realPath)) return null;
+      const handle = await NodeFSP.open(realPath, "r");
+      try {
+        const readFromTail = stat.size > MAX_FILE_BYTES;
+        const size = readFromTail ? MAX_FILE_BYTES : Number(stat.size);
+        const startOffset = readFromTail ? Number(stat.size) - size : 0;
+        const buffer = Buffer.allocUnsafe(size);
+        const { bytesRead } = await handle.read(buffer, 0, size, startOffset);
+        let raw = buffer.subarray(0, bytesRead).toString("utf8");
+        if (readFromTail) {
+          const firstNewline = raw.indexOf("\n");
+          raw = firstNewline >= 0 ? raw.slice(firstNewline + 1) : "";
+        }
+        const data = parse(raw, readFromTail);
+        const entry = { revision, realPath, size, data, mtimeMs: Number(stat.mtimeNs) / 1e6 };
+        evict(filePath);
+        cache.set(filePath, entry);
+        cachedBytes += size;
+        while (cache.size > MAX_CACHED_FILES || cachedBytes > MAX_CACHED_FILE_BYTES) {
+          evict(cache.keys().next().value!);
+        }
+        return entry;
+      } finally {
+        await handle.close().catch(() => undefined);
+      }
+    } catch {
+      return null;
+    }
+  };
+}
+
+function parseBoardFile(raw: string, readFromTail: boolean) {
+  const parsedMessages: SwarmBoardMessage[] = [];
+  let lastSeq = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!isRecord(parsed)) continue;
+    const seq =
+      typeof parsed.seq === "number" && Number.isFinite(parsed.seq) ? Math.trunc(parsed.seq) : 0;
+    const agent = readNonEmptyString(parsed.agent) ?? "unknown";
+    const rawText = typeof parsed.text === "string" ? parsed.text : "";
+    const { text, truncated: textTruncated } = truncateMessageText(rawText);
+    const time = readNonEmptyString(parsed.time) ?? "";
+    const kind = readNonEmptyString(parsed.kind);
+    if (seq > lastSeq) lastSeq = seq;
+    parsedMessages.push(
+      textTruncated
+        ? { seq, agent, text, time, kind, truncated: true }
+        : { seq, agent, text, time, kind },
+    );
+  }
+
+  return {
+    messages: parsedMessages.slice(-MAX_BOARD_TAIL),
+    totalParsedCount: parsedMessages.length,
+    lastSeq,
+    readFromTail,
+  };
+}
+
+function makeSwarmFileCache() {
+  return {
+    json: makeSwarmFileReader((raw): unknown => JSON.parse(raw), false),
+    board: makeSwarmFileReader(parseBoardFile, true),
+  };
+}
+
+type SwarmFileCache = ReturnType<typeof makeSwarmFileCache>;
 
 function parsePlan(raw: unknown): {
   readonly goal: SwarmBoardGoal | null;
@@ -450,6 +438,8 @@ async function readSingleSwarmDir(input: {
   readonly root: SwarmAppDataRoot;
   readonly boardTail: number;
   readonly nowMs: number;
+  readonly fileCache: SwarmFileCache;
+  readonly fresh: boolean;
 }): Promise<{ readonly summary: SwarmBoardSummary; readonly updatedAtMs: number } | null> {
   if (!(await statRealDirectory(input.swarmDir))) {
     return null;
@@ -466,10 +456,10 @@ async function readSingleSwarmDir(input: {
   }
 
   const [swarmFile, planFile, membersFile, boardFile] = await Promise.all([
-    readRealJsonFile(NodePath.join(swarmRealPath, "swarm.json"), rootRealPath),
-    readRealJsonFile(NodePath.join(swarmRealPath, "plan.json"), rootRealPath),
-    readRealJsonFile(NodePath.join(swarmRealPath, "members.json"), rootRealPath),
-    readBoardTail(NodePath.join(swarmRealPath, "board.jsonl"), rootRealPath, input.boardTail),
+    input.fileCache.json(NodePath.join(swarmRealPath, "swarm.json"), rootRealPath, input.fresh),
+    input.fileCache.json(NodePath.join(swarmRealPath, "plan.json"), rootRealPath, input.fresh),
+    input.fileCache.json(NodePath.join(swarmRealPath, "members.json"), rootRealPath, input.fresh),
+    input.fileCache.board(NodePath.join(swarmRealPath, "board.jsonl"), rootRealPath, input.fresh),
   ]);
 
   if (swarmFile === null && planFile === null && membersFile === null && boardFile === null) {
@@ -561,8 +551,9 @@ async function readSingleSwarmDir(input: {
   const runningWorkers = status === "completed" ? 0 : rawRunningWorkers;
 
   const title = parsedMembers.title ?? parsedPlan.goal?.title ?? swarmId;
-  const messages = boardFile?.messages ?? [];
-  const lastSeq = Math.max(boardFile?.lastSeq ?? 0, maxMemberSeq);
+  const board = boardFile?.data;
+  const messages = input.boardTail === 0 ? [] : (board?.messages.slice(-input.boardTail) ?? []);
+  const lastSeq = Math.max(board?.lastSeq ?? 0, maxMemberSeq);
 
   return {
     updatedAtMs,
@@ -590,10 +581,11 @@ async function readSingleSwarmDir(input: {
         totalWorkers,
         activeWorkers,
         runningWorkers,
-        messageCount: boardFile?.totalParsedCount ?? 0,
+        messageCount: board?.totalParsedCount ?? 0,
         lastSeq,
       },
-      truncatedBoard: boardFile?.truncated ?? false,
+      truncatedBoard:
+        board !== undefined && (board.readFromTail || board.totalParsedCount > input.boardTail),
       hasPlan: planFile !== null,
     },
   };
@@ -801,6 +793,7 @@ export async function scanSwarmBoards(
   const nowMs = options.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
   const activeOnly = options.activeOnly === true;
   const includeStale = options.includeStale === true;
+  const fileCache = options.fileCache ?? makeSwarmFileCache();
   const appDataRoots = await discoverSwarmAppDataRoots({
     roots,
     appDataRoots: options.appDataRoots ?? [],
@@ -814,20 +807,28 @@ export async function scanSwarmBoards(
   for (const root of appDataRoots) {
     const brainRoot = NodePath.join(root.appDataDir, "brain");
     const brainIds = await readDirNamesBounded(brainRoot, MAX_BRAINS_PER_PROFILE);
-    for (const brainId of brainIds) {
-      const sysGenDir = NodePath.join(brainRoot, brainId, ".system_generated");
-      if (!(await statRealDirectory(sysGenDir))) continue;
-      const parsed = await readSingleSwarmDir({
-        swarmDir: NodePath.join(sysGenDir, "swarm"),
-        brainId,
-        root,
-        boardTail,
-        nowMs,
-      });
-      if (parsed === null) continue;
-      const existing = bySwarmId.get(parsed.summary.swarmId);
-      if (!existing || parsed.updatedAtMs > existing.updatedAtMs) {
-        bySwarmId.set(parsed.summary.swarmId, parsed);
+    for (let offset = 0; offset < brainIds.length; offset += BRAIN_SCAN_CONCURRENCY) {
+      const parsedBoards = await Promise.all(
+        brainIds.slice(offset, offset + BRAIN_SCAN_CONCURRENCY).map(async (brainId) => {
+          const sysGenDir = NodePath.join(brainRoot, brainId, ".system_generated");
+          if (!(await statRealDirectory(sysGenDir))) return null;
+          return readSingleSwarmDir({
+            swarmDir: NodePath.join(sysGenDir, "swarm"),
+            brainId,
+            root,
+            boardTail,
+            nowMs,
+            fileCache,
+            fresh: options.fresh === true,
+          });
+        }),
+      );
+      for (const parsed of parsedBoards) {
+        if (parsed === null) continue;
+        const existing = bySwarmId.get(parsed.summary.swarmId);
+        if (!existing || parsed.updatedAtMs > existing.updatedAtMs) {
+          bySwarmId.set(parsed.summary.swarmId, parsed);
+        }
       }
     }
   }
@@ -944,6 +945,7 @@ export function createSwarmBoardRouteLayer(options?: {
       ? Math.max(0, Math.trunc(options.cacheTtlMs))
       : DEFAULT_CACHE_TTL_MS;
   const runScan = options?.scanBoards ?? scanSwarmBoards;
+  const fileCache = makeSwarmFileCache();
   const cache = new Map<string, SwarmBoardCacheEntry>();
   const inFlight = new Map<string, Promise<SwarmBoardsResponse>>();
 
@@ -1022,6 +1024,8 @@ export function createSwarmBoardRouteLayer(options?: {
               nowMs,
               activeOnly,
               includeStale,
+              fileCache,
+              fresh: bypassCache,
             }),
           )
           .then((payload) => {

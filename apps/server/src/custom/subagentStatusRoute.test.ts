@@ -8,8 +8,11 @@ import {
   AuthSessionId,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import { HttpRouter } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -47,16 +50,22 @@ function makeAuthLayer(
 
 async function runWithDb(
   auth: "unauthenticated" | "no-scope" | "read",
-  seed: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError>,
+  seed: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError, Scope.Scope>,
   query = "",
   options?: SubagentStatusRouteOptions,
+  database:
+    | typeof SqlitePersistence.layerMemory
+    | Layer.Layer<
+        SqlClient.SqlClient,
+        Layer.Error<ReturnType<typeof SqlitePersistence.layerFromPath>>
+      > = SqlitePersistence.layerMemory,
 ): Promise<Response> {
   const seedLayer = Layer.effectDiscard(
     Effect.flatMap(SqlClient.SqlClient, (sql) => seed(sql).pipe(Effect.orDie)),
   );
   const routeLayer = createSubagentStatusRouteLayer(options);
   const appLayer = Layer.merge(routeLayer, seedLayer).pipe(
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(database),
     Layer.provideMerge(makeAuthLayer(auth)),
   );
   const { handler, dispose } = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
@@ -74,6 +83,50 @@ describe("subagentStatusRoute", () => {
 
     const forbidden = await runWithDb("no-scope", () => Effect.void);
     expect(forbidden.status).toBe(403);
+  });
+
+  it("returns the committed child status while a writer transaction is open", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-subagent-reader-"));
+    const database = SqlitePersistence.layerFromPath(NodePath.join(directory, "state.sqlite")).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    try {
+      const response = await runWithDb(
+        "read",
+        (sql) =>
+          Effect.gen(function* () {
+            yield* sql`
+            INSERT INTO orchestration_v2_projection_subagents
+              (subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id,
+               origin, status, updated_at, payload_json)
+            VALUES ('sub-reader', 'root-reader', 'run-reader', 'node-reader', 'codex',
+              'child-reader', 'provider_native', 'running', '2026-12-02T01:00:00Z',
+              ${JSON.stringify({ title: "中文🚀", role: "" })})
+          `;
+            const writerReady = yield* Deferred.make<void>();
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed'`;
+                  yield* Deferred.succeed(writerReady, undefined);
+                  return yield* Effect.never;
+                }),
+              )
+              .pipe(Effect.forkScoped);
+            yield* Deferred.await(writerReady);
+          }),
+        "?rootThreadId=root-reader",
+        undefined,
+        database,
+      );
+      expect(response.status).toBe(200);
+      const data = (await response.json()) as SubagentStatusesResponse;
+      expect(data.subagents).toMatchObject([
+        { childThreadId: "child-reader", status: "running", title: "中文🚀", role: null },
+      ]);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("returns only the requested thread's descendants across nested tasks", async () => {

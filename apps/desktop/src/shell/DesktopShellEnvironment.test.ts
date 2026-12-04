@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -244,7 +245,7 @@ describe("DesktopShellEnvironment", () => {
           ),
           use: (service) =>
             Effect.gen(function* () {
-              yield* service.installIntoProcess;
+              assert.isTrue(yield* service.installIntoProcess);
               const expectedCached = `${cleanCached}:${cleanInherited}:${retainedPath}`;
               assert.equal(env.PATH, expectedCached);
               assert.equal(env.__MISE_DIFF, "cached-mise");
@@ -306,7 +307,7 @@ describe("DesktopShellEnvironment", () => {
             Effect.gen(function* () {
               const startup = yield* service.installIntoProcess.pipe(Effect.forkChild);
               yield* Deferred.await(started);
-              assert.isDefined(startup.pollUnsafe());
+              assert.deepStrictEqual(startup.pollUnsafe(), Exit.succeed(false));
               assert.equal(env.PATH, expectedPath);
               assert.equal(probePath, expectedPath);
               yield* Deferred.succeed(release, undefined);

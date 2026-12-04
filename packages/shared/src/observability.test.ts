@@ -190,6 +190,7 @@ describe("observability", () => {
         "sample",
         "slow",
         "failed",
+        "interrupted",
         "logged",
         "other",
         "background-fast",
@@ -210,13 +211,18 @@ describe("observability", () => {
               : name === "slow"
                 ? 10_000_000n
                 : 9_999_999n),
-          name.endsWith("failed") ? Exit.fail("busy") : Exit.void,
+          name.endsWith("failed")
+            ? Exit.fail("busy")
+            : name === "interrupted"
+              ? Exit.interrupt()
+              : Exit.void,
         );
       }
       assert.deepEqual(names, [
         "sample",
         "slow",
         "failed",
+        "interrupted",
         "logged",
         "other",
         "background-slow",
@@ -224,7 +230,7 @@ describe("observability", () => {
       ]);
       assert.deepEqual(
         delegates.map((span) => span.status._tag),
-        Array(10).fill("Ended"),
+        Array(11).fill("Ended"),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

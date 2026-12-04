@@ -31,18 +31,20 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
-const layerShellEnvironment = (prepared = true) =>
+const layerShellEnvironment = (prepared = true, cached = false) =>
   Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
-    installIntoProcess: Effect.succeed(prepared),
-    awaitDiscovery: Effect.succeed(prepared),
+    installIntoProcess: Effect.succeed(cached),
+    awaitDiscovery: cached
+      ? Effect.die("startup waited for shell discovery")
+      : Effect.succeed(prepared),
     awaitUserShellDiscovery: Effect.succeed(prepared),
     discoveryFinished: Effect.succeed(true),
     updates: Stream.empty,
   });
 
-const layerBackendConfiguration = (prepared = true) =>
+const layerBackendConfiguration = (prepared = true, cached = false) =>
   DesktopBackendConfiguration.layer.pipe(
-    Layer.provide(layerShellEnvironment(prepared)),
+    Layer.provide(layerShellEnvironment(prepared, cached)),
     Layer.provide(DesktopState.layer),
   );
 
@@ -232,6 +234,28 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
+  it.effect("starts the Windows backend with cached shell values without awaiting discovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      yield* Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const config = yield* configuration.resolvePrimary;
+        assert.isTrue(config.bootstrap.shellEnvironmentPrepared);
+      }).pipe(
+        Effect.provide(
+          layerBackendConfiguration(true, true).pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("resolvePrimary produces a stable scoped bootstrap token", () =>
     withHarness(
       Effect.gen(function* () {

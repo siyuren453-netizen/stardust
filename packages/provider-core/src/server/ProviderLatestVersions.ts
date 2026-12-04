@@ -9,12 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
-const FOUND_TTL = Duration.hours(1);
-const MISSING_TTL = Duration.minutes(1);
+const FOUND_TTL_MS = Duration.toMillis(Duration.hours(1));
+const FIRST_MISSING_TTL_MS = Duration.toMillis(Duration.minutes(1));
 
 interface Entry {
   readonly expiresAt: number;
   readonly version: string | null;
+  readonly missingTtlMs?: number;
   readonly inFlight?: Deferred.Deferred<Option.Option<string | null>>;
 }
 
@@ -46,8 +47,7 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const inFlight = yield* Deferred.make<Option.Option<string | null>>();
     // Replacing or invalidating this entry retires any lookup still in flight.
-    const pending: Entry = { version: null, expiresAt: 0, inFlight };
-    const settle = <E>(exit: Exit.Exit<string | null, E>) => {
+    const settle = <E>(pending: Entry, exit: Exit.Exit<string | null, E>) => {
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
       return Ref.update(entries, (current) => {
         if (current.get(key) !== pending) return current;
@@ -56,23 +56,48 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
           next.delete(key);
           return next;
         }
-        const ttl = version.value === null ? MISSING_TTL : FOUND_TTL;
-        return next.set(key, { version: version.value, expiresAt: now + Duration.toMillis(ttl) });
+        const missingTtlMs =
+          version.value === null
+            ? pending.missingTtlMs === undefined
+              ? FIRST_MISSING_TTL_MS
+              : Math.min(FOUND_TTL_MS, pending.missingTtlMs * 2)
+            : undefined;
+        return next.set(key, {
+          version: version.value,
+          expiresAt: now + (missingTtlMs ?? FOUND_TTL_MS),
+          ...(missingTtlMs === undefined ? {} : { missingTtlMs }),
+        });
       }).pipe(Effect.andThen(Deferred.succeed(inFlight, version)), Effect.asVoid);
     };
     // Claiming the key and starting its lookup must be atomic with respect to interruption.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const existing = yield* Ref.modify(entries, (current) => {
+          const fresh = options?.fresh;
           const entry = current.get(key);
-          return !options?.fresh && entry && (entry.expiresAt > now || entry.inFlight)
-            ? [entry, current]
-            : [undefined, new Map(current).set(key, pending)];
+          // A status refresh asks for fresh metadata, but still respects an outage backoff.
+          if (
+            entry &&
+            (entry.expiresAt > now || entry.inFlight) &&
+            (!fresh || entry.missingTtlMs !== undefined)
+          ) {
+            return [entry, current];
+          }
+          const pending: Entry = {
+            version: null,
+            expiresAt: 0,
+            inFlight,
+            ...(entry?.missingTtlMs === undefined ? {} : { missingTtlMs: entry.missingTtlMs }),
+          };
+          return [pending, new Map(current).set(key, pending)];
         });
-        if (!existing) {
+        if (existing.inFlight === inFlight) {
           // Interrupting a caller must not kill the lookup: a killed `npm view` leaves its
           // partial download behind, and the next caller would start the download over.
-          const fiber = yield* restore(lookup).pipe(Effect.onExit(settle), Effect.forkIn(scope));
+          const fiber = yield* restore(lookup).pipe(
+            Effect.onExit((exit) => settle(existing, exit)),
+            Effect.forkIn(scope),
+          );
           return yield* restore(Fiber.join(fiber));
         }
         if (!existing.inFlight) return existing.version;

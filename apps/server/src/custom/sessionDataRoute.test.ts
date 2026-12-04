@@ -1162,6 +1162,9 @@ describe("Session Data HTTP routes", () => {
         });
         const zhMessagePayload2 = JSON.stringify({
           text: "中文三字节与表情四字节🚀✨测试".repeat(40),
+          attachments: [
+            { name: "二进制附件🚀", data: Buffer.from([0, 255, 128, 10]).toString("base64") },
+          ],
         });
         const zhTurnItemPayload = JSON.stringify({
           title: "中文工具执行输出与思考过程".repeat(60),
@@ -1191,6 +1194,8 @@ describe("Session Data HTTP routes", () => {
 
         const zhEventPayload = JSON.stringify({ summary: "历史事件中文负载".repeat(50) });
         const zhEventMetadata = JSON.stringify({ actor: "星尘助手".repeat(20) });
+        const expectedEventBytes =
+          Buffer.byteLength(zhEventPayload) + Buffer.byteLength(zhEventMetadata);
 
         yield* Effect.ensuring(
           Effect.gen(function* () {
@@ -1221,6 +1226,7 @@ describe("Session Data HTTP routes", () => {
                   ) VALUES
                     ('msg-zh-1', 'thread-utf8-zh', 'assistant', 0, ${recentIso}, ${recentIso}, ${zhMessagePayload1}),
                     ('msg-zh-2', 'thread-utf8-zh', 'user', 0, ${recentIso}, ${recentIso}, ${zhMessagePayload2}),
+                    ('msg-zh-empty', 'thread-utf8-zh', 'assistant', 0, ${recentIso}, ${recentIso}, ''),
                     ('msg-ascii-1', 'thread-ascii-wide', 'assistant', 0, ${recentIso}, ${recentIso}, ${asciiMessagePayload})
                 `;
                 yield* sql`
@@ -1250,10 +1256,9 @@ describe("Session Data HTTP routes", () => {
                   ) AS bytes
                   FROM orchestration_events
                 `;
-                expect(eventByteRows[0]?.bytes).toBe(
-                  Buffer.byteLength(zhEventPayload, "utf8") +
-                    Buffer.byteLength(zhEventMetadata, "utf8"),
-                );
+                expect(eventByteRows[0]?.bytes).toBe(expectedEventBytes);
+                // Shadow SQLite's dbstat table so the overview exercises its byte-count fallback.
+                yield* sql`CREATE TABLE dbstat (name TEXT)`;
               }),
             );
 
@@ -1267,6 +1272,7 @@ describe("Session Data HTTP routes", () => {
                 );
                 expect(res.status).toBe(200);
                 const overview = (await res.json()) as {
+                  readonly database: { readonly eventsBytes: number };
                   readonly threads: ReadonlyArray<{
                     readonly threadId: string;
                     readonly estimatedBytes: number;
@@ -1282,7 +1288,8 @@ describe("Session Data HTTP routes", () => {
                 const zhThread = overview.threads[0]!;
                 const asciiThread = overview.threads[1]!;
 
-                expect(zhThread.messageCount).toBe(2);
+                expect(overview.database.eventsBytes).toBe(expectedEventBytes);
+                expect(zhThread.messageCount).toBe(3);
                 expect(zhThread.turnItemCount).toBe(1);
                 expect(zhThread.estimatedBytes).toBe(expectedZhBytes);
                 expect(zhThread.estimatedBytes).toBeGreaterThan(zhCharLength * 2);

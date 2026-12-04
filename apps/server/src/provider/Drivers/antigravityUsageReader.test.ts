@@ -1,17 +1,22 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's File.Info has no ctime or sub-millisecond mtime, which the cache tests compare.
 import * as NodeFSP from "node:fs/promises";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
+import * as AntigravityUsage from "./AntigravityUsage.ts";
 
 import {
   MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES,
@@ -630,24 +635,50 @@ describe("readAntigravityUsage", () => {
       ]),
     );
 
-  it.effect("rereads an Antigravity database when only its WAL changed", () =>
+  it.effect("rereads only the Antigravity database that created or updated a WAL", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const pathService = yield* Path.Path;
       const dir = yield* tempDir;
       const path = pathService.join(dir, "session-1.db");
+      const unchangedPath = pathService.join(dir, "a", "session-0.db");
+      const cache = makeAntigravityUsageCache();
+      const insert = (
+        db: Effect.Success<ReturnType<typeof openDatabase>>,
+        idx: number,
+        id: string,
+      ) => db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, antigravityGeneration(id)]);
+      yield* seedDatabase(path, (db) =>
+        db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)").pipe(Effect.asVoid),
+      );
+      yield* fs.makeDirectory(pathService.dirname(unchangedPath));
+      yield* fs.copyFile(path, unchangedPath);
+      yield* seedDatabase(unchangedPath, (db) => insert(db, 0, "other").pipe(Effect.asVoid));
+      const cold = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(cold.errors, []);
+      assert.deepStrictEqual(
+        records(cold).map((record) => record.dedupeKey),
+        ["antigravity:11:other"],
+      );
+      const unchanged = cache.get(unchangedPath);
+      const cached = cache.get(path);
+      assert.isDefined(unchanged);
+      assert.isDefined(cached);
+      assert.deepStrictEqual(yield* readAntigravityUsage(dir, 0, cache), cold);
+      assert.strictEqual(cache.get(path), cached);
+      assert.isFalse(yield* fs.exists(`${path}-wal`));
+
       const db = yield* openDatabase(path);
       yield* db.exec("PRAGMA journal_mode = WAL");
       yield* db.exec("PRAGMA wal_autocheckpoint = 0");
-      yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-      const insert = (idx: number, responseId: string) =>
-        db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, antigravityGeneration(responseId)]);
-      yield* insert(0, "r-1");
-      const cache = makeAntigravityUsageCache();
+      yield* insert(db, 0, "r-1");
+      assert.isTrue(yield* fs.exists(`${path}-wal`));
       const first = yield* readAntigravityUsage(dir, 0, cache);
-      assert.strictEqual(records(first).length, 1);
+      assert.strictEqual(records(first).length, 2);
+      assert.strictEqual(cache.get(unchangedPath), unchanged);
 
       const before = yield* Effect.promise(() => NodeFSP.stat(path));
-      yield* insert(1, "r-2");
+      yield* insert(db, 1, "r-2");
       const after = yield* Effect.promise(() => NodeFSP.stat(path));
       assert.strictEqual(after.size, before.size);
       assert.strictEqual(after.mtimeMs, before.mtimeMs);
@@ -655,8 +686,104 @@ describe("readAntigravityUsage", () => {
       const next = yield* readAntigravityUsage(dir, 0, cache);
       assert.deepStrictEqual(
         records(next).map((record) => record.dedupeKey),
-        ["antigravity:11:r-1", "antigravity:11:r-2"],
+        ["antigravity:11:other", "antigravity:11:r-1", "antigravity:11:r-2"],
       );
+      assert.strictEqual(cache.get(unchangedPath), unchanged);
+      assert.deepStrictEqual(next, yield* readAntigravityUsage(dir, 0));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("shares matching windows and rediscovers renamed and removed instance histories", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* tempDir;
+      const profiles = path.join(stateDir, "providers", "antigravity");
+      const older = path.join(profiles, "old");
+      const newer = path.join(profiles, "renamed");
+      const acp = path.join(older, "antigravity-acp");
+      const dataDir = path.join(stateDir, "external");
+      yield* fs.makeDirectory(acp, { recursive: true });
+      yield* seedDatabase(path.join(acp, "session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, antigravityGeneration("r")]);
+        }),
+      );
+      yield* fs.utimes(path.join(acp, "session.db"), 1_781_000_000, 1_781_000_000);
+      let discoveryCount = 0;
+      const countedFs = FileSystem.FileSystem.of({
+        ...fs,
+        readDirectory: (dir, options) =>
+          Effect.sync(() => {
+            if (dir === profiles) discoveryCount++;
+          }).pipe(Effect.andThen(fs.readDirectory(dir, options))),
+      });
+      const run = Effect.gen(function* () {
+        const { scan } = yield* AntigravityUsage.AntigravityUsage;
+        const instance = {
+          instanceId: ProviderInstanceId.make("old"),
+          config: undefined,
+          environment: { ANTIGRAVITY_DATA_DIR: dataDir },
+          configured: true,
+        };
+        const initial = { instances: [instance], windowStartMs: 0 };
+        const [a, b] = yield* Effect.all([scan(initial), scan(initial)], { concurrency: 2 });
+        assert.strictEqual(discoveryCount, 1);
+        assert.deepStrictEqual(a, b);
+        assert.strictEqual(a.find((source) => source.dir === acp)?.files?.[0]?.records.length, 1);
+
+        yield* fs.rename(older, newer);
+        const renamed = {
+          ...initial,
+          instances: [{ ...instance, instanceId: ProviderInstanceId.make("renamed") }],
+        };
+        const [full, narrow] = yield* Effect.all(
+          [scan(renamed), scan({ ...renamed, windowStartMs: 1_781_000_000_000 })],
+          { concurrency: 2 },
+        );
+        const moved = path.join(newer, "antigravity-acp");
+        assert.strictEqual(discoveryCount, 3);
+        assert.strictEqual(
+          full.find((source) => source.dir === moved)?.files?.[0]?.records.length,
+          1,
+        );
+        assert.strictEqual(
+          narrow.find((source) => source.dir === moved)?.files?.[0]?.records.length,
+          0,
+        );
+        assert.isFalse(full.some((source) => source.dir === acp));
+        const removed = yield* scan({ instances: [], windowStartMs: 0 });
+        assert.deepStrictEqual(
+          removed.find((source) => source.dir === moved),
+          full.find((source) => source.dir === moved),
+        );
+        yield* fs.remove(newer, { recursive: true });
+        assert.deepStrictEqual(yield* scan({ instances: [], windowStartMs: 0 }), []);
+      });
+      const layer = AntigravityUsage.layer.pipe(
+        Layer.provide([
+          Layer.succeed(FileSystem.FileSystem, countedFs),
+          NodeCrypto.layer,
+          Layer.mock(ProviderHost.ProviderHost)({
+            paths: {
+              cwd: stateDir,
+              baseDir: stateDir,
+              stateDir,
+              providerStatusCacheDir: stateDir,
+              attachmentsDir: stateDir,
+            },
+            settings: {
+              get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+              changes: Stream.empty,
+              subscribe: Effect.succeed(Stream.empty),
+            },
+            resolveAttachmentPath: () => null,
+          }),
+        ]),
+      );
+      yield* run.pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
