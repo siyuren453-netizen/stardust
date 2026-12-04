@@ -81,6 +81,7 @@ import {
   summarizeAssistantHubStatus,
   type AssistantGroupStatusSummary,
 } from "./assistantHub.logic";
+import { useActiveGroupRoomCount } from "./groupRoomRunManager";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 import { useOverviewText } from "./i18n/overviewText";
@@ -757,6 +758,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const canCreate = createBlockedReason === null;
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const { rooms } = useGroupChatRoomsState();
+  const activeRoomCount = useActiveGroupRoomCount(secondary ? rooms.map(({ id }) => id) : []);
   const [query, setQuery] = useState("");
   const showDelegated = search.delegated === true;
   const assistantOnly = search.assistantOnly === true;
@@ -1181,7 +1183,11 @@ const AssistantHubContent = memo(function AssistantHubContent({
             <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
             {t("Group chat rooms")}
             <span className="tabular-nums text-muted-foreground">{rooms.length}</span>
-            {rooms.some((room) => room.messages.at(-1)?.discussionCompleted) ? (
+            {activeRoomCount > 0 ? (
+              <span className="ml-auto text-muted-foreground">
+                {t("{count} running", { count: String(activeRoomCount) })} ›
+              </span>
+            ) : rooms.some((room) => room.messages.at(-1)?.discussionCompleted) ? (
               <span className="ml-auto text-muted-foreground">{t("Summarized")} ›</span>
             ) : null}
           </Link>
