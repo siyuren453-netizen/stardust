@@ -356,12 +356,12 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     const dark = getGlimmerDepthTokens("dark");
     expect(light.warn).toBe("#92400E");
     expect(dark.warn).toBe("#F0B44C");
-    expect(light.bad).toBe("#DC2626");
+    expect(light.bad).toBe("#C81E1E");
     expect(dark.bad).toBe("#F26B60");
     expect(light.lampText).toBe("#2563EB");
     expect(dark.lampText).toBe("#6EA2FF");
-    expect(light.t3).toBe("#76787F");
-    expect(dark.t3).toBe("#868990");
+    expect(light.t3).toBe("#65676E");
+    expect(dark.t3).toBe("#8E9199");
     expect(light.t4).toBe("#90939B");
     expect(dark.t4).toBe("#696C74");
 

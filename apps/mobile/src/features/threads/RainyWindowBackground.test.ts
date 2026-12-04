@@ -73,7 +73,7 @@ describe("RainyWindowBackground", () => {
     expect(lightTokens.sheet2).toBe("#EFEFF2");
     expect(lightTokens.line).toBe("#E7E7EA");
     expect(lightTokens.accent).toBe("#2563EB");
-    expect(lightTokens.ok).toBe("#1E8A4C");
+    expect(lightTokens.ok).toBe("#157A42");
     expect(lightTokens.cardShadow).toEqual({
       shadowColor: "#0F1724",
       shadowOpacity: 0.045,

@@ -8,7 +8,7 @@ import {
 describe("RunningStatusRing", () => {
   it("uses graphite green tokens in both dark and light appearances", () => {
     expect(resolveRunningStatusRingColor("dark")).toBe("#4CC38A");
-    expect(resolveRunningStatusRingColor("light")).toBe("#1E8A4C");
+    expect(resolveRunningStatusRingColor("light")).toBe("#157A42");
   });
 
   it("animates only when active, foregrounded, focused, and reduce motion is off", () => {
