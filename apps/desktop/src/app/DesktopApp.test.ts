@@ -848,3 +848,7 @@ it.effect(
       sharedWindowsTrayKeepAlive.reset();
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
+
+it("keeps Glimmer's backend on port 3773 so saved phone and remote connections still reach it", () => {
+  assert.equal(DesktopApp.DEFAULT_DESKTOP_BACKEND_PORT, 3773);
+});
