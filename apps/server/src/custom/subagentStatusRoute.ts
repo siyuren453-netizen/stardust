@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -206,7 +207,10 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
             CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
             updated_at DESC
           LIMIT ${limit}
-        `.pipe(Effect.mapError((cause) => new SubagentStatusQueryError(cause)));
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.mapError((cause) => new SubagentStatusQueryError(cause)),
+        );
 
         const seenChildThreadIds = new Set<string>();
         const entries: Array<
@@ -276,7 +280,10 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
               WHERE thread_id IN (SELECT value FROM json_each(${parentIdsJson}))
                 AND (driver = 'antigravity' OR provider = 'antigravity')
                 AND json_valid(payload_json)
-            `.pipe(Effect.orElseSucceed(() => []));
+            `.pipe(
+              NodeSqliteClient.readOnly,
+              Effect.orElseSucceed(() => []),
+            );
 
             const sessionIdsByParent = new Map<string, Set<string>>();
             for (const row of providerThreads) {
@@ -287,24 +294,29 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
               sessionIdsByParent.set(row.thread_id, set);
             }
 
-            liveSwarmByParent = new Map();
-            for (const [parentId, sessionIds] of sessionIdsByParent) {
-              const collected: Array<AntigravitySwarmLiveMember> = [];
-              for (const sessionId of sessionIds) {
-                for (const profileDir of profileDirs) {
-                  const members = yield* readAntigravitySwarmLiveMembers({
-                    profileDirectory: profileDir,
-                    rootSessionId: sessionId,
-                  });
-                  if (members.length > 0) {
-                    collected.push(...members);
-                  }
-                }
-              }
-              if (collected.length > 0) {
-                liveSwarmByParent.set(parentId, collected);
-              }
+            const reads = [...sessionIdsByParent].flatMap(([parentId, sessionIds]) =>
+              [...sessionIds].flatMap((rootSessionId) =>
+                profileDirs.map((profileDirectory) => ({
+                  parentId,
+                  rootSessionId,
+                  profileDirectory,
+                })),
+              ),
+            );
+            const results = yield* Effect.forEach(
+              reads,
+              (read) => readAntigravitySwarmLiveMembers(read),
+              { concurrency: 8 },
+            );
+            const collected = new Map<string, AntigravitySwarmLiveMember[]>();
+            for (const [index, members] of results.entries()) {
+              if (members.length === 0) continue;
+              const parentId = reads[index]!.parentId;
+              const existing = collected.get(parentId);
+              if (existing === undefined) collected.set(parentId, [...members]);
+              else existing.push(...members);
             }
+            liveSwarmByParent = collected;
           }
         }
 
