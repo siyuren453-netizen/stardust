@@ -668,7 +668,7 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     const soloItem = board.items.find((entry) => entry.thread.id === soloId)!;
 
     expect(formatBoardMetaLine({ item: rootItem, hostLabel: "MacBook", showHost: true })).toBe(
-      "Surge Verge · claude-opus-4 · feat/cobalt · MacBook",
+      "Surge Verge · Claude Opus 4 · feat/cobalt · MacBook",
     );
     expect(formatBoardMetaLine({ item: soloItem })).not.toContain("没有子任务");
 

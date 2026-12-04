@@ -29,6 +29,7 @@ import {
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { useNowMinuteMs } from "../../lib/clock";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -249,7 +250,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const badge = useUnreadFileTransferCount(focused);
-  const { environments, isReady } = useEnvironments();
+  const { environments, isReady, presentationById } = useEnvironments();
   const workspace = useWorkspaceTabs();
   const now = useNowMinuteMs(focused);
   const shells = useThreadShells();
@@ -317,6 +318,20 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
               const project = projects.find(
                 (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
               );
+              const providers =
+                presentationById.get(thread.environmentId)?.serverConfig?.providers ?? [];
+              const matchedProvider = providers.find(
+                (candidate) => candidate.instanceId === thread.modelSelection?.instanceId,
+              );
+              const matchedModel = matchedProvider?.models.find(
+                (candidate) =>
+                  candidate.slug === thread.modelSelection?.model ||
+                  candidate.aliases?.includes(thread.modelSelection?.model ?? ""),
+              );
+              const modelDisplayName = formatMobileModelDisplayName(
+                thread.modelSelection?.model,
+                matchedModel,
+              );
               const since = resolveThreadWorkingStartedAt(thread);
               return (
                 <Pressable
@@ -334,7 +349,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                       {thread.title}
                     </Text>
                     <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                      {[project?.title, thread.modelSelection?.model].filter(Boolean).join(" · ")}
+                      {[project?.title, modelDisplayName].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
                   {since ? (

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
+import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export type BoardStatus = "running" | "needs_you" | "done" | "error";
@@ -152,7 +153,7 @@ export function boardThreadModelName(
   const model = provider?.models.find(
     ({ slug, aliases }) => slug === selection.model || aliases?.includes(selection.model),
   );
-  return model?.name ?? boardShortModelName(selection.model);
+  return formatMobileModelDisplayName(selection.model, model);
 }
 
 export function projectDisplayName(name: string | null | undefined, isScratch?: boolean): string {
@@ -947,7 +948,7 @@ export function parseSwarmBoardsResponse(
         name,
         conversationId: nonEmptyString(rawMember.conversationId),
         role: nonEmptyString(rawMember.role) ?? "worker",
-        model: boardShortModelName(nonEmptyString(rawMember.model)),
+        model: formatMobileModelDisplayName(nonEmptyString(rawMember.model)),
         phase,
         state: classified.state,
         stateLabel: classified.label,

@@ -88,7 +88,7 @@ import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -246,6 +246,8 @@ import { RainyWindowBackground } from "./RainyWindowBackground";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
 import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
@@ -272,7 +274,7 @@ import {
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -584,6 +586,11 @@ function ThreadDetailBody(
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
+  const allSubagents = useThreadAllSubagents(
+    props.draftMode
+      ? null
+      : { environmentId: props.environmentId, threadId: props.selectedThread.id },
+  );
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
@@ -1774,8 +1781,10 @@ function ThreadDetailBody(
       (candidate) => candidate.slug === props.selectedThread.modelSelection.model,
     ) ?? null;
   const activeThreadModelLabel =
-    activeThreadCatalogModel?.name ??
-    formatModelSlugName(props.selectedThread.modelSelection.model);
+    formatMobileModelDisplayName(
+      props.selectedThread.modelSelection.model,
+      activeThreadCatalogModel,
+    ) ?? props.selectedThread.modelSelection.model;
   const activeThreadEffortLabel = formatModelSelectionEffort(
     props.selectedThread.modelSelection,
     activeThreadProvider?.models,
@@ -1794,7 +1803,10 @@ function ThreadDetailBody(
           return [
             run.id,
             {
-              label: [model?.name ?? formatModelSlugName(selection.model), effort]
+              label: [
+                formatMobileModelDisplayName(selection.model, model) ?? selection.model,
+                effort,
+              ]
                 .filter(Boolean)
                 .join(" · "),
               provider: provider?.driver ?? selection.instanceId,
@@ -1987,6 +1999,45 @@ function ThreadDetailBody(
             gap: 6,
           }}
         >
+          {!props.draftMode && allSubagents.totalCount > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                allSubagents.liveCount > 0
+                  ? gt("Subagents {total} · {running} running", {
+                      total: allSubagents.totalCount,
+                      running: allSubagents.liveCount,
+                    })
+                  : gt("Subagents {total}", { total: allSubagents.totalCount })
+              }
+              onPress={() => {
+                Keyboard.dismiss();
+                navigation.navigate("ThreadAgents", {
+                  environmentId: props.environmentId,
+                  threadId: props.selectedThread.id,
+                });
+              }}
+              className="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 active:opacity-80"
+            >
+              {allSubagents.liveCount > 0 ? (
+                <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
+              ) : (
+                <SymbolView name="robot" size={13} tintColorClassName="accent-icon-muted" />
+              )}
+              <AppText
+                numberOfLines={1}
+                className="min-w-0 flex-1 font-t3-medium text-xs text-foreground"
+              >
+                {allSubagents.liveCount > 0
+                  ? gt("Subagents {total} · {running} running", {
+                      total: allSubagents.totalCount,
+                      running: allSubagents.liveCount,
+                    })
+                  : gt("Subagents {total}", { total: allSubagents.totalCount })}
+              </AppText>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ) : null}
           {!props.draftMode ? (
             <BuildProgressBanner
               variant="strip"
@@ -2359,8 +2410,10 @@ function ThreadDetailBody(
                       <ProviderSubagentBar
                         provider={providerSubagentProvider ?? null}
                         modelLabel={
-                          providerSubagentCatalogModel?.name ??
-                          formatModelSlugName(props.selectedThread.modelSelection.model)
+                          formatMobileModelDisplayName(
+                            props.selectedThread.modelSelection.model,
+                            providerSubagentCatalogModel,
+                          ) ?? props.selectedThread.modelSelection.model
                         }
                         effortLabel={formatModelSelectionEffort(
                           props.selectedThread.modelSelection,

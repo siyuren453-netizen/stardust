@@ -18,6 +18,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
@@ -161,6 +162,13 @@ function SubagentMetadata(props: {
     },
     messages,
   );
+  const resolvedSlug = modelSlug ?? selection?.model ?? subagent.model;
+  const matchedModel = resolvedSlug
+    ? provider?.models.find(
+        (candidate) => candidate.slug === resolvedSlug || candidate.aliases?.includes(resolvedSlug),
+      )
+    : undefined;
+  const fullModelLabel = formatMobileModelDisplayName(resolvedSlug, matchedModel) ?? modelLabel;
   const branchLabel = messages(msg("Branch", { $context: "field label" }));
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
@@ -181,7 +189,7 @@ function SubagentMetadata(props: {
       )}
       <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
         {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
-        {modelLabel}
+        {fullModelLabel}
         {effort ? ` · ${effort}` : ""}
       </Text>
       {workspace.map(({ label, value }) => (

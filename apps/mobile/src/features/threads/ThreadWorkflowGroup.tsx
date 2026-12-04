@@ -23,6 +23,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { SubagentStopButton } from "./SubagentStopButton";
@@ -187,7 +188,16 @@ function WorkflowMemberRow(props: {
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider, m);
-  const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
+  const matchedModel = member.model
+    ? props.provider?.models.find(
+        (candidate) =>
+          candidate.slug === member.model || candidate.aliases?.includes(member.model!),
+      )
+    : undefined;
+  const displayModel =
+    formatMobileModelDisplayName(matchedModel?.slug ?? member.model, matchedModel) ??
+    metadata.model;
+  const labels = [displayModel, metadata.effort].filter((value) => value !== null);
   return (
     <RowPressable
       accessibilityRole={canOpen ? "link" : undefined}

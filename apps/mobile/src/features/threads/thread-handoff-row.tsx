@@ -6,7 +6,7 @@ import {
   resolveModelSwitchChange,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -64,10 +64,7 @@ export function ThreadModelSwitchDivider(props: {
   const describe = (selection: ModelSelection, effort: string | undefined) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName =
-      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
-      model?.name ??
-      selection.model;
+    const modelName = formatMobileModelDisplayName(selection.model, model) ?? selection.model;
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
   const { from, to } = props.modelSwitch;
@@ -173,9 +170,7 @@ function HandoffEndpoint(props: {
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
   const label =
-    (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
-    model?.name ??
-    props.model ??
+    formatMobileModelDisplayName(props.model, model) ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (

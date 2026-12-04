@@ -1,3 +1,4 @@
+import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { latestAssistantReplyText } from "@t3tools/shared/markdownPlainText";
 import {
   ThreadId,
@@ -917,7 +918,9 @@ export function buildMobileAssistantCards<T extends MobileAssistantThread>(input
       name: assistant.title,
       role,
       subtitle: preview ?? role,
-      modelLabel: assistant.modelSelection?.model,
+      modelLabel:
+        formatMobileModelDisplayName(assistant.modelSelection?.model) ??
+        assistant.modelSelection?.model,
       mood: deriveAssistantMood(
         history,
         unread,

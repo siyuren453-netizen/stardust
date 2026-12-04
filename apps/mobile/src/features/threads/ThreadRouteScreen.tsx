@@ -53,7 +53,11 @@ import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useNowMinuteMs } from "../../lib/clock";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
+import { useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
+import { deriveMobileContextLiquidState } from "../../custom/contextLiquid";
+import { buildThreadQuotaOverview } from "../../custom/threadQuota";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -72,7 +76,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
+import {
+  useQuietThreadStructure,
+  useSelectedThreadDetailState,
+} from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
@@ -138,6 +145,23 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
   return first === undefined || first.trim().length === 0 ? null : first;
+}
+
+function formatHeaderQuotaProviderLabel(
+  driver: string | null,
+  shortLabel: string,
+  modelSlug: string | null | undefined,
+): string {
+  if (driver === "claudeAgent") return "Claude";
+  if (driver === "codex") return "Codex";
+  if (driver === "antigravity") {
+    const normalized = modelSlug?.trim().toLowerCase() ?? "";
+    if (normalized.startsWith("claude-")) return "Claude";
+    if (normalized.startsWith("gpt-")) return "GPT";
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    return "Gemini";
+  }
+  return shortLabel;
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
@@ -392,6 +416,9 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const quietThreadStructure = useQuietThreadStructure(selectedThreadDetailRef);
+  const nowMs = useNowMinuteMs();
+  const tQuota = useCodexQuotaPoolText();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -551,9 +578,11 @@ function ThreadRouteContent(
     selectedThreadProject?.isScratch || selectedThreadProject?.title === "No project"
       ? gt("No project")
       : (selectedThreadProject?.title ?? null);
+  const hostLabel = selectedEnvironmentConnection?.environmentLabel ?? null;
   const headerSubtitle = [
     selectedProjectTitle,
     selectedThread?.branch,
+    hostLabel,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
       ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
@@ -1033,7 +1062,38 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
-  const resolvedHeaderSubtitle = threadStatusLabel ?? headerSubtitle;
+  const activeHeaderModelSelection = composer.modelSelection ?? selectedThread.modelSelection;
+  const headerQuotaOverview = buildThreadQuotaOverview({
+    providers: serverConfig?.providers ?? [],
+    settings: serverConfig?.settings,
+    usageLimitSources: serverConfig?.usageLimitSources,
+    activeSelection: activeHeaderModelSelection,
+    now: nowMs,
+    connected: routeConnectionState === "connected",
+    t: tQuota,
+  });
+  const activeQuotaCard = headerQuotaOverview.activeCard;
+  const quotaSubtitleSegment =
+    activeQuotaCard !== null && activeQuotaCard.headlinePercent !== null
+      ? `${formatHeaderQuotaProviderLabel(
+          activeQuotaCard.driver,
+          activeQuotaCard.shortLabel,
+          activeHeaderModelSelection.model,
+        )} ${activeQuotaCard.headlinePercent}%`
+      : null;
+  const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
+  const contextSubtitleSegment = contextLiquidState.hasData
+    ? contextLiquidState.displayPercent !== null
+      ? gt("Context {percent}%", { percent: contextLiquidState.displayPercent })
+      : contextLiquidState.compactLabel
+        ? gt("Context {label}", { label: contextLiquidState.compactLabel })
+        : null
+    : null;
+  const hasLiveMetrics = quotaSubtitleSegment !== null || contextSubtitleSegment !== null;
+  const liveMetricsSubtitle = hasLiveMetrics
+    ? [quotaSubtitleSegment, contextSubtitleSegment, hostLabel].filter(Boolean).join(" · ")
+    : "";
+  const resolvedHeaderSubtitle = threadStatusLabel ?? (liveMetricsSubtitle || headerSubtitle);
   return (
     <>
       {inspectorHeader}
