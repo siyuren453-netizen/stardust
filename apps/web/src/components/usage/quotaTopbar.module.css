@@ -6,11 +6,12 @@
 :global([data-liquid-quota-popup]),
 :global([data-sidebar-quota-popup]) {
   --q-cobalt: var(--primary);
-  --q-cobalt-text: var(--primary);
+  --q-cobalt-text: #005bb5;
   --q-cobalt-soft: color-mix(in srgb, var(--primary) 12%, transparent);
   --q-cobalt-ring: color-mix(in srgb, var(--primary) 26%, transparent);
   --q-ok: var(--success-foreground, var(--success));
   --q-warn: var(--warning-foreground, #9a4306);
+  --q-warn-text: #9a4306;
   --q-bad: var(--destructive);
   --q-track: color-mix(in srgb, var(--foreground) 12%, transparent);
   --q-line: var(--border);
@@ -31,9 +32,11 @@
 :global(html.dark) .quota-sidebar-card,
 :global(html.dark [data-liquid-quota-popup]),
 :global(html.dark [data-sidebar-quota-popup]) {
+  --q-cobalt-text: #66b3ff;
   --q-cobalt-soft: color-mix(in srgb, var(--primary) 16%, transparent);
   --q-cobalt-ring: color-mix(in srgb, var(--primary) 30%, transparent);
   --q-warn: var(--warning-foreground, #fbbf24);
+  --q-warn-text: #fbbf24;
   --q-track: color-mix(in srgb, var(--foreground) 14%, transparent);
   --q-hair: color-mix(in srgb, var(--foreground) 9%, transparent);
   --q-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
@@ -49,11 +52,12 @@
 :global(html:root[data-theme-id="stardust"] [data-liquid-quota-popup]),
 :global(html:root[data-theme-id="stardust"] [data-sidebar-quota-popup]) {
   --q-cobalt: var(--glimmer-accent);
-  --q-cobalt-text: var(--glimmer-lamp-text);
+  --q-cobalt-text: #005bb5;
   --q-cobalt-soft: var(--glimmer-accent-soft);
   --q-cobalt-ring: var(--glimmer-accent-ring);
   --q-ok: var(--glimmer-ok);
   --q-warn: var(--glimmer-warn);
+  --q-warn-text: #9a4306;
   --q-bad: var(--glimmer-bad);
   --q-track: var(--glimmer-track);
   --q-line: var(--glimmer-line);
@@ -67,6 +71,14 @@
   --q-ink-3: var(--glimmer-t3);
   --q-pop-shadow: var(--apple-float-shadow);
   --q-card-shadow: var(--glimmer-pick-shadow);
+}
+
+:global(html:root[data-theme-id="stardust"].dark) .quota-topbar-host,
+:global(html:root[data-theme-id="stardust"].dark) .quota-sidebar-card,
+:global(html:root[data-theme-id="stardust"].dark [data-liquid-quota-popup]),
+:global(html:root[data-theme-id="stardust"].dark [data-sidebar-quota-popup]) {
+  --q-cobalt-text: #66b3ff;
+  --q-warn-text: #fbbf24;
 }
 
 .quota-topbar-host {
@@ -261,7 +273,7 @@
 }
 
 .qs-val[data-tone="warning"] {
-  color: var(--q-warn);
+  color: var(--q-warn-text, var(--q-warn));
 }
 
 .qs-val[data-tone="critical"] {
@@ -456,7 +468,7 @@
 }
 
 .qh-row-stat[data-tone="warning"] {
-  color: var(--q-warn);
+  color: var(--q-warn-text, var(--q-warn));
   font-weight: 600;
 }
 
@@ -541,7 +553,7 @@
 }
 
 .qh-sub-window-pct[data-tone="warning"] {
-  color: var(--q-warn);
+  color: var(--q-warn-text, var(--q-warn));
 }
 
 .qh-sub-window-pct[data-tone="critical"] {
@@ -630,7 +642,7 @@
 }
 
 .quota-feedback {
-  color: var(--q-warn);
+  color: var(--q-warn-text, var(--q-warn));
   font-size: 11.5px;
 }
 
@@ -760,7 +772,7 @@
 }
 
 .quota-summary-pct[data-tone="warning"] {
-  color: var(--q-warn);
+  color: var(--q-warn-text, var(--q-warn));
 }
 
 .quota-summary-pct[data-tone="critical"] {

@@ -1,7 +1,7 @@
 import { InfoIcon } from "lucide-react";
 import { useUiText } from "~/i18n/useUiText";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 export function CursorUsageHint() {
@@ -18,7 +18,9 @@ export function CursorUsageHint() {
         <span> · {uiText("Enable Read Cursor account usage in Settings → Providers.")}</span>
       </span>
       <Popover>
-        <PopoverTrigger render={<InlineButton />}>{uiText("Sign in")}</PopoverTrigger>
+        <PopoverTrigger render={<Button variant="ghost-muted" size="xs" />}>
+          {uiText("Sign in")}
+        </PopoverTrigger>
         <PopoverPopup className="max-w-sm">
           <p className="mb-3 text-xs">
             {uiText(
