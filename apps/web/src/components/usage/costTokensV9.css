@@ -26,7 +26,7 @@
   --ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
 
   --ac: var(--primary);
-  --ac-text: var(--glimmer-lamp-text, var(--primary));
+  --ac-text: #005bb5;
   --ac-2: color-mix(in srgb, var(--ac) 74%, var(--surface));
   --ac-3: color-mix(in srgb, var(--ac) 48%, var(--surface));
   --ac-4: color-mix(in srgb, var(--ac) 24%, var(--surface));
@@ -58,6 +58,7 @@
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
   --ok: var(--glimmer-ok, #15803d);
+  --ok-text: #166534;
   --ok-bg: rgba(21, 128, 61, 0.13);
   --warn: var(--glimmer-warn, #9a4306);
   --warn-bg: rgba(154, 67, 6, 0.13);
@@ -100,7 +101,9 @@
     --ctv9-prov-grok: #858e9e;
     --ctv9-prov-other: #a78bfa;
 
+    --ac-text: #66b3ff;
     --ok: var(--glimmer-ok, #34d399);
+    --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, 0.16);
     --warn: var(--glimmer-warn, #fbbf24);
     --warn-bg: rgba(251, 191, 36, 0.18);
@@ -117,26 +120,28 @@
 
 html:root[data-theme-id="stardust"] [data-ctv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #0066cc;
+  --ac-text: #005bb5;
   --ac-soft: rgba(0, 113, 227, 0.11);
   --ac-glow: rgba(0, 113, 227, 0.24);
   --fg-3: #5e6674;
   --ok: #15803d;
+  --ok-text: #166534;
   --warn: #9a4306;
   --bad: #b91c1c;
-  --blue: #0066cc;
+  --blue: #005bb5;
 }
 
 html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #3b9eff;
+  --ac-text: #66b3ff;
   --ac-soft: rgba(59, 158, 255, 0.16);
   --ac-glow: rgba(59, 158, 255, 0.28);
   --fg-3: #858e9e;
   --ok: #34d399;
+  --ok-text: #34d399;
   --warn: #fbbf24;
   --bad: #f97066;
-  --blue: #3b9eff;
+  --blue: #66b3ff;
 }
 
 @keyframes ctv9PanelFade {
@@ -327,7 +332,7 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="ok"] {
   background: var(--ok-bg);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="warn"] {

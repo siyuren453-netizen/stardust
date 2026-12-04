@@ -2268,7 +2268,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     transform-origin: bottom;
   }
   .usage-distribution-bars span {
-    font-size: 9px;
+    font-size: 10px;
     color: var(--muted-foreground);
   }
   .usage-distribution-bars > div:nth-child(even):not(:last-child) span {

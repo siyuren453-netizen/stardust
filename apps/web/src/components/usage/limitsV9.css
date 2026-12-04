@@ -11,7 +11,7 @@
   --spring-flip: ease-out;
 
   --ac: var(--primary);
-  --ac-text: var(--glimmer-lamp-text, var(--primary));
+  --ac-text: #005bb5;
   --ac-soft: color-mix(in srgb, var(--ac) 11%, transparent);
   --ac-glow: color-mix(in srgb, var(--ac) 24%, transparent);
 
@@ -30,6 +30,7 @@
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
   --ok: var(--glimmer-ok, #15803d);
+  --ok-text: #166534;
   --ok-bg: rgba(21, 128, 61, 0.13);
   --warn: var(--glimmer-warn, #9a4306);
   --warn-bg: rgba(154, 67, 6, 0.13);
@@ -69,7 +70,9 @@
     --fill-hover: color-mix(in srgb, var(--foreground, #ffffff) 14.5%, transparent);
     --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #1c1c1e));
+    --ac-text: #66b3ff;
     --ok: var(--glimmer-ok, #34d399);
+    --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, 0.16);
     --warn: var(--glimmer-warn, #fbbf24);
     --warn-bg: rgba(251, 191, 36, 0.18);
@@ -90,28 +93,30 @@
 
 html:root[data-theme-id="stardust"] [data-lv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #0066cc;
+  --ac-text: #005bb5;
   --ac-soft: rgba(0, 113, 227, 0.11);
   --ac-glow: rgba(0, 113, 227, 0.24);
   --v9-on-ac: #ffffff;
   --fg-3: #5e6674;
   --ok: #15803d;
+  --ok-text: #166534;
   --warn: #9a4306;
   --bad: #b91c1c;
-  --blue: #0066cc;
+  --blue: #005bb5;
 }
 
 html:root[data-theme-id="stardust"].dark [data-lv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #3b9eff;
+  --ac-text: #66b3ff;
   --ac-soft: rgba(59, 158, 255, 0.16);
   --ac-glow: rgba(59, 158, 255, 0.28);
   --v9-on-ac: #08111f;
   --fg-3: #858e9e;
   --ok: #34d399;
+  --ok-text: #34d399;
   --warn: #fbbf24;
   --bad: #f97066;
-  --blue: #3b9eff;
+  --blue: #66b3ff;
 }
 
 /* V9 base resets, zero specificity so they never beat a rule below. */
@@ -149,7 +154,7 @@ html:root[data-theme-id="stardust"].dark [data-lv9-root] {
 }
 [data-lv9-root] [data-lv9~="badge"][data-lv9~="ok"] {
   background: var(--ok-bg);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 [data-lv9-root] [data-lv9~="badge"][data-lv9~="warn"] {
   background: var(--warn-bg);
@@ -161,7 +166,7 @@ html:root[data-theme-id="stardust"].dark [data-lv9-root] {
 }
 [data-lv9-root] [data-lv9~="badge"][data-lv9~="ac"] {
   background: var(--ac-soft);
-  color: var(--ac);
+  color: var(--ac-text, var(--ac));
 }
 [data-lv9-root] [data-lv9~="badge"][data-lv9~="violet"] {
   background: var(--violet-bg);
@@ -749,7 +754,7 @@ html:root[data-theme-id]
   flex-shrink: 0;
 }
 [data-lv9-root] [data-lv9~="cap-row-val"] [data-lv9~="cap-row-next"] {
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
   font-weight: 650;
 }
 [data-lv9-root] [data-lv9~="optical-meter"] {
@@ -1164,7 +1169,7 @@ html:root[data-theme-id]
 }
 [data-lv9-root] [data-lv9~="rc-node"][data-lv9~="best"] {
   background: var(--ok-bg);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
   border-color: color-mix(in srgb, var(--ok) 25%, transparent);
   font-weight: 620;
 }
@@ -1422,13 +1427,13 @@ html:root[data-theme-id]
   color: var(--fg-2);
 }
 [data-lv9-root] [data-lv9~="holo-rec-item"] small[data-lv9~="ok"] {
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 [data-lv9-root] [data-lv9~="holo-rec-item"] small[data-lv9~="bad"] {
   color: var(--bad);
 }
 [data-lv9-root] [data-lv9~="holo-rec-item"] [data-lv9~="holo-go"] {
-  color: var(--ac);
+  color: var(--ac-text, var(--ac));
   font-weight: 600;
 }
 [data-lv9-root] [data-lv9~="holo-note"] {
@@ -1483,7 +1488,7 @@ html:root[data-theme-id]
   color: var(--fg);
 }
 [data-lv9-root] [data-lv9~="holo-foot"] > b {
-  color: var(--ac);
+  color: var(--ac-text, var(--ac));
 }
 [data-lv9-root] [data-lv9~="orbit-figure"] {
   font-size: 20px;

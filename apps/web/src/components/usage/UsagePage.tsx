@@ -1043,7 +1043,7 @@ function UsageOverview({
             </p>
             {metric === "cost" ? (
               <>
-                <span className="mt-1 w-fit rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                <span className="mt-1 w-fit rounded-full bg-info/10 px-2 py-0.5 text-xs font-medium text-info-foreground">
                   {uiText("Estimated at API list prices")}
                 </span>
                 <p className="text-2xs leading-relaxed text-muted-foreground">
