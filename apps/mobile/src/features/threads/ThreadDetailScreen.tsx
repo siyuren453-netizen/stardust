@@ -125,6 +125,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -1145,6 +1146,11 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const stepsButtonAnimatedStyle = useAnimatedStyle(() => ({
+    position: "absolute",
+    right: 16,
+    bottom: contentInsetEndAdjustment.value + 8,
+  }));
   const onComposerLayout = useCallback(
     (event: LayoutChangeEvent) => {
       // The composer already animates its measured height on each layout.
@@ -1969,19 +1975,20 @@ function ThreadDetailBody(
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
           {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("{count} steps", { count: stepCount })}
-              hitSlop={6}
-              onPress={() => setStepsOpen(true)}
-              style={{ position: "absolute", right: 16, bottom: estimatedOverlayHeight + 6 }}
-              className="min-h-9 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 active:opacity-75"
-            >
-              <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
-              <AppText className="text-xs text-foreground-muted">
-                {gt("{count} steps", { count: stepCount })}
-              </AppText>
-            </Pressable>
+            <Animated.View style={stepsButtonAnimatedStyle}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("{count} steps", { count: stepCount })}
+                hitSlop={6}
+                onPress={() => setStepsOpen(true)}
+                className="min-h-9 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 active:opacity-75"
+              >
+                <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
+                <AppText className="text-xs text-foreground-muted">
+                  {gt("{count} steps", { count: stepCount })}
+                </AppText>
+              </Pressable>
+            </Animated.View>
           ) : null}
         </View>
       ) : (
@@ -2446,59 +2453,41 @@ function ThreadDetailBody(
                     <>
                       {!props.draftMode ? (
                         <View
-                          className="w-full flex-row items-center gap-2 self-center px-3.5 pb-1"
+                          className="w-full flex-row items-center gap-1.5 self-center px-3.5 pb-1"
                           style={{
                             maxWidth: contentMaxWidth,
                             display: isKeyboardVisible || composerSlotHidden ? "none" : "flex",
                           }}
                         >
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={gt("Quick switch model: {model}", {
-                              model: activeThreadModelLabel,
-                            })}
-                            disabled={!props.canOperateThread}
-                            onPress={() => handleOpenQuickModelPicker()}
-                            hitSlop={4}
-                            className="h-[30px] max-w-[55%] min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                            style={toolPillStyle}
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            keyboardShouldPersistTaps="handled"
+                            className="min-w-0 flex-1"
+                            contentContainerClassName="flex-row items-center gap-2 pr-1"
                           >
-                            <ProviderIcon
-                              iconUrl={activeThreadProvider?.iconUrl}
-                              provider={activeThreadProvider?.driver}
-                              size={12}
-                            />
-                            <AppText
-                              textRole="micro"
-                              numberOfLines={1}
-                              className="shrink font-t3-semibold text-foreground"
-                            >
-                              {activeThreadModelLabel}
-                            </AppText>
-                            <SymbolView
-                              name="chevron.down"
-                              size={9}
-                              tintColorClassName="accent-icon-muted"
-                            />
-                          </Pressable>
-                          {effortTrait ? (
                             <Pressable
                               accessibilityRole="button"
+                              accessibilityLabel={gt("Quick switch model: {model}", {
+                                model: activeThreadModelLabel,
+                              })}
                               disabled={!props.canOperateThread}
-                              onPress={() =>
-                                handleOpenQuickModelPicker({
-                                  id: effortTrait.id,
-                                  title: effortTrait.label,
-                                })
-                              }
-                              hitSlop={5}
-                              className="max-w-[24%] shrink flex-row items-center gap-1 border-l border-border pl-2"
+                              onPress={() => handleOpenQuickModelPicker()}
+                              hitSlop={4}
+                              className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
+                              style={toolPillStyle}
                             >
+                              <ProviderIcon
+                                iconUrl={activeThreadProvider?.iconUrl}
+                                provider={activeThreadProvider?.driver}
+                                size={12}
+                              />
                               <AppText
+                                textRole="micro"
                                 numberOfLines={1}
-                                className="shrink text-xs text-foreground-secondary"
+                                className="font-t3-semibold text-foreground"
                               >
-                                {activeThreadEffortLabel ?? effortTrait.label}
+                                {activeThreadModelLabel}
                               </AppText>
                               <SymbolView
                                 name="chevron.down"
@@ -2506,34 +2495,59 @@ function ThreadDetailBody(
                                 tintColorClassName="accent-icon-muted"
                               />
                             </Pressable>
-                          ) : null}
-                          <ThreadQuotaPill
-                            environmentId={props.environmentId}
-                            serverConfig={props.serverConfig}
-                            activeSelection={props.selectedThread.modelSelection}
-                            activeModelLabel={activeThreadModelLabel}
-                            connected={props.connectionStateLabel === "connected"}
-                            appearance={themeAppearance}
-                            onOpenModelPicker={
-                              props.canOperateThread
-                                ? () => handleOpenQuickModelPicker()
-                                : undefined
-                            }
-                          />
-                          <View className="flex-1" />
-                          <ContextUsagePill
-                            state={contextLiquidState}
-                            appearance={themeAppearance}
-                            canCompact={
-                              props.canOperateThread &&
-                              hasCompactableConversation &&
-                              !props.isCompacting &&
-                              !props.activeThreadBusy
-                            }
-                            isCompacting={props.isCompacting}
-                            onCompact={() => props.onSendCommand("/compact")}
-                          />
-                          <View className="ml-auto">
+                            {effortTrait ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={!props.canOperateThread}
+                                onPress={() =>
+                                  handleOpenQuickModelPicker({
+                                    id: effortTrait.id,
+                                    title: effortTrait.label,
+                                  })
+                                }
+                                hitSlop={5}
+                                className="shrink-0 flex-row items-center gap-1 border-l border-border pl-2"
+                              >
+                                <AppText
+                                  numberOfLines={1}
+                                  className="text-xs text-foreground-secondary"
+                                >
+                                  {activeThreadEffortLabel ?? effortTrait.label}
+                                </AppText>
+                                <SymbolView
+                                  name="chevron.down"
+                                  size={9}
+                                  tintColorClassName="accent-icon-muted"
+                                />
+                              </Pressable>
+                            ) : null}
+                            <ThreadQuotaPill
+                              environmentId={props.environmentId}
+                              serverConfig={props.serverConfig}
+                              activeSelection={props.selectedThread.modelSelection}
+                              activeModelLabel={activeThreadModelLabel}
+                              connected={props.connectionStateLabel === "connected"}
+                              appearance={themeAppearance}
+                              onOpenModelPicker={
+                                props.canOperateThread
+                                  ? () => handleOpenQuickModelPicker()
+                                  : undefined
+                              }
+                            />
+                            <ContextUsagePill
+                              state={contextLiquidState}
+                              appearance={themeAppearance}
+                              canCompact={
+                                props.canOperateThread &&
+                                hasCompactableConversation &&
+                                !props.isCompacting &&
+                                !props.activeThreadBusy
+                              }
+                              isCompacting={props.isCompacting}
+                              onCompact={() => props.onSendCommand("/compact")}
+                            />
+                          </ScrollView>
+                          <View className="shrink-0">
                             <ThreadSwarmPill
                               environmentId={props.environmentId}
                               threadId={props.selectedThread.id}

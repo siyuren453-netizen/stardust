@@ -173,42 +173,49 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         title=""
         onBack={props.onBack}
         hideBottomBorder
-        refresh={
-          canRefreshCurrentTab
-            ? {
-                accessibilityLabel:
-                  activeTab === "downloads"
-                    ? "刷新已下载列表"
-                    : activeTab === "host-fs"
-                      ? "刷新当前目录"
-                      : "刷新互传列表",
-                disabled: manualRefreshing || (activeTab === "downloads" && downloadsLoading),
-                onPress: () => void refreshNow(),
-              }
-            : undefined
-        }
         menus={
-          isConnected && activeTab === "dropbox"
+          canRefreshCurrentTab || (isConnected && activeTab === "dropbox")
             ? [
                 {
-                  title: "清理记录",
+                  title: "更多操作",
                   icon: "ellipsis.circle",
                   items: [
-                    {
-                      id: "clear-expired",
-                      title: "清理过期记录",
-                      icon: "clock",
-                      disabled: clearing,
-                      onPress: () => handleClear("expired"),
-                    },
-                    {
-                      id: "clear-all",
-                      title: "清空全部互传",
-                      icon: "trash",
-                      destructive: true,
-                      disabled: clearing || items.length === 0,
-                      onPress: () => handleClear("all"),
-                    },
+                    ...(canRefreshCurrentTab
+                      ? [
+                          {
+                            id: "refresh-list",
+                            title:
+                              activeTab === "downloads"
+                                ? "刷新已下载列表"
+                                : activeTab === "host-fs"
+                                  ? "刷新当前目录"
+                                  : "刷新互传列表",
+                            icon: "arrow.clockwise" as const,
+                            disabled:
+                              manualRefreshing || (activeTab === "downloads" && downloadsLoading),
+                            onPress: () => void refreshNow(),
+                          },
+                        ]
+                      : []),
+                    ...(isConnected && activeTab === "dropbox"
+                      ? [
+                          {
+                            id: "clear-expired",
+                            title: "清理过期记录",
+                            icon: "clock" as const,
+                            disabled: clearing,
+                            onPress: () => handleClear("expired"),
+                          },
+                          {
+                            id: "clear-all",
+                            title: "清空全部互传",
+                            icon: "trash" as const,
+                            destructive: true,
+                            disabled: clearing || items.length === 0,
+                            onPress: () => handleClear("all"),
+                          },
+                        ]
+                      : []),
                   ],
                 },
               ]

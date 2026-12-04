@@ -114,7 +114,8 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} hosted />;
+  if (content === null) return null;
+  return <WorkspaceAppBarView {...content} hosted />;
 }
 
 export function useHasWorkspaceAppBar() {

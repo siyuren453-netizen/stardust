@@ -17,13 +17,14 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
-import { environmentThreadDetails } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, threadFamilies } from "../../state/threads";
 import { useThreadShells } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
@@ -61,6 +62,14 @@ const EMPTY_MERGED_SUBAGENTS: MergedThreadSubagents = {
 
 /** Returns all non-rolled-back subagents across turns plus delegated/subagent child threads. */
 export function useThreadAllSubagents(target: AgentsTarget | null): MergedThreadSubagents {
+  const targetEnvironmentId = target?.environmentId ?? null;
+  const targetThreadId = target?.threadId ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the active thread family so idle subagent children omitted from the mobile shell snapshot load on demand
+  useEffect(() => {
+    if (targetEnvironmentId === null || targetThreadId === null) return;
+    return threadFamilies.mount(appAtomRegistry, targetEnvironmentId, targetThreadId);
+  }, [targetEnvironmentId, targetThreadId]);
+
   const structure = useQuietThreadStructure(target);
   const shells = useThreadShells();
   const presentationById = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
