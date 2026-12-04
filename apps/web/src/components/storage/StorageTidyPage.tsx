@@ -60,7 +60,7 @@ function errorCopy(t: Translate, code: string, windowsNothingRestored?: string):
 function StorageTidyUnavailable() {
   const { t } = useWindowsStorageText();
   return (
-    <SettingsPageContainer width="wide">
+    <SettingsPageContainer>
       <Empty size="compact">
         <EmptyHeader>
           <EmptyTitle role="heading" aria-level={1}>
@@ -106,7 +106,7 @@ function SupportedStorageTidySettingsPanel() {
       isWindows={isWindows}
     />
   ) : (
-    <SettingsPageContainer width="wide">{null}</SettingsPageContainer>
+    <SettingsPageContainer>{null}</SettingsPageContainer>
   );
 }
 
@@ -213,7 +213,7 @@ export function StorageTidyEnvironment({
   );
   if (!state)
     return (
-      <SettingsPageContainer width="wide">
+      <SettingsPageContainer>
         <p role="status" className="text-sm text-muted-foreground">
           {t(
             result._tag === "Failure"

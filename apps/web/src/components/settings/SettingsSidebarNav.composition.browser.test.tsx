@@ -9,7 +9,6 @@ import { useMemoryProposalNotification } from "./useMemoryProposalNotification";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
-import { setCompactSettings } from "../../custom/personalPreferences";
 
 const memory = vi.hoisted(() => ({ pending: [] as { id: string }[] }));
 vi.mock("../../state/environments", async (importOriginal) => ({
@@ -32,13 +31,6 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   useHasSecretProvidersEnvironment: () => false,
 }));
 
-const FEATURED = new Set<string>([
-  "/settings/appearance",
-  "/settings/providers",
-  "/settings/devices",
-  "/settings/diagnostics",
-]);
-
 it("ignores composing keys in the search", async () => {
   await page.viewport(1280, 800);
   await using screen = await render(
@@ -47,8 +39,8 @@ it("ignores composing keys in the search", async () => {
     </SidebarProvider>,
     { router: "/settings/general" },
   );
-  await page.getByRole("button", { name: "Search settings" }).click();
   const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect.element(search).toBeVisible();
   await search.fill("theme");
   await expect.element(page.getByRole("option", { name: /Theme/ })).toBeVisible();
 
@@ -82,29 +74,25 @@ function renderNav(pathname = "/settings/general") {
   );
 }
 
-it("shows the five main sections and folds the rest under More settings", async () => {
+it("lists every grouped settings section directly with persistent search", async () => {
   await page.viewport(1280, 800);
   await using _screen = await renderNav("/usage");
+  const expectedPaths = settingsNavGroups(false).flatMap((group) => group.paths);
   const sections = Array.from(document.querySelectorAll("[data-settings-section]"));
-  expect(sections.map((section) => section.getAttribute("data-settings-section"))).toEqual([
-    "/settings/accounts",
-    "/settings/appearance",
-    "/settings/providers",
-    "/settings/devices",
-    "/settings/diagnostics",
-  ]);
-  expect(sections[0]?.getAttribute("aria-current")).toBe("page");
-  const more = page.getByRole("button", { name: /More settings/ });
-  await expect.element(more).toHaveAttribute("aria-expanded", "false");
-  await more.click();
+  expect(sections.map((section) => section.getAttribute("data-settings-section"))).toEqual(
+    expectedPaths,
+  );
+  const accountsIndex = expectedPaths.indexOf("/settings/accounts");
+  expect(sections[accountsIndex]?.getAttribute("aria-current")).toBe("page");
+  expect(page.getByRole("button", { name: /More settings/ }).query()).toBeNull();
+  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toBeVisible();
   await expect.element(page.getByRole("link", { name: "Keybindings" })).toBeVisible();
 });
 
-it("Esc clears a search of spaces, then closes the search", async () => {
+it("Esc clears a search of spaces, then blurs the persistent search", async () => {
   await using _screen = await renderNav();
-  const toggle = page.getByRole("button", { name: "Search settings" });
-  await toggle.click();
   const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.click();
   await expect.element(search).toHaveFocus();
 
   for (const text of ["theme", "   "]) {
@@ -115,8 +103,8 @@ it("Esc clears a search of spaces, then closes the search", async () => {
   }
 
   await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
-  await expect.element(toggle).toHaveFocus();
+  await expect.element(search).toBeInTheDocument();
+  await expect.element(search).not.toHaveFocus();
 });
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {
@@ -138,43 +126,28 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
 });
 
 it("moves Tab through every settings section", async () => {
-  setCompactSettings(false);
-  try {
-    await page.viewport(1280, 800);
-    await using _screen = await renderNav();
-    page.getByRole("button", { name: "Search settings" }).element().focus();
+  await page.viewport(1280, 800);
+  await using _screen = await renderNav();
+  page.getByRole("combobox", { name: "Search settings" }).element().focus();
 
-    const sections = [
-      "Accounts and limits",
-      "Appearance and colors",
-      "Agents and models",
-      "Phone pairing and remote access",
-      "Performance and system",
-      ...settingsNavGroups(false)
-        .flatMap((group) => group.paths)
-        .filter((to) => !FEATURED.has(to))
-        .map((to) => SETTINGS_SECTION_LABELS[to]),
-    ];
-    const tabbed: string[] = [];
-    for (let step = 0; step < sections.length; step += 1) {
-      await userEvent.tab();
-      const section = document.activeElement?.closest("[data-settings-section]");
-      if (!section) break;
-      tabbed.push(section.textContent ?? "");
-    }
-    expect(tabbed).toEqual(sections);
-  } finally {
-    setCompactSettings(true);
+  const sections = settingsNavGroups(false)
+    .flatMap((group) => group.paths)
+    .map((to) => (to === "/settings/memory" ? "Memory settings" : SETTINGS_SECTION_LABELS[to]));
+  const tabbed: string[] = [];
+  for (let step = 0; step < sections.length; step += 1) {
+    await userEvent.tab();
+    const section = document.activeElement?.closest("[data-settings-section]");
+    if (!section) break;
+    tabbed.push(section.textContent ?? "");
   }
+  expect(tabbed).toEqual(sections);
 });
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {
   await page.viewport(width, 800);
-  setCompactSettings(false);
-  using _compact = { [Symbol.dispose]: () => setCompactSettings(true) };
   await using _screen = await renderNav();
 
-  for (const name of ["Agents", "Code", "Connections"]) {
+  for (const name of ["Preferences", "Agents", "Code", "Connections", "System"]) {
     const heading = page.getByRole("heading", { name, level: 3 });
     await expect.element(heading).toBeInTheDocument();
     const group = page.getByRole("group", { name }).element();
@@ -184,9 +157,7 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     );
   }
   const groups = page.getByRole("group").elements();
-  expect(groups).toHaveLength(
-    settingsNavGroups(false).filter((group) => group.paths.some((to) => !FEATURED.has(to))).length,
-  );
+  expect(groups).toHaveLength(settingsNavGroups(false).length);
   for (const group of groups) {
     const first = group.querySelector("[data-settings-section]")?.textContent;
     const heading = document.getElementById(group.getAttribute("aria-labelledby") ?? "");
@@ -205,7 +176,6 @@ it.each(["light", "dark"] as const)(
     container.dataset.testid = "memory-sidebar-frame";
     container.className = "h-screen w-64 bg-sidebar text-sidebar-foreground";
     memory.pending = [{ id: "pending-proposal" }];
-    setCompactSettings(false);
     try {
       await using screen = await render(
         <SidebarProvider defaultOpen>
@@ -231,7 +201,6 @@ it.each(["light", "dark"] as const)(
         });
       }
     } finally {
-      setCompactSettings(true);
       memory.pending = [];
       document.documentElement.classList.remove("dark");
     }
