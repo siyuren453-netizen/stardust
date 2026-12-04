@@ -922,7 +922,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      className="group @container relative flex flex-col items-end gap-1"
       data-user-message-attribution={userMessage.attribution === "agent" ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (
@@ -955,14 +955,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[84%] rounded-2xl rounded-br-sm text-message-foreground",
-          (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-          row.groupedWithNext && "rounded-br-md",
+          "relative min-w-0 max-w-[80%] rounded-xl text-foreground",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.25",
+            : !mediaOnly &&
+                !fileCardsOnly &&
+                !audioOnly &&
+                "bg-(--chat-fill,var(--message-surface))",
+          !folded &&
+            !mediaOnly &&
+            !fileCardsOnly &&
+            !audioOnly &&
+            "px-3 py-2 text-sm leading-relaxed",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
@@ -1141,6 +1146,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div
           className={cn(
             "flex w-full max-w-[80%] justify-end pe-1",
+            ctx.approvalsInComposer &&
+              "pointer-fine:absolute pointer-fine:end-0 pointer-fine:top-full pointer-fine:z-10 pointer-fine:-mt-2",
             floatActions && "@min-[37rem]:hidden",
             ACTIONS_REVEAL_CLASS_NAME,
           )}

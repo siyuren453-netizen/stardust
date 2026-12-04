@@ -1816,6 +1816,7 @@
   "e1caf321cc5d3dc2": "Retry the previous step.",
   "e458aacad53ce0ec": "Failed to retry the turn.",
   "bbbce20ad5d6790d": "{count, plural, one {{count} i kö} other {{count} i kö}}",
+  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "2d3ad1215c5d8a52": "Den här anslutningen kan inte ändra trådar.",
   "86860f420c3af36a": "Förbereder dator",
   "36232b4aa998700b": "Spolar tillbaka konversationen",
@@ -2341,6 +2342,7 @@
     }
   ],
   "8fffd1cf07b7fbc6": "Ogiltig konfiguration av kortkommandon",
+  "0f90824868d6c3af": "Ny tråd ({shortcut})",
   "9e4394e5b89e57a1": "Återställer dina trådar…",
   "5579a5d039c6962c": "{count, plural, one {Migrerar {total} tråd från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart.} other {Migrerar {total} trådar från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart.}}",
   "8117d2b1eaef9f82": [
@@ -3406,6 +3408,7 @@
   "e159e35b83a86404": "Söker filer i arbetsytan...",
   "c347652bd889e70f": "Meddelande till {title}",
   "9bf7fa475fe78de5": "Meddelande",
+  "5a2929f401eb9ddf": "Add instructions, Enter to send",
   "86ba20bb0ac0e5d0": "Skicka feedback för att avböja den här begäran",
   "880aa376639f0b04": "Skicka ett meddelande för att avböja och styra om agenten",
   "d9c81b6a6bad8058": "Välj ett alternativ ovan",
@@ -3429,14 +3432,6 @@
   "890c34762a621a66": "Öppna överordnad tråd: {title}",
   "7514746d2bd43a1c": "Trådtitel",
   "ab42a6d2ab6073d9": "Trådåtgärder för {title}",
-  "cd8fd5a47060164b": [
-    "Ny tråd i ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "1c983a010570cdbb": [
     "Startad av en agent på ",
     {
@@ -3446,6 +3441,16 @@
     },
     " via en länkad miljö."
   ],
+  "cd8fd5a47060164b": [
+    "Ny tråd i ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Förhandsvisa {name}",
   "922a18febd2c86d7": "Förhandsvisa bild",
   "932e6e0577492ff3": "Ljudet är inte tillgängligt",
@@ -3519,6 +3524,13 @@
   "1f096fe18e675975": "Fler kontroller för inmatningsfältet",
   "8520b1297f0efd9b": "Komprimeras automatiskt vid cirka {tokens} token.",
   "e4b9b6e99d9b6da1": "Kontexten komprimeras automatiskt vid behov.",
+  "cc9e42a71e0f734c": "Run once",
+  "292edcac01140d1f": "Allow for this conversation",
+  "6031d24c6e267d7a": "Don't run. Tell the agent what to do",
+  "ef20a2e079906524": "Run this command?",
+  "fbb69a3bddd75a63": "Approval options",
+  "6da3123eef554cea": "Press a number to select, Enter to confirm",
+  "b7419ed1c775db7e": "Leverantörsprocessen finns inte längre. Avbryt eller starta om körningen för att svara.",
   "57e30468577bb989": "Väntar på servern innan filbilagor kan skickas",
   "41b61e8d92343d7f": "Den här servern tar inte emot filbilagor just nu. Ta bort filerna för att skicka.",
   "c1faef1435412551": "Bildbilaga",
@@ -3560,6 +3572,7 @@
   "061c0c9f27104d23": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
   "0a6fbecab03f7ef3": "Inga matchande filer eller mappar.",
   "0e7b21ab11721ca7": "Inget matchande kommando.",
+  "479d3b6823083fe2": "Account {name}",
   "2029db2cc30beb6d": "Öppna leverantörsinställningar",
   "517cfb8f24123f5b": "Ingen leverantör tillgänglig",
   "7ff1a0ef1490668d": "Urklipps-API:t är inte tillgängligt vid kopiering av tråd-ID:t för Codex-feedback.",
@@ -4473,8 +4486,8 @@
   "e4e5cb6ab610e37d": "Behörighetsbegäran",
   "9243d7a2b22d5f3d": "Godkännande av appåtkomst",
   "847e5019e2ff249d": "Begäran om appåtkomst",
+  "2454105b6b585eaa": "Waiting for you to approve a command",
   "9c65d76ca030950f": "Väntar på godkännande",
-  "b7419ed1c775db7e": "Leverantörsprocessen finns inte längre. Avbryt eller starta om körningen för att svara.",
   "87f63288c0f1ca07": "Inklistrad text",
   "c336d59042368fd6": "Fil",
   "04dd955e428e1430": "Skickar bilaga",
@@ -4511,6 +4524,8 @@
   "5a2d803b3ea43f18": "Användningsgränsen har nåtts.",
   "1afc4f46bc0675aa": "{label}, verktygsanropet misslyckades",
   "e05d1bee2862c2be": "Verktygsanropet misslyckades",
+  "d774680531a1b70f": "Edited",
+  "7905928d59208450": "Läsning",
   "ce591b4de647ecda": "Öppna {title}",
   "6fb5edb3f496ba7f": "Öppna skapad tråd",
   "c0f9321d0e5b50b6": "Öppna subagenttråd",
@@ -4615,7 +4630,6 @@
   ],
   "e9b38212eb281365": "Komprimerar…",
   "b4cf085a15e310d9": "Toggle code diff (+{additions} -{deletions})",
-  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "1eae6743570b2211": "Snabb",
   "ed3b9ada396031c5": "Normal",
   "75cdbffdefbbae3a": "Ultrasnabbt läge på",
@@ -9660,7 +9674,6 @@
   "85de927f664ee3cb": "Logiska byte",
   "ec1f81bc9b395fb9": "Alla I/O-byte",
   "9fd31461cee8ff82": "{count, plural, one {{count} process} other {{count} processer}}",
-  "7905928d59208450": "Läsning",
   "637254a20a8e24a5": "Skrivning",
   "ab9f29f78275f7bd": "Tillgängligt när sidan körs i skrivbordsappen.",
   "a51c196aa93866bf": "Inga rapporterade fel",
@@ -12029,7 +12042,6 @@
   "ef436cc0f1cee213": ", arbetar",
   "2c3bb8ccf6c38078": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
-  "0f90824868d6c3af": "Ny tråd ({shortcut})",
   "bcda2ccaa871dc46": "Ny tråd i aktuellt projekt: Shift+klick ({shortcut})",
   "aa5c379423baace1": "Ny tråd i aktuellt projekt: Shift+klick",
   "201317aac48d4d9f": "Rensa trådsökningen",

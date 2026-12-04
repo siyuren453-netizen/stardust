@@ -1816,6 +1816,7 @@
   "e1caf321cc5d3dc2": "Retry the previous step.",
   "e458aacad53ce0ec": "Failed to retry the turn.",
   "bbbce20ad5d6790d": "{count, plural, one {{count} en file d’attente} other {{count} en file d’attente}}",
+  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "2d3ad1215c5d8a52": "Cette connexion ne peut pas modifier les fils.",
   "86860f420c3af36a": "Préparation de la machine",
   "36232b4aa998700b": "Retour en arrière dans la conversation",
@@ -2341,6 +2342,7 @@
     }
   ],
   "8fffd1cf07b7fbc6": "Configuration des raccourcis clavier non valide",
+  "0f90824868d6c3af": "Nouveau fil ({shortcut})",
   "9e4394e5b89e57a1": "Restauration de vos fils…",
   "5579a5d039c6962c": "{count, plural, one {Migration de {total} fil depuis la version précédente. Vous pouvez continuer à travailler en attendant.} other {Migration de {total} fils depuis la version précédente. Vous pouvez continuer à travailler en attendant.}}",
   "8117d2b1eaef9f82": [
@@ -3406,6 +3408,7 @@
   "e159e35b83a86404": "Recherche des fichiers de l’espace de travail...",
   "c347652bd889e70f": "Message à {title}",
   "9bf7fa475fe78de5": "Message",
+  "5a2929f401eb9ddf": "Add instructions, Enter to send",
   "86ba20bb0ac0e5d0": "Envoyez un commentaire pour refuser cette demande",
   "880aa376639f0b04": "Envoyez un message pour refuser et réorienter l’agent",
   "d9c81b6a6bad8058": "Choisissez une option ci-dessus",
@@ -3429,14 +3432,6 @@
   "890c34762a621a66": "Ouvrir le fil parent : {title}",
   "7514746d2bd43a1c": "Titre du fil",
   "ab42a6d2ab6073d9": "Actions du fil {title}",
-  "cd8fd5a47060164b": [
-    "Nouveau fil dans ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "1c983a010570cdbb": [
     "Démarré par un agent sur ",
     {
@@ -3446,6 +3441,16 @@
     },
     " via un environnement associé."
   ],
+  "cd8fd5a47060164b": [
+    "Nouveau fil dans ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Aperçu de {name}",
   "922a18febd2c86d7": "Aperçu de l’image",
   "932e6e0577492ff3": "Audio indisponible",
@@ -3519,6 +3524,13 @@
   "1f096fe18e675975": "Plus de commandes de la zone de saisie",
   "8520b1297f0efd9b": "Compactage automatique vers {tokens} tokens.",
   "e4b9b6e99d9b6da1": "Le contexte est compacté automatiquement si nécessaire.",
+  "cc9e42a71e0f734c": "Run once",
+  "292edcac01140d1f": "Allow for this conversation",
+  "6031d24c6e267d7a": "Don't run. Tell the agent what to do",
+  "ef20a2e079906524": "Run this command?",
+  "fbb69a3bddd75a63": "Approval options",
+  "6da3123eef554cea": "Press a number to select, Enter to confirm",
+  "b7419ed1c775db7e": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez l’exécution pour répondre.",
   "57e30468577bb989": "En attente du serveur avant de pouvoir envoyer les pièces jointes",
   "41b61e8d92343d7f": "Ce serveur n’accepte pas les pièces jointes pour le moment. Retirez les fichiers pour envoyer.",
   "c1faef1435412551": "Image jointe",
@@ -3560,6 +3572,7 @@
   "061c0c9f27104d23": "Aucun skill trouvé. Essayez / pour parcourir les commandes du fournisseur.",
   "0a6fbecab03f7ef3": "Aucun fichier ni dossier correspondant.",
   "0e7b21ab11721ca7": "Aucune commande correspondante.",
+  "479d3b6823083fe2": "Account {name}",
   "2029db2cc30beb6d": "Ouvrir les paramètres des fournisseurs",
   "517cfb8f24123f5b": "Aucun fournisseur disponible",
   "7ff1a0ef1490668d": "L’API Presse-papiers n’est pas disponible pour copier l’ID du fil de feedback Codex.",
@@ -4473,8 +4486,8 @@
   "e4e5cb6ab610e37d": "Demande d’autorisation",
   "9243d7a2b22d5f3d": "Approbation d’accès d’app",
   "847e5019e2ff249d": "Demande d’accès d’app",
+  "2454105b6b585eaa": "Waiting for you to approve a command",
   "9c65d76ca030950f": "En attente d’approbation",
-  "b7419ed1c775db7e": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez l’exécution pour répondre.",
   "87f63288c0f1ca07": "Texte collé",
   "c336d59042368fd6": "Fichier",
   "04dd955e428e1430": "Envoi de la pièce jointe",
@@ -4511,6 +4524,8 @@
   "5a2d803b3ea43f18": "Limite d’utilisation atteinte.",
   "1afc4f46bc0675aa": "{label}, échec de l’appel d’outil",
   "e05d1bee2862c2be": "Échec de l’appel d’outil",
+  "d774680531a1b70f": "Edited",
+  "7905928d59208450": "Lecture",
   "ce591b4de647ecda": "Ouvrir {title}",
   "6fb5edb3f496ba7f": "Ouvrir le fil créé",
   "c0f9321d0e5b50b6": "Ouvrir le fil du sous-agent",
@@ -4615,7 +4630,6 @@
   ],
   "e9b38212eb281365": "Compactage…",
   "b4cf085a15e310d9": "Toggle code diff (+{additions} -{deletions})",
-  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "1eae6743570b2211": "Rapide",
   "ed3b9ada396031c5": "Normale",
   "75cdbffdefbbae3a": "Mode Ultrafast activé",
@@ -9654,7 +9668,6 @@
   "85de927f664ee3cb": "Octets logiques",
   "ec1f81bc9b395fb9": "Tous les octets d’E/S",
   "9fd31461cee8ff82": "{count, plural, one {{count} processus} other {{count} processus}}",
-  "7905928d59208450": "Lecture",
   "637254a20a8e24a5": "Écriture",
   "ab9f29f78275f7bd": "Disponible quand cette page s’exécute dans l’app de bureau.",
   "a51c196aa93866bf": "Aucune erreur signalée",
@@ -12021,7 +12034,6 @@
   "ef436cc0f1cee213": ", en cours",
   "2c3bb8ccf6c38078": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
-  "0f90824868d6c3af": "Nouveau fil ({shortcut})",
   "bcda2ccaa871dc46": "Nouveau fil dans le projet actuel : Shift+clic ({shortcut})",
   "aa5c379423baace1": "Nouveau fil dans le projet actuel : Shift+clic",
   "201317aac48d4d9f": "Effacer la recherche de fils",

@@ -1,3 +1,5 @@
+import { ChevronDownIcon } from "lucide-react";
+import { AgentStatusMark } from "../shell/AgentStatusMark";
 import { useUiText } from "~/i18n/useUiText";
 
 import {
@@ -110,6 +112,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   size?: ComposerControlSize;
   compact?: boolean;
   isComposerOwned?: boolean;
+  splitComposerTrigger?: boolean;
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
@@ -139,6 +142,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  const [pickerStart, setPickerStart] = useState<"agents" | "model">("agents");
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -178,7 +182,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
       ? undefined
       : selectedInstanceOptions[0]);
-  const useChip = Boolean(props.isComposerOwned && !props.selectedModels && !props.triggerLabel);
+  const useChip = Boolean(
+    props.isComposerOwned &&
+    !props.splitComposerTrigger &&
+    !props.selectedModels &&
+    !props.triggerLabel,
+  );
   const chipProvider = activeEntry?.driverKind;
   const modelSlug = selectedModel?.slug ?? props.model;
   const ChipIcon =
@@ -323,6 +332,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      key={pickerStart}
+      startWithSelectedAgent={props.splitComposerTrigger && pickerStart === "model"}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -379,11 +390,33 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         if (open && docked && target) openTarget(target);
       }}
     >
+      {props.splitComposerTrigger && activeEntry ? (
+        <PopoverTrigger
+          render={
+            <ComposerControl
+              size="xs"
+              disabled={props.disabled}
+              aria-label={uiText("Choose agent")}
+              onClick={() => setPickerStart("agents")}
+              className="order-first h-7 min-w-0 gap-1.5 rounded-md px-1.5 text-stardust-body"
+            />
+          }
+        >
+          <AgentStatusMark
+            driverKind={activeEntry.driverKind}
+            displayName={activeEntry.displayName}
+            status="idle"
+            className="size-4"
+          />
+          <span className="max-w-24 truncate">{activeEntry.displayName}</span>
+          <ChevronDownIcon aria-hidden className="size-3" />
+        </PopoverTrigger>
+      ) : null}
       <PopoverTrigger
         render={
           <ComposerControl
             ref={triggerRef}
-            title={useChip ? triggerTooltipContent : undefined}
+            title={useChip || props.splitComposerTrigger ? triggerTooltipContent : undefined}
             data-stardust-model-chip={useChip || undefined}
             aria-description={useChip ? triggerTooltipContent : undefined}
             aria-label={[
@@ -394,9 +427,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               .join(", ")}
             size={size}
             data-chat-provider-model-picker="true"
-            data-v9-unified-model-btn={props.isComposerOwned ? "true" : undefined}
+            data-v9-unified-model-btn={
+              props.isComposerOwned && !props.splitComposerTrigger ? "true" : undefined
+            }
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
+              if (props.splitComposerTrigger) setPickerStart("model");
               if (!isMenuOpen || !docked) return;
               const target = takeOpenTarget(triggerRef.current);
               if (!target) return;
@@ -411,6 +447,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               props.compact
                 ? "max-w-42 shrink-0"
                 : !props.isComposerOwned && "max-w-48 sm:max-w-56",
+              props.splitComposerTrigger && "ms-auto h-7 rounded-md px-1.5 text-stardust-body",
               props.triggerClassName,
             )}
             disabled={props.disabled}
@@ -448,7 +485,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 </span>
               ) : null}
             </span>
-          ) : activeEntry && props.triggerLabel === undefined ? (
+          ) : activeEntry && props.triggerLabel === undefined && !props.splitComposerTrigger ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span
               data-chat-provider-model-picker-icon
@@ -518,7 +555,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.triggerSuffix}
+          {props.splitComposerTrigger && props.triggerDetail ? (
+            <span className="shrink-0 truncate">· {uiText(props.triggerDetail)}</span>
+          ) : (
+            props.triggerSuffix
+          )}
+          {props.splitComposerTrigger ? (
+            <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               {uiText("Unavailable")}

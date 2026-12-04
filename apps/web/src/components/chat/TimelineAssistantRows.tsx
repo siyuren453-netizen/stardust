@@ -68,7 +68,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div className="relative min-w-0 text-sm leading-relaxed [&_.chat-markdown]:text-sm [&_.chat-markdown]:leading-relaxed">
         <MessageAuthorHeading>
           {(row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
             ctx.assistantName ||

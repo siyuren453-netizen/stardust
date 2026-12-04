@@ -1816,6 +1816,7 @@
   "e1caf321cc5d3dc2": "Retry the previous step.",
   "e458aacad53ce0ec": "Failed to retry the turn.",
   "bbbce20ad5d6790d": "{count, plural, one {{count} queued} other {{count} queued}}",
+  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "2d3ad1215c5d8a52": "This connection cannot change threads.",
   "86860f420c3af36a": "Preparing machine",
   "36232b4aa998700b": "Rewinding conversation",
@@ -2341,6 +2342,7 @@
     }
   ],
   "8fffd1cf07b7fbc6": "Invalid keybindings configuration",
+  "0f90824868d6c3af": "New thread ({shortcut})",
   "9e4394e5b89e57a1": "Restoring your threads…",
   "5579a5d039c6962c": "{count, plural, one {Migrating {total} thread from the previous version. You can keep working while this finishes.} other {Migrating {total} threads from the previous version. You can keep working while this finishes.}}",
   "8117d2b1eaef9f82": [
@@ -3406,6 +3408,7 @@
   "e159e35b83a86404": "Searching workspace files...",
   "c347652bd889e70f": "Message {title}",
   "9bf7fa475fe78de5": "Message",
+  "5a2929f401eb9ddf": "Add instructions, Enter to send",
   "86ba20bb0ac0e5d0": "Send feedback to decline this request",
   "880aa376639f0b04": "Send a message to decline and redirect the agent",
   "d9c81b6a6bad8058": "Choose an option above",
@@ -3429,14 +3432,6 @@
   "890c34762a621a66": "Open parent thread: {title}",
   "7514746d2bd43a1c": "Thread title",
   "ab42a6d2ab6073d9": "Thread actions for {title}",
-  "cd8fd5a47060164b": [
-    "New thread in ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "1c983a010570cdbb": [
     "Started by an agent on ",
     {
@@ -3446,6 +3441,16 @@
     },
     " through a linked environment."
   ],
+  "cd8fd5a47060164b": [
+    "New thread in ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Preview {name}",
   "922a18febd2c86d7": "Preview image",
   "932e6e0577492ff3": "Audio unavailable",
@@ -3519,6 +3524,13 @@
   "1f096fe18e675975": "More composer controls",
   "8520b1297f0efd9b": "Compacts automatically at about {tokens} tokens.",
   "e4b9b6e99d9b6da1": "Context compacts automatically when needed.",
+  "cc9e42a71e0f734c": "Run once",
+  "292edcac01140d1f": "Allow for this conversation",
+  "6031d24c6e267d7a": "Don't run. Tell the agent what to do",
+  "ef20a2e079906524": "Run this command?",
+  "fbb69a3bddd75a63": "Approval options",
+  "6da3123eef554cea": "Press a number to select, Enter to confirm",
+  "b7419ed1c775db7e": "Provider process is gone. Interrupt or restart the run to respond.",
   "57e30468577bb989": "Waiting for the server before file attachments can send",
   "41b61e8d92343d7f": "This server does not accept file attachments right now. Remove the files to send.",
   "c1faef1435412551": "Image attachment",
@@ -3560,6 +3572,7 @@
   "061c0c9f27104d23": "No skills found. Try / to browse provider commands.",
   "0a6fbecab03f7ef3": "No matching files or folders.",
   "0e7b21ab11721ca7": "No matching command.",
+  "479d3b6823083fe2": "Account {name}",
   "2029db2cc30beb6d": "Open provider settings",
   "517cfb8f24123f5b": "No provider available",
   "7ff1a0ef1490668d": "Clipboard API is unavailable while copying Codex feedback thread ID.",
@@ -4474,8 +4487,8 @@
   "e4e5cb6ab610e37d": "Permission request",
   "9243d7a2b22d5f3d": "App access approval",
   "847e5019e2ff249d": "App access request",
+  "2454105b6b585eaa": "Waiting for you to approve a command",
   "9c65d76ca030950f": "Waiting for approval",
-  "b7419ed1c775db7e": "Provider process is gone. Interrupt or restart the run to respond.",
   "87f63288c0f1ca07": "Pasted text",
   "c336d59042368fd6": "File",
   "04dd955e428e1430": "Sending attachment",
@@ -4512,6 +4525,8 @@
   "5a2d803b3ea43f18": "Usage limit reached.",
   "1afc4f46bc0675aa": "{label}, tool call failed",
   "e05d1bee2862c2be": "Tool call failed",
+  "d774680531a1b70f": "Edited",
+  "7905928d59208450": "Read",
   "ce591b4de647ecda": "Open {title}",
   "6fb5edb3f496ba7f": "Open created thread",
   "c0f9321d0e5b50b6": "Open subagent thread",
@@ -4616,7 +4631,6 @@
   ],
   "e9b38212eb281365": "Compacting…",
   "b4cf085a15e310d9": "Toggle code diff (+{additions} -{deletions})",
-  "0c1e8488ce60d9f8": "Toggle code changes panel",
   "1eae6743570b2211": "Fast",
   "ed3b9ada396031c5": "Normal",
   "75cdbffdefbbae3a": "Ultrafast mode on",
@@ -9663,7 +9677,6 @@
   "85de927f664ee3cb": "Logical bytes",
   "ec1f81bc9b395fb9": "All I/O bytes",
   "9fd31461cee8ff82": "{count, plural, one {{count} process} other {{count} processes}}",
-  "7905928d59208450": "Read",
   "637254a20a8e24a5": "Write",
   "ab9f29f78275f7bd": "Available when this page runs inside the desktop app.",
   "a51c196aa93866bf": "No reported errors",
@@ -12032,7 +12045,6 @@
   "ef436cc0f1cee213": ", working",
   "2c3bb8ccf6c38078": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
-  "0f90824868d6c3af": "New thread ({shortcut})",
   "bcda2ccaa871dc46": "New thread in current project: Shift+click ({shortcut})",
   "aa5c379423baace1": "New thread in current project: Shift+click",
   "201317aac48d4d9f": "Clear thread search",

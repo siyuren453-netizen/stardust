@@ -130,7 +130,7 @@ function workEntryToolDataRecord(entry: WorkLogEntry): Record<string, unknown> |
     : undefined;
 }
 
-function workEntryReadRawPaths(entry: WorkLogEntry): readonly string[] {
+export function workEntryReadRawPaths(entry: WorkLogEntry): readonly string[] {
   const fromChanged = entry.changedFiles ?? [];
   if (fromChanged.length > 0) return fromChanged;
   const structured = entry.structuredPayload;
@@ -594,6 +594,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId: RunId;
       label: string;
+      steps?: number;
       expanded: boolean;
     }
   | {
@@ -1986,6 +1987,7 @@ export function deriveMessagesTimelineRows(
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
         label: turnFold.label,
+        steps: turnFold.entryIds.size,
         expanded: input.expandedRunIds?.has(turnFold.runId) ?? false,
       });
     }
@@ -2827,6 +2829,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
+        (a.kind !== "turn-fold" || (bf.kind === "turn-fold" && a.steps === bf.steps)) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );
