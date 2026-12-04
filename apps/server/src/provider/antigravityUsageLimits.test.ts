@@ -71,6 +71,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     refreshToken?: string;
     userId?: string;
     userInfoAt?: number;
+    cliAccessToken?: string;
     missingToken?: boolean;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
     keyringSecret?: string;
@@ -131,7 +132,9 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
           ),
         );
       }
-      expect(request.headers.authorization).toBe("Bearer access-token");
+      expect(request.headers.authorization).toBe(
+        `Bearer ${options.cliAccessToken ?? "access-token"}`,
+      );
       if (request.url.endsWith("/userinfo")) {
         return Effect.succeed(
           HttpClientResponse.fromWeb(
@@ -810,6 +813,77 @@ describe("Antigravity subscription limits", () => {
         "Sign in with Google to see Antigravity limits.",
       );
       expect(limits.unavailable?.reason).not.toBe("unsupported");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "shares CLI account lookups and invalidates them on token changes, expiry and clear",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const options = { missingToken: true, userId: "google-user-1", cliAccessToken: "cli-a" };
+        const { probe, clear, requests, tokenPath } = yield* fixture(options);
+        const cliPath = path.join(path.dirname(tokenPath), "antigravity-oauth-token");
+        const writeCliToken = (expiry: string) =>
+          fs.writeFileString(
+            cliPath,
+            JSON.stringify({ token: { access_token: options.cliAccessToken, expiry } }),
+          );
+        const userInfoCalls = () =>
+          requests.filter((request) => request.url.endsWith("/userinfo")).length;
+        yield* TestClock.setTime(Date.parse("2026-10-09T12:00:00Z"));
+        yield* writeCliToken("2026-10-09T13:00:00Z");
+        const [first, second] = yield* Effect.all([probe, probe], { concurrency: 2 });
+        expect(first.windows).toHaveLength(4);
+        expect(first).toEqual(second);
+        expect(yield* probe).toEqual(first);
+        expect(userInfoCalls()).toBe(1);
+
+        options.cliAccessToken = "cli-b";
+        options.userId = "google-user-2";
+        yield* writeCliToken("2026-10-09T13:00:00Z");
+        const rotated = yield* probe;
+        expect(rotated.windows).toEqual(first.windows);
+        expect(rotated.credentialFingerprint).not.toBe(first.credentialFingerprint);
+        expect(userInfoCalls()).toBe(2);
+
+        yield* TestClock.setTime(Date.parse("2026-10-09T13:00:00Z"));
+        expect((yield* probe).unavailable?.reason).toBe("probeFailed");
+        expect(userInfoCalls()).toBe(2);
+        yield* writeCliToken("2026-10-09T14:00:00Z");
+        expect((yield* probe).credentialFingerprint).toBe(rotated.credentialFingerprint);
+        expect(userInfoCalls()).toBe(3);
+
+        yield* clear;
+        yield* probe;
+        expect(userInfoCalls()).toBe(4);
+        yield* fs.remove(cliPath);
+        expect((yield* probe).unavailable?.reason).toBe("unsupported");
+        yield* writeCliToken("2026-10-09T14:00:00Z");
+        yield* probe;
+        expect(userInfoCalls()).toBe(5);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("rechecks a failed CLI account lookup at the next probe", () =>
+    Effect.gen(function* () {
+      const options = {
+        authMethod: "oauth-business" as const,
+        missingToken: true,
+        keyringSecret: JSON.stringify({
+          token: { access_token: "access-token", expiry: "2099-01-01T00:00:00Z" },
+        }),
+        userId: "",
+      };
+      const { probe, requests } = yield* fixture(options);
+      const first = yield* probe;
+      options.userId = "google-user-1";
+      const second = yield* probe;
+      expect(second.windows).toEqual(first.windows);
+      expect(second.credentialFingerprint).not.toBe(first.credentialFingerprint);
+      expect((yield* probe).credentialFingerprint).toBe(second.credentialFingerprint);
+      expect(requests.filter((request) => request.url.endsWith("/userinfo"))).toHaveLength(2);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

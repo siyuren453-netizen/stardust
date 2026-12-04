@@ -5,7 +5,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -360,6 +362,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
     | undefined;
+  let cachedCli:
+    | { fingerprint: string; expiresAt: number; account: Deferred.Deferred<Option.Option<string>> }
+    | undefined;
   let generation = 0;
 
   const request = (request: HttpClientRequest.HttpClientRequest) =>
@@ -369,6 +374,47 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.flatMap((response) => response.json),
       Effect.timeout("10 seconds"),
     );
+  const requestAccount = (accessToken: string) =>
+    request(
+      HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
+        HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
+      ),
+    ).pipe(Effect.flatMap(antigravityAccountFingerprint));
+  const lookupCliAccount = Effect.fn("AntigravityUsageProbe.lookupCliAccount")(function* (
+    accessToken: string,
+    expiresAt: number,
+    validThrough: number,
+    startedGeneration: number,
+  ) {
+    const fingerprint = yield* sha256(accessToken);
+    const account = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (cachedCli?.fingerprint === fingerprint && cachedCli.expiresAt > validThrough) {
+          return cachedCli.account;
+        }
+        const entry = {
+          fingerprint,
+          expiresAt,
+          account: Deferred.makeUnsafe<Option.Option<string>>(),
+        };
+        if (generation === startedGeneration) cachedCli = entry;
+        yield* requestAccount(accessToken).pipe(
+          Effect.option,
+          Effect.interruptible,
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (cachedCli === entry && (Exit.isFailure(exit) || Option.isNone(exit.value))) {
+                cachedCli = undefined;
+              }
+            }).pipe(Effect.andThen(Deferred.done(entry.account, exit))),
+          ),
+          Effect.forkDetach,
+        );
+        return entry.account;
+      }),
+    );
+    return yield* Deferred.await(account);
+  });
   const read = Effect.gen(function* () {
     const startedGeneration = generation;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -388,6 +434,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           ? yield* readKeyringSecret
           : undefined;
       if (stored === undefined) {
+        cachedCli = undefined;
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "unsupported",
@@ -395,7 +442,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
       const { token } = yield* decodeCliToken(stored);
-      if (!(Date.parse(token.expiry ?? "") > now + 60_000)) {
+      const expiresAt = Date.parse(token.expiry ?? "");
+      if (!(expiresAt > now + 60_000)) {
+        cachedCli = undefined;
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "probeFailed",
@@ -404,15 +453,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
       accessToken = token.access_token;
-      account = yield* request(
-        HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-          HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
-        ),
-      ).pipe(
-        Effect.flatMap(antigravityAccountFingerprint),
-        Effect.catch(() => sha256(`antigravity-cli\0${token.refresh_token || accessToken}`)),
+      const result = yield* lookupCliAccount(
+        accessToken,
+        expiresAt,
+        now + 60_000,
+        startedGeneration,
       );
+      account = Option.isSome(result)
+        ? result.value
+        : yield* sha256(`antigravity-cli\0${token.refresh_token || accessToken}`);
     } else {
+      cachedCli = undefined;
       const token = yield* fs.readFileString(tokenPath).pipe(Effect.flatMap(decodeTokenFile));
       projectId = token.project_id;
       const fingerprint = yield* sha256(
@@ -432,14 +483,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ).pipe(Effect.flatMap(decodeTokenResponse));
         accessToken = refreshed.access_token;
         // Use Google account IDs to merge accounts across environments; refresh tokens differ per machine.
-        account = yield* request(
-          HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-            HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
-          ),
-        ).pipe(
-          Effect.flatMap(antigravityAccountFingerprint),
-          Effect.orElseSucceed(() => fingerprint),
-        );
+        account = yield* requestAccount(accessToken).pipe(Effect.orElseSucceed(() => fingerprint));
         if (generation === startedGeneration) {
           cached = {
             fingerprint,
@@ -557,6 +601,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     probe,
     clear: Effect.sync(() => {
       cached = undefined;
+      cachedCli = undefined;
       generation++;
     }),
   };

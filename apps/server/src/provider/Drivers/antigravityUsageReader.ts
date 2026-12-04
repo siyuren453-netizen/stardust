@@ -5,6 +5,7 @@ import { pipe } from "effect/Function";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { backgroundSpan } from "@t3tools/shared/observability";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -265,6 +266,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
   path: string,
   sessionId: string,
   fallbackTimestamp: number,
+  stats: { rowsRead: number },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const decode = <A>(evaluate: () => A) =>
@@ -297,6 +299,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
             readonly data: unknown;
           }>(query, [after, pageRows])
           .pipe(Effect.withTracerEnabled(false));
+        stats.rowsRead += rows.length;
         for (const row of rows) {
           // Filter outside SQL to bound scans to one page, including rows without metadata.
           if (step && row.data === null) continue;
@@ -321,9 +324,11 @@ const readDatabase = Effect.fn("readDatabase")(function* (
       : [];
     let trajectoryTimestamp: number | null = null;
     if (tables.has("trajectory_metadata_blob")) {
-      for (const row of yield* sql.unsafe<{ readonly data: unknown }>(
+      const rows = yield* sql.unsafe<{ readonly data: unknown }>(
         "SELECT data FROM trajectory_metadata_blob",
-      )) {
+      );
+      stats.rowsRead += rows.length;
+      for (const row of rows) {
         trajectoryTimestamp ??= yield* decode(() =>
           pipe(blob(row.data), fields, (message) => nested(message, 2), timestamp),
         );
@@ -433,6 +438,30 @@ export const MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES = 2048;
 
 // Guard against small clock skew or mtimes slightly older than an embedded record timestamp.
 const OLD_DATABASE_MTIME_SLACK_MS = 5 * 60 * 1000;
+const SCAN_CONCURRENCY = 8;
+
+interface ScanPath {
+  readonly root: string;
+  readonly path: string;
+  readonly canonicalPath: string;
+}
+
+interface ScanDirectory extends ScanPath {
+  readonly kind: "directory";
+  readonly children: ScanEntry[];
+}
+
+type ScanEntry =
+  | ScanDirectory
+  | (ScanPath & { readonly kind: "database"; readonly hasWal: boolean })
+  | { readonly kind: "error"; readonly path: string };
+
+function* inWalkOrder(entries: readonly ScanEntry[]): Generator<Exclude<ScanEntry, ScanDirectory>> {
+  for (const entry of entries) {
+    if (entry.kind === "directory") yield* inWalkOrder(entry.children);
+    else yield entry;
+  }
+}
 
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = () => new Map<string, CachedDatabase>();
@@ -457,6 +486,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   sinceMs: number,
   cache?: Map<string, CachedDatabase>,
 ) {
+  const startedAt = yield* Clock.currentTimeNanos;
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const roots =
@@ -533,12 +563,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
   };
   const visited = new Set<string>();
-  const readFile = Effect.fn("readAntigravityUsage.readFile")(function* (
-    path: string,
-    hasWal: boolean,
-  ) {
-    if (visited.has(path)) return null;
-    visited.add(path);
+  const stats = { rowsRead: 0, cacheHits: 0, directoriesVisited: 0 };
+  // Per-file fingerprint checks share the scan's timing. Database reads have their own span.
+  const readFile = Effect.fnUntraced(function* (path: string, hasWal: boolean) {
     const fingerprintOf = (file: string) =>
       Effect.tryPromise({
         try: () => NodeFSP.stat(file),
@@ -561,63 +588,114 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
     const cached = cache?.get(path);
     if (cached?.fingerprint === fingerprint) {
-      if (cache !== undefined) {
-        setBoundedAntigravityUsageCacheEntry(cache, path, cached);
-      }
-      return cached.data;
+      stats.cacheHits++;
+      return cached;
     }
-    const data = yield* readDatabase(path, pathService.basename(path, ".db"), stat.mtimeMs).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })),
-    );
-    if (cache !== undefined) {
-      setBoundedAntigravityUsageCacheEntry(cache, path, { fingerprint, data });
-    }
-    return data;
+    const data = yield* readDatabase(
+      path,
+      pathService.basename(path, ".db"),
+      stat.mtimeMs,
+      stats,
+    ).pipe(Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })));
+    return { fingerprint, data };
   });
-  const walk = Effect.fn("antigravityUsageReader.walk")(function* (
-    directory: string,
-    canonicalDirectory: string,
-    root: string,
-  ): Effect.fn.Return<void> {
+  // The outer span records directory counts and total traversal time.
+  const listDirectory = Effect.fnUntraced(function* (directory: ScanDirectory) {
     const entries = yield* Effect.tryPromise({
-      try: () => NodeFSP.readdir(canonicalDirectory, { withFileTypes: true }),
-      catch: (cause) => new AntigravityDatabaseDecodeError({ path: directory, cause }),
+      try: () => NodeFSP.readdir(directory.canonicalPath, { withFileTypes: true }),
+      catch: (cause) => new AntigravityDatabaseDecodeError({ path: directory.path, cause }),
     }).pipe(
       Effect.catch((error) => {
         if ((error.cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
-          errors.push(directory);
+          directory.children.push({ kind: "error", path: directory.path });
         }
         return Effect.succeed(null);
       }),
     );
-    if (entries === null) return;
+    const subdirectories: ScanDirectory[] = [];
+    if (entries === null) return subdirectories;
     entries.sort((a, b) => a.name.localeCompare(b.name));
     const names = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
-      const path = pathService.join(directory, entry.name);
-      const canonicalPath = pathService.join(canonicalDirectory, entry.name);
-      if (entry.isDirectory()) {
-        yield* walk(path, canonicalPath, root);
-      } else if (entry.isFile() && entry.name.endsWith(".db")) {
-        const data = yield* readFile(canonicalPath, names.has(`${entry.name}-wal`)).pipe(
-          Effect.catch(() => {
-            errors.push(path);
-            return Effect.succeed(null);
-          }),
-        );
-        if (data === null) continue;
-        for (const [id, model] of data.models) {
-          rememberModel(models, id, model);
-        }
-        const fileIndex = files.length;
-        files.push({ root, path, records: [] });
-        pending.push({ data, fileIndex });
+      const isDirectory = entry.isDirectory();
+      if (!isDirectory && !(entry.isFile() && entry.name.endsWith(".db"))) continue;
+      const location = {
+        root: directory.root,
+        path: pathService.join(directory.path, entry.name),
+        canonicalPath: pathService.join(directory.canonicalPath, entry.name),
+      };
+      if (isDirectory) {
+        const child: ScanDirectory = { ...location, kind: "directory", children: [] };
+        directory.children.push(child);
+        subdirectories.push(child);
+      } else {
+        directory.children.push({
+          ...location,
+          kind: "database",
+          hasWal: names.has(`${entry.name}-wal`),
+        });
       }
     }
+    return subdirectories;
   });
-  for (const root of roots) {
-    const canonical = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    yield* walk(root, canonical, root).pipe(Effect.annotateSpans(backgroundSpan));
+  const rootEntries = yield* Effect.forEach(
+    roots,
+    (root) =>
+      fileSystem.realPath(root).pipe(
+        Effect.orElseSucceed(() => root),
+        Effect.map((canonicalPath): ScanDirectory => ({
+          kind: "directory",
+          root,
+          path: root,
+          canonicalPath,
+          children: [],
+        })),
+      ),
+    { concurrency: SCAN_CONCURRENCY },
+  );
+  let directories = rootEntries;
+  while (directories.length > 0) {
+    stats.directoriesVisited += directories.length;
+    directories = (yield* Effect.forEach(directories, listDirectory, {
+      concurrency: SCAN_CONCURRENCY,
+    })).flat();
+  }
+  // Preserve depth-first order for aliases, duplicate ownership and conflicting model metadata.
+  const entries = [...inWalkOrder(rootEntries)].filter((entry) => {
+    if (entry.kind === "error") return true;
+    if (visited.has(entry.canonicalPath)) return false;
+    visited.add(entry.canonicalPath);
+    return true;
+  });
+  const enumeratedAt = yield* Clock.currentTimeNanos;
+  const results = yield* Effect.forEach(
+    entries,
+    (entry) =>
+      entry.kind === "error"
+        ? Effect.succeed({ entry, value: null })
+        : readFile(entry.canonicalPath, entry.hasWal).pipe(
+            Effect.map((value) => ({ entry, value })),
+            Effect.orElseSucceed(() => ({
+              entry: { kind: "error" as const, path: entry.path },
+              value: null,
+            })),
+          ),
+    { concurrency: SCAN_CONCURRENCY },
+  ).pipe(Effect.annotateSpans(backgroundSpan));
+  const checkedAt = yield* Clock.currentTimeNanos;
+  for (const { entry, value } of results) {
+    if (entry.kind === "error") {
+      errors.push(entry.path);
+      continue;
+    }
+    if (value === null) continue;
+    if (cache !== undefined)
+      setBoundedAntigravityUsageCacheEntry(cache, entry.canonicalPath, value);
+    if (value.data === null) continue;
+    for (const [id, model] of value.data.models) rememberModel(models, id, model);
+    const fileIndex = files.length;
+    files.push({ root: entry.root, path: entry.path, records: [] });
+    pending.push({ data: value.data, fileIndex });
   }
   if (cache !== undefined) {
     for (const key of cache.keys()) if (!visited.has(key)) cache.delete(key);
@@ -649,5 +727,13 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       files[group.fileIndex]!.records.push(withRateModel(group.record));
     }
   }
+  const finishedAt = yield* Clock.currentTimeNanos;
+  yield* Effect.annotateCurrentSpan({
+    ...stats,
+    databasesFound: visited.size,
+    enumerateMs: Number(enumeratedAt - startedAt) / 1e6,
+    checkDatabasesMs: Number(checkedAt - enumeratedAt) / 1e6,
+    mergeMs: Number(finishedAt - checkedAt) / 1e6,
+  });
   return { files, errors };
 });
