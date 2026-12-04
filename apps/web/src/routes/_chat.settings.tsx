@@ -1,6 +1,3 @@
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -14,8 +11,6 @@ import { useUiText } from "../i18n/useUiText";
 import { SidebarInset } from "../components/ui/sidebar";
 
 import { SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
-import { SettingsSecondaryNav } from "../components/shell/secondary/SettingsSecondaryNav";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -165,9 +160,8 @@ function SettingsContentLayout() {
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   const section = Object.entries(SETTINGS_SECTION_LABELS).find(([path]) => path === pathname)?.[1];
-  const modal = isAppModalPage(pathname);
-  const content = (
-    <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return (
+    <SidebarInset {...contentArea} className="min-h-0 overflow-hidden">
       {pathname === "/settings/accounts" ? null : (
         <PageTopBar
           title={
@@ -178,25 +172,11 @@ function SettingsContentLayout() {
                 : gt("Settings")
           }
           actions={
-            <>
-              {pathname === "/settings/general" ? (
-                <RestoreDeviceDefaultsButton
-                  onRestored={() => setRestoreSignal((value) => value + 1)}
-                />
-              ) : null}
-              {modal ? (
-                <AppRouteModalClose />
-              ) : (
-                <Popover>
-                  <PopoverTrigger render={<Button size="compact" variant="ghost-muted" />}>
-                    {gt("Settings")}
-                  </PopoverTrigger>
-                  <PopoverPopup align="end" width="sm">
-                    <SettingsSecondaryNav />
-                  </PopoverPopup>
-                </Popover>
-              )}
-            </>
+            pathname === "/settings/general" ? (
+              <RestoreDeviceDefaultsButton
+                onRestored={() => setRestoreSignal((value) => value + 1)}
+              />
+            ) : undefined
           }
         />
       )}
@@ -209,17 +189,7 @@ function SettingsContentLayout() {
           </SettingsScopeBoundary>
         )}
       </div>
-    </div>
-  );
-  return modal ? (
-    <AppRouteModal label={gt("Settings")}>
-      <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={pathname} />
-        {content}
-      </div>
-    </AppRouteModal>
-  ) : (
-    <SidebarInset className="min-h-0 overflow-hidden">{content}</SidebarInset>
+    </SidebarInset>
   );
 }
 

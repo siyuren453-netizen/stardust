@@ -9,7 +9,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
-import { AppRouteModal } from "../AppRouteModal";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -151,22 +150,20 @@ it("regroups the list when all models are disabled and enabled again", async () 
   expect(rowSlugs(screen.container)).toEqual(models.map((model) => model.slug));
 });
 
-it("cancels adding or editing a custom model on Escape without closing Settings", async () => {
+it("cancels adding or editing a custom model on Escape", async () => {
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
   await using _screen = await render(
-    <AppRouteModal label="Settings">
+    <section aria-label="Settings">
       {section({ models: [{ ...kept, isCustom: true }], customModels: [kept] })}
-    </AppRouteModal>,
+    </section>,
     { router: "/settings/providers" },
   );
-  const settings = page.getByRole("dialog", { name: "Settings" });
 
   await userEvent.click(page.getByRole("button", { name: "Add custom model" }));
   const addInput = page.getByRole("textbox");
   await userEvent.type(addInput, "draft-model");
   await userEvent.keyboard("{Escape}");
   await expect.element(addInput).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
 
   await userEvent.click(page.getByRole("button", { name: "Edit kept-model", exact: true }));
   const displayName = page.getByRole("textbox", { name: "Display name", exact: true });
@@ -174,13 +171,9 @@ it("cancels adding or editing a custom model on Escape without closing Settings"
   await expect.element(displayName).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(displayName).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).not.toBeInTheDocument();
 });
 
-it("clears the model filter on Escape without closing Settings", async () => {
+it("clears the model filter on Escape", async () => {
   const manyModels = Array.from({ length: 9 }, (_, index) => ({
     slug: `gpt-${index}`,
     name: `GPT ${index}`,
@@ -188,10 +181,9 @@ it("clears the model filter on Escape without closing Settings", async () => {
     capabilities: null,
   }));
   await using _screen = await render(
-    <AppRouteModal label="Settings">{section({ models: manyModels })}</AppRouteModal>,
+    <section aria-label="Settings">{section({ models: manyModels })}</section>,
     { router: "/settings/providers" },
   );
-  const settings = page.getByRole("dialog", { name: "Settings" });
   const filter = page.getByRole("textbox", { name: "Filter models" });
   await userEvent.type(filter, "gpt 1");
   for (const composition of [
@@ -217,8 +209,4 @@ it("clears the model filter on Escape without closing Settings", async () => {
       .element()
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }));
   });
-  await expect.element(settings).toHaveAttribute("data-open");
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).not.toBeInTheDocument();
 });

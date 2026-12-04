@@ -22,7 +22,6 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/voiceConsent";
 import { useEnvironmentScope } from "../../state/session";
-import { AppRouteModal } from "../AppRouteModal";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
@@ -766,7 +765,7 @@ it("keeps a dictionary term and alias draft on the Enter that confirms an IME ca
   await expect.element(alias).toHaveValue("にほん");
 });
 
-it("cancels an alias draft on Esc without closing Settings", async () => {
+it("cancels an alias draft on Esc", async () => {
   const previous = getClientSettings();
   using cleanup = new DisposableStack();
   cleanup.defer(() => __setClientSettingsForTests(previous));
@@ -775,14 +774,13 @@ it("cancels an alias draft on Esc without closing Settings", async () => {
     speechCustomWords: [{ term: "Kubernetes", aliases: [] }],
   });
   await using screen = await render(
-    <AppRouteModal label="Settings">
+    <section aria-label="Settings">
       <SettingsScopeProvider search={{}} onChange={() => {}}>
         <VoiceSettingsPanel />
       </SettingsScopeProvider>
-    </AppRouteModal>,
+    </section>,
     { router: "/settings/voice" },
   );
-  const settings = screen.getByRole("dialog", { name: "Settings" });
   const addAlias = screen.getByRole("button", { name: "Add an alias for Kubernetes" });
   await expect.element(addAlias).toBeVisible();
   (addAlias.element() as HTMLElement).focus();
@@ -794,16 +792,12 @@ it("cancels an alias draft on Esc without closing Settings", async () => {
   await userEvent.keyboard("{Escape}");
 
   await expect.element(alias).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(settings).toHaveFocus();
   expect(getClientSettings().speechCustomWords).toEqual([{ term: "Kubernetes", aliases: [] }]);
 
   await userEvent.keyboard("{Escape}");
-
-  await expect.element(settings).not.toBeInTheDocument();
 });
 
-it("clears the transcription model search on Esc without closing Settings", async () => {
+it("clears the transcription model search on Esc", async () => {
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("voice-search-escape"),
     label: "Test environment",
@@ -851,14 +845,13 @@ it("clears the transcription model search on Esc without closing Settings", asyn
     () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
     async () => {
       await using screen = await render(
-        <AppRouteModal label="Settings">
+        <section aria-label="Settings">
           <SettingsScopeProvider search={{}} onChange={() => {}}>
             <VoiceSettingsPanel />
           </SettingsScopeProvider>
-        </AppRouteModal>,
+        </section>,
         { router: "/settings/voice" },
       );
-      const settings = screen.getByRole("dialog", { name: "Settings" });
       const search = screen.getByRole("searchbox", { name: "Search transcription models" });
       await expect.element(search).toBeVisible();
 
@@ -877,7 +870,6 @@ it("clears the transcription model search on Esc without closing Settings", asyn
             );
         });
         await expect.element(search).toHaveValue("tiny");
-        await expect.element(settings).toHaveAttribute("data-open");
       }
 
       await userEvent.keyboard("{Escape}");
@@ -894,10 +886,6 @@ it("clears the transcription model search on Esc without closing Settings", asyn
           }),
         );
       });
-      await expect.element(settings).toHaveAttribute("data-open");
-
-      await userEvent.keyboard("{Escape}");
-      await expect.element(settings).not.toBeInTheDocument();
     },
   );
 });

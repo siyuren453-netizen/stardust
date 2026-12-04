@@ -13,7 +13,7 @@ import {
   type LimitAccount,
 } from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
-import { PlusIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useUiText } from "../../i18n/useUiText";
@@ -25,8 +25,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
-import { SettingsSecondaryNav } from "../shell/secondary/SettingsSecondaryNav";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { WorkspaceThemeCards } from "../settings/WorkspaceThemeCards";
 import { PageTopBar } from "../shell/PageTopBar";
 import { WorkspaceTag } from "../shell/WorkspaceList";
@@ -132,18 +130,6 @@ export function AccountsAndLimitsPage() {
         }
         actions={
           <>
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button size="icon-sm" variant="ghost-muted" aria-label={text("Settings")} />
-                }
-              >
-                <SettingsIcon />
-              </PopoverTrigger>
-              <PopoverPopup align="end" width="sm">
-                <SettingsSecondaryNav />
-              </PopoverPopup>
-            </Popover>
             <Button
               size="compact"
               variant="ghost-muted"

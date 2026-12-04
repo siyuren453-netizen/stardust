@@ -8,14 +8,6 @@ function isSettingsPage(pathname: string) {
   return pathname === "/settings" || pathname.startsWith("/settings/");
 }
 
-export function isAppModalPage(pathname: string) {
-  return (
-    pathname.startsWith("/settings/") &&
-    pathname !== "/settings/accounts" &&
-    pathname !== "/settings/appearance"
-  );
-}
-
 export function isSidebarUtilityPage(pathname: string) {
   return (
     isSettingsPage(pathname) ||
@@ -46,16 +38,15 @@ type ReturnLocation = {
 };
 
 let mainAppHref: string | null = null;
-let appModalReturnLocation: ReturnLocation | null = null;
 let usageReturnLocation: ReturnLocation | null = null;
 let initialHistoryIndex = 0;
 
-/** Remembers where Settings, Usage, and the utility pages lead back to. */
+/** Remembers where Usage details and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   const record = () => {
     const { pathname } = router.state.location;
-    if (isSettingsPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
+    if (SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     const returnLocation = {
       href,
@@ -64,17 +55,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
         href === router.state.location.href ? router.state.location.state.__TSR_index : null,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
     };
-    appModalReturnLocation = returnLocation;
     if (pathname !== "/usage") usageReturnLocation = returnLocation;
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
   return router.subscribe("onResolved", record);
-}
-
-/** The thread Settings opened over, for views mounted while the modal is open. */
-export function getAppModalReturnThreadTarget() {
-  return appModalReturnLocation?.threadTarget ?? null;
 }
 
 export function getUsageReturnThreadTarget() {
@@ -90,21 +75,20 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Leaves Settings or Usage for the page that opened it. */
-export function useCloseAppModal() {
+/** Leaves Usage details for the page that opened it. */
+export function useCloseUsage() {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const returnLocation =
-      router.state.location.pathname === "/usage" ? usageReturnLocation : appModalReturnLocation;
+    const returnLocation = usageReturnLocation;
     const href = returnLocation?.href ?? mainAppHref ?? "/";
     const returnIndex = returnLocation?.historyIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Stepping back past this document's first entry reloads the page. Written as a negated
     // comparison so a missing (NaN) history index also falls back to client navigation.
     if (!(returnIndex > initialHistoryIndex && steps > 0)) return navigate({ href, replace: true });
-    // Go back to the entry before the return page and push it again: only a push drops the
-    // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
+    // Go back to the entry before the return page and push it again: only a push drops
+    // Usage's entries from forward history, and reusing the old entry avoids a duplicate stop.
     const unsubscribe = router.history.subscribe(() => {
       unsubscribe();
       void navigate({ href });

@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { useUiText } from "../../i18n/useUiText";
+import { SettingsSidebarNav } from "../settings/SettingsSidebarNav";
 import { AssistantSecondaryNav } from "./secondary/AssistantSecondaryNav";
 import { ScheduleSecondaryNav } from "./secondary/ScheduleSecondaryNav";
-import { SettingsSecondaryNav } from "./secondary/SettingsSecondaryNav";
 import { TransferSecondaryNav } from "./secondary/TransferSecondaryNav";
 
 function SecondarySection({ title, children }: { title: string; children: ReactNode }) {
@@ -11,6 +11,24 @@ function SecondarySection({ title, children }: { title: string; children: ReactN
       <h2 className="shell-secondary-heading">{title}</h2>
       <div className="px-2">{children}</div>
     </div>
+  );
+}
+
+function isAssistantPage(pathname: string) {
+  return pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms";
+}
+
+function isSettingsListPage(pathname: string) {
+  return pathname === "/usage" || pathname === "/settings" || pathname.startsWith("/settings/");
+}
+
+/** Whether the left column shows the thread list on this page. */
+export function showsThreadList(pathname: string) {
+  return (
+    !isAssistantPage(pathname) &&
+    !isSettingsListPage(pathname) &&
+    pathname !== "/schedule" &&
+    pathname !== "/transfer"
   );
 }
 
@@ -23,7 +41,7 @@ export function ShellSecondaryNav({
   children: ReactNode;
 }) {
   const text = useUiText();
-  if (pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms") {
+  if (isAssistantPage(pathname)) {
     return <AssistantSecondaryNav />;
   }
   if (pathname === "/schedule") {
@@ -40,12 +58,8 @@ export function ShellSecondaryNav({
       </SecondarySection>
     );
   }
-  if (pathname === "/usage" || pathname === "/settings" || pathname.startsWith("/settings/")) {
-    return (
-      <SecondarySection title={text("Settings")}>
-        <SettingsSecondaryNav />
-      </SecondarySection>
-    );
+  if (isSettingsListPage(pathname)) {
+    return <SettingsSidebarNav pathname={pathname} />;
   }
   return children;
 }

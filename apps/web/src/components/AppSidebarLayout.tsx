@@ -55,9 +55,8 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { ShellSecondaryNav } from "./shell/ShellSecondaryNav";
+import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
 import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
@@ -251,7 +250,7 @@ function registerThreadUndoCommands(
   router: AnyRouter,
   readSidebarVisible: () => boolean,
 ): () => void {
-  const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
+  const threadSidebarShown = () => showsThreadList(router.state.location.pathname);
   const unregister = registerCommands(
     {},
     {

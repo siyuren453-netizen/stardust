@@ -160,10 +160,8 @@ export function closeThreadFindIn(threadKey: string): void {
  * side chat is shown by its parent's route while its pane is open there.
  */
 export function retainThreadFindForRoute(route: {
-  readonly modalPage: boolean;
   readonly threadRef: ScopedThreadRef | null;
 }): void {
-  if (route.modalPage) return;
   const { threadKey } = useThreadFindStore.getState();
   if (threadKey === null) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;

@@ -15,15 +15,13 @@ import {
   resolveParkedThreadTarget,
   threadRouteTargetKey,
 } from "../components/chat/threadKeepAlive";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { SidebarInset } from "../components/ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { AssistantHubPage } from "../custom/AssistantHubPage";
 import { FileTransferPage } from "../custom/FileTransferPage";
 import { PanoramicOverviewPage } from "../custom/PanoramicOverviewPage";
 import { SplitWorkbenchHost } from "../custom/SplitWorkbenchHost";
 import { SystemMetricsPage } from "../custom/SystemMetricsPage";
-import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readThreadShells } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
@@ -81,21 +79,19 @@ const KeepAliveWorkbench = memo(function KeepAliveWorkbench({
 const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
   pageKey,
   active,
-  modalOpen,
 }: {
   readonly pageKey: KeepAliveUtilityPage;
   readonly active: boolean;
-  readonly modalOpen: boolean;
 }) {
   const hidden = !active;
-  const background = hidden || modalOpen;
+  const background = hidden;
   return (
     <div
       data-slot="workspace-utility-slot"
       data-keep-alive-utility={pageKey}
       data-keep-alive-utility-state={active ? "visible" : "hidden"}
       data-keep-alive-hidden={hidden ? "true" : undefined}
-      inert={hidden || modalOpen}
+      inert={hidden}
       aria-hidden={hidden || undefined}
       style={hidden ? HIDDEN_KEEP_ALIVE_STYLE : undefined}
       className={
@@ -124,9 +120,9 @@ const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
 });
 
 function ChatRouteLayout() {
-  // Keep one primary SplitWorkbenchHost + ChatView mounted across utility/modal switches
+  // Keep one primary SplitWorkbenchHost + ChatView mounted across utility switches
   // so returning to a thread (or cold-opening another) skips rebuilding ChatView and Tiptap.
-  const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const shownTarget = useThreadRouteTarget();
   const routeKeepAliveUtilityPage = useMatches({
     select: (matches): KeepAliveUtilityPage | null => {
       for (let index = matches.length - 1; index >= 0; index -= 1) {
@@ -227,18 +223,9 @@ function ChatRouteLayout() {
 
   const effectiveWorkbenchKeepAliveHidden = !workbenchVisible && deferredWorkbenchHidden;
 
-  // Keep the last non-modal keep-alive utility page visible behind Settings.
-  const [backgroundUtilityPage, setBackgroundUtilityPage] = useState<KeepAliveUtilityPage | null>(
-    routeKeepAliveUtilityPage,
-  );
-  if (!modalOpen && backgroundUtilityPage !== routeKeepAliveUtilityPage) {
-    setBackgroundUtilityPage(routeKeepAliveUtilityPage);
-  }
   const activeUtilityPage: KeepAliveUtilityPage | null = workbenchVisible
     ? null
-    : modalOpen
-      ? backgroundUtilityPage
-      : routeKeepAliveUtilityPage;
+    : routeKeepAliveUtilityPage;
 
   const [mountedUtilityPages, setMountedUtilityPages] = useState<{
     readonly overview: boolean;
@@ -260,7 +247,7 @@ function ChatRouteLayout() {
 
   return (
     <>
-      {stableShownTarget?.kind === "server" && !modalOpen ? (
+      {stableShownTarget?.kind === "server" ? (
         <ThreadLinkPrompt threadRef={stableShownTarget.threadRef} />
       ) : null}
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -279,7 +266,7 @@ function ChatRouteLayout() {
           >
             <KeepAliveWorkbench
               target={workbenchTarget}
-              background={modalOpen || effectiveWorkbenchKeepAliveHidden}
+              background={effectiveWorkbenchKeepAliveHidden}
               keepAliveHidden={effectiveWorkbenchKeepAliveHidden}
             />
           </div>
@@ -290,7 +277,6 @@ function ChatRouteLayout() {
               key={pageKey}
               pageKey={pageKey}
               active={activeUtilityPage === pageKey}
-              modalOpen={modalOpen}
             />
           ) : null,
         )}
@@ -299,40 +285,34 @@ function ChatRouteLayout() {
             data-slot="workspace-utility-slot"
             className="relative z-1 flex h-full min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
           >
-            {modalOpen ? <SidebarInset className="h-dvh" /> : <Outlet />}
+            <Outlet />
           </div>
         ) : null}
       </div>
-      {modalOpen ? <Outlet /> : null}
-      <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <GlobalVoiceInputIndicator />
     </>
   );
 }
 
 export const Route = createFileRoute("/_chat")({
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context }) => {
     if (
       context.authGateState.status !== "authenticated" &&
       context.authGateState.status !== "hosted-static"
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,
   // Every match carries the whole location's params, so this layout sees the thread route's too.
-  onEnter: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
-  onStay: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
-  onLeave: () => retainThreadFindForRoute({ modalPage: false, threadRef: null }),
+  onEnter: ({ params }) => retainThreadFindForRouteMatch(params),
+  onStay: ({ params }) => retainThreadFindForRouteMatch(params),
+  onLeave: () => retainThreadFindForRoute({ threadRef: null }),
 });
 
 function retainThreadFindForRouteMatch(
-  modalPage: boolean,
   params: Partial<Record<"environmentId" | "threadId", string>>,
 ) {
   const target = resolveThreadRouteTarget(params);
-  retainThreadFindForRoute({
-    modalPage,
-    threadRef: target?.kind === "server" ? target.threadRef : null,
-  });
+  retainThreadFindForRoute({ threadRef: target?.kind === "server" ? target.threadRef : null });
 }

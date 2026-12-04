@@ -1,4 +1,4 @@
-import "~/index.css";
+﻿import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -6,7 +6,6 @@ import { testUiLocale } from "../../../test/uiLocale";
 import { act, render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { useMemoryProposalNotification } from "./useMemoryProposalNotification";
-import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
@@ -32,7 +31,13 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   ],
   useHasSecretProvidersEnvironment: () => false,
 }));
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+const FEATURED = new Set<string>([
+  "/settings/appearance",
+  "/settings/providers",
+  "/settings/devices",
+  "/settings/diagnostics",
+]);
 
 it("ignores composing keys in the search", async () => {
   await page.viewport(1280, 800);
@@ -42,6 +47,7 @@ it("ignores composing keys in the search", async () => {
     </SidebarProvider>,
     { router: "/settings/general" },
   );
+  await page.getByRole("button", { name: "Search settings" }).click();
   const search = page.getByRole("combobox", { name: "Search settings" });
   await search.fill("theme");
   await expect.element(page.getByRole("option", { name: /Theme/ })).toBeVisible();
@@ -67,49 +73,51 @@ it("ignores composing keys in the search", async () => {
   );
 });
 
-it("Esc clears a search of spaces and a held Esc keeps Settings open", async () => {
-  await using _screen = await render(
-    <AppRouteModal label="Settings">
-      <SidebarProvider defaultOpen>
-        <SettingsSidebarNav pathname="/settings/general" />
-      </SidebarProvider>
-    </AppRouteModal>,
-    { router: "/settings/general" },
+function renderNav(pathname = "/settings/general") {
+  return render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname={pathname} />
+    </SidebarProvider>,
+    { router: pathname },
   );
-  const settings = page.getByRole("dialog", { name: "Settings" });
+}
+
+it("shows the five main sections and folds the rest under More settings", async () => {
+  await page.viewport(1280, 800);
+  await using _screen = await renderNav("/usage");
+  const sections = Array.from(document.querySelectorAll("[data-settings-section]"));
+  expect(sections.map((section) => section.getAttribute("data-settings-section"))).toEqual([
+    "/settings/accounts",
+    "/settings/appearance",
+    "/settings/providers",
+    "/settings/devices",
+    "/settings/diagnostics",
+  ]);
+  expect(sections[0]?.getAttribute("aria-current")).toBe("page");
+  const more = page.getByRole("button", { name: /More settings/ });
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect.element(page.getByRole("link", { name: "Keybindings" })).toBeVisible();
+});
+
+it("Esc clears a search of spaces, then closes the search", async () => {
+  await using _screen = await renderNav();
+  const toggle = page.getByRole("button", { name: "Search settings" });
+  await toggle.click();
   const search = page.getByRole("combobox", { name: "Search settings" });
-  await expect.element(settings).toHaveFocus();
+  await expect.element(search).toHaveFocus();
 
   for (const text of ["theme", "   "]) {
     await search.fill(text);
     await userEvent.keyboard("{Escape}");
     await expect.element(search).toHaveValue("");
     await expect.element(search).toHaveFocus();
-    await act(() =>
-      search.element().dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          repeat: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
-    await expect.element(settings).toHaveAttribute("data-open");
   }
 
   await userEvent.keyboard("{Escape}");
-  await expect.element(settings).not.toBeInTheDocument();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(toggle).toHaveFocus();
 });
-
-function renderNav() {
-  return render(
-    <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
-    </SidebarProvider>,
-    { router: "/settings/general" },
-  );
-}
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {
   await using _screen = await renderNav();
@@ -134,11 +142,19 @@ it("moves Tab through every settings section", async () => {
   try {
     await page.viewport(1280, 800);
     await using _screen = await renderNav();
-    await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
+    page.getByRole("button", { name: "Search settings" }).element().focus();
 
-    const sections = settingsNavGroups(false)
-      .flatMap((group) => group.paths)
-      .map((to) => SETTINGS_SECTION_LABELS[to]);
+    const sections = [
+      "Accounts and limits",
+      "Appearance and colors",
+      "Agents and models",
+      "Phone pairing and remote access",
+      "Performance and system",
+      ...settingsNavGroups(false)
+        .flatMap((group) => group.paths)
+        .filter((to) => !FEATURED.has(to))
+        .map((to) => SETTINGS_SECTION_LABELS[to]),
+    ];
     const tabbed: string[] = [];
     for (let step = 0; step < sections.length; step += 1) {
       await userEvent.tab();
@@ -154,6 +170,8 @@ it("moves Tab through every settings section", async () => {
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {
   await page.viewport(width, 800);
+  setCompactSettings(false);
+  using _compact = { [Symbol.dispose]: () => setCompactSettings(true) };
   await using _screen = await renderNav();
 
   for (const name of ["Agents", "Code", "Connections"]) {
@@ -166,7 +184,9 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     );
   }
   const groups = page.getByRole("group").elements();
-  expect(groups).toHaveLength(settingsNavGroups(false).length);
+  expect(groups).toHaveLength(
+    settingsNavGroups(false).filter((group) => group.paths.some((to) => !FEATURED.has(to))).length,
+  );
   for (const group of groups) {
     const first = group.querySelector("[data-settings-section]")?.textContent;
     const heading = document.getElementById(group.getAttribute("aria-labelledby") ?? "");
@@ -185,6 +205,7 @@ it.each(["light", "dark"] as const)(
     container.dataset.testid = "memory-sidebar-frame";
     container.className = "h-screen w-64 bg-sidebar text-sidebar-foreground";
     memory.pending = [{ id: "pending-proposal" }];
+    setCompactSettings(false);
     try {
       await using screen = await render(
         <SidebarProvider defaultOpen>
@@ -193,7 +214,7 @@ it.each(["light", "dark"] as const)(
         { router: "/settings/memory", container },
       );
       const agents = screen.getByRole("group", { name: "智能体" });
-      const memoryEntry = agents.getByRole("button", { name: /记忆/ });
+      const memoryEntry = agents.getByRole("link", { name: /记忆/ });
       await expect.element(memoryEntry).toBeVisible();
       expect(memoryEntry.element().textContent).toMatch(/记忆\s*1/);
       expect(memoryEntry.element().getAttribute("aria-current")).toBe("page");
@@ -210,6 +231,7 @@ it.each(["light", "dark"] as const)(
         });
       }
     } finally {
+      setCompactSettings(true);
       memory.pending = [];
       document.documentElement.classList.remove("dark");
     }

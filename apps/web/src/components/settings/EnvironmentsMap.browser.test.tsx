@@ -5,7 +5,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { AppRouteModal } from "../AppRouteModal";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import { buildFleetGraph, type FleetEnvironmentInput, fleetStacks } from "./environmentsMap.logic";
@@ -43,33 +42,26 @@ const hub: FleetEnvironmentInput = {
 
 const renderSettingsMap = () =>
   render(
-    <AppRouteModal label="Settings">
+    <section aria-label="Settings">
       <EnvironmentsMap
         onAddEnvironment={() => {}}
         renderSavedEnvironment={() => null}
         renderConnectMachine={() => null}
       />
-    </AppRouteModal>,
+    </section>,
     { router: "/settings/connections" },
   );
 
 describe("EnvironmentsMap", () => {
-  it("clears the selection on Esc before Settings closes", async () => {
+  it("clears the selection on Esc", async () => {
     await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
     const browser = page.getByRole("button", { name: "This browser", exact: true });
 
-    await expect.element(settings).toHaveFocus();
     await browser.click();
     await expect.element(browser).toHaveAttribute("aria-pressed", "true");
     await userEvent.keyboard("{Escape}");
 
     await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    // The close would render in the same commit that cleared the selection.
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
   });
 
   it("clears the selection on Esc when a click does not focus the machine", async () => {
@@ -80,25 +72,20 @@ describe("EnvironmentsMap", () => {
     using _keepFocus = {
       [Symbol.dispose]: () => document.removeEventListener("mousedown", keepFocus, true),
     };
-    const settings = page.getByRole("dialog", { name: "Settings" });
     const browser = page.getByRole("button", { name: "This browser", exact: true });
 
-    await expect.element(settings).toHaveFocus();
     await browser.click();
     await expect.element(browser).toHaveAttribute("aria-pressed", "true");
     await userEvent.keyboard("{Escape}");
 
     await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
   });
 
-  it("clears the selection on Esc from the details before Settings closes", async () => {
+  it("clears the selection on Esc from the details", async () => {
     await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
     const browser = page.getByRole("button", { name: "This browser", exact: true });
     const details = page.getByRole("group", { name: "Details" });
 
-    await expect.element(settings).toHaveFocus();
     await browser.click();
     await expect.element(browser).toHaveAttribute("aria-pressed", "true");
     // Choosing a machine or link inside the details leaves focus on the panel.
@@ -106,13 +93,9 @@ describe("EnvironmentsMap", () => {
     await userEvent.keyboard("{Escape}");
 
     await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
   });
 
-  it("clears a stack's filter on Esc before Settings closes", async () => {
+  it("clears a stack's filter on Esc", async () => {
     const graph = buildFleetGraph({
       clientLabel: "This browser",
       environments: [hub],
@@ -122,7 +105,7 @@ describe("EnvironmentsMap", () => {
     const [stack] = fleetStacks(graph, new Set());
     const onSelect = vi.fn();
     await using _screen = await render(
-      <AppRouteModal label="Settings">
+      <section aria-label="Settings">
         <FleetDetails
           graph={graph}
           stacks={[stack!]}
@@ -138,10 +121,9 @@ describe("EnvironmentsMap", () => {
           renderConnectMachine={() => null}
           onAddEnvironment={() => {}}
         />
-      </AppRouteModal>,
+      </section>,
       { router: "/settings/connections" },
     );
-    const settings = page.getByRole("dialog", { name: "Settings" });
     const filter = page.getByRole("searchbox", { name: "Filter these machines by name" });
 
     await filter.fill("vm-1");
@@ -149,7 +131,6 @@ describe("EnvironmentsMap", () => {
     await userEvent.keyboard("{Escape}");
 
     await expect.element(filter).toHaveValue("");
-    expect(settings.element()).toHaveAttribute("data-open");
     expect(onSelect).not.toHaveBeenCalled();
 
     await filter.fill("vm-1");
@@ -166,12 +147,9 @@ describe("EnvironmentsMap", () => {
           );
       });
       await expect.element(filter).toHaveValue("vm-1");
-      expect(settings.element()).toHaveAttribute("data-open");
     }
 
     await userEvent.keyboard("{Escape}");
     await expect.element(filter).toHaveValue("");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
   });
 });

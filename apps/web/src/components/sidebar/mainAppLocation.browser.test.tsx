@@ -10,7 +10,7 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import {
   startMainAppLocationTracking,
-  useCloseAppModal,
+  useCloseUsage,
   useNavigateToMainApp,
 } from "./mainAppLocation";
 
@@ -29,12 +29,12 @@ const citation: AssistantCitation = {
 };
 
 function ReturnControls() {
-  const closeAppModal = useCloseAppModal();
+  const closeUsage = useCloseUsage();
   const navigateToMainApp = useNavigateToMainApp();
   return (
     <>
-      <button type="button" onClick={() => void closeAppModal()}>
-        Close modal
+      <button type="button" onClick={() => void closeUsage()}>
+        Close usage
       </button>
       <button type="button" onClick={() => void navigateToMainApp()}>
         Back to app
@@ -60,7 +60,7 @@ describe("main app return location", () => {
     using go = vi.spyOn(router.history, "go");
 
     await settled(router, router.navigate({ href: "/usage" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close usage" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
     expect(go).not.toHaveBeenCalled();
   });
@@ -79,7 +79,7 @@ describe("main app return location", () => {
       return router.state.location.href;
     };
 
-    const closingUsage = await returnLocation("/usage", "Close modal");
+    const closingUsage = await returnLocation("/usage", "Close usage");
     const sidebarBack = await returnLocation("/pull-requests", "Back to app");
 
     expect({ closingUsage, sidebarBack }).toEqual({
@@ -88,38 +88,14 @@ describe("main app return location", () => {
     });
   });
 
-  it("leaves no stop on Settings for history back after it closes", async () => {
-    const otherThreadPath = "/environment-one/thread-two";
+  it("returns from Usage details to the settings page that opened it", async () => {
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
-    await settled(router, router.navigate({ href: otherThreadPath }));
-    await settled(router, router.navigate({ href: "/settings/general" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
-
-    router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
-    router.history.back();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-    router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
-    router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
-  });
-
-  it("returns from provider settings to Usage and then to the originating thread", async () => {
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
-    const router = screen.router!;
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-    const back = screen.getByRole("button", { name: "Close modal" });
-
+    await settled(router, router.navigate({ href: "/settings/accounts" }));
     await settled(router, router.navigate({ href: "/usage" }));
-    await settled(router, router.navigate({ href: "/settings/providers" }));
-    await back.click();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/usage"));
-    await back.click();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await userEvent.click(screen.getByRole("button", { name: "Close usage" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/accounts"));
   });
 });

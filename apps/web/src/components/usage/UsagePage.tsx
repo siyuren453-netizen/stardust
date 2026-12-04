@@ -96,7 +96,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { useCloseAppModal } from "../sidebar/mainAppLocation";
+import { useCloseUsage } from "../sidebar/mainAppLocation";
 import { isElectron } from "~/env";
 import { UsageDiskChip } from "./UsageDiskChip";
 import { UsageLimitsSection } from "./UsageLimits";
@@ -221,7 +221,7 @@ export function UsagePage() {
   const metric = preferences.metric === "disk" ? "cost" : preferences.metric;
   const showingLimits = metric === "limits";
   const navigate = useNavigate();
-  const closeUsage = useCloseAppModal();
+  const closeUsage = useCloseUsage();
   const [motionTick, setMotionTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());

@@ -66,18 +66,17 @@ describe("thread find store", () => {
     detach();
   });
 
-  it("keeps find over Settings and Usage, and closes it on any other route", () => {
+  it("keeps find on its thread's route and closes it on any other route", () => {
     setup();
     openThreadFindOnQuery(threadKey, { query: "x" });
-    retainThreadFindForRoute({ modalPage: false, threadRef });
-    retainThreadFindForRoute({ modalPage: true, threadRef: null });
+    retainThreadFindForRoute({ threadRef });
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "x" });
 
-    retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
+    retainThreadFindForRoute({ threadRef: otherRef });
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey: null, query: "" });
 
     openThreadFindOnQuery(threadKey, { query: "x" });
-    retainThreadFindForRoute({ modalPage: false, threadRef: null });
+    retainThreadFindForRoute({ threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });
 
@@ -85,18 +84,17 @@ describe("thread find store", () => {
     setup();
     const unhost = hostRightPanel(otherRef, threadRef);
     openThreadFindOnQuery("env-1:thread-2", { query: "x" });
-    retainThreadFindForRoute({ modalPage: true, threadRef: null });
-    retainThreadFindForRoute({ modalPage: false, threadRef });
+    retainThreadFindForRoute({ threadRef });
     expect(useThreadFindStore.getState()).toMatchObject({
       threadKey: "env-1:thread-2",
       query: "x",
     });
     // A route to the side chat itself shows it too, even while its pane is still hosted.
-    retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
+    retainThreadFindForRoute({ threadRef: otherRef });
     expect(useThreadFindStore.getState().threadKey).toBe("env-1:thread-2");
 
     unhost();
-    retainThreadFindForRoute({ modalPage: false, threadRef });
+    retainThreadFindForRoute({ threadRef });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });
 });

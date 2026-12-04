@@ -28,7 +28,7 @@ function useThreadFind(input: Parameters<typeof useOfficialThreadFind>[0]) {
   const reader = useRef<ThreadFindPositionReader | null>(null);
   const key = input.thread ? scopedThreadKey(input.thread) : null;
   useLayoutEffect(() => {
-    retainThreadFindForRoute({ modalPage: false, threadRef: input.enabled ? input.thread : null });
+    retainThreadFindForRoute({ threadRef: input.enabled ? input.thread : null });
     if (!key) return;
     return attachThreadFindTimeline({
       threadKey: key,

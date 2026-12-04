@@ -9,7 +9,7 @@ import {
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-import { isAppModalPage, isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
+import { isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useThreadShells } from "../state/entities";
 import { threadFamilies } from "../state/threads";
@@ -32,10 +32,7 @@ const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
 
 export function isDedicatedDockPath(pathname: string): boolean {
   return (
-    pathname === "/overview" ||
-    isSidebarUtilityPage(pathname) ||
-    isAppModalPage(pathname) ||
-    pathname.startsWith("/bots/")
+    pathname === "/overview" || isSidebarUtilityPage(pathname) || pathname.startsWith("/bots/")
   );
 }
 

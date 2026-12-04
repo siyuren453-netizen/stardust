@@ -2,12 +2,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../../test/render";
-import { AppRouteModal } from "../AppRouteModal";
 import { OpenSourceLicensesPanel } from "./OpenSourceLicenses";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
-it("Esc in the license search closes it without closing Settings", async () => {
+it("Esc in the license search closes it", async () => {
   const entry = {
     bundles: ["web"],
     kind: "package",
@@ -24,12 +23,11 @@ it("Esc in the license search closes it without closing Settings", async () => {
       : realFetch(input, init),
   );
   await using _screen = await render(
-    <AppRouteModal label="Settings">
+    <section aria-label="Settings">
       <OpenSourceLicensesPanel />
-    </AppRouteModal>,
+    </section>,
     { router: "/settings/open-source-licenses" },
   );
-  const settings = page.getByRole("dialog", { name: "Settings" });
   const search = page.getByRole("searchbox", { name: "Search open-source licenses" });
   const openSearch = async () => {
     const button = page.getByRole("button", { name: "Search open-source licenses" });
@@ -43,19 +41,13 @@ it("Esc in the license search closes it without closing Settings", async () => {
 
   await userEvent.keyboard("{Escape}");
 
-  await expect.element(settings).toHaveAttribute("data-open");
   await expect.element(search).not.toBeInTheDocument();
-  await expect.element(settings).toHaveFocus();
 
   await openSearch();
   await expect.element(search).toHaveValue("");
   await userEvent.keyboard("{Escape}");
 
-  await expect.element(settings).toHaveAttribute("data-open");
   await expect.element(search).not.toBeInTheDocument();
-  await expect.element(settings).toHaveFocus();
 
   await userEvent.keyboard("{Escape}");
-
-  await expect.element(settings).not.toBeInTheDocument();
 });
