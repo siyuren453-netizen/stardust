@@ -1,3 +1,4 @@
+import { AssistantWorkspaceContext } from "../../custom/assistantWorkspaceContext";
 import { m } from "~/i18n/messages";
 import { useUiText } from "~/i18n/useUiText";
 import { DraftPersistenceNotice } from "./DraftPersistenceNotice";
@@ -2833,6 +2834,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const assistantWorkspace = use(AssistantWorkspaceContext);
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -4151,7 +4153,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
                               ? uiText("Enable a provider in Settings to send a message")
-                              : (offeredPromptSuggestion ??
+                              : (assistantWorkspace?.composerPlaceholder ??
+                                offeredPromptSuggestion ??
                                 (isMobileViewport
                                   ? gt("Tell Stardust your idea...")
                                   : uiText(DEFAULT_COMPOSER_PLACEHOLDER)))
@@ -4249,6 +4252,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
                   >
                     {props.footerLeading}
+                    {assistantWorkspace?.liveToggle}
                   </div>
                 ) : null}
                 <div

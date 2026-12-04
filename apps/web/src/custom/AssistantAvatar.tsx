@@ -1,3 +1,4 @@
+import { AgentStatusRing, type AgentStatus } from "../components/shell/AgentStatusMark";
 import type { AssistantPreset } from "@t3tools/contracts";
 import { useRef, useState, type PointerEvent } from "react";
 
@@ -279,6 +280,7 @@ export function AssistantAvatar({
   interactive = false,
   pokeable = false,
   hideStatusDot = false,
+  statusRing,
   className,
 }: {
   preset?: AssistantPreset | undefined;
@@ -289,6 +291,7 @@ export function AssistantAvatar({
   interactive?: boolean;
   pokeable?: boolean;
   hideStatusDot?: boolean;
+  statusRing?: AgentStatus;
   className?: string;
 }) {
   const t = useAssistantText();
@@ -378,7 +381,8 @@ export function AssistantAvatar({
           </span>
         </span>
       </span>
-      {statusTone && !hideStatusDot ? (
+      {statusRing ? <AgentStatusRing status={statusRing} /> : null}
+      {statusTone && !hideStatusDot && !statusRing ? (
         <span
           aria-hidden
           data-bot-status={mood}

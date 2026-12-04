@@ -67,6 +67,18 @@ export function getDefaultOrchestratorTemplates(
 
 const ORCHESTRATOR_ROOMS_ZH_CN = {
   // Built-in default orchestrator templates
+  "Room members count": "房间成员 {count}",
+  "Round progress": "上限 {max} 轮 · 已跑 {current} 轮",
+  "Round limit": "轮数上限 {count}",
+  "Continue discussion": "再来一轮",
+  "Room options": "房间选项",
+  "Discussion summary": "讨论总结",
+  "Room reply": "回应",
+  "Mention participants": "提及成员",
+  "Could not attach images": "无法添加图片",
+  "Remove image": "移除 {name}",
+  "No available room members": "当前没有可以参与讨论的成员",
+  "Room follow-up placeholder": "补充追问，发出后再讨论一轮；@成员 只问它，@所有人 让大家都回答",
   "Default template decompose title": "拆解并并行推进",
   "Default template decompose tag": "规划",
   "Default template decompose content":
@@ -230,7 +242,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
 
   // Participants editor
   "Participants limit hint": "建议配置 2–5 位成员（最多 5 位）",
-  "Add participant": "添加成员",
+  "Add participant": "加成员",
   "Edit participant": "编辑成员",
   "Remove participant": "移除成员",
   "Participant name": "成员昵称",
@@ -312,6 +324,19 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
 export type OrchestratorRoomsCopyKey = keyof typeof ORCHESTRATOR_ROOMS_ZH_CN;
 
 const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, string>> = {
+  "Room members count": "Room members {count}",
+  "Round progress": "Limit {max} rounds · {current} complete",
+  "Round limit": "Round limit {count}",
+  "Continue discussion": "Discuss another round",
+  "Room options": "Room options",
+  "Discussion summary": "Discussion summary",
+  "Room reply": "Reply",
+  "Mention participants": "Mention participants",
+  "Could not attach images": "Could not attach images",
+  "Remove image": "Remove {name}",
+  "No available room members": "No available room members",
+  "Room follow-up placeholder":
+    "Ask a follow-up to continue. @mention a member or use @all to ask everyone.",
   "Default template decompose title": "Decompose and parallelize",
   "Default template decompose tag": "Plan",
   "Default template decompose content":

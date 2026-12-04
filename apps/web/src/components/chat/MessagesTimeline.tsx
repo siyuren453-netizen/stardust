@@ -1,3 +1,4 @@
+import type { ModelSelection } from "@t3tools/contracts";
 import { useUiText } from "~/i18n/useUiText";
 import { timelineLabel } from "~/i18n/timelineLabel";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -350,6 +351,9 @@ interface MessagesTimelineProps {
   assistantName?: string | undefined;
   /** Hide thinking, reasoning, and tool-call work logs inside dedicated assistant chats. */
   assistantConversationMode?: boolean;
+  assistantResponseAvatar?: ReactNode;
+  assistantResponseFooter?: ReactNode;
+  assistantResponseModel?: ModelSelection | undefined;
   providers?: ReadonlyArray<ServerProvider>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
@@ -456,6 +460,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   runs: runsProp,
   assistantName,
   assistantConversationMode = false,
+  assistantResponseAvatar,
+  assistantResponseFooter,
+  assistantResponseModel,
   providers = EMPTY_PROVIDERS,
   anchorMessageId,
   onAnchorReady,
@@ -1193,7 +1200,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const latestAssistantRow = assistantResponseFooter
+    ? visibleRawRows.findLast((row) => row.kind === "message" && row.message.role === "assistant")
+    : undefined;
   const sharedState: TimelineRowSharedState = {
+    assistantResponseAvatar,
+    assistantResponseModel,
     pendingApprovals: pendingApprovalsByRequestId,
     approvalsInTaskTrail,
     respondingRequestIds,
@@ -1501,6 +1513,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               onEnterAnimationEnd={handleMessageEnterAnimationEnd}
             />
           </AudioPreviewUnmountContext>
+          {latestAssistantRow?.id === item.id ? assistantResponseFooter : null}
         </div>
       </div>
     </TimelineRowCtx>

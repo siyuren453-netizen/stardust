@@ -1,3 +1,4 @@
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { useUiText } from "~/i18n/useUiText";
 import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
@@ -62,6 +63,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !keepAliveHidden && row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
+  const author =
+    (row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
+    ctx.assistantName ||
+    "Stardust";
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
@@ -69,11 +74,35 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>
-          {(row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
-            ctx.assistantName ||
-            "Stardust"}
-        </MessageAuthorHeading>
+        <div
+          className={cn(
+            ctx.assistantResponseAvatar &&
+              "mb-1.5 flex items-center gap-2 text-xs text-muted-foreground",
+          )}
+        >
+          {ctx.assistantResponseAvatar}
+          <MessageAuthorHeading>{author}</MessageAuthorHeading>
+          {ctx.assistantResponseAvatar ? (
+            <span aria-hidden className="font-semibold text-foreground">
+              {author}
+            </span>
+          ) : null}
+          {ctx.assistantResponseModel ? (
+            <>
+              <span>
+                {formatModelSlugName(ctx.assistantResponseModel.model)}
+                {ctx.assistantResponseModel.options
+                  ?.filter((option) => option.id === "reasoningEffort")
+                  .map((option) => " \u00b7 " + String(option.value))}
+              </span>
+              <time dateTime={row.message.createdAt}>
+                {new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(
+                  new Date(row.message.createdAt),
+                )}
+              </time>
+            </>
+          ) : null}
+        </div>
         <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}

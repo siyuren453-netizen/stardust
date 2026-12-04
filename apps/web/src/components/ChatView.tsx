@@ -512,7 +512,16 @@ type ChatViewProps =
       threadId: ThreadId;
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
-      assistantConversation?: { header: ReactNode; name: string; greeting: ReactNode } | undefined;
+      assistantConversation?:
+        | {
+            header: ReactNode;
+            name: string;
+            greeting: ReactNode;
+            commands?: ReactNode;
+            responseAvatar?: ReactNode;
+            responseFooter?: ReactNode;
+          }
+        | undefined;
       forceExpandedMobileComposer?: boolean;
       /** A side chat borrows its parent's inspector. A split chat has its own. */
       embedded?: SideChatParentPanel | "split";
@@ -4386,7 +4395,10 @@ export default function ChatView(props: ChatViewProps) {
             <div
               {...conversationArea}
               data-chat-conversation-area="true"
-              className="relative flex min-h-0 flex-1 flex-col bg-background"
+              className={cn(
+                "relative flex min-h-0 flex-1 flex-col",
+                assistantConversation ? "bg-card" : "bg-background",
+              )}
             >
               {embedded || assistantConversation ? null : (
                 <StardustParticles busy={isWorking || isHiddenThread} />
@@ -4465,6 +4477,11 @@ export default function ChatView(props: ChatViewProps) {
                       : undefined)
                   }
                   assistantConversationMode={assistantConversation !== undefined}
+                  assistantResponseAvatar={assistantConversation?.responseAvatar}
+                  assistantResponseFooter={assistantConversation?.responseFooter}
+                  assistantResponseModel={
+                    assistantConversation ? activeThread?.modelSelection : undefined
+                  }
                   latestRun={activeActivityRun}
                   usageLimitRunId={usageLimitRunId}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
@@ -4547,6 +4564,7 @@ export default function ChatView(props: ChatViewProps) {
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
+                  {assistantConversation?.commands}
                   {isDraftHeroState ? (
                     <div className="relative mb-2 sm:mb-3">
                       <div
