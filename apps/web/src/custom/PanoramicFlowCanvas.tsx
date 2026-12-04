@@ -18,6 +18,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { ProjectFavicon } from "../components/ProjectFavicon";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
+import {
+  AgentStatusMark,
+  AgentStatusRing,
+  type AgentStatus,
+} from "../components/shell/AgentStatusMark";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { observeResize } from "../lib/observeResize";
@@ -216,15 +221,24 @@ function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null
   return isNarrow;
 }
 
+function toAgentStatus(column: PanoramicColumnId): AgentStatus {
+  if (column === "running") return "running";
+  if (column === "needs_you") return "waiting";
+  if (column === "error") return "error";
+  return "idle";
+}
+
 function PanoramicStatusMark({
   column,
   labelKey,
   size = "md",
+  providerDisplay,
   className,
 }: {
   readonly column: PanoramicColumnId;
   readonly labelKey?: PanoramicThreadStatus["labelKey"] | undefined;
   readonly size?: "sm" | "md" | undefined;
+  readonly providerDisplay?: PanoramicProviderDisplay | undefined;
   readonly className?: string | undefined;
 }) {
   if (column === "running") {
@@ -232,11 +246,23 @@ function PanoramicStatusMark({
       <span
         aria-hidden
         data-status-dot="running"
-        className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
+        className={cn(
+          "inline-grid shrink-0 place-items-center",
+          providerDisplay ? "size-5.5" : size === "sm" ? "size-3.5" : "size-4",
+          className,
+        )}
       >
-        <span
-          className={size === "sm" ? "size-[7px] rounded-full bg-(--glimmer-lamp)" : "glimmer-lamp"}
-        />
+        {providerDisplay ? (
+          <AgentStatusMark
+            driverKind={providerDisplay.driverKind}
+            displayName={providerDisplay.displayName}
+            status="running"
+          />
+        ) : (
+          <span className="relative inline-block size-3.5 shrink-0">
+            <AgentStatusRing status="running" />
+          </span>
+        )}
       </span>
     );
   }
@@ -728,8 +754,19 @@ function SessionFlowCard({
         cardSurfaceClassName(highlighted, dimmed, isCardRunning, status.column),
       )}
     >
-      <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5">
-        <PanoramicStatusMark column={status.column} labelKey={status.labelKey} />
+      <div
+        className={cn(
+          "grid min-w-0 items-center gap-x-1.5",
+          status.column === "running"
+            ? "grid-cols-[22px_minmax(0,1fr)_auto]"
+            : "grid-cols-[14px_minmax(0,1fr)_auto]",
+        )}
+      >
+        <PanoramicStatusMark
+          column={status.column}
+          labelKey={status.labelKey}
+          providerDisplay={status.column === "running" ? providerDisplay : undefined}
+        />
 
         <SharedTooltipTrigger
           label={title}
@@ -835,7 +872,9 @@ function SessionFlowCard({
           </span>
           {subagentSummary.running > 0 ? (
             <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-1.5 py-0.5 font-medium text-(--glimmer-lamp-text)">
-              <span aria-hidden className="glimmer-lamp-sm" />
+              <span aria-hidden className="relative inline-block size-3 shrink-0">
+                <AgentStatusRing status="running" />
+              </span>
               {t("Subagent summary running", { count: subagentSummary.running })}
             </span>
           ) : null}
@@ -907,25 +946,22 @@ function SubagentCapsuleCard({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onHoverChange(null);
       }}
       className={cn(
-        "group/subagent relative grid min-h-8 w-full min-w-0 grid-cols-[14px_auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        "group/subagent relative grid min-h-8 w-full min-w-0 grid-cols-[22px_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150",
         cardSurfaceClassName(highlighted, dimmed, isRunning, child.status.column),
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}
     >
-      <PanoramicStatusMark
-        column={child.status.column}
-        labelKey={child.status.labelKey}
-        size="sm"
-      />
-      <ProviderInstanceIcon
-        driverKind={providerDisplay.driverKind}
-        displayName={providerDisplay.displayName}
-        accentColor={providerDisplay.accentColor}
-        acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
-        acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
-        size="compact"
-        iconClassName="size-3"
-      />
+      <span
+        aria-hidden
+        data-status-dot={child.status.column}
+        className="inline-grid size-5.5 shrink-0 place-items-center"
+      >
+        <AgentStatusMark
+          driverKind={providerDisplay.driverKind}
+          displayName={providerDisplay.displayName}
+          status={toAgentStatus(child.status.column)}
+        />
+      </span>
       <SharedTooltipTrigger
         label={title}
         render={

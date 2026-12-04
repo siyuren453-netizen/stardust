@@ -470,4 +470,41 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(dialog).toHaveAttribute("data-open");
     await expect.element(name).toHaveValue("My draft");
   });
+
+  it("omits duplicate enabled count in topbar, renders real history icons, and neutralizes last-run badge when paused", async () => {
+    setup();
+    state.tasks = [
+      {
+        ...task,
+        enabled: false,
+        nextRunAt: null,
+        lastRunAt: "2026-09-17T08:00:00.000Z",
+        lastRunStatus: "succeeded",
+      },
+      {
+        ...task,
+        id: ScheduledTaskId.make("active-run"),
+        title: "Live sync",
+        enabled: true,
+        nextRunAt: "2026-09-17T09:30:00.000Z",
+        lastRunAt: "2026-09-17T08:30:00.000Z",
+        lastRunStatus: "running",
+      },
+    ];
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings />
+      </RegistryContext.Provider>,
+    );
+
+    expect(screen.container.textContent).not.toContain("enabled");
+    expect(screen.container.textContent).not.toContain("?");
+    await expect.element(screen.getByText(/Next run at /)).toBeVisible();
+    await expect.element(screen.getByText("Last run: Succeeded")).toBeVisible();
+
+    const pausedBadge = screen.getByText("Last run: Succeeded").element();
+    expect(pausedBadge.className).not.toContain("text-success-foreground");
+  });
 });

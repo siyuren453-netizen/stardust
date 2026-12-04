@@ -64,6 +64,7 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  subagentsControl?: ReactNode | undefined;
   swarmBoardControl?: ReactNode | undefined;
   branch?: string | null;
   waiting?: "approval" | "input" | undefined;
@@ -93,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  subagentsControl,
   swarmBoardControl,
   branch,
   waiting,
@@ -394,6 +396,7 @@ export const ChatHeader = memo(function ChatHeader({
         }
         tags={
           <>
+            {subagentsControl}
             {activeProject ? (
               <>
                 <div
@@ -438,11 +441,11 @@ export const ChatHeader = memo(function ChatHeader({
               <SharedTooltipTrigger
                 label={branch}
                 render={
-                  <span className="hidden h-5.5 min-w-0 shrink-0 items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground sm:inline-flex" />
+                  <span className="hidden h-5.5 min-w-0 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground sm:inline-flex" />
                 }
               >
                 <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-                <span className="max-w-24 truncate">{branch}</span>
+                <span className="min-w-0 max-w-24 truncate">{branch}</span>
               </SharedTooltipTrigger>
             ) : null}
             {waiting ? (

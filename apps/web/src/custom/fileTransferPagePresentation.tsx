@@ -30,6 +30,8 @@ export const DROPBOX_ITEMS_INITIAL_LIMIT = 60;
 
 export const DROPBOX_ITEMS_LOAD_STEP = 60;
 
+export const WIDE_SPLIT_BREAKPOINT_PX = 900;
+
 export type ActiveTab = "host-fs" | "dropbox";
 
 export type DragZone = "host-fs" | "dropbox" | null;

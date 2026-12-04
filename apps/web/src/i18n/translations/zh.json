@@ -21692,5 +21692,7 @@
   "ee8a204a6fc14e05": "运行中 · 已跑 {minutes} 分 {seconds} 秒",
   "49264c1df2b760de": "运行中 · 已跑 {hours} 时 {minutes} 分",
   "cd8914e9e47f8232": "子代理 {total} · {running} 运行中",
-  "9acea84eda6bfc3c": "子代理 {total}"
+  "9acea84eda6bfc3c": "子代理 {total}",
+  "a4d8aac12925aad0": "下次运行 {time}",
+  "9c3ce232af2a94cf": "上次运行：{status}"
 }

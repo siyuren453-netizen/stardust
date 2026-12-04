@@ -1392,7 +1392,6 @@ export function PanoramicOverviewPage() {
       threads={threads}
       online={targets.length > 0}
       providerFor={(thread) => resolveThreadProviderInfo(thread, entries)}
-      flow={<PanoramicFlowView />}
     />
   );
 }

@@ -28,5 +28,23 @@ describe("resolveThreadSyncPhase", () => {
         hasError: false,
       }),
     ).toBe("syncing");
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: true,
+        shellExists: true,
+        status: "synchronizing",
+        hasError: false,
+        emptyThread: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: true,
+        shellExists: true,
+        status: "cached",
+        hasError: true,
+        emptyThread: true,
+      }),
+    ).toBe("failed");
   });
 });

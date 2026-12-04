@@ -271,6 +271,7 @@ describe("ChatSwitchKeepAlive", () => {
 
     for (const { path, key } of [
       { path: "/overview", key: "overview" },
+      { path: "/board", key: "board" },
       { path: "/bots", key: "bots" },
       { path: "/transfer", key: "transfer" },
       { path: "/metrics", key: "metrics" },
