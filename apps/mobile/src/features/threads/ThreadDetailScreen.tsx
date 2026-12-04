@@ -267,6 +267,7 @@ import {
   FailureDiagnosticCard,
   ModelFallbackBanner,
   QuickPromptsSheet,
+  ThreadQuotaPill,
   ThreadSwarmPill,
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
@@ -2451,6 +2452,19 @@ function ThreadDetailBody(
                               />
                             </Pressable>
                           ) : null}
+                          <ThreadQuotaPill
+                            environmentId={props.environmentId}
+                            serverConfig={props.serverConfig}
+                            activeSelection={props.selectedThread.modelSelection}
+                            activeModelLabel={activeThreadModelLabel}
+                            connected={props.connectionStateLabel === "connected"}
+                            appearance={themeAppearance}
+                            onOpenModelPicker={
+                              props.canOperateThread
+                                ? () => handleOpenQuickModelPicker()
+                                : undefined
+                            }
+                          />
                           <View className="flex-1" />
                           <ContextUsagePill
                             state={contextLiquidState}
