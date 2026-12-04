@@ -30,7 +30,7 @@ describe("WindowsDesktopPolish", () => {
   it("resolves Glimmer Windows titleBarOverlay with transparent surface and dark/light symbol colors", () => {
     expect(resolveWindowsTitleBarOverlay(false)).toEqual({
       color: "#00000000",
-      height: 40,
+      height: 46,
       symbolColor: "#3A474E",
     });
     expect(resolveWindowsTitleBarOverlay(true, 44)).toEqual({

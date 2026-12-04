@@ -58,7 +58,7 @@ import {
   sharedWindowsTrayKeepAlive,
 } from "./WindowsDesktopPolish.ts";
 
-const TITLEBAR_HEIGHT = 40;
+const TITLEBAR_HEIGHT = 46;
 
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
@@ -72,8 +72,8 @@ class DesktopShutdownPreparationError extends Schema.TaggedError<DesktopShutdown
   "DesktopShutdownPreparationError",
   { cause: Schema.Defect() },
 ) {}
-// Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
-const MACOS_WORKSPACE_TOPBAR_HEIGHT = 40;
+// Match --workspace-topbar-height in glimmerShell.css; native macOS buttons stay 14 points at any zoom.
+const MACOS_WORKSPACE_TOPBAR_HEIGHT = 46;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
@@ -972,7 +972,10 @@ export const make = Effect.gen(function* () {
     };
     window.on("minimize", enterBackgroundLowPower);
     window.on("hide", enterBackgroundLowPower);
-    window.on("restore", cancelHiddenCacheTrim);
+    window.on("restore", () => {
+      cancelHiddenCacheTrim();
+      sendWindowFrameState();
+    });
     window.on("show", cancelHiddenCacheTrim);
     window.on("focus", cancelHiddenCacheTrim);
     window.on("close", (event) => {
