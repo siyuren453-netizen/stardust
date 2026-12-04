@@ -31,6 +31,12 @@ const operations = [
   { name: "antigravityAuthSupport.handleStdoutLine", fast: 7068, slow: 0, bytes: 379 },
   { name: "orchestrationV2.EventSink.write", fast: 9933, slow: 341, bytes: 591 },
   { name: "orchestrationV2.EventSink.providerBatch", fast: 6407, slow: 1621, bytes: 445 },
+  {
+    name: "resourceTelemetry.desktopTelemetryReceiver.recordSampleHealth",
+    fast: 1273,
+    slow: 0,
+    bytes: 401,
+  },
 ] as const;
 
 const start = 1_764_800_000_000_000_000n;
