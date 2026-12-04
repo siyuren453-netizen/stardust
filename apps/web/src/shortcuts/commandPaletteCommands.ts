@@ -107,7 +107,7 @@ export function installCommandPaletteCommands(
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        void router.navigate({ to: "/overview" });
+        void router.navigate({ to: "/board" });
       },
       "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
       "filePicker.toggle": toggleOverlay("filePicker.toggle"),

@@ -2,7 +2,6 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { appendComposerSnippet } from "./activeComposerRegistry";
 import { buildAssistantGroups } from "./assistantHub.logic";
 import { buildOrchestratorDispatchPrompt } from "./orchestratorRooms";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -13,8 +12,8 @@ import {
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { PlusIcon, BotIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { BotIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { AgentStatusMark } from "../components/shell/AgentStatusMark";
 import { PageTopBar } from "../components/shell/PageTopBar";
@@ -41,10 +40,9 @@ import {
   findWebRetrySourceUserMessage,
 } from "./FailureDiagnosticCard";
 import type { PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
+import { buildOverviewTaskGroups, type OverviewGroup } from "./overviewTaskList.logic";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 import { useOverviewText } from "./i18n/overviewText";
-
-type OverviewGroup = "needs_you" | "running" | "done" | "error";
 
 function OverviewTaskRow({
   thread,
@@ -188,26 +186,18 @@ export function OverviewTaskList({
   threads,
   providerFor,
   online,
-  flow,
 }: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly providerFor: (thread: EnvironmentThreadShell) => PanoramicProviderDisplay;
   readonly online: boolean;
-  readonly flow: ReactNode;
 }) {
   const text = useUiText();
+  const { t: overviewText } = useOverviewText();
   const navigate = useNavigate();
   const projects = useProjects();
   const { defaultProjectRef, handleNewThread } = useHandleNewThread();
-  const [view, setView] = useState<"all" | OverviewGroup | "flow">("all");
-  const groups = { needs_you: [], running: [], done: [], error: [] } as Record<
-    OverviewGroup,
-    {
-      thread: EnvironmentThreadShell;
-      status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
-    }[]
-  >;
-  const activeProjects = new Set<string>();
+  const [view, setView] = useState<"all" | OverviewGroup>("all");
+  const groups = buildOverviewTaskGroups(threads);
   const projectNames = new Map(
     projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project.title]),
   );
@@ -216,19 +206,6 @@ export function OverviewTaskList({
   const butler = threads.find(
     (thread) => thread.assistantProfile?.kind === "butler" && thread.archivedAt === null,
   );
-  for (const thread of threads) {
-    const status = classifyPanoramicThreadStatus(thread);
-    if (!status || (status.column === "done" && thread.latestRun?.status !== "completed")) continue;
-    groups[status.column].push({ thread, status });
-    if (status.column !== "done") activeProjects.add(projectKey(thread));
-  }
-  for (const rows of Object.values(groups))
-    rows.sort((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt));
-  const today = new Date(useNowMinute() + "Z").toDateString();
-  const completedToday = groups.done.filter(
-    ({ thread }) =>
-      new Date(thread.latestRun?.completedAt ?? thread.updatedAt).toDateString() === today,
-  ).length;
   const metrics = [
     {
       id: "needs_you",
@@ -237,7 +214,7 @@ export function OverviewTaskList({
       color: "text-warning-foreground",
     },
     { id: "running", label: text("Running now"), count: groups.running.length },
-    { id: "done", label: text("Completed today"), count: completedToday },
+    { id: "done", label: text("Recently completed"), count: groups.done.length },
     {
       id: "error",
       label: text("Needs a fix"),
@@ -293,22 +270,46 @@ export function OverviewTaskList({
     });
   }
 
-  const needsYouCount = groups.needs_you.length + groups.error.length;
-  const tabs = [
-    ["all", text("All tasks"), needsYouCount + groups.running.length + groups.done.length],
-    ["needs_you", text("Needs your attention"), needsYouCount],
+  const totalCount =
+    groups.needs_you.length + groups.error.length + groups.running.length + groups.done.length;
+  const tabs: ReadonlyArray<readonly ["all" | OverviewGroup, string, number]> = [
+    ["all", text("All tasks"), totalCount],
+    ["needs_you", text("Needs your attention"), groups.needs_you.length],
     ["running", text("In progress"), groups.running.length],
     ["done", text("Recently completed"), groups.done.length],
-    ["flow", text("Flow diagram"), undefined],
-  ] as const;
+    ...(groups.error.length > 0 || view === "error"
+      ? ([["error", text("Needs a fix"), groups.error.length]] as const)
+      : []),
+  ];
   const sections = [
     {
-      id: "needs_you",
+      id: "needs_you" as const,
       title: text("Needs your attention"),
-      rows: [...groups.needs_you, ...groups.error],
+      rows: groups.needs_you,
+      totalCount: groups.needs_you.length,
     },
-    { id: "running", title: text("In progress"), rows: groups.running },
-    { id: "done", title: text("Recently completed"), rows: groups.done.slice(0, 8) },
+    ...(groups.error.length > 0 || view === "error"
+      ? [
+          {
+            id: "error" as const,
+            title: text("Needs a fix"),
+            rows: groups.error,
+            totalCount: groups.error.length,
+          },
+        ]
+      : []),
+    {
+      id: "running" as const,
+      title: text("In progress"),
+      rows: groups.running,
+      totalCount: groups.running.length,
+    },
+    {
+      id: "done" as const,
+      title: text("Recently completed"),
+      rows: view === "done" ? groups.done : groups.done.slice(0, 8),
+      totalCount: groups.done.length,
+    },
   ];
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
@@ -321,6 +322,15 @@ export function OverviewTaskList({
         }
         actions={
           <>
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              aria-label={overviewText("Panoramic board")}
+              onClick={() => void navigate({ to: "/board" })}
+            >
+              <LayoutGridIcon />
+              <span className="max-sm:sr-only">{overviewText("Panoramic board")}</span>
+            </Button>
             <Button
               size="compact"
               variant="ghost-muted"
@@ -363,73 +373,66 @@ export function OverviewTaskList({
           ))}
         </div>
         <span className="text-xs text-muted-foreground">
-          {text("{count} active projects", { count: activeProjects.size })}
+          {text("{count} active projects", { count: groups.activeProjectCount })}
         </span>
       </WorkspaceSubbar>
-      <div
-        hidden={view !== "flow"}
-        className="min-h-0 flex-1 overflow-hidden [&>[data-slot=sidebar-inset]]:h-full!"
-      >
-        {view === "flow" ? flow : null}
-      </div>
-      {view !== "flow" ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5.5 py-4">
-          <div className="grid shrink-0 grid-cols-2 overflow-hidden rounded-rail-item border border-border sm:grid-cols-4">
-            {metrics.map((metric) => (
-              <button
-                type="button"
-                key={metric.id}
-                aria-pressed={view === metric.id}
-                onClick={() => setView(view === metric.id ? "all" : metric.id)}
-                className="flex items-baseline justify-between gap-2 border-border px-3.5 py-2.5 text-start not-first:border-l hover:bg-accent focus-visible:outline-ring"
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5.5 py-4">
+        <div className="grid shrink-0 grid-cols-2 overflow-hidden rounded-rail-item border border-border sm:grid-cols-4">
+          {metrics.map((metric) => (
+            <button
+              type="button"
+              key={metric.id}
+              aria-pressed={view === metric.id}
+              onClick={() => setView(view === metric.id ? "all" : metric.id)}
+              className="flex items-baseline justify-between gap-2 border-border px-3.5 py-2.5 text-start not-first:border-l hover:bg-accent focus-visible:outline-ring"
+            >
+              <span className="text-xs text-muted-foreground">{metric.label}</span>
+              <strong
+                className={cn(
+                  "text-lg font-semibold tabular-nums",
+                  "color" in metric && metric.color,
+                )}
               >
-                <span className="text-xs text-muted-foreground">{metric.label}</span>
-                <strong
-                  className={cn(
-                    "text-lg font-semibold tabular-nums",
-                    "color" in metric && metric.color,
-                  )}
-                >
-                  {metric.count}
-                </strong>
-              </button>
-            ))}
-          </div>
-          {sections
-            .filter(
-              (section) =>
-                view === "all" ||
-                view === section.id ||
-                (view === "error" && section.id === "needs_you"),
-            )
-            .map((section) => {
-              const rows = view === "error" ? groups.error : section.rows;
-              return (
-                <WorkspaceList
-                  key={section.id}
-                  title={view === "error" ? text("Needs a fix") : section.title}
-                  count={rows.length}
-                >
-                  {rows.length ? (
-                    rows.map(({ thread, status }) => (
-                      <OverviewTaskRow
-                        key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
-                        thread={thread}
-                        project={projectNames.get(projectKey(thread))}
-                        provider={providerFor(thread)}
-                        status={status}
-                      />
-                    ))
-                  ) : (
-                    <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-                      {text("No tasks in this group")}
-                    </p>
-                  )}
-                </WorkspaceList>
-              );
-            })}
+                {metric.count}
+              </strong>
+            </button>
+          ))}
         </div>
-      ) : null}
+        {sections
+          .filter((section) => view === "all" || view === section.id)
+          .map((section) => (
+            <WorkspaceList key={section.id} title={section.title} count={section.totalCount}>
+              {section.rows.length ? (
+                <>
+                  {section.rows.map(({ thread, status }) => (
+                    <OverviewTaskRow
+                      key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                      thread={thread}
+                      project={projectNames.get(projectKey(thread))}
+                      provider={providerFor(thread)}
+                      status={status}
+                    />
+                  ))}
+                  {view === "all" &&
+                  section.id === "done" &&
+                  section.totalCount > section.rows.length ? (
+                    <div className="flex justify-end px-3.5 py-2">
+                      <Button size="compact" variant="ghost-muted" onClick={() => setView("done")}>
+                        {overviewText("Show {count} more", {
+                          count: section.totalCount - section.rows.length,
+                        })}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
+                  {text("No tasks in this group")}
+                </p>
+              )}
+            </WorkspaceList>
+          ))}
+      </div>
     </SidebarInset>
   );
 }

@@ -1962,13 +1962,24 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:overview-workspace",
+    searchTerms: ["overview", "/overview", uiText("Overview workspace")],
+    title: uiText("Overview workspace"),
+    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/overview" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:panoramic-board",
-    searchTerms: ["panoramic", "board", "overview", "/overview", overviewText("Panoramic board")],
+    searchTerms: ["panoramic", "board", "/board", overviewText("Panoramic board")],
     title: overviewText("Panoramic board"),
     icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "panoramicBoard.open",
     run: async () => {
-      await navigate({ to: "/overview" });
+      await navigate({ to: "/board" });
     },
   });
 
