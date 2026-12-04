@@ -9,6 +9,7 @@
 @import "./themes/apple.css";
 @import "./themes/stardust.css";
 @import "./windowsProfile.css";
+@import "./themes/glimmerShell.css";
 @import "./components/usage/usagePresentation.css";
 
 @custom-variant dark (&:is(.dark, .dark *));
@@ -3559,24 +3560,10 @@ html:root[data-theme-id="stardust"] [data-liquid-workspace-header] {
   background-color: var(--glimmer-desk);
 }
 
-html:root[data-theme-id="stardust"] [data-primary-activity-rail] {
-  background-color: var(--glimmer-bg);
-  border-inline-end-color: var(--glimmer-hair);
-}
-
-html:root[data-theme-id="stardust"]
-  [data-slot="sidebar-wrapper"]:is(
-    [data-sidebar-state="collapsed"],
-    [data-utility-sidebar-hidden="true"]
-  )
-  [data-primary-activity-rail] {
-  border-inline-end-color: transparent;
-}
-
 @media (min-width: 768px) {
   html:root[data-theme-id="stardust"] [data-slot="sidebar-container"][data-app-sidebar] {
     padding: 0;
-    border-inline-end: 0;
+    border-inline-end: 1px solid var(--glimmer-line);
     background: transparent;
   }
 
@@ -3592,63 +3579,10 @@ html:root[data-theme-id="stardust"]
     backdrop-filter: none;
   }
 
-  /* Inset rounded paper sheet (6px outer margin + 38px header = 44px baseline matching sidebar topbar). */
-  html:root[data-theme-id="stardust"] [data-slot="sidebar-wrapper"] > [data-slot="sidebar-inset"],
-  html:root[data-theme-id="stardust"]
-    [data-slot="workspace-content-slot"]
-    > [data-slot="sidebar-inset"] {
-    position: relative;
-    z-index: 1;
-    margin: 6px 6px 6px 0;
-    width: auto;
-    height: calc(100% - 12px);
-    min-height: 0;
-    border-radius: 12px;
-    overflow: hidden;
+  html:root[data-theme-id="stardust"] [data-slot="sidebar-inset"] {
     background-color: var(--glimmer-desk);
-    box-shadow: var(--glimmer-sheet-shadow);
-  }
-
-  html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-wrapper"][data-sidebar-state="collapsed"]:not(
-      [data-has-activity-rail="true"]
-    )
-    > [data-slot="sidebar-inset"],
-  html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-wrapper"][data-sidebar-state="collapsed"]:not(
-      [data-has-activity-rail="true"]
-    )
-    [data-slot="workspace-content-slot"]
-    > [data-slot="sidebar-inset"] {
-    margin: 6px;
-  }
-
-  html:root[data-theme-id="stardust"] [data-slot="split-workbench-host"],
-  html:root[data-theme-id="stardust"] [data-slot="workspace-utility-slot"] {
-    padding: 6px 6px 6px 0;
-    background-color: transparent;
-  }
-
-  html:root[data-theme-id="stardust"]
-    [data-slot="sidebar-wrapper"][data-sidebar-state="collapsed"]:not(
-      [data-has-activity-rail="true"]
-    )
-    :is([data-slot="split-workbench-host"], [data-slot="workspace-utility-slot"]) {
-    padding: 6px;
-  }
-
-  html:root[data-theme-id="stardust"]
-    [data-slot="split-workbench-host"]
-    [data-slot="sidebar-inset"],
-  html:root[data-theme-id="stardust"]
-    [data-slot="workspace-utility-slot"]
-    > [data-slot="sidebar-inset"] {
-    position: relative;
-    z-index: 1;
-    border-radius: 12px;
-    overflow: hidden;
-    background-color: var(--glimmer-desk);
-    box-shadow: var(--glimmer-sheet-shadow);
+    border-radius: 0;
+    box-shadow: none;
   }
 
   html:root[data-theme-id="stardust"]
@@ -3674,9 +3608,9 @@ html:root[data-theme-id="stardust"]
   html:root[data-theme-id="stardust"]
     [data-slot="sidebar-inset"]
     :is([data-chat-header], [data-liquid-workspace-header]) {
-    height: calc(var(--workspace-topbar-height) - 6px) !important;
-    min-height: calc(var(--workspace-topbar-height) - 6px) !important;
-    max-height: calc(var(--workspace-topbar-height) - 6px) !important;
+    height: var(--workspace-topbar-height) !important;
+    min-height: var(--workspace-topbar-height) !important;
+    max-height: var(--workspace-topbar-height) !important;
     background-color: var(--glimmer-desk);
     border-bottom: 1px solid var(--glimmer-line);
   }
@@ -3713,7 +3647,6 @@ html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="sidebar-wrapper"][data-slot="sidebar-wrapper"] {
   background-color: transparent;
 }
-html[data-stardust-wallpaper="on"] [data-primary-activity-rail],
 html[data-stardust-wallpaper="on"]
   [data-slot="sidebar-container"][data-app-sidebar]
   > [data-slot="sidebar-inner"] {
@@ -3918,7 +3851,6 @@ html[data-stardust-perf="quiet"]
     .dropdown-glass,
     .dialog-backdrop,
     .usage-slot-compass,
-    [data-primary-activity-rail],
     [data-slot="sidebar-inner"],
     [data-slot="sheet-popup"][data-sidebar="sidebar"],
     [data-panel-layout-controls],
@@ -3946,7 +3878,6 @@ html[data-window-blurred="true"]
     .plan-card,
     .scroll-end-button,
     .usage-slot-compass,
-    [data-primary-activity-rail],
     [data-slot="sidebar-inner"],
     [data-slot="sheet-popup"][data-sidebar="sidebar"],
     [data-liquid-quota-popup],

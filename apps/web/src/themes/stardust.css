@@ -247,16 +247,16 @@ html:root[data-theme-id="stardust"] {
     font-weight: 500;
   }
 
-  [data-sidebar-row].bg-sidebar-row-active,
-  [data-sidebar-row].bg-sidebar-row-selected,
-  [data-sidebar="menu-sub-button"][data-active="true"] {
+  [data-sidebar-row].bg-sidebar-row-active:not([data-shell-thread]),
+  [data-sidebar-row].bg-sidebar-row-selected:not([data-shell-thread]),
+  [data-sidebar="menu-sub-button"][data-active="true"]:not([data-shell-thread]) {
     position: relative;
     background: var(--glimmer-pick);
     border-radius: 8px;
     box-shadow: var(--glimmer-pick-shadow);
   }
 
-  [data-sidebar="menu-sub-button"][data-active="true"]::before {
+  [data-sidebar="menu-sub-button"][data-active="true"]:not([data-shell-thread])::before {
     content: "";
     position: absolute;
     left: 2px;

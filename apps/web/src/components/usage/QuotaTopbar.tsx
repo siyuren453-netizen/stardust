@@ -1,6 +1,6 @@
 import { UsageSegments } from "./UsageSegments";
 import { Toggle } from "../ui/toggle-group";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, type ServerProviderUsageWindow } from "@t3tools/contracts";
@@ -19,15 +19,14 @@ import {
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useUiText } from "../../i18n/useUiText";
+import { Link, useParams } from "@tanstack/react-router";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { useQuietThreadShell } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
 import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useIsMobile } from "../../hooks/useMediaQuery";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -41,26 +40,19 @@ import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   CODEX_QUOTA_POOL_ID,
-  DEFAULT_QUOTA_PREFERENCES,
-  QUOTA_PREFERENCES_KEY,
   QUOTA_TOPBAR_FRESH_MS,
   QUOTA_TOPBAR_REFRESH_MS,
-  QuotaPreferencesSchema,
   SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT,
   SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT,
   buildSidebarHttpQuotaCards,
   buildSidebarQuotaCards,
-  buildSidebarQuotaSummaryRows,
   codexPoolAuthSummary,
   codexQuotaPool,
-  collectCustomApiBalanceProviders,
   createQuotaTopbarSelector,
   hasQuotaDetails,
   isCodexPoolMemberAccount,
-  mergeCodexQuotaPins,
   orderAccountQuotaWindows,
   quotaBlockReason,
-  migrateQuotaPreferences,
   pinnedQuotaIdentity,
   quotaPins,
   quotaShownIds,
@@ -81,7 +73,6 @@ import {
   type SidebarQuotaCardItem,
   type SidebarQuotaHealthLevel,
   type SidebarQuotaSummaryRow,
-  type QuotaProfileMigration,
 } from "./quotaTopbarModel";
 import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/CustomApiBalanceCard";
 import styles from "./quotaTopbar.module.css";
@@ -176,18 +167,6 @@ function stateLabel(state: ReturnType<typeof quotaState>["state"]) {
 
 function latestCheckedTimestamp(accounts: readonly QuotaAccount[]): number {
   return Math.max(...accounts.map((a) => Date.parse(a.limits?.checkedAt ?? "") || 0), 0);
-}
-
-function latestStamp(accounts: readonly QuotaAccount[]) {
-  const checked = latestCheckedTimestamp(accounts);
-  return checked
-    ? new Date(checked).toLocaleString(readUiLocale(), {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "";
 }
 
 function formatRelativeRefreshLabel(
@@ -1475,208 +1454,6 @@ export function QuotaTopbarView({
   );
 }
 
-export function QuotaTopbar() {
-  useLocale();
-  const isMobile = useIsMobile();
-  const [selectTopbar, setSelectTopbar] = useState(() => createQuotaTopbarSelector());
-  const { accounts, presentations } = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-    selectTopbar,
-  );
-  const [storedPreferences, setPreferences] = useLocalStorage(
-    QUOTA_PREFERENCES_KEY,
-    DEFAULT_QUOTA_PREFERENCES,
-    QuotaPreferencesSchema,
-  );
-  const preferences = migrateQuotaPreferences(storedPreferences, accounts);
-  const needsLookup =
-    accounts.length > 0 &&
-    (Boolean(storedPreferences.pins?.length) || Object.keys(storedPreferences.windows).length > 0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recover preferences from the desktop profile only after the new host has connected.
-  useEffect(() => {
-    if (!needsLookup) return;
-    let active = true;
-    const bridge:
-      | (NonNullable<typeof window.desktopBridge> & {
-          getQuotaProfileMigration?: () => Promise<QuotaProfileMigration | null>;
-        })
-      | undefined = window.desktopBridge;
-    void bridge
-      ?.getQuotaProfileMigration?.()
-      .then((result) => {
-        if (active && result) setSelectTopbar(() => createQuotaTopbarSelector(result));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [needsLookup]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist proven ID changes, re-reading current edits before the write.
-  useEffect(() => {
-    if (preferences !== storedPreferences)
-      setPreferences((latest) => migrateQuotaPreferences(latest, accounts));
-  }, [accounts, preferences, storedPreferences, setPreferences]);
-  const [now, setNow] = useState(() => Date.now());
-  const connectedEnvironments = useConnectedEnvironmentIds();
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
-  });
-  const navigate = useNavigate();
-  const params = useParams({ strict: false });
-  const routeThread = resolveThreadRouteRef(params);
-  const threadShell = useQuietThreadShell(routeThread);
-  const current =
-    routeThread && threadShell
-      ? {
-          environmentId: routeThread.environmentId,
-          instanceId: resolveThreadProviderStack(threadShell).at(-1)!,
-        }
-      : null;
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const preferredEnvironmentId = routeThread?.environmentId ?? primaryEnvironmentId;
-  const codexPool = codexQuotaPool(presentations, preferredEnvironmentId, current?.instanceId, now);
-  const customApiBalanceProviders = collectCustomApiBalanceProviders(
-    presentations,
-    preferredEnvironmentId,
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
-  useEffect(() => {
-    if (!panelOpen) return;
-    const advance = () => {
-      if (!document.hidden) setNow(Date.now());
-    };
-    const timer = window.setInterval(advance, 60_000);
-    document.addEventListener("visibilitychange", advance);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", advance);
-    };
-  }, [panelOpen]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule only the next reading-expiry boundary while the native quota popup is closed.
-  useEffect(() => {
-    if (panelOpen) return;
-    const time = Math.max(now, Date.now());
-    const expiries = accounts
-      .flatMap((account) => [
-        Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1,
-        ...(isCodexPoolMemberAccount(account, codexPool)
-          ? (account.limits?.windows ?? []).map((window) => Date.parse(window.resetsAt ?? ""))
-          : []),
-      ])
-      .filter((at) => Number.isFinite(at) && at > time);
-    if (!expiries.length) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
-    return () => window.clearTimeout(timer);
-  }, [accounts, codexPool, panelOpen, now]);
-  const refresh = async (automatic: boolean) => {
-    if (refreshing) return;
-    setRefreshing(true);
-    setFailed(false);
-    await (async () => {
-      try {
-        const results = await Promise.all(
-          [...appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom)].map(
-            ([environmentId, p]) => {
-              if (
-                p.connection.phase !== "connected" ||
-                !readEnvironmentScope(environmentId, AuthProvidersManageScope)
-              )
-                return;
-              return refreshUsageLimits(
-                environmentId,
-                () => refreshProviders({ environmentId, input: {} }),
-                automatic,
-              );
-            },
-          ),
-        );
-        if (results.some((result) => result?._tag === "Failure")) setFailed(true);
-      } catch {
-        setFailed(true);
-      }
-    })().finally(() => {
-      setNow(Date.now());
-      setRefreshing(false);
-    });
-  };
-  const autoRefresh = useStableCallback(() => refresh(true));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only quota refresh timer so readings stay current without opening the popup.
-  useEffect(() => {
-    if (!connectedEnvironments.length) return;
-    const tick = () => {
-      if (!document.hidden) void autoRefresh();
-    };
-    tick();
-    const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [autoRefresh, connectedEnvironments]);
-  const nextReset = Math.min(
-    ...accounts.flatMap((account) =>
-      account.connected
-        ? (account.limits?.windows ?? [])
-            .map((window) => Date.parse(window.resetsAt ?? ""))
-            .filter((at) => at > now && at <= now + QUOTA_TOPBAR_REFRESH_MS)
-        : [],
-    ),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wake once at an upcoming reset; the regular probe covers later windows.
-  useEffect(() => {
-    const delay = nextReset - Date.now();
-    if (!Number.isFinite(delay)) return;
-    const timer = window.setTimeout(
-      () => {
-        if (!document.hidden) void autoRefresh();
-      },
-      Math.max(0, delay),
-    );
-    return () => window.clearTimeout(timer);
-  }, [autoRefresh, nextReset]);
-  if (!codexPool && !accounts.some(hasQuotaDetails) && customApiBalanceProviders.length === 0) {
-    return null;
-  }
-  const visibleAccounts = codexPool
-    ? [
-        codexPool.account,
-        ...accounts.filter((account) => !isCodexPoolMemberAccount(account, codexPool)),
-      ]
-    : accounts;
-  return (
-    <div className={styles["quota-topbar-host"]}>
-      <QuotaTopbarView
-        onOpenChange={(value) => {
-          setPanelOpen(value);
-          if (value) setNow(Date.now());
-        }}
-        accounts={visibleAccounts}
-        codexPool={codexPool}
-        customApiBalanceProviders={customApiBalanceProviders}
-        current={current}
-        now={now}
-        preferences={
-          codexPool ? mergeCodexQuotaPins(preferences, accounts, codexPool) : preferences
-        }
-        onPreferences={setPreferences}
-        onRefresh={(automatic) => void refresh(automatic)}
-        refreshing={refreshing}
-        onUsage={() => void navigate({ to: "/usage" })}
-        openOnHover={!isMobile}
-      />
-      {failed ? (
-        <span className="sr-only" role="status">
-          {copy("Quota refresh failed; keeping previous data.")}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
 function sidebarRowTone(health: SidebarQuotaHealthLevel): QuotaVisualTone {
   if (health === "critical" || health === "error") return "critical";
   if (health === "warning") return "warning";
@@ -2100,31 +1877,17 @@ export function SidebarQuotaSummaryCardView({
   );
 }
 
-interface SidebarQuotaSummaryCardProps {
-  readonly active?: boolean | undefined;
-  readonly onOpenUsage?: (() => void) | undefined;
-  readonly className?: string | undefined;
-}
-
-export function SidebarQuotaSummaryCard({
-  active = false,
-  onOpenUsage,
-  className,
-}: SidebarQuotaSummaryCardProps = {}) {
-  useLocale();
-  const isMobile = useIsMobile();
+export function ShellQuotaSummary() {
+  const text = useUiText();
   const [selectTopbar] = useState(createQuotaTopbarSelector);
   const { accounts, presentations } = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
     selectTopbar,
   );
   const [now, setNow] = useState(() => Date.now());
-  const [open, setOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const navigate = useNavigate();
   const params = useParams({ strict: false });
   const routeThread = resolveThreadRouteRef(params);
   const threadShell = useQuietThreadShell(routeThread);
@@ -2133,28 +1896,8 @@ export function SidebarQuotaSummaryCard({
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const preferredEnvironmentId = routeThread?.environmentId ?? primaryEnvironmentId;
   const codexPool = codexQuotaPool(presentations, preferredEnvironmentId, activeInstanceId, now);
-  const customApiBalanceProviders = collectCustomApiBalanceProviders(
-    presentations,
-    preferredEnvironmentId,
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep reset countdowns fresh once per minute only while the sidebar quota popover is open.
-  useEffect(() => {
-    if (!open) return;
-    const advance = () => {
-      if (!document.hidden) setNow(Date.now());
-    };
-    const timer = window.setInterval(advance, 60_000);
-    document.addEventListener("visibilitychange", advance);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", advance);
-    };
-  }, [open]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Advance the clock at the next reading-expiry boundary so always-visible sidebar quota rows stay accurate.
   useEffect(() => {
-    if (open) return;
     const time = Math.max(now, Date.now());
     const expiries = accounts
       .flatMap((account) => [
@@ -2167,11 +1910,9 @@ export function SidebarQuotaSummaryCard({
     if (!expiries.length) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
     return () => window.clearTimeout(timer);
-  }, [accounts, codexPool, open, now]);
+  }, [accounts, codexPool, now]);
 
   const refresh = async (automatic: boolean) => {
-    if (refreshing) return;
-    setRefreshing(true);
     await (async () => {
       try {
         await Promise.all(
@@ -2195,56 +1936,83 @@ export function SidebarQuotaSummaryCard({
       }
     })().finally(() => {
       setNow(Date.now());
-      setRefreshing(false);
     });
   };
 
   const autoRefresh = useStableCallback(() => refresh(true));
+  const connectedEnvironments = useConnectedEnvironmentIds();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only periodic quota refresh timer so sidebar readings stay current without opening the popover.
   useEffect(() => {
+    if (!connectedEnvironments.length) return;
     const tick = () => {
       if (!document.hidden) void autoRefresh();
     };
+    tick();
     const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [autoRefresh]);
+  }, [autoRefresh, connectedEnvironments]);
 
   const cards = buildSidebarQuotaCards({ accounts, codexPool, now });
   const httpCards = buildSidebarHttpQuotaCards(presentations, now);
-  const rows = buildSidebarQuotaSummaryRows({ accounts, codexPool, presentations, now });
-  const loading =
-    rows.length === 0 &&
-    [...presentations.values()].some(
-      (presentation) =>
-        presentation.serverConfig === null && presentation.connection.phase !== "disconnected",
-    );
-  const updatedLabel = latestStamp(accounts);
-
+  const services = [
+    ...cards.map((card) => ({
+      id: card.id,
+      driver: card.driver,
+      label: card.title,
+      windows: card.windows,
+    })),
+    ...httpCards.map((card) => ({
+      id: card.id,
+      driver: null,
+      label: card.label,
+      windows: card.windows.map((window) => ({
+        window,
+        remainingPercent: remainingPercent(window),
+      })),
+    })),
+  ];
   return (
-    <SidebarQuotaSummaryCardView
-      rows={rows}
-      cards={cards}
-      httpCards={httpCards}
-      customApiBalanceProviders={customApiBalanceProviders}
-      now={now}
-      loading={loading}
-      active={active}
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setNow(Date.now());
-      }}
-      onRefresh={(automatic) => void refresh(automatic)}
-      refreshing={refreshing}
-      onOpenUsage={onOpenUsage ?? (() => void navigate({ to: "/usage" }))}
-      updatedLabel={updatedLabel || undefined}
-      side={isMobile ? "top" : "right"}
-      align={isMobile ? "center" : "end"}
-      className={className}
-    />
+    <Link to="/usage" className="shell-quota" aria-label={text("Remaining quota")}>
+      <span>{text("Remaining quota")}</span>
+      {services.map((service) => (
+        <span key={service.id} className="shell-quota-service" aria-label={service.label}>
+          {service.driver ? (
+            <ProviderInstanceIcon
+              driverKind={service.driver}
+              displayName={service.label}
+              showBadge={false}
+              size="compact"
+              iconClassName="size-3"
+            />
+          ) : (
+            <GlobeIcon size={12} />
+          )}
+          {service.windows.length === 0
+            ? text("Unavailable")
+            : service.windows.map(({ window, remainingPercent: percent }, index) => (
+                <span
+                  key={window.id}
+                  className="shell-quota-window"
+                  data-low={
+                    (percent !== null && percent <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) ||
+                    undefined
+                  }
+                >
+                  <span>{summaryQuotaWindowLabel(window)}</span>
+                  <b>{percent === null ? text("Unavailable") : percent + "%"}</b>
+                  {index === 0 && percent !== null && (
+                    <i aria-hidden="true">
+                      <i style={{ width: percent + "%" }} />
+                    </i>
+                  )}
+                </span>
+              ))}
+        </span>
+      ))}
+    </Link>
   );
 }

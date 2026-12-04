@@ -89,7 +89,7 @@
 }
 
 html:root[data-theme-id="stardust"] [data-lv9-root] {
-  --ac: #0071e3;
+  --ac: var(--glimmer-accent);
   --ac-text: #0066cc;
   --ac-soft: rgba(0, 113, 227, 0.11);
   --ac-glow: rgba(0, 113, 227, 0.24);
@@ -102,7 +102,7 @@ html:root[data-theme-id="stardust"] [data-lv9-root] {
 }
 
 html:root[data-theme-id="stardust"].dark [data-lv9-root] {
-  --ac: #3b9eff;
+  --ac: var(--glimmer-accent);
   --ac-text: #3b9eff;
   --ac-soft: rgba(59, 158, 255, 0.16);
   --ac-glow: rgba(59, 158, 255, 0.28);

@@ -1,5 +1,3 @@
-import { appBaseName } from "~/branding";
-import { platformProfile } from "~/lib/PlatformProfile";
 import "./stardustWordmark.css";
 import { StardustMark } from "./StardustMark";
 import { useUiText } from "~/i18n/useUiText";
@@ -20,6 +18,7 @@ import {
 import type { ReactNode } from "react";
 import { useGT } from "gt-react";
 import { memo, useState } from "react";
+import { useNavigateToMainApp } from "./mainAppLocation";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode, useLegacySidebarEnabled } from "../../hooks/useSettings";
 
@@ -47,7 +46,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarTrigger,
   useSidebar,
   useSidebarVisibility,
 } from "../ui/sidebar";
@@ -59,7 +57,6 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { HistorySyncButton } from "./HistorySyncButton";
-import { SidebarHostStatusRow } from "./SidebarHostStatusRow";
 import {
   SidebarProviderUpdatePillView,
   useSidebarProviderUpdatePill,
@@ -75,9 +72,7 @@ import {
   type SidebarUpdateControlState,
 } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarQuotaSummaryCard } from "../usage/QuotaTopbar";
 import { ActiveWaitsBar } from "../../custom/ActiveWaitsBar";
 import { BuildProgressCard } from "../../custom/BuildProgressCard";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
@@ -99,12 +94,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
   const customT = useCustomText();
-  const navigate = useNavigate();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const isSettings = pathname === "/settings" || pathname.startsWith("/settings/");
-  const isUsage = pathname === "/usage";
+  const { toggleSidebar } = useSidebar();
+  const isUsage = useLocation({ select: (location) => location.pathname === "/usage" });
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
     environmentIdentificationMode,
@@ -120,141 +112,57 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     ? gt("Toggle main sidebar ({shortcut})", { shortcut: toggleShortcut })
     : gt("Toggle main sidebar");
   const actionButtonVariant = backdropVariant !== null ? "media-navigation" : "ghost-muted";
-  const handleSettingsClick = () => {
-    if (isMobile) setOpenMobile(false);
-    void navigate({ to: "/settings" });
-  };
-
   return (
-    <div
-      className={cn(
-        "@container/sidebar-head relative flex h-[var(--workspace-topbar-height)] w-full shrink-0 flex-row items-center gap-1.5 pr-2 md:pl-(--sidebar-header-left-inset)",
-        isElectron && "drag-region",
-      )}
-    >
+    <div className={cn("shell-brand", isElectron && "drag-region")}>
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <div className="relative top-0 z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
-        <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
-          className="relative top-auto translate-y-0"
-          aria-label={gt("Toggle main sidebar")}
+      <SidebarBrand onBackdrop={backdropVariant !== null} />
+      {pillLabel && (
+        <Badge data-environment-identification="pill" size="sm" variant="secondary">
+          {pillLabel}
+        </Badge>
+      )}
+      <div className="shell-brand-extras">
+        {isElectron && (
+          <>
+            <HistoryNavigationButton direction="back" onBackdrop={!!backdropVariant} />
+            <HistoryNavigationButton direction="forward" onBackdrop={!!backdropVariant} />
+          </>
+        )}
+        <QuickPromptsPopover
+          side="bottom"
+          align="end"
+          trigger={
+            <Button
+              size="icon-xs"
+              variant={actionButtonVariant}
+              aria-label={customT("Quick prompts")}
+              data-sidebar-header-action="quick-prompts"
+            >
+              <BookmarkIcon />
+            </Button>
+          }
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden py-0.5 md:top-[calc(-1*var(--liquid-sidebar-inset,0px))]">
-        <div className="flex min-w-0 shrink-0 items-center gap-0.5">
-          <div className="md:[[data-has-activity-rail=true]:has([data-activity-rail-brand])_&]:hidden">
-            <SidebarBrand onBackdrop={backdropVariant !== null} />
-          </div>
-          {isElectron ? (
-            // Back/forward stay out of sight until the pointer is in the sidebar (or a key focuses
-            // them), so the titlebar row stays visually calm at rest.
-            <div className="hidden items-center opacity-0 transition-opacity duration-150 focus-within:opacity-100 md:flex [[data-app-sidebar]:hover_&]:opacity-100">
-              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-            </div>
-          ) : null}
-        </div>
-        {pillLabel ? (
-          <div className="ml-1 flex h-7 shrink-0 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
-          </div>
-        ) : null}
-        <div className="ml-auto hidden shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag] @[11rem]/sidebar-head:flex">
-          <span className="inline-flex md:hidden">
-            <QuickPromptsPopover
-              side="bottom"
-              align="end"
-              trigger={
-                <SharedTooltipTrigger
-                  side="bottom"
-                  label={customT("Quick prompts")}
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant={actionButtonVariant}
-                      aria-label={customT("Quick prompts")}
-                      data-sidebar-header-action="quick-prompts"
-                    />
-                  }
-                >
-                  <BookmarkIcon />
-                </SharedTooltipTrigger>
-              }
-            />
-          </span>
-          <span className="inline-flex md:hidden">
-            <SharedTooltipTrigger
-              side="bottom"
-              label={gt("Settings")}
-              render={
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant={actionButtonVariant}
-                  aria-label={gt("Settings")}
-                  aria-current={isSettings ? "page" : undefined}
-                  data-pressed={isSettings ? "" : undefined}
-                  data-sidebar-header-action="settings"
-                  onClick={handleSettingsClick}
-                />
-              }
-            >
-              <SettingsIcon />
-            </SharedTooltipTrigger>
-          </span>
-          <span className="hidden md:inline-flex">
-            <SharedTooltipTrigger
-              side="bottom"
-              label={toggleLabel}
-              render={
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant={actionButtonVariant}
-                  aria-label={toggleLabel}
-                  data-sidebar="trigger"
-                  data-slot="sidebar-header-collapse"
-                  onClick={toggleSidebar}
-                />
-              }
-            >
-              <PanelLeftCloseIcon />
-            </SharedTooltipTrigger>
-          </span>
-        </div>
-      </div>
+      <SharedTooltipTrigger
+        side="bottom"
+        label={toggleLabel}
+        render={
+          <Button
+            type="button"
+            size="icon-xs"
+            variant={actionButtonVariant}
+            aria-label={toggleLabel}
+            data-sidebar="trigger"
+            data-slot="sidebar-header-collapse"
+            onClick={toggleSidebar}
+          />
+        }
+      >
+        <PanelLeftCloseIcon />
+      </SharedTooltipTrigger>
     </div>
   );
 });
-export function SidebarBrandWidthProbe({
-  isElectron,
-  onWidthChange,
-}: {
-  isElectron: boolean;
-  onWidthChange: (width: number) => void;
-}) {
-  const observeWidth = (probe: HTMLDivElement) => {
-    return observeResize(probe, ([entry]) => {
-      if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
-    });
-  };
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-2 pl-(--sidebar-header-left-inset)"
-      ref={observeWidth}
-    >
-      <div className="flex items-center gap-2">
-        <SidebarBrandMark onBackdrop={false} alwaysShowLabel />
-        <div className={isElectron ? "w-[108px]" : "w-[104px]"} />
-      </div>
-    </div>
-  );
-}
-
 function HistoryNavigationButton({
   direction,
   onBackdrop,
@@ -302,6 +210,7 @@ function HistoryNavigationButton({
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
+  const goHome = useNavigateToMainApp();
   return (
     <Link
       aria-label={gt("Stardust home")}
@@ -309,8 +218,10 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-lg outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset",
         onBackdrop ? "text-white" : "text-foreground",
       )}
-      onClick={() => {
+      onClick={(event) => {
+        event.preventDefault();
         if (isMobile) setOpenMobile(false);
+        void goHome();
       }}
       to="/"
     >
@@ -318,17 +229,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     </Link>
   );
 }
-/**
- * Quiet Cobalt brand anchor: pixel star + medium-weight wordmark when wide,
- * collapsing to the static star mark only when narrowed below 9rem.
- */
-function SidebarBrandMark({
-  onBackdrop,
-  alwaysShowLabel = false,
-}: {
-  onBackdrop: boolean;
-  alwaysShowLabel?: boolean;
-}) {
+function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   const uiText = useUiText();
   return (
     <span
@@ -336,18 +237,9 @@ function SidebarBrandMark({
       data-on-backdrop={onBackdrop || undefined}
       className="inline-flex items-center gap-1.5 text-sm leading-5 font-medium tracking-wide"
     >
-      <StardustMark
-        tone="neutral"
-        className={cn("size-4 shrink-0", onBackdrop ? "text-white" : "text-(--glimmer-accent)")}
-      />
-      <span
-        data-stardust-label=""
-        className={cn(
-          "whitespace-nowrap",
-          !alwaysShowLabel && "hidden @[9rem]/sidebar-head:inline",
-        )}
-      >
-        {platformProfile.isWindowsDesktop ? appBaseName() : uiText("Stardust")}
+      <StardustMark tone="neutral" className="shell-brand-mark" />
+      <span data-stardust-label="" className="whitespace-nowrap">
+        {uiText("Glimmer")}
       </span>
     </span>
   );
@@ -562,7 +454,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   {uiText("Recent and saved for later")}
                 </Button>
               ) : null}
-              {compactSidebar && pullRequestsSupported ? (
+              {(compactSidebar || legacySidebarEnabled) && pullRequestsSupported ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -693,21 +585,10 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   archiveSlot?: ReactNode;
   stickyProjectsSlot?: ReactNode;
 }) {
-  const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
   const sidebarVisible = useSidebarVisibility();
-  const isOnUsagePage = useLocation({
-    select: (location) => location.pathname === "/usage",
-  });
   const { compactSidebar } = usePersonalPreferences();
   const providerUpdatePill = useSidebarProviderUpdatePill();
   const updateControl = useSidebarUpdateControl();
-  const handleOpenUsage = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
-  };
   return (
     <SidebarFooter>
       {!compactSidebar ? (
@@ -722,8 +603,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           <BuildProgressCard />
         </>
       ) : null}
-      <SidebarQuotaSummaryCard active={isOnUsagePage} onOpenUsage={handleOpenUsage} />
-      <SidebarHostStatusRow />
       <SidebarUtilityMenu
         archiveSlot={archiveSlot}
         stickyProjectsSlot={stickyProjectsSlot}

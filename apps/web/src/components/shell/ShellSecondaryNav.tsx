@@ -1,0 +1,47 @@
+import type { ReactNode } from "react";
+import { useUiText } from "../../i18n/useUiText";
+import { ScheduleSecondaryNav } from "./secondary/ScheduleSecondaryNav";
+import { SettingsSecondaryNav } from "./secondary/SettingsSecondaryNav";
+import { TransferSecondaryNav } from "./secondary/TransferSecondaryNav";
+
+function SecondarySection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
+      <h2 className="shell-secondary-heading">{title}</h2>
+      <div className="px-2">{children}</div>
+    </div>
+  );
+}
+
+/** The left column under the four entries: each tool page's own list, the thread list elsewhere. */
+export function ShellSecondaryNav({
+  pathname,
+  children,
+}: {
+  pathname: string;
+  children: ReactNode;
+}) {
+  const text = useUiText();
+  if (pathname === "/schedule") {
+    return (
+      <SecondarySection title={text("Schedule groups")}>
+        <ScheduleSecondaryNav />
+      </SecondarySection>
+    );
+  }
+  if (pathname === "/transfer") {
+    return (
+      <SecondarySection title={text("Quick locations")}>
+        <TransferSecondaryNav />
+      </SecondarySection>
+    );
+  }
+  if (pathname === "/usage" || pathname === "/settings" || pathname.startsWith("/settings/")) {
+    return (
+      <SecondarySection title={text("Settings")}>
+        <SettingsSecondaryNav />
+      </SecondarySection>
+    );
+  }
+  return children;
+}

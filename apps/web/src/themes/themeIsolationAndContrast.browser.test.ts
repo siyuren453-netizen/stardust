@@ -71,18 +71,18 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
       "#0d7a4a",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
-      "#9a4306",
+      "#d98200",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe(
-      "#b91c1c",
+      "#cf3329",
     );
     expect(stardustLightRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
-      "#0066cc",
+      "#1f6feb",
     );
-    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#5e6674");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#6c707a");
     expect(stardustLightRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#8891a0");
-    expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#0071e3");
-    expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#0071e3");
+    expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#1f6feb");
+    expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#1f6feb");
 
     applyThemeMode("stardust", "dark");
     const stardustDarkRoot = getComputedStyle(root);
@@ -92,13 +92,13 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     );
     expect(stardustDarkRoot.getPropertyValue("--glimmer-sub").trim().toLowerCase()).toBe("#111215");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-warn").trim().toLowerCase()).toBe(
-      "#fbbf24",
+      "#f2b347",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe("#f97066");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-bad").trim().toLowerCase()).toBe("#f2675c");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
-      "#3b9eff",
+      "#5b97ff",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#858e9e");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#80848d");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#555e6e");
 
     for (const themeId of ["ink", "pine", "graphite"] as const) {
@@ -109,8 +109,8 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
         const ctv9Ac = getComputedStyle(ctv9).getPropertyValue("--ac").trim();
         expect(lv9Ac).toBe(rootPrimary);
         expect(ctv9Ac).toBe(rootPrimary);
-        expect(lv9Ac.toLowerCase()).not.toBe("#0071e3");
-        expect(lv9Ac.toLowerCase()).not.toBe("#3b9eff");
+        expect(lv9Ac.toLowerCase()).not.toBe("#1f6feb");
+        expect(lv9Ac.toLowerCase()).not.toBe("#5b97ff");
         expect(lv9Ac.toLowerCase()).not.toBe("#ff5a1f");
         expect(ctv9Ac.toLowerCase()).not.toBe("#ff5a1f");
       }
@@ -205,8 +205,8 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
   });
 
   it.each([
-    ["stardust", "light", "#f5f6f8", "#ffffff", "#0071e3"],
-    ["stardust", "dark", "#0a0b0d", "#111215", "#3b9eff"],
+    ["stardust", "light", "#f5f6f8", "#ffffff", "#1f6feb"],
+    ["stardust", "dark", "#0a0b0d", "#111215", "#5b97ff"],
     ["glimmer-paper", "light", "#f2eee6", "#fbf9f4", "#2f4d8a"],
     ["glimmer-paper", "dark", "#15130f", "#1c1915", "#93ade4"],
     ["glimmer-celadon", "light", "#edf1ef", "#fafcfb", "#1c7466"],
@@ -263,14 +263,14 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
         appearance === "light" ? "rgb(255, 255, 255)" : "rgb(17, 18, 21)",
       );
       expect(getComputedStyle(host).backgroundColor).toBe(
-        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(28, 29, 33)",
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(17, 18, 21)",
       );
       expect(getComputedStyle(inset).backdropFilter).toBe("none");
       expect(getComputedStyle(host).backdropFilter).toBe("none");
       expect(getComputedStyle(host, "::after").borderTopWidth).toBe("1px");
       inset.querySelector("input")!.focus();
       expect(getComputedStyle(host, "::after").borderTopColor).toBe(
-        appearance === "light" ? "rgb(0, 113, 227)" : "rgb(59, 158, 255)",
+        appearance === "light" ? "rgb(31, 111, 235)" : "rgb(91, 151, 255)",
       );
       inset.querySelector("input")!.blur();
     }

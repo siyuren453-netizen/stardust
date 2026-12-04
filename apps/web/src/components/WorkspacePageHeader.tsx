@@ -3,12 +3,11 @@ import { type ComponentPropsWithoutRef, use } from "react";
 import { cn } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { KeepAliveHiddenContext } from "./chat/backgroundThread";
-import { QuotaTopbar } from "./usage/QuotaTopbar";
 
 export function WorkspacePageHeader({
   electron = false,
   reserveNativeControls = true,
-  showQuota = false,
+  showQuota: _showQuota,
   className,
   children,
   ...props
@@ -32,7 +31,6 @@ export function WorkspacePageHeader({
       {...props}
     >
       {children}
-      {showQuota ? <QuotaTopbar /> : null}
     </header>
   );
 }

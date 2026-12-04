@@ -1,3 +1,4 @@
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -19,6 +20,7 @@ export function PageTopBar(props: {
       data-page-top-bar=""
       className={cn(
         "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5 [-webkit-app-region:drag]",
+        COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         props.className,
       )}
     >
