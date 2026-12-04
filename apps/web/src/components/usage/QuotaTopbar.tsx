@@ -13,6 +13,7 @@ import {
   ArrowUpRightIcon,
   ChartNoAxesColumnIcon,
   ChevronRightIcon,
+  GaugeIcon,
   GlobeIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
@@ -1821,7 +1822,10 @@ export function SidebarQuotaSummaryCardView({
         >
           {variant ? (
             <>
-              <span className="shrink-0">{text("Remaining quota")}</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5">
+                <GaugeIcon aria-hidden="true" size={13} className="shrink-0" />
+                <span>{text("Remaining quota")}</span>
+              </span>
               {rows.map((row) => {
                 const card = cards.find(({ id }) => id === row.id);
                 const httpCard = httpCards.find(({ id }) => id === row.id);
