@@ -55,3 +55,23 @@ it("keeps an existing binding distinct from an empty picker search", async () =>
   await page.getByRole("searchbox").fill("Main");
   await expect.element(page.getByRole("button", { name: /Main workspace/ })).toBeVisible();
 });
+
+it("keeps zero-count situation dots neutral and uses neutral style on disabled send button", async () => {
+  state.threads = [];
+  await using screen = await render(
+    <RegistryContext.Provider value={AtomRegistry.make()}>
+      <MasterOrchestratorPage />
+    </RegistryContext.Provider>,
+  );
+
+  const dots = [...screen.container.querySelectorAll("[data-situation-dot]")];
+  expect(dots).toHaveLength(4);
+  for (const dot of dots) {
+    expect(dot.getAttribute("data-situation-dot")).toBe("neutral");
+  }
+
+  const sendButton = screen.getByRole("button", { name: "Send to master" }).element();
+  expect(sendButton).toBeDisabled();
+  expect(sendButton.className).toContain("bg-secondary");
+  expect(sendButton.className).not.toContain("bg-primary");
+});
