@@ -1870,6 +1870,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     } satisfies NodeJS.ProcessEnv;
   };
 
+  const readObjectAlternates = Effect.fn("GitVcsDriver.readObjectAlternates")(function* (
+    operation: string,
+    cwd: string,
+    objectsPath: string,
+    gitDirArgs: readonly string[] = [],
+  ) {
+    // The Git runner clears inherited object-directory selectors. With no on-disk alternates,
+    // there is nothing for count-objects to discover by scanning all loose objects and packs.
+    const hasAlternates = yield* fileSystem
+      .exists(path.join(objectsPath, "info", "alternates"))
+      .pipe(Effect.orElseSucceed(() => true));
+    return hasAlternates
+      ? yield* runGitStdout(operation, cwd, [...gitDirArgs, "count-objects", "-v"])
+      : "";
+  });
+
   // Moves finished packs and loose objects into the repository, as Git's own quarantine does. A
   // pack's index goes last: Git reads a pack as soon as it sees the index.
   const adoptPrivateObjects = Effect.fn("GitVcsDriver.adoptPrivateObjects")(function* (
@@ -1920,10 +1936,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
-        const objectDirectories = yield* runGitStdout(
+        const objectDirectories = yield* readObjectAlternates(
           "GitVcsDriver.fetchRemoteForStatus.alternates",
           fetchCwd,
-          ["--git-dir", gitCommonDir, "count-objects", "-v"],
+          objectsPath,
+          ["--git-dir", gitCommonDir],
         );
         const options = (writableObjects: string) => ({
           ...fetchOptions,
@@ -4098,20 +4115,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
           const tempIndexPath = path.join(directory, "index");
           // Staging writes blobs; put them in the temp directory so a draft leaves nothing behind.
-          const objectDirectories = yield* runGitStdout(
+          const objectsPath = path.resolve(physicalCwd, objectsValue.trim());
+          const objectDirectories = yield* readObjectAlternates(
             "GitVcsDriver.prepareCommitContext.alternates",
             cwd,
-            ["count-objects", "-v"],
+            objectsPath,
           );
           const tempObjectsPath = path.join(directory, "objects");
           yield* fileSystem.makeDirectory(tempObjectsPath);
           const env = {
             GIT_INDEX_FILE: tempIndexPath,
-            ...privateObjectDirectoryEnv(
-              tempObjectsPath,
-              path.resolve(physicalCwd, objectsValue.trim()),
-              objectDirectories,
-            ),
+            ...privateObjectDirectoryEnv(tempObjectsPath, objectsPath, objectDirectories),
           } satisfies NodeJS.ProcessEnv;
           const config = [
             "-c",

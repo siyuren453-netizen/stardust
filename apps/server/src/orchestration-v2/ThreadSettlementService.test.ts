@@ -5,6 +5,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   GitManagerError,
+  PullRequestUnavailableError,
+  SourceControlProviderError,
   ProjectId,
   EventId,
   ProviderInstanceId,
@@ -1902,6 +1904,108 @@ describe("ThreadSettlementServiceV2 worker", () => {
           assert.deepStrictEqual(yield* Ref.get(fixture.invalidatedCwds), ["/workspace/project"]);
           yield* reactor.drain;
         }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "logs a signed-out host once and resumes branch and linked PR lookups after sign-in",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const provider = SourceControlProviderKind.make("github");
+        const cause = { _tag: "GitHubNotSignedInError", host: "example.test" };
+        const messages: string[] = [];
+        const logger = Logger.make(({ message }) => messages.push(JSON.stringify(message)));
+        const signedIn = yield* Ref.make(false);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("signed-out-branch", {
+              branch: "feature",
+              latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+            }),
+            makeThread("signed-out-linked", {
+              latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+              linkedPullRequest: {
+                projectId: PROJECT_ID,
+                repository: "owner/repository",
+                number: 42,
+                url: "https://example.test/owner/repository/pull/42",
+              },
+            }),
+          ]),
+          branchPullRequest: ({ cwd }) =>
+            Ref.get(signedIn).pipe(
+              Effect.flatMap((ready) =>
+                ready
+                  ? Effect.succeed(makeBranchPullRequest("open"))
+                  : Effect.fail(
+                      new SourceControlProviderError({
+                        provider,
+                        operation: "listPullRequests",
+                        cwd,
+                        detail: "No GitHub credential.",
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
+          pullRequestSummary: (input) =>
+            Ref.get(signedIn).pipe(
+              Effect.flatMap((ready) =>
+                ready
+                  ? Effect.succeed({
+                      ...makePullRequestSummary({ ...input, state: "merged" }),
+                      mergedAt: NOW,
+                    })
+                  : Effect.fail(
+                      new PullRequestUnavailableError({
+                        provider,
+                        reason: "cli-unauthenticated",
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+          const advanceSweep = Effect.gen(function* () {
+            yield* TestClock.adjust("1 minute");
+            yield* Queue.take(fixture.snapshotReads);
+            yield* reactor.drain;
+          });
+          yield* advanceSweep;
+          yield* advanceSweep;
+          const counts = Effect.all([
+            Ref.get(fixture.branchCalls),
+            Ref.get(fixture.summaryCalls),
+          ]).pipe(Effect.map((calls) => calls.map((entries) => entries.length)));
+          assert.deepStrictEqual(yield* counts, [1, 1]);
+          assert.lengthOf(messages, 1);
+          assert.include(messages[0], "signed-out");
+          assert.notInclude(messages[0], "GitHubNotSignedInError");
+          assert.isEmpty(yield* Ref.get(fixture.commands));
+
+          yield* advanceSweep;
+          assert.deepStrictEqual(yield* counts, [2, 2]);
+          assert.lengthOf(messages, 1);
+          yield* Ref.set(signedIn, true);
+          for (let minute = 0; minute < 3; minute++) yield* advanceSweep;
+          assert.deepStrictEqual(yield* counts, [3, 3]);
+          assert.lengthOf(messages, 1);
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
+            [ThreadId.make("signed-out-linked")],
+          );
+        }).pipe(
+          Effect.provide(
+            fixture.layer.pipe(
+              Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+            ),
+          ),
+        );
       }),
   );
 

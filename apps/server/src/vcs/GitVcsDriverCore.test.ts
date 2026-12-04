@@ -1845,6 +1845,7 @@ describe("pullCurrentBranch", () => {
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const target = NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
+            if (target && command.args.includes("count-objects")) events.push("count-objects");
             if (target && command.args.includes("pull")) {
               events.push("pull-spawn");
               yield* Deferred.succeed(pullStarted, undefined);

@@ -54,6 +54,32 @@ export interface SettlementPullRequest {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+const PULL_REQUEST_AUTH_RECHECK_MS = 3 * 60 * 1_000;
+
+function pullRequestAuthFailureKey(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("_tag" in error)) return undefined;
+  if (
+    error._tag === "GitHubNotSignedInError" &&
+    "host" in error &&
+    typeof error.host === "string"
+  ) {
+    return `github:${error.host.toLowerCase()}`;
+  }
+  if ("cause" in error) {
+    const underlying = pullRequestAuthFailureKey(error.cause);
+    if (underlying !== undefined) return underlying;
+  }
+  if (
+    error._tag === "PullRequestUnavailableError" &&
+    "reason" in error &&
+    error.reason === "cli-unauthenticated" &&
+    "provider" in error &&
+    typeof error.provider === "string"
+  ) {
+    return error.provider;
+  }
+  return undefined;
+}
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -362,6 +388,10 @@ export const make = Effect.gen(function* () {
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const unauthenticatedLookups = new Map<
+    string,
+    { readonly host: string; readonly retryAt: number }
+  >();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -372,13 +402,18 @@ export const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
-    if (threads.length === 0) return;
+    if (threads.length === 0) {
+      if (threadId === undefined) unauthenticatedLookups.clear();
+      return;
+    }
     const projectShells = yield* projectStore.listShells();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    const authRecheckPending = (key: string) =>
+      (unauthenticatedLookups.get(key)?.retryAt ?? Number.NEGATIVE_INFINITY) > nowMs;
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
@@ -685,7 +720,9 @@ export const make = Effect.gen(function* () {
             [...groups]
               .filter(
                 ([key, group]) =>
-                  key.startsWith('["branch",') && !group.some((member) => deferred.has(member.id)),
+                  key.startsWith('["branch",') &&
+                  !authRecheckPending(key) &&
+                  !group.some((member) => deferred.has(member.id)),
               )
               .map(([key, group]) => ({
                 key,
@@ -701,15 +738,43 @@ export const make = Effect.gen(function* () {
       );
 
     yield* Effect.forEach(
-      groups.values(),
-      (group) =>
+      groups,
+      ([key, group]) =>
         Effect.gen(function* () {
+          if (
+            authRecheckPending(key) &&
+            mergedPullRequest === null &&
+            !group.some((thread) => shellClosedThreads.has(thread.id))
+          ) {
+            return yield* settleDeferred(group);
+          }
           // A thread of a project whose folder is not a repository has no branch pull request.
           const pullRequest = yield* pullRequestFor(group).pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                if (result !== undefined) unauthenticatedLookups.delete(key);
+              }),
+            ),
             Effect.catchIf(
               (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
               () => Effect.void,
             ),
+            Effect.catch((error) => {
+              const authKey = pullRequestAuthFailureKey(error);
+              if (authKey === undefined) return Effect.fail(error);
+              const alreadyReported = [...unauthenticatedLookups.values()].some(
+                (failure) => failure.host === authKey,
+              );
+              unauthenticatedLookups.set(key, {
+                host: authKey,
+                retryAt: nowMs + PULL_REQUEST_AUTH_RECHECK_MS,
+              });
+              noPullRequestRechecks.forget(key);
+              if (alreadyReported) return Effect.void;
+              return Effect.logInfo(
+                "Automatic thread settlement paused for a signed-out source control host.",
+              );
+            }),
           );
           if (pullRequest === undefined) return yield* settleDeferred(group);
           yield* Effect.forEach(
@@ -733,7 +798,12 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: 8, discard: true },
     );
-    if (threadId === undefined) noPullRequestRechecks.retain(groups);
+    if (threadId === undefined) {
+      noPullRequestRechecks.retain(groups);
+      for (const key of unauthenticatedLookups.keys()) {
+        if (!groups.has(key)) unauthenticatedLookups.delete(key);
+      }
+    }
   });
 
   const runSweep = (
