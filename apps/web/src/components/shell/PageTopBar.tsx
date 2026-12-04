@@ -1,0 +1,36 @@
+import type { ReactNode } from "react";
+
+import { cn } from "~/lib/utils";
+
+/**
+ * The 46px bar every workspace page starts with: title and small tags on the left, the page's own
+ * actions on the right, and room for the Windows caption buttons after them.
+ */
+export function PageTopBar(props: {
+  readonly title: ReactNode;
+  readonly tags?: ReactNode;
+  readonly actions?: ReactNode;
+  readonly className?: string;
+}) {
+  return (
+    <header
+      data-page-top-bar=""
+      className={cn(
+        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pl-4.5 [-webkit-app-region:drag]",
+        "pr-(--workspace-native-controls-inset)",
+        props.className,
+      )}
+    >
+      <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{props.title}</h1>
+      {props.tags ? (
+        <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">{props.tags}</div>
+      ) : null}
+      <div className="flex-1" />
+      {props.actions ? (
+        <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+          {props.actions}
+        </div>
+      ) : null}
+    </header>
+  );
+}
