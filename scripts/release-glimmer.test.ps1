@@ -45,20 +45,23 @@ if ($Names.win -cne 'Glimmer-Windows-v2.7.9-x64-Setup.exe' -or
 }
 $Windows = @{ name = $Names.win; size = 1024; state = 'uploaded'; digest = ('sha256:' + ('a' * 64)) }
 $Hash = 'A' * 64
-if (-not (Test-GlimmerLatest @('win', 'ios') $Windows '2.7.9' $Hash 'v2.7.8')) {
+if (-not (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.8')) {
     throw '已核对 Windows 包的新版应当可设为最新。'
 }
-if ((Test-GlimmerLatest @('ios') $Windows '2.7.9' $Hash) -or
-    (Test-GlimmerLatest @('win') $null '2.7.9' $Hash) -or
-    (Test-GlimmerLatest @('win') $Windows '2.7.9' ('B' * 64)) -or
-    (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash 'v2.7.10')) {
-    throw '错误地将缺少本次 Windows 包、校验失败或较旧的发布设为最新。'
+if (-not (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.9')) {
+    throw '只补传手机包时，已带核对过的 Windows 包的本版发布应保持最新。'
+}
+if ((Test-GlimmerLatest $null '2.7.9' $Hash) -or
+    (Test-GlimmerLatest $null '2.7.9' '') -or
+    (Test-GlimmerLatest $Windows '2.7.9' ('B' * 64)) -or
+    (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.10')) {
+    throw '错误地将缺少本版 Windows 包、校验失败或较旧的发布设为最新。'
 }
 $Windows.state = 'starter'
-if (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash) { throw '未上传完整的包不能用来设为最新。' }
+if (Test-GlimmerLatest $Windows '2.7.9' $Hash) { throw '未上传完整的包不能用来设为最新。' }
 $Windows.state = 'uploaded'
 $Windows.size = 0
-if (Test-GlimmerLatest @('win') $Windows '2.7.9' $Hash) { throw '空包不能用来设为最新。' }
+if (Test-GlimmerLatest $Windows '2.7.9' $Hash) { throw '空包不能用来设为最新。' }
 
 $Allowed = @('GLIMMER_CHANGELOG.md', 'stardust.version.json')
 if ((Get-GlimmerReleaseDirtyFiles '' $Allowed).Count -ne 0) { throw '干净工作区不应返回改动文件。' }
@@ -81,7 +84,7 @@ if ((Resolve-GlimmerSafeTempDir 'C:\Users\HP\.stardust-custom\userdata\tmp' 'C:\
     throw '带隐藏目录段的临时路径没有切换到安全回退目录。'
 }
 
-foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimmer-release-common.ps1')) {
+foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimmer-release-common.ps1', 'prune-glimmer-old-releases.ps1')) {
     $ScriptPath = Join-Path $PSScriptRoot $ScriptName
     $ParseErrors = $null
     $null = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$ParseErrors)
@@ -94,4 +97,5 @@ foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimme
     }
 }
 
+& (Join-Path $PSScriptRoot 'prune-glimmer-old-releases.test.ps1')
 Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'

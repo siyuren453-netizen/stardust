@@ -50,8 +50,8 @@ function Test-GlimmerUploadedAsset {
 }
 
 function Test-GlimmerLatest {
-    param([string[]]$Platforms, $WindowsAsset, [string]$Version, [string]$WindowsHash, [string]$CurrentLatestTag)
-    if ('win' -notin $Platforms -or -not (Test-GlimmerUploadedAsset $WindowsAsset (Get-GlimmerAssetNames $Version).win $WindowsHash)) {
+    param($WindowsAsset, [string]$Version, [string]$WindowsHash, [string]$CurrentLatestTag)
+    if (-not (Test-GlimmerUploadedAsset $WindowsAsset (Get-GlimmerAssetNames $Version).win $WindowsHash)) {
         return $false
     }
     return ($CurrentLatestTag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$' -or

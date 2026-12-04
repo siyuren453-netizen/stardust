@@ -153,12 +153,13 @@ try {
         Write-Host "将提交版本和更新记录，推送 $Branch，再推送 $Tag 标签。"
         foreach ($Platform in $Platforms) { Write-Host "将构建或复用 $($Names[$Platform])。" }
         if ('win' -in $Platforms) { Write-Host '将生成 release\custom-win-next，校验安装包上传成功后才设为最新发布。' }
-        else { Write-Host '这次只发布手机包，将使用 --latest=false。' }
+        else { Write-Host '这次只发布手机包；本版发布里已有核对过的 Windows 安装包时保持最新，否则不设为最新。' }
         if ('ios' -in $Platforms) { Write-Host '将触发 iOS 打包并下载产物，截图流程独立运行。' }
         Write-Host "将以「$Title」发布，使用本版更新记录，并把产物存入 $ReleaseDir。"
         if ($Platforms | Where-Object { $_ -in @('android', 'ios') }) {
             Write-Host "将同步手机包到 $MobileDir 和文件中转站，再归档或清理对应平台的旧包。"
         }
+        Write-Host '旧版归档每个软件的每个平台只留最近 3 个版本。'
         if ($UpdateLocal) { Write-Host '发布完成后将重启并更新本机微光。' }
         Write-Host '试运行结束，未改版本、打包、推送或上传。'
         return
@@ -365,7 +366,12 @@ try {
     $LatestRelease = Read-GitHub 'releases/latest' -AllowMissing
     $LatestTag = if ($LatestRelease) { $LatestRelease.tag_name } else { '' }
     $WindowsAsset = $Release.assets | Where-Object { $_.name -ceq $Names.win } | Select-Object -First 1
-    $MakeLatest = Test-GlimmerLatest $Platforms $WindowsAsset $Version $Hashes.win $LatestTag
+    # A mobile-only follow-up keeps the release latest when this version's verified Windows build is already on it.
+    $WindowsReceipt = Join-Path $StageDir "$($Names.win).sha256"
+    $WindowsHash = ''
+    if ($Hashes.ContainsKey('win')) { $WindowsHash = $Hashes['win'] }
+    elseif (Test-Path -LiteralPath $WindowsReceipt -PathType Leaf) { $WindowsHash = (Get-Content -LiteralPath $WindowsReceipt -Raw).Trim() }
+    $MakeLatest = Test-GlimmerLatest $WindowsAsset $Version $WindowsHash $LatestTag
     $LatestOption = if ($MakeLatest) { '--latest=true' } else { '--latest=false' }
     if ($Release.draft -or $Release.prerelease -or $Release.name -cne $Title -or ([string]$Release.body).Trim() -cne $Notes.Trim() -or
         ($MakeLatest -and $LatestTag -cne $Tag) -or (-not $MakeLatest -and $LatestTag -ceq $Tag)) {
@@ -414,6 +420,9 @@ try {
     Write-Host "[微光] $Step"
     foreach ($Platform in $Platforms) { Move-OldArtifacts $ReleaseDir $Names[$Platform] }
     foreach ($Platform in $MobilePlatforms) { Move-OldArtifacts $MobileDir $Names[$Platform] }
+    $Prune = Join-Path $PSScriptRoot 'prune-glimmer-old-releases.ps1'
+    & $Prune -OldDir (Join-Path $ReleaseDir 'old')
+    if ($MobilePlatforms.Count) { & $Prune -OldDir (Join-Path $MobileDir 'old') }
     if ($UpdateLocal) {
         $Step = '更新并重启本机微光'
         Write-Host "[微光] $Step"
