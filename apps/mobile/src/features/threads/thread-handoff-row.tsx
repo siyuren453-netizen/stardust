@@ -7,6 +7,7 @@ import {
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
+import { localizeReasoningEffortLabel } from "@t3tools/client-runtime/state/thread-execution";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -21,7 +22,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -58,6 +59,7 @@ export function ThreadModelSwitchDivider(props: {
   modelSwitch: OrchestrationV2ModelSwitch;
   iconColor: ColorValue;
 }) {
+  const m = useMessages();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
   if (change === null) return null;
@@ -65,7 +67,8 @@ export function ThreadModelSwitchDivider(props: {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
     const modelName = formatMobileModelDisplayName(selection.model, model) ?? selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
+    const localizedEffort = localizeReasoningEffortLabel(effort, m);
+    return [change.modelChanged ? modelName : null, localizedEffort].filter(Boolean).join(" ");
   };
   const { from, to } = props.modelSwitch;
   return (

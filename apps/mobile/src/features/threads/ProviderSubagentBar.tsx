@@ -1,5 +1,6 @@
 import {
   formatProviderSubagentStatus,
+  localizeReasoningEffortLabel,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
@@ -29,8 +30,9 @@ export function ProviderSubagentBar(props: {
   const live = props.status !== null && isOrchestrationV2WorkActive(props.status.status);
   const nowMs = useVisibleSecondClock(live);
   const statusLabel = formatProviderSubagentStatus(props.status, nowMs, messages);
+  const effortLabel = localizeReasoningEffortLabel(props.effortLabel, messages);
   const modelDescription =
-    props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
+    effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${effortLabel}`;
 
   return (
     <ReadOnlyComposerBar>
@@ -53,12 +55,12 @@ export function ProviderSubagentBar(props: {
           <Text numberOfLines={1} className="min-w-0 shrink font-t3-bold text-sm text-foreground">
             {props.modelLabel}
           </Text>
-          {props.effortLabel === null ? null : (
+          {effortLabel === null ? null : (
             <Text
               numberOfLines={1}
               className="shrink-0 font-sans text-sm text-foreground-secondary"
             >
-              {props.effortLabel}
+              {effortLabel}
             </Text>
           )}
         </View>

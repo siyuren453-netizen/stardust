@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load concurrency settings card renders concise Chinese UI copy */
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { localizeReasoningEffortLabel } from "@t3tools/client-runtime/state/thread-execution";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { NavigationContext, StackActions } from "@react-navigation/native";
 import * as Option from "effect/Option";
@@ -49,8 +50,9 @@ function formatQueueItemTitle(title: string, threadId: string): string {
 
 function formatQueueItemModelMeta(model: string, effort: string | null): string {
   const trimmedModel = model.trim();
-  if (!trimmedModel) return effort ? `强度 ${effort}` : "高负载模型";
-  return effort ? `${trimmedModel} · ${effort}` : trimmedModel;
+  const localizedEffort = localizeReasoningEffortLabel(effort, m);
+  if (!trimmedModel) return localizedEffort ? `强度 ${localizedEffort}` : "高负载模型";
+  return localizedEffort ? `${trimmedModel} · ${localizedEffort}` : trimmedModel;
 }
 
 function formatStatusLabel(input: {

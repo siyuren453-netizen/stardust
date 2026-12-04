@@ -2,7 +2,11 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { ReactNode } from "react";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  isReasoningEffortDescriptor,
+  localizeReasoningDescriptorLabel,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import {
@@ -94,6 +98,7 @@ function AssistantSettingsForm(props: {
   model: ModelSelection;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const config = useServerConfigs().get(props.environmentId);
   const options = buildModelOptions(config, props.model, undefined, null).filter(
@@ -138,10 +143,7 @@ function AssistantSettingsForm(props: {
     capabilities: models.find((o) => o.selection.model === model.model)?.capabilities,
     selections: model.options,
   });
-  const effort = descriptors.find(
-    (d) =>
-      d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
-  );
+  const effort = descriptors.find((d) => isReasoningEffortDescriptor(d));
   const valid = permitted && !!name.trim() && !!role.trim();
   async function save() {
     if (!valid || busy) return;
@@ -296,9 +298,13 @@ function AssistantSettingsForm(props: {
                   size={16}
                   tintColorClassName="accent-icon-muted"
                 />,
-                effort.label,
-                getProviderOptionCurrentLabel(effort, model) ?? gt("Default"),
-                selectableProviderOptionChoices(effort).map((o) => ({ id: o.id, title: o.label })),
+                localizeReasoningDescriptorLabel(effort.label, m),
+                localizeReasoningEffortLabel(getProviderOptionCurrentLabel(effort, model), m) ??
+                  gt("Default"),
+                selectableProviderOptionChoices(effort).map((o) => ({
+                  id: o.id,
+                  title: localizeReasoningEffortLabel(o.label, m) ?? o.label,
+                })),
                 (id) => {
                   const next = applyProviderOptionSelection(descriptors, {
                     id: effort.id,

@@ -4,6 +4,11 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
+import {
+  isReasoningEffortDescriptor,
+  localizeReasoningDescriptorLabel,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
@@ -1221,6 +1226,10 @@ function ThreadSettingsQuickControlsCard(props: {
       ) : null}
 
       {selectDescriptors.map((descriptor) => {
+        const isReasoning = isReasoningEffortDescriptor(descriptor);
+        const descriptorTitle = isReasoning
+          ? localizeReasoningDescriptorLabel(descriptor.label, m)
+          : descriptor.label;
         const choices = selectableChoices(descriptor);
         const currentValue =
           session.promptTraits.ultrathinkPromptControlled &&
@@ -1232,6 +1241,15 @@ function ThreadSettingsQuickControlsCard(props: {
                 session.reportedModelSelection,
               );
         if (choices.length > 6) {
+          const currentLabel =
+            session.promptTraits.ultrathinkPromptControlled &&
+            descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+              ? "Ultrathink"
+              : getProviderOptionCurrentLabel(
+                  descriptor,
+                  session.displayedModelSelection,
+                  session.reportedModelSelection,
+                );
           return (
             <View
               key={descriptor.id}
@@ -1239,16 +1257,11 @@ function ThreadSettingsQuickControlsCard(props: {
             >
               <DisclosureRow
                 isLast
-                label={descriptor.label}
+                label={descriptorTitle}
                 value={
-                  session.promptTraits.ultrathinkPromptControlled &&
-                  descriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                    ? "Ultrathink"
-                    : getProviderOptionCurrentLabel(
-                        descriptor,
-                        session.displayedModelSelection,
-                        session.reportedModelSelection,
-                      )
+                  isReasoning
+                    ? (localizeReasoningEffortLabel(currentLabel, m) ?? currentLabel)
+                    : currentLabel
                 }
                 onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
               />
@@ -1257,12 +1270,13 @@ function ThreadSettingsQuickControlsCard(props: {
         }
         return (
           <View key={descriptor.id} className="gap-1.5">
-            <Text className="text-2xs font-t3-medium text-foreground-muted">
-              {descriptor.label}
-            </Text>
+            <Text className="text-2xs font-t3-medium text-foreground-muted">{descriptorTitle}</Text>
             <View className="flex-row flex-wrap gap-1.5">
               {choices.map((choice) => {
                 const selected = choice.id === currentValue;
+                const choiceLabel = isReasoning
+                  ? (localizeReasoningEffortLabel(choice.label, m) ?? choice.label)
+                  : choice.label;
                 return (
                   <Pressable
                     key={choice.id}
@@ -1296,7 +1310,7 @@ function ThreadSettingsQuickControlsCard(props: {
                         selected ? "text-primary-foreground" : "text-foreground",
                       )}
                     >
-                      {choice.label}
+                      {choiceLabel}
                     </Text>
                   </Pressable>
                 );
@@ -1958,7 +1972,9 @@ function ThreadSettingsChoiceContent(props: {
         ? {
             rows: selectableChoices(activeDescriptor).map((choice) => ({
               id: choice.id,
-              label: choice.label,
+              label: isReasoningEffortDescriptor(activeDescriptor)
+                ? (localizeReasoningEffortLabel(choice.label, m) ?? choice.label)
+                : choice.label,
               description: choice.description,
               disabled: false,
               selected:
@@ -2052,6 +2068,7 @@ function useThreadSettingsPickerPresentation() {
 
 function ThreadSettingsModelsScreen() {
   const gt = useGT();
+  const m = useMessages();
   const session = useThreadSettingsSession();
   const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
@@ -2139,12 +2156,20 @@ function ThreadSettingsModelsScreen() {
           }}
           onSelectedAndClose={presentation.onClose}
           onOpenSubmenu={(submenu) => {
+            const matchedDescriptor =
+              submenu.kind === "descriptor"
+                ? session.displayedDescriptors.find(
+                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                  )
+                : undefined;
             const title =
               submenu.kind === "runtime"
                 ? gt("Runtime", { $context: "agent permission mode setting" })
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt("Option"));
+                : matchedDescriptor
+                  ? isReasoningEffortDescriptor(matchedDescriptor)
+                    ? localizeReasoningDescriptorLabel(matchedDescriptor.label, m)
+                    : matchedDescriptor.label
+                  : gt("Option");
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />

@@ -8,7 +8,10 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  formatSubagentEffort,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -170,7 +173,10 @@ function SubagentMetadata(props: {
     : undefined;
   const fullModelLabel = formatMobileModelDisplayName(resolvedSlug, matchedModel) ?? modelLabel;
   const branchLabel = messages(msg("Branch", { $context: "field label" }));
-  const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
+  const effort = localizeReasoningEffortLabel(
+    formatSubagentEffort({ modelSlug, modelSelection: selection, provider }),
+    messages,
+  );
   return (
     <View className="min-w-0 flex-row items-center gap-1.5">
       {showBadge ? (

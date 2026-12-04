@@ -1,5 +1,9 @@
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  isReasoningEffortDescriptor,
+  localizeReasoningDescriptorLabel,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useMemo } from "react";
@@ -1792,10 +1796,13 @@ function ThreadDetailBody(
       props.selectedThread.modelSelection.model,
       activeThreadCatalogModel,
     ) ?? props.selectedThread.modelSelection.model;
-  const activeThreadEffortLabel = formatModelSelectionEffort(
-    props.selectedThread.modelSelection,
-    activeThreadProvider?.models,
-    reportedModelSelection,
+  const activeThreadEffortLabel = localizeReasoningEffortLabel(
+    formatModelSelectionEffort(
+      props.selectedThread.modelSelection,
+      activeThreadProvider?.models,
+      reportedModelSelection,
+    ),
+    messages,
   );
   const historicalRuns = mobileProjection?.runs;
   const historicalProviders = props.serverConfig?.providers;
@@ -1806,7 +1813,10 @@ function ThreadDetailBody(
           const selection = run.modelSelection;
           const provider = historicalProviders?.find((p) => p.instanceId === selection.instanceId);
           const model = provider?.models.find((m) => m.slug === selection.model);
-          const effort = formatModelSelectionEffort(selection, provider?.models);
+          const effort = localizeReasoningEffortLabel(
+            formatModelSelectionEffort(selection, provider?.models),
+            messages,
+          );
           return [
             run.id,
             {
@@ -1822,11 +1832,10 @@ function ThreadDetailBody(
           ] as const;
         }),
       ),
-    [historicalRuns, historicalProviders],
+    [historicalRuns, historicalProviders, messages],
   );
-  const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find(
-    (d) =>
-      d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
+  const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find((d) =>
+    isReasoningEffortDescriptor(d),
   );
   const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
@@ -2425,10 +2434,13 @@ function ThreadDetailBody(
                             providerSubagentCatalogModel,
                           ) ?? props.selectedThread.modelSelection.model
                         }
-                        effortLabel={formatModelSelectionEffort(
-                          props.selectedThread.modelSelection,
-                          providerSubagentProvider?.models,
-                          reportedModelSelection,
+                        effortLabel={localizeReasoningEffortLabel(
+                          formatModelSelectionEffort(
+                            props.selectedThread.modelSelection,
+                            providerSubagentProvider?.models,
+                            reportedModelSelection,
+                          ),
+                          messages,
                         )}
                         status={props.providerSubagentStatus ?? null}
                         inspect={
@@ -2503,7 +2515,10 @@ function ThreadDetailBody(
                                 onPress={() =>
                                   handleOpenQuickModelPicker({
                                     id: effortTrait.id,
-                                    title: effortTrait.label,
+                                    title: localizeReasoningDescriptorLabel(
+                                      effortTrait.label,
+                                      messages,
+                                    ),
                                   })
                                 }
                                 hitSlop={5}
@@ -2513,7 +2528,8 @@ function ThreadDetailBody(
                                   numberOfLines={1}
                                   className="text-xs text-foreground-secondary"
                                 >
-                                  {activeThreadEffortLabel ?? effortTrait.label}
+                                  {activeThreadEffortLabel ??
+                                    localizeReasoningDescriptorLabel(effortTrait.label, messages)}
                                 </AppText>
                                 <SymbolView
                                   name="chevron.down"
