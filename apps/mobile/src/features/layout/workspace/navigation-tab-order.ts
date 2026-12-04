@@ -1,9 +1,9 @@
 import { msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = [
-  "board",
   "threads",
   "assistants",
+  "board",
   "usage",
   "pullRequests",
   "issues",
@@ -55,7 +55,7 @@ export function navigationCustomizationAvailable(
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
   assistants: msg("Assistants", { $context: "navigation tab, AI assistants" }),
-  board: msg("Overview"),
+  board: msg("Board", { $context: "navigation tab, panoramic task board" }),
   pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
@@ -116,14 +116,12 @@ export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],
   capacity = 4,
-): readonly NavigationTab[] {
-  return NAVIGATION_TAB_ORDER.slice(0, Math.min(3, capacity));
+) {
+  return enabledNavigationTabs(saved, hidden).slice(0, capacity);
 }
 
 export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).filter(
-    (tab) => !visibleNavigationTabs().includes(tab),
-  );
+  return enabledNavigationTabs(saved, hidden).slice(4);
 }
 
 export function selectedNavigationTab(

@@ -4,7 +4,13 @@ import { createContext, use, useState, type Dispatch, type ReactNode } from "rea
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { isSharedSlotTab, resolveSelectedNavigationTab } from "./navigation-tab-order";
+import {
+  isSharedSlotTab,
+  navigationCustomizationAvailable,
+  resolveSelectedNavigationTab,
+  resolveStoredHiddenNavigationTabs,
+  sharedSlotAbsentee,
+} from "./navigation-tab-order";
 import {
   initialWorkspaceTabsState,
   resolveWorkspaceTabOrder,
@@ -40,7 +46,13 @@ function resolveWorkspaceTabsSelection(
 ): WorkspaceTabsState {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
-  const selected = resolveSelectedNavigationTab(order, [], state.selectedTab);
+  const hidden = [
+    ...(navigationCustomizationAvailable()
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      : []),
+    sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
+  ];
+  const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
   return selected && selected !== state.selectedTab
     ? workspaceTabsReducer(state, { type: "select", tab: selected })
     : state;
@@ -49,7 +61,7 @@ function resolveWorkspaceTabsSelection(
 // One model per provider. Handlers on frozen screens keep stale closures, so
 // they read the current selection from the registry at call time.
 function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
-  const stored = Atom.make(initialWorkspaceTabsState(selectedTab ?? "board"));
+  const stored = Atom.make(initialWorkspaceTabsState(selectedTab));
   const scrollOffsets: Record<WorkspaceSearchTab, number> = {
     threads: 0,
     assistants: 0,

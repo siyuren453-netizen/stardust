@@ -20,7 +20,7 @@ import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { visibleNavigationTabs, type NavigationTab } from "./navigation-tab-order";
+import type { NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   workspaceTabForNativeSlot,
@@ -152,8 +152,8 @@ export function WorkspaceNativeTabs(props: {
   const order = useEnabledNavigationTabs();
   const shells = useThreadShells();
   const pendingCount = useMemo(() => overviewActivity(shells).waiting.length, [shells]);
-  const primaryTabs = visibleNavigationTabs();
-  const overflow = order.find((tab) => !primaryTabs.includes(tab));
+  const primaryTabs = order.slice(0, 4);
+  const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -167,13 +167,8 @@ export function WorkspaceNativeTabs(props: {
     layout.usesSplitView &&
     workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
     !panes.primarySidebarVisible;
-  const { colors, colorScheme, themeId } = useControlTheme();
-  const tabBarTintColor =
-    themeId === "rainy-window"
-      ? colorScheme === "dark"
-        ? "#3B9EFF"
-        : "#0071E3"
-      : colors["--color-primary"];
+  const { colors, colorScheme } = useControlTheme();
+  const tabBarTintColor = colors["--color-primary"];
   const selectedTab = workspace.state.selectedTab;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =

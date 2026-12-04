@@ -11,8 +11,7 @@ import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-
 import { useEnvironments } from "../../../state/environments";
 import { usePreparedConnection } from "../../../state/session";
 import { AssistantHubWorkspaceView } from "../../assistants/AssistantHubWorkspaceView";
-import { OverviewScreen } from "../../home/OverviewScreen";
-import { useNavigation } from "@react-navigation/native";
+import { PanoramicBoardScreen } from "../../board/PanoramicBoardScreen";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
@@ -50,7 +49,7 @@ function useWorkspaceHostSelection() {
   return {
     themeAppearance,
     isRainyWindow: themeId === "rainy-window",
-    environmentLabel: environments.length > 1 ? activeEnvironment?.label : undefined,
+    environmentLabel: activeEnvironment?.label,
     environmentOptions,
     activeEnvironmentId,
     preparedOption,
@@ -123,14 +122,13 @@ function SystemMetricsWorkspaceTab() {
 }
 
 export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
-  const navigation = useNavigation();
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
       {props.tab === "assistants" ? (
         <AssistantHubWorkspaceView mode="workspace" />
       ) : props.tab === "board" ? (
-        <OverviewScreen onBoard={() => navigation.navigate("TaskBoard")} />
+        <PanoramicBoardScreen />
       ) : props.tab === "fileTransfer" ? (
         <FileTransferWorkspaceTab />
       ) : props.tab === "systemMetrics" ? (

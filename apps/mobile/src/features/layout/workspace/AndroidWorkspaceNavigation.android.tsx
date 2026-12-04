@@ -21,7 +21,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
-import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
@@ -114,13 +113,8 @@ export function AndroidWorkspaceNavigation(props: {
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
-  const glimmerTokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
-  const actionBgColor = glimmerTokens ? glimmerTokens.accent : colors["--color-primary"];
-  const actionInkColor = glimmerTokens
-    ? themeAppearance === "dark"
-      ? "#08111F"
-      : "#FFFFFF"
-    : colors["--color-primary-foreground"];
+  const actionBgColor = colors["--color-primary"];
+  const actionInkColor = colors["--color-primary-foreground"];
   const actionBorderColor = 0;
   const selectedTab = selectedNavigationTab(
     order,
