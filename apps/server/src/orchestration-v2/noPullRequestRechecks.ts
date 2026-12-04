@@ -48,6 +48,9 @@ export function makeNoPullRequestRechecks() {
     record: (key: string, nowMs: number, found: boolean): void => {
       reads.set(key, { readAtMs: nowMs, found });
     },
+    forget: (key: string): void => {
+      reads.delete(key);
+    },
     retain: (keys: { readonly has: (key: string) => boolean }): void => {
       for (const key of reads.keys()) {
         if (!keys.has(key)) reads.delete(key);
