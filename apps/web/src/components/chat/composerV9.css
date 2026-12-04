@@ -997,7 +997,7 @@ html:root [data-context-handoff] [data-v9-ctx-alert-icon] {
 html:root [data-context-handoff][data-v9-ctx-tone="warn"] {
   --v9-ctx-ring-color: var(--v9-warn);
   background: var(--v9-warn-bg);
-  color: var(--v9-warn);
+  color: var(--v9-warn-text, var(--v9-warn));
 }
 
 html:root [data-context-handoff][data-v9-ctx-tone="warn"]:hover {

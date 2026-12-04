@@ -62,7 +62,7 @@ describe("chat route commands", () => {
     expect(pressEscape().defaultPrevented).toBe(false);
   });
 
-  it("stays out of the way off the chat route and under modal pages", () => {
+  it("stays out of the way off the app shell and works on every shell page", () => {
     const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
@@ -70,13 +70,11 @@ describe("chat route commands", () => {
     selectThread("env:thread-1");
 
     expect(pressEscape().defaultPrevented).toBe(false);
-
-    navigate([...CHAT, { routeId: "/_chat/settings", pathname: "/settings" }]);
-    expect(pressEscape().defaultPrevented).toBe(false);
     expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(1);
 
-    navigate(CHAT);
+    navigate([...CHAT, { routeId: "/_chat/settings", pathname: "/settings" }]);
     expect(pressEscape().defaultPrevented).toBe(true);
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
   });
 
   it("leaves zoom keys to the app unless the focused right panel shows a browser", () => {

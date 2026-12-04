@@ -3,6 +3,7 @@ import "~/index.css";
 import zh from "../../i18n/translations/zh.json";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render, stubGlobal } from "../../../test/render";
+import { applyThemePalette } from "~/themePalette";
 import type { EnvironmentId, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 const test = vi.hoisted(() => ({
@@ -347,26 +348,36 @@ describe("V9 compact context ring capsule", () => {
   });
 
   it.each([
-    ["light", 27, "rgb(78, 85, 98)", "rgba(15, 23, 36, 0.07)", "rgb(0, 113, 227)"],
-    ["light", 85, "rgb(154, 67, 6)", "rgba(154, 67, 6, 0.1)", "rgb(154, 67, 6)"],
-    ["dark", 27, "rgb(160, 167, 180)", "rgba(255, 255, 255, 0.06)", "rgb(59, 158, 255)"],
-    ["dark", 85, "rgb(251, 191, 36)", "rgba(251, 191, 36, 0.14)", "rgb(251, 191, 36)"],
+    ["light", 27, "rgb(90, 94, 103)", "rgba(15, 20, 30, 0.035)", "rgb(31, 111, 235)"],
+    ["light", 85, "rgb(138, 84, 0)", "color(srgb 0.85098 0.509804 0 / 0.16)", "rgb(217, 130, 0)"],
+    ["dark", 27, "rgb(166, 169, 177)", "rgba(255, 255, 255, 0.05)", "rgb(91, 151, 255)"],
+    [
+      "dark",
+      85,
+      "rgb(244, 196, 111)",
+      "color(srgb 0.94902 0.701961 0.278431 / 0.16)",
+      "rgb(242, 179, 71)",
+    ],
   ] as const)(
     "keeps one Cobalt B context ring in Stardust %s at %i%%",
     async (mode, usage, text, background, ringColor) => {
       using _setup = setup();
       const root = document.documentElement;
       const beforeTheme = root.getAttribute("data-theme-id");
+      const beforeStyle = root.getAttribute("style");
       const beforeDark = root.classList.contains("dark");
       using _theme = {
         [Symbol.dispose]: () => {
           if (beforeTheme === null) root.removeAttribute("data-theme-id");
           else root.setAttribute("data-theme-id", beforeTheme);
+          if (beforeStyle === null) root.removeAttribute("style");
+          else root.setAttribute("style", beforeStyle);
           root.classList.toggle("dark", beforeDark);
         },
       };
-      root.dataset.themeId = "stardust";
+      // The Glimmer shell reads text and tone colors from the palette the app applies at startup.
       root.classList.toggle("dark", mode === "dark");
+      applyThemePalette("stardust", mode);
       const projection = {
         ...fixture(),
         runs: [],

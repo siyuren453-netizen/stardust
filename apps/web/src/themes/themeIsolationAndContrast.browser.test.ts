@@ -268,10 +268,10 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
       expect(getComputedStyle(inset).backdropFilter).toBe("none");
       expect(getComputedStyle(host).backdropFilter).toBe("none");
       expect(getComputedStyle(host, "::after").borderTopWidth).toBe("1px");
+      // The accent is kept for things to act on, so focus leaves the hairline outline as it is.
+      const restingOutline = getComputedStyle(host, "::after").borderTopColor;
       inset.querySelector("input")!.focus();
-      expect(getComputedStyle(host, "::after").borderTopColor).toBe(
-        appearance === "light" ? "rgb(31, 111, 235)" : "rgb(91, 151, 255)",
-      );
+      expect(getComputedStyle(host, "::after").borderTopColor).toBe(restingOutline);
       inset.querySelector("input")!.blur();
     }
   });
