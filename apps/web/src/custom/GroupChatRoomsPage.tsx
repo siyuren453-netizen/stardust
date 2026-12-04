@@ -621,13 +621,13 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles stale persisted streaming messages against server thread projections after a page reload
   useEffect(() => {
-    if (activeRoomId === null || !activeRoomHasStaleInProgress) return;
+    if (secondary || activeRoomId === null || !activeRoomHasStaleInProgress) return;
     reconcileGroupRoomAfterReload(activeRoomId, locale);
-  }, [activeRoomHasStaleInProgress, activeRoomId, locale]);
+  }, [activeRoomHasStaleInProgress, activeRoomId, locale, secondary]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the room composer in the unified focused composer registry so quick prompts and references land here
   useEffect(() => {
-    if (activeRoomId === null) return;
+    if (secondary || activeRoomId === null) return;
     const targetId = `rooms:${activeRoomId}`;
     return registerActiveComposerTarget({
       id: targetId,
@@ -643,7 +643,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
         composerContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
       },
     });
-  }, [activeRoomId]);
+  }, [activeRoomId, secondary]);
   const anyMemberThreadRunning =
     activeRoom !== null &&
     collectRunningGroupRoomThreads(activeRoom, (ref) =>
