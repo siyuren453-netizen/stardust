@@ -1720,7 +1720,15 @@ export function V9TokensDashboard({
   const chartBoxRef = useRef<HTMLDivElement>(null);
   const chartW = useResponsiveChartWidth(chartBoxRef, 960);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [hoveredHeroLayer, setHoveredHeroLayer] = useState<"cache" | "fresh" | "output" | null>(
+    null,
+  );
+  const [hoveredMixLayer, setHoveredMixLayer] = useState<"cache" | "fresh" | "output" | null>(null);
   const [rankExpanded, setRankExpanded] = useState(false);
+  const patternPrefix = useId().replaceAll(":", "");
+  const freshPatternId = `${patternPrefix}-tok-fresh`;
+  const outputPatternId = `${patternPrefix}-tok-output`;
+  const gaugeFreshPatternId = `${patternPrefix}-tok-gauge-fresh`;
 
   const scopedEnvs = scopeUsageEnvironments(
     selectedEnvironments,
@@ -1886,11 +1894,28 @@ export function V9TokensDashboard({
         <div ref={chartBoxRef}>
           <svg
             data-ctv9="hero-chart-svg"
+            data-active-layer={hoveredHeroLayer ?? undefined}
             viewBox={`0 0 ${chartW} 184`}
             role="img"
             aria-label={hourly ? qt("Hourly tokens") : qt("Daily tokens")}
             onMouseLeave={() => setHoveredIndex(null)}
           >
+            <defs>
+              <pattern
+                id={freshPatternId}
+                width="6"
+                height="6"
+                patternUnits="userSpaceOnUse"
+                patternTransform="rotate(45)"
+              >
+                <rect width="6" height="6" fill="var(--tok-fresh-bg)" />
+                <line x1="0" y1="0" x2="0" y2="6" stroke="var(--tok-fresh-line)" strokeWidth="2" />
+              </pattern>
+              <pattern id={outputPatternId} width="5" height="5" patternUnits="userSpaceOnUse">
+                <rect width="5" height="5" fill="var(--tok-output-bg)" />
+                <circle cx="2.5" cy="2.5" r="1.15" fill="var(--tok-output-dot)" />
+              </pattern>
+            </defs>
             {[0, 1, 2, 3].map((i) => {
               const y = B - (i / 3) * CH;
               const v = (i / 3) * maxV;
@@ -1919,10 +1944,10 @@ export function V9TokensDashboard({
                 const op = selectedPeriod !== null && !sel ? 0.32 : 1;
                 const showTick = i % labelEvery === 0 || sel;
                 const hC = row.cache > 0 ? Math.max(2, (row.cache / maxV) * CH) : 0;
-                const hI = row.fresh > 0 ? Math.max(1.5, (row.fresh / maxV) * CH) : 0;
-                const hO = row.out > 0 ? Math.max(1.5, (row.out / maxV) * CH) : 0;
-                const gap1 = hC > 0 && hI > 0 ? 1.5 : 0;
-                const gap2 = (hC > 0 || hI > 0) && hO > 0 ? 1.5 : 0;
+                const hI = row.fresh > 0 ? Math.max(2, (row.fresh / maxV) * CH) : 0;
+                const hO = row.out > 0 ? Math.max(2, (row.out / maxV) * CH) : 0;
+                const gap1 = hC > 0 && hI > 0 ? 2 : 0;
+                const gap2 = (hC > 0 || hI > 0) && hO > 0 ? 2 : 0;
                 const yC = B - hC;
                 const yI = yC - gap1 - hI;
                 const yO = yI - gap2 - hO;
@@ -1934,7 +1959,16 @@ export function V9TokensDashboard({
                     tabIndex={0}
                     role="button"
                     aria-pressed={sel}
-                    aria-label={`${row.label} · ${formatTokens(row.total)}`}
+                    aria-label={text(
+                      "{period} · Total {total} (Cache {cache} / Fresh {fresh} / Out {output})",
+                      {
+                        period: row.label,
+                        total: formatTokens(row.total),
+                        cache: formatTokens(row.cache),
+                        fresh: formatTokens(row.fresh),
+                        output: formatTokens(row.out),
+                      },
+                    )}
                     opacity={op}
                     onMouseEnter={() => setHoveredIndex(i)}
                     onFocus={() => setHoveredIndex(i)}
@@ -1955,13 +1989,41 @@ export function V9TokensDashboard({
                       fill="transparent"
                     />
                     {hC > 0 ? (
-                      <rect x={x} y={yC} width={bw} height={hC} rx={4} fill="var(--ac)" />
+                      <rect
+                        x={x}
+                        y={yC}
+                        width={bw}
+                        height={hC}
+                        rx={3.5}
+                        fill="var(--tok-cache-bg)"
+                        data-layer="cache"
+                      />
                     ) : null}
                     {hI > 0 ? (
-                      <rect x={x} y={yI} width={bw} height={hI} rx={3} fill="var(--ac-2)" />
+                      <rect
+                        x={x}
+                        y={yI}
+                        width={bw}
+                        height={hI}
+                        rx={3}
+                        fill={`url(#${freshPatternId})`}
+                        stroke="var(--tok-fresh-stroke)"
+                        strokeWidth={0.75}
+                        data-layer="fresh"
+                      />
                     ) : null}
                     {hO > 0 ? (
-                      <rect x={x} y={yO} width={bw} height={hO} rx={3} fill="var(--ac-3)" />
+                      <rect
+                        x={x}
+                        y={yO}
+                        width={bw}
+                        height={hO}
+                        rx={2.5}
+                        fill={`url(#${outputPatternId})`}
+                        stroke="var(--tok-output-stroke)"
+                        strokeWidth={0.9}
+                        data-layer="output"
+                      />
                     ) : null}
                     {showTick ? (
                       <text
@@ -1984,16 +2046,31 @@ export function V9TokensDashboard({
         </div>
 
         <div data-ctv9="tok-legend">
-          <span data-ctv9="tok-legend-item">
-            <i data-ctv9="tok-legend-swatch" data-layer="cache" />
+          <span
+            data-ctv9="tok-legend-item"
+            data-active={hoveredHeroLayer === "cache" ? "true" : undefined}
+            onMouseEnter={() => setHoveredHeroLayer("cache")}
+            onMouseLeave={() => setHoveredHeroLayer(null)}
+          >
+            <i data-ctv9="tok-legend-swatch" data-layer="cache" aria-hidden="true" />
             {copy("Cache read")}
           </span>
-          <span data-ctv9="tok-legend-item">
-            <i data-ctv9="tok-legend-swatch" data-layer="fresh" />
+          <span
+            data-ctv9="tok-legend-item"
+            data-active={hoveredHeroLayer === "fresh" ? "true" : undefined}
+            onMouseEnter={() => setHoveredHeroLayer("fresh")}
+            onMouseLeave={() => setHoveredHeroLayer(null)}
+          >
+            <i data-ctv9="tok-legend-swatch" data-layer="fresh" aria-hidden="true" />
             {text("Fresh input")}
           </span>
-          <span data-ctv9="tok-legend-item">
-            <i data-ctv9="tok-legend-swatch" data-layer="output" />
+          <span
+            data-ctv9="tok-legend-item"
+            data-active={hoveredHeroLayer === "output" ? "true" : undefined}
+            onMouseEnter={() => setHoveredHeroLayer("output")}
+            onMouseLeave={() => setHoveredHeroLayer(null)}
+          >
+            <i data-ctv9="tok-legend-swatch" data-layer="output" aria-hidden="true" />
             {text("Model output")}
           </span>
         </div>
@@ -2010,11 +2087,36 @@ export function V9TokensDashboard({
               </span>
             </div>
             <div data-ctv9="tok-gauge-row">
-              <svg width={164} height={96} viewBox="0 0 164 96" aria-hidden>
+              <svg
+                width={164}
+                height={96}
+                viewBox="0 0 164 96"
+                role="img"
+                aria-label={`${text("Input cache hit rate")} ${(hitRate * 100).toFixed(1)}%`}
+              >
+                <defs>
+                  <pattern
+                    id={gaugeFreshPatternId}
+                    width="6"
+                    height="6"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                  >
+                    <rect width="6" height="6" fill="var(--tok-fresh-bg)" />
+                    <line
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="6"
+                      stroke="var(--tok-fresh-line)"
+                      strokeWidth="2"
+                    />
+                  </pattern>
+                </defs>
                 <path
                   d="M 16 82 A 66 66 0 0 1 148 82"
                   fill="none"
-                  stroke="var(--r0)"
+                  stroke={cacheTok + freshTok > 0 ? `url(#${gaugeFreshPatternId})` : "var(--r0)"}
                   strokeWidth={12}
                   strokeLinecap="round"
                 />
@@ -2022,7 +2124,7 @@ export function V9TokensDashboard({
                   data-ctv9="tok-cache-arc"
                   d="M 16 82 A 66 66 0 0 1 148 82"
                   fill="none"
-                  stroke="var(--ac)"
+                  stroke="var(--tok-cache-bg)"
                   strokeWidth={12}
                   strokeLinecap="round"
                   strokeDasharray={207.3}
@@ -2044,43 +2146,93 @@ export function V9TokensDashboard({
                 </text>
               </svg>
               <div data-ctv9="tok-split-list">
-                <div data-ctv9="cost-split-row">
-                  <span data-ctv9="cost-split-label">{copy("Cache read")}</span>
-                  <b data-ctv9-num>{formatTokens(cacheTok)}</b>
-                </div>
-                <div data-ctv9="cost-split-row">
-                  <span data-ctv9="cost-split-label">{text("Fresh input")}</span>
-                  <b data-ctv9-num>{formatTokens(freshTok)}</b>
-                </div>
-                <div data-ctv9="cost-split-row">
-                  <span data-ctv9="cost-split-label">{text("Model output")}</span>
-                  <b data-ctv9-num>{formatTokens(outTok)}</b>
-                </div>
+                {(
+                  [
+                    { layer: "cache", label: copy("Cache read"), tokens: cacheTok, share: pC },
+                    { layer: "fresh", label: text("Fresh input"), tokens: freshTok, share: pI },
+                    { layer: "output", label: text("Model output"), tokens: outTok, share: pO },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.layer}
+                    data-ctv9="cost-split-row"
+                    data-active={hoveredMixLayer === item.layer ? "true" : undefined}
+                    data-dim={
+                      hoveredMixLayer !== null && hoveredMixLayer !== item.layer
+                        ? "true"
+                        : undefined
+                    }
+                    onMouseEnter={() => setHoveredMixLayer(item.layer)}
+                    onMouseLeave={() => setHoveredMixLayer(null)}
+                  >
+                    <span data-ctv9="cost-split-label">
+                      <i data-ctv9="tok-legend-swatch" data-layer={item.layer} aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span data-ctv9="tok-split-val" data-ctv9-num>
+                      <b>{formatTokens(item.tokens)}</b>
+                      <span data-ctv9="tok-split-share">{`${item.share.toFixed(1)}%`}</span>
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
-            <div data-ctv9="comp-ribbon" aria-hidden>
-              {pC > 0 ? (
-                <div
-                  data-ctv9="comp-seg"
-                  data-static="true"
-                  style={{ width: `${pC.toFixed(1)}%`, background: "var(--ac)" }}
-                />
-              ) : null}
-              {pI > 0 ? (
-                <div
-                  data-ctv9="comp-seg"
-                  data-static="true"
-                  style={{ width: `${pI.toFixed(1)}%`, background: "var(--ac-2)" }}
-                />
-              ) : null}
-              {pO > 0 ? (
-                <div
-                  data-ctv9="comp-seg"
-                  data-static="true"
-                  style={{ width: `${pO.toFixed(1)}%`, background: "var(--ac-3)" }}
-                />
-              ) : null}
-            </div>
+            <TooltipProvider delay={0}>
+              <div data-ctv9="comp-ribbon">
+                {(
+                  [
+                    {
+                      layer: "cache",
+                      label: copy("Cache read"),
+                      tokens: cacheTok,
+                      share: pC,
+                      minWidth: undefined,
+                    },
+                    {
+                      layer: "fresh",
+                      label: text("Fresh input"),
+                      tokens: freshTok,
+                      share: pI,
+                      minWidth: undefined,
+                    },
+                    {
+                      layer: "output",
+                      label: text("Model output"),
+                      tokens: outTok,
+                      share: pO,
+                      minWidth: "6px",
+                    },
+                  ] as const
+                ).map((seg) =>
+                  seg.share > 0 ? (
+                    <Tooltip key={seg.layer}>
+                      <TooltipTrigger
+                        render={
+                          <div
+                            data-ctv9="comp-seg"
+                            data-layer={seg.layer}
+                            data-dim={
+                              hoveredMixLayer !== null && hoveredMixLayer !== seg.layer
+                                ? "true"
+                                : undefined
+                            }
+                            style={{
+                              width: `${seg.share.toFixed(1)}%`,
+                              ...(seg.minWidth ? { minWidth: seg.minWidth } : {}),
+                            }}
+                            onMouseEnter={() => setHoveredMixLayer(seg.layer)}
+                            onMouseLeave={() => setHoveredMixLayer(null)}
+                          />
+                        }
+                      />
+                      <TooltipPopup data-usage-portal side="top">
+                        {`${seg.label} · ${formatTokens(seg.tokens)} (${seg.share.toFixed(1)}%)`}
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : null,
+                )}
+              </div>
+            </TooltipProvider>
           </div>
         </section>
 
@@ -2156,22 +2308,18 @@ export function V9TokensDashboard({
                       <div data-ctv9="prov-io-label">{text("Cache / In / Out")}</div>
                       <div data-ctv9="io-ratio-bar" aria-hidden>
                         {cP > 0 ? (
-                          <span style={{ width: `${cP.toFixed(0)}%`, background: col }} />
+                          <span data-layer="cache" style={{ width: `${cP.toFixed(0)}%` }} />
                         ) : null}
                         {iP > 0 ? (
                           <span
-                            style={{
-                              width: `${Math.max(4, iP).toFixed(0)}%`,
-                              background: "var(--ac-2)",
-                            }}
+                            data-layer="fresh"
+                            style={{ width: `${Math.max(4, iP).toFixed(0)}%` }}
                           />
                         ) : null}
                         {oP > 0 ? (
                           <span
-                            style={{
-                              width: `${Math.max(4, oP).toFixed(0)}%`,
-                              background: "var(--fg-2)",
-                            }}
+                            data-layer="output"
+                            style={{ width: `${Math.max(4, oP).toFixed(0)}%` }}
                           />
                         ) : null}
                       </div>

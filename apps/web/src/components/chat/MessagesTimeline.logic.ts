@@ -472,15 +472,22 @@ export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): b
 
 const TIMELINE_MINIMAP_HIT_STRIP_LEFT = 32;
 const TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH = 40;
+export const TIMELINE_MINIMAP_MIN_HIT_SIZE = 20;
 const TIMELINE_MINIMAP_NAVIGATION_REACH = 14;
 
 export function resolveTimelineMinimapHitStrip(measuredSideGutter: number) {
   const sideGutter = Number.isFinite(measuredSideGutter)
     ? Math.max(0, Math.floor(measuredSideGutter))
     : 0;
-  if (sideGutter < TIMELINE_MINIMAP_HIT_STRIP_LEFT + TIMELINE_MINIMAP_NAVIGATION_REACH) {
-    // Keep a hover target in the gutter, to the left of the sidebar restore handle.
-    return { left: 0, width: Math.min(8, sideGutter) };
+  if (sideGutter < TIMELINE_MINIMAP_MIN_HIT_SIZE) {
+    return { left: 0, width: 0 };
+  }
+  if (sideGutter < TIMELINE_MINIMAP_HIT_STRIP_LEFT + TIMELINE_MINIMAP_MIN_HIT_SIZE) {
+    // Keep a >=20px hit target flush inside the gutter without overlapping the chat lane.
+    return {
+      left: sideGutter - TIMELINE_MINIMAP_MIN_HIT_SIZE,
+      width: TIMELINE_MINIMAP_MIN_HIT_SIZE,
+    };
   }
   return {
     left: TIMELINE_MINIMAP_HIT_STRIP_LEFT,

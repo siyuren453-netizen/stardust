@@ -213,7 +213,6 @@ html:root:is(
 }
 .shell-primary-nav :is(a, button):hover,
 .shell-primary-utilities :is(a, button):hover,
-.shell-settings:hover,
 .shell-host-cpu:hover,
 .shell-quota:hover {
   background: var(--glimmer-hover);
@@ -407,7 +406,6 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.shell-settings,
 .shell-host-cpu,
 .shell-quota,
 .shell-quota-service,
@@ -416,18 +414,6 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   align-items: center;
   border-radius: 4px;
   gap: 5px;
-}
-.shell-settings {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  justify-content: center;
-  position: relative;
-}
-.shell-settings .shell-unread-dot {
-  position: absolute;
-  right: 0;
-  top: 1px;
 }
 .shell-host-cpu {
   flex: none;

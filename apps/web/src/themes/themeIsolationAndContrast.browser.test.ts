@@ -79,7 +79,7 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     expect(stardustLightRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
       "#2563eb",
     );
-    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#6c6e75");
+    expect(stardustLightRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#565860");
     expect(stardustLightRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#8b8d94");
     expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
     expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
@@ -98,7 +98,7 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     expect(stardustDarkRoot.getPropertyValue("--glimmer-lamp-text").trim().toLowerCase()).toBe(
       "#6ea2ff",
     );
-    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#8e9198");
+    expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#9699a0");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#5d6068");
 
     for (const themeId of ["ink", "pine", "graphite"] as const) {
@@ -228,13 +228,16 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
         ["text-muted", "canvas"],
         ["text-muted", "chrome"],
         ["text-muted", "surface-raised"],
-        // Status bar, folder counts and timestamps sit on chrome and raised rows (HIG accessibility: 4.5:1 up to 17pt).
+        ["text-muted", "sidebar-border"],
+        // Status bar, folder counts, badges and timestamps sit on chrome, raised rows and tinted pills (HIG accessibility: 4.5:1 up to 17pt).
         ["secondary-label", "canvas"],
         ["secondary-label", "chrome"],
         ["secondary-label", "surface-raised"],
+        ["secondary-label", "sidebar-border"],
         ["accent", "canvas"],
         ["accent", "chrome"],
         ["sidebar-muted-foreground", "sidebar"],
+        ["sidebar-muted-foreground", "sidebar-border"],
         ["placeholder", "surface-raised"],
         ["accent-foreground", "accent"],
         ["message-foreground", "message-surface"],

@@ -44,10 +44,13 @@ import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 describe("resolveTimelineMinimapHitStrip", () => {
   it.each([
     { gutter: 256, left: 32, width: 40 },
-    { gutter: 48, left: 32, width: 16 },
-    { gutter: 32, left: 0, width: 8 },
-    { gutter: 24, left: 0, width: 8 },
-    { gutter: 6, left: 0, width: 6 },
+    { gutter: 52, left: 32, width: 20 },
+    { gutter: 48, left: 28, width: 20 },
+    { gutter: 36, left: 16, width: 20 },
+    { gutter: 32, left: 12, width: 20 },
+    { gutter: 24, left: 4, width: 20 },
+    { gutter: 20, left: 0, width: 20 },
+    { gutter: 6, left: 0, width: 0 },
     { gutter: 0, left: 0, width: 0 },
     { gutter: -4, left: 0, width: 0 },
   ])("keeps the minimap inside a $gutter px gutter", ({ gutter, left, width }) => {
