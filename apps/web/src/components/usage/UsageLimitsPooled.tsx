@@ -1972,7 +1972,7 @@ export function HttpQuotaSourceCard({
                             {remaining}%
                           </span>
                           {reset ? (
-                            <span className="w-18 shrink-0 text-right whitespace-nowrap text-muted-foreground">
+                            <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground">
                               {reset}
                             </span>
                           ) : null}

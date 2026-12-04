@@ -1,4 +1,4 @@
-import { uiText } from "~/i18n";
+import { readUiLocale, uiText } from "~/i18n";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -7,6 +7,7 @@ import type {
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { quotaPlanLabel } from "../usage/usageQuotaPresentation";
 
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
@@ -28,13 +29,22 @@ export const PROVIDER_STATUS_STYLES = {
 
 export type ProviderStatusKey = keyof typeof PROVIDER_STATUS_STYLES;
 
-/** The server names a custom endpoint in English; other auth labels are product or plan names. */
+/** The server names a custom endpoint in English; localize known subscription labels via active catalog. */
 export function providerAuthLabel(
   auth: Pick<ServerProvider["auth"], "label" | "type">,
   resolve: MessageResolver = m,
 ): string | undefined {
   if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
-  return auth.label ?? auth.type;
+  const raw = auth.label ?? auth.type;
+  if (!raw) return raw;
+  const fallbackLocale =
+    resolve(msg("Authenticated")) === uiText("Authenticated", undefined, "zh-CN")
+      ? "zh-CN"
+      : readUiLocale();
+  return quotaPlanLabel(raw, (source) => {
+    const resolved = resolve(source);
+    return resolved !== source ? resolved : uiText(source, undefined, fallbackLocale);
+  });
 }
 
 // Antigravity's local health check verifies installation, not Google sign-in.

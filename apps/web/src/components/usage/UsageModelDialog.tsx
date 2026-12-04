@@ -75,13 +75,13 @@ export function UsageModelDialog({
   const perMillion = costPerMillionTokens(model);
   const stats = [
     {
-      label: "Cost",
-      value: costUnknown ? "Unpriced" : formatUsd(model.costUsd),
+      label: uiText("Cost"),
+      value: costUnknown ? uiText("Unpriced") : formatUsd(model.costUsd),
       number: costUnknown ? null : model.costUsd,
       format: formatUsd,
     },
     {
-      label: "Tokens",
+      label: uiText("Tokens"),
       value: formatTokens(model.totalTokens),
       number: model.totalTokens,
       format: formatTokens,
@@ -89,7 +89,7 @@ export function UsageModelDialog({
     perMillion === null
       ? null
       : {
-          label: "Per 1M tokens",
+          label: uiText("Per 1M tokens"),
           value: formatUsd(perMillion),
           number: perMillion,
           format: formatUsd,
@@ -97,7 +97,7 @@ export function UsageModelDialog({
     hitRate === null
       ? null
       : {
-          label: "Cache hit",
+          label: uiText("Cache hit"),
           value: formatPercent(hitRate),
           number: hitRate,
           format: formatPercent,
@@ -233,7 +233,7 @@ export function UsageModelDialog({
           </section>
           {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
             <UsageShareBar
-              label="Cost by speed"
+              label={uiText("Cost by speed")}
               segments={speedCostSegments(usage.speedCost)}
               format={formatUsd}
               aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
@@ -278,7 +278,9 @@ export function UsageModelDialog({
           </div>
           <DialogDescription>
             {presentation.label}
-            {costUnknown ? "" : ` · ${formatPercent(model.costShare)} of cost`}
+            {costUnknown
+              ? ""
+              : ` · ${uiText("{value} of cost", { value: formatPercent(model.costShare) })}`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -286,7 +288,7 @@ export function UsageModelDialog({
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               {stats.map((stat) => (
                 <div key={stat.label} className="flex min-w-0 flex-col gap-0.5">
-                  <dt className="text-xs text-muted-foreground">{uiText(stat.label)}</dt>
+                  <dt className="text-xs text-muted-foreground">{stat.label}</dt>
                   <dd className="text-2xl font-semibold text-foreground">{stat.value}</dd>
                 </div>
               ))}
@@ -309,19 +311,19 @@ export function UsageModelDialog({
             <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
               {costUnknown ? null : (
                 <UsageShareBar
-                  label="Cost by type"
+                  label={uiText("Cost by type")}
                   segments={costTypeSegments(usage.categoryCost)}
                   format={formatUsd}
                 />
               )}
               <UsageShareBar
-                label="Tokens by type"
+                label={uiText("Tokens by type")}
                 segments={tokenTypeSegments(model.tokens)}
                 format={formatTokens}
               />
               {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
                 <UsageShareBar
-                  label="Cost by speed"
+                  label={uiText("Cost by speed")}
                   segments={speedCostSegments(usage.speedCost)}
                   format={formatUsd}
                   aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}

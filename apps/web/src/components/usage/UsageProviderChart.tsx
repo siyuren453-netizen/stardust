@@ -300,10 +300,18 @@ function UsageChartTooltip({
                 {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
               </b>
               <span className="flex items-center gap-1.5 text-foreground">
-                <span
-                  className="size-2 rounded-xs"
-                  style={{ background: PROVIDER_PRESENTATION[provider].color }}
-                />
+                <svg width="16" height="6" viewBox="0 0 16 6" aria-hidden className="shrink-0">
+                  <line
+                    x1="1"
+                    y1="3"
+                    x2="15"
+                    y2="3"
+                    stroke={PROVIDER_PRESENTATION[provider].color}
+                    strokeWidth="2"
+                    strokeDasharray={PROVIDER_PRESENTATION[provider].strokeDasharray}
+                    strokeLinecap="round"
+                  />
+                </svg>
                 {providerLabel}
               </span>
             </div>
@@ -620,20 +628,25 @@ export function UsageProviderChart({
                 d={area}
                 className={seriesClassName(loading)}
                 fill={PROVIDER_PRESENTATION[provider].color}
-                fillOpacity={0.14}
+                fillOpacity={0.08}
               />
             ))}
-            {(totalOnly ? [] : paths).map(({ provider, loading, line }) => (
-              <path
-                key={provider}
-                d={line}
-                className={seriesClassName(loading)}
-                fill="none"
-                stroke={PROVIDER_PRESENTATION[provider].color}
-                strokeWidth={2}
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
+            {(totalOnly ? [] : paths).map(({ provider, loading, line }) => {
+              const dash = PROVIDER_PRESENTATION[provider].strokeDasharray;
+              return (
+                <path
+                  key={provider}
+                  d={line}
+                  className={seriesClassName(loading)}
+                  fill="none"
+                  stroke={PROVIDER_PRESENTATION[provider].color}
+                  strokeWidth={dash === "2 3" ? 2.2 : 2}
+                  strokeDasharray={dash}
+                  strokeLinecap={dash ? "round" : undefined}
+                  vectorEffect="non-scaling-stroke"
+                />
+              );
+            })}
           </g>
         </UsageChartPlot>
       </div>

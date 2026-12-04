@@ -26,7 +26,7 @@
   --ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
 
   --ac: var(--primary);
-  --ac-text: var(--glimmer-lamp-text, var(--primary));
+  --ac-text: #005bb5;
   --ac-2: color-mix(in srgb, var(--ac) 74%, var(--surface));
   --ac-3: color-mix(in srgb, var(--ac) 48%, var(--surface));
   --ac-4: color-mix(in srgb, var(--ac) 24%, var(--surface));
@@ -35,7 +35,7 @@
 
   --ctv9-prov-codex: var(--ac);
   --ctv9-prov-claude: #c25e3e;
-  --ctv9-prov-antigravity: #0066cc;
+  --ctv9-prov-antigravity: #0f766e;
   --ctv9-prov-grok: #5e6674;
   --ctv9-prov-other: #6d4cd4;
   --ctv9-claude-logo: #c25e3e;
@@ -58,6 +58,7 @@
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
   --ok: var(--glimmer-ok, #15803d);
+  --ok-text: #166534;
   --ok-bg: rgba(21, 128, 61, 0.13);
   --warn: var(--glimmer-warn, #9a4306);
   --warn-bg: rgba(154, 67, 6, 0.13);
@@ -96,11 +97,13 @@
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #18181b));
 
     --ctv9-prov-claude: #e28769;
-    --ctv9-prov-antigravity: #3b9eff;
+    --ctv9-prov-antigravity: #2dd4bf;
     --ctv9-prov-grok: #858e9e;
     --ctv9-prov-other: #a78bfa;
 
+    --ac-text: #66b3ff;
     --ok: var(--glimmer-ok, #34d399);
+    --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, 0.16);
     --warn: var(--glimmer-warn, #fbbf24);
     --warn-bg: rgba(251, 191, 36, 0.18);
@@ -117,26 +120,28 @@
 
 html:root[data-theme-id="stardust"] [data-ctv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #0066cc;
+  --ac-text: #005bb5;
   --ac-soft: rgba(0, 113, 227, 0.11);
   --ac-glow: rgba(0, 113, 227, 0.24);
   --fg-3: #5e6674;
   --ok: #15803d;
+  --ok-text: #166534;
   --warn: #9a4306;
   --bad: #b91c1c;
-  --blue: #0066cc;
+  --blue: #005bb5;
 }
 
 html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #3b9eff;
+  --ac-text: #66b3ff;
   --ac-soft: rgba(59, 158, 255, 0.16);
   --ac-glow: rgba(59, 158, 255, 0.28);
   --fg-3: #858e9e;
   --ok: #34d399;
+  --ok-text: #34d399;
   --warn: #fbbf24;
   --bad: #f97066;
-  --blue: #3b9eff;
+  --blue: #66b3ff;
 }
 
 @keyframes ctv9PanelFade {
@@ -235,6 +240,7 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="seg"] button {
   position: relative;
+  min-height: 24px;
   padding: 5px 9px;
   font-size: 11.5px;
   font-weight: 500;
@@ -327,7 +333,7 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="ok"] {
   background: var(--ok-bg);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 
 [data-ctv9-root] [data-ctv9="badge"][data-tone="warn"] {
@@ -492,15 +498,23 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 }
 
 /* ---------- Two-column equal grid ---------- */
-[data-ctv9-root] [data-ctv9="two-col-eq"] {
+[data-ctv9-root] [data-ctv9="two-col-eq"],
+[data-ctv9-root] [data-ctv9="two-col-heatmap"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 14px;
 }
 
-[data-ctv9-root] [data-ctv9="two-col-eq"]:last-child {
+[data-ctv9-root] [data-ctv9="two-col-eq"]:last-child,
+[data-ctv9-root] [data-ctv9="two-col-heatmap"]:last-child {
   margin-bottom: 0;
+}
+
+@container ctv9 (max-width: 1120px) {
+  [data-ctv9-root] [data-ctv9="two-col-heatmap"] {
+    grid-template-columns: 1fr;
+  }
 }
 
 @container ctv9 (max-width: 860px) {
@@ -804,11 +818,17 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 }
 
 /* ---------- 7x24 Activity Heatmap ---------- */
+[data-ctv9-root] [data-ctv9="hm-scroll"] {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
 [data-ctv9-root] [data-ctv9="hm-grid"] {
   display: grid;
-  grid-template-columns: 30px repeat(24, 1fr);
-  gap: 5px 2.5px;
+  grid-template-columns: 30px repeat(24, minmax(20px, 1fr));
+  gap: 2px 0;
   align-items: center;
+  min-width: 510px;
 }
 
 [data-ctv9-root] [data-ctv9="hm-axis-lbl"] {
@@ -825,22 +845,32 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"] {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1;
-  max-width: 13px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
   margin: 0 auto;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  transition: transform calc(180ms * var(--motion-scale)) var(--spring);
+  border-radius: 6px;
+  background: transparent;
   cursor: pointer;
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"]:hover,
-[data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible {
-  transform: scale(1.45);
-  z-index: 3;
+[data-ctv9-root] [data-ctv9="hm-dot"]::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transition: transform calc(180ms * var(--motion-scale)) var(--spring);
+}
+
+[data-ctv9-root] [data-ctv9="hm-dot"]:hover::before,
+[data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible::before {
+  transform: scale(1.32);
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible {
@@ -848,30 +878,30 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
   box-shadow: 0 0 0 2px var(--ac);
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-hm-state="missing"] {
-  background: transparent !important;
+[data-ctv9-root] [data-ctv9="hm-dot"][data-hm-state="missing"]::before {
+  background: transparent;
   border: 1px dashed var(--fg-3);
   opacity: 0.42;
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-hm-state="zero"] {
-  background: var(--r0) !important;
+[data-ctv9-root] [data-ctv9="hm-dot"][data-hm-state="zero"]::before {
+  background: var(--r0);
   opacity: 0.65;
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="0"] {
+[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="0"]::before {
   background: var(--ac-4);
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="1"] {
+[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="1"]::before {
   background: var(--ac-3);
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="2"] {
+[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="2"]::before {
   background: var(--ac-2);
 }
 
-[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="3"] {
+[data-ctv9-root] [data-ctv9="hm-dot"][data-lv="3"]::before {
   background: var(--ac);
 }
 
@@ -889,9 +919,12 @@ html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="hm-expand-btn"] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   font-size: 11px;
   color: var(--fg-2);
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 8px;
   transition:
     background 150ms,

@@ -838,12 +838,6 @@ function UsageOverview({
     prior.selectedEnvironments.every((e) => e.summary !== null && !e.error && !e.isPending);
   const previous = complete ? prior.merged : undefined;
 
-  const providerColors = Object.fromEntries(
-    rankedProviders.map((provider, index) => [
-      `--usage-${provider}`,
-      `color-mix(in srgb, var(--primary) ${[100, 72, 46, 24][Math.min(index, 3)]}%, var(--card))`,
-    ]),
-  );
   if (!apple && metric === "cost" && !loadingPartial && merged.costUsd === 0) {
     return (
       <p className="py-4 text-sm text-muted-foreground">
@@ -892,7 +886,6 @@ function UsageOverview({
         data-usage-overview
         data-apple-dashboard
         data-updating={loadingPartial || undefined}
-        style={providerColors}
         aria-busy={loadingPartial}
       >
         {metric === "cost" ? (
@@ -1028,10 +1021,10 @@ function UsageOverview({
                 <Popover>
                   <PopoverTrigger
                     openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label="Unpriced usage details"
+                    render={<Button variant="ghost-muted" size="icon-xs" />}
+                    aria-label={uiText("Unpriced usage details")}
                   >
-                    <InfoIcon className="size-3" aria-hidden />
+                    <InfoIcon aria-hidden />
                   </PopoverTrigger>
                   <PopoverPopup data-usage-portal side="top" tooltipStyle>
                     {uiText("Estimate excludes {share} of unpriced records.", {
@@ -1043,7 +1036,7 @@ function UsageOverview({
             </p>
             {metric === "cost" ? (
               <>
-                <span className="mt-1 w-fit rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                <span className="mt-1 w-fit rounded-full bg-info/10 px-2 py-0.5 text-xs font-medium text-info-foreground">
                   {uiText("Estimated at API list prices")}
                 </span>
                 <p className="text-2xs leading-relaxed text-muted-foreground">
@@ -1092,13 +1085,24 @@ function UsageOverview({
                 <div key={provider} data-provider-row className="flex flex-col gap-1">
                   <dl className="flex items-baseline justify-between gap-4">
                     <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                      <span
+                      <svg
+                        width="16"
+                        height="6"
+                        viewBox="0 0 16 6"
                         aria-hidden
-                        className="size-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: PROVIDER_PRESENTATION[provider].color,
-                        }}
-                      />
+                        className="shrink-0"
+                      >
+                        <line
+                          x1="1"
+                          y1="3"
+                          x2="15"
+                          y2="3"
+                          stroke={PROVIDER_PRESENTATION[provider].color}
+                          strokeWidth="2"
+                          strokeDasharray={PROVIDER_PRESENTATION[provider].strokeDasharray}
+                          strokeLinecap="round"
+                        />
+                      </svg>
                       <span className="flex min-w-0 items-baseline gap-1.5">
                         <span className="truncate">{usageSeriesLabel(provider)}</span>
                         <span
@@ -1177,14 +1181,28 @@ function UsageOverview({
             >
               {(apple
                 ? rankedProviders
-                : (["codex", "claude", "grok", "antigravity"] as const)
+                : ([
+                    "codex",
+                    "claude",
+                    "grok",
+                    "antigravity",
+                    ...(activeProviders.includes("cursor") ? (["cursor"] as const) : []),
+                  ] as const)
               ).map((provider) => (
                 <span key={provider} className="inline-flex items-center gap-1.5">
-                  <span
-                    className="size-1.5 rounded-full"
-                    style={{ background: PROVIDER_PRESENTATION[provider].color }}
-                  />
-                  {PROVIDER_PRESENTATION[provider].label}
+                  <svg width="18" height="6" viewBox="0 0 18 6" aria-hidden className="shrink-0">
+                    <line
+                      x1="1"
+                      y1="3"
+                      x2="17"
+                      y2="3"
+                      stroke={PROVIDER_PRESENTATION[provider].color}
+                      strokeWidth="2"
+                      strokeDasharray={PROVIDER_PRESENTATION[provider].strokeDasharray}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  {usageSeriesLabel(provider)}
                 </span>
               ))}
             </div>
@@ -1488,7 +1506,7 @@ function UsageOverview({
           <div
             className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
-            aria-label="Usage breakdown by time"
+            aria-label={uiText("Usage breakdown by time")}
             tabIndex={0}
           >
             <table className="w-full text-sm whitespace-nowrap">
@@ -1720,7 +1738,10 @@ function UsageEnvironmentFilter({
     contractMismatches.length > 0;
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton />}
+        className="group/usage-environment min-h-6 min-w-0 max-w-full"
+      >
         <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {showUsageStatus && hasIssue ? (
@@ -1842,7 +1863,10 @@ function UsageProviderFilter({
           : qt("{count} providers", { count: visible.length });
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton />}
+        className="group/usage-provider min-h-6 min-w-0 max-w-full"
+      >
         <span className="min-w-0 truncate">{label}</span>
         <ChevronDownIcon
           className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"

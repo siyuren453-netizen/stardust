@@ -79,8 +79,15 @@ function downloadThemeFile(filename: string, contents: string): void {
 function ThemeVariantTooltip({ label, children }: { label: string; children: ReactElement }) {
   return <SharedTooltipTrigger render={children} label={label} />;
 }
+const DESKTOP_THEME_SUBTITLES: Readonly<Record<string, Parameters<typeof uiText>[0]>> = {
+  stardust: "Neutral graphite · Default",
+  "glimmer-paper": "Warm ivory paper",
+  "glimmer-celadon": "Quiet green-gray",
+};
+
 function ThemeLibraryCard({
   theme,
+  subtitle,
   isActive,
   onUse,
   onUseMode,
@@ -92,6 +99,7 @@ function ThemeLibraryCard({
   variantNavigation,
 }: {
   theme: ThemeCardDefinition;
+  subtitle?: string | undefined;
   isActive: boolean;
   onUse: () => void;
   onUseMode: (mode: ThemeMode) => void;
@@ -320,19 +328,28 @@ function ThemeLibraryCard({
                             collection: variantNavigation.collectionLabel,
                             label: theme.label,
                           })
-                      : isActive
-                        ? gt("Use {label} theme, currently active", { label: theme.label })
-                        : gt("Use {label} theme", { label: theme.label })
+                      : subtitle
+                        ? undefined
+                        : isActive
+                          ? gt("Use {label} theme, currently active", { label: theme.label })
+                          : gt("Use {label} theme", { label: theme.label })
                   }
                   aria-pressed={isActive}
-                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                  className="flex min-h-7 min-w-0 cursor-pointer flex-col items-start justify-center rounded-sm py-0.5 text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
                     onUse();
                   }}
                 >
-                  {variantNavigation?.collectionLabel ?? theme.label}
+                  <span className="max-w-full truncate">
+                    {variantNavigation?.collectionLabel ?? theme.label}
+                  </span>
+                  {subtitle ? (
+                    <span className="max-w-full truncate text-xs font-normal text-muted-foreground">
+                      {subtitle}
+                    </span>
+                  ) : null}
                 </button>
               </div>
             </div>
@@ -744,10 +761,12 @@ export function ThemeLibrary({
     >
       {DESKTOP_THEMES.map((maintainerTheme) => {
         const card = getThemeCardDefinition(maintainerTheme, locale);
+        const activeModes = pickedModesFor(maintainerTheme.id);
+        const subtitleKey = DESKTOP_THEME_SUBTITLES[maintainerTheme.id];
         return (
           <ThemeLibraryCard
-            activeModes={pickedModesFor(maintainerTheme.id)}
-            isActive={false}
+            activeModes={activeModes}
+            isActive={activeModes.length === card.previews.length}
             key={maintainerTheme.id}
             onDuplicate={() =>
               openThemeEditor({
@@ -759,6 +778,7 @@ export function ThemeLibrary({
             }
             onUse={() => persistTheme(maintainerTheme.id)}
             onUseMode={handlePairPick(maintainerTheme.id)}
+            subtitle={subtitleKey ? uiText(subtitleKey) : undefined}
             theme={card}
           />
         );
@@ -768,28 +788,32 @@ export function ThemeLibrary({
           // Saved themes win id resolution; show only their card to avoid duplicate keys.
           (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
         )
-        .map((environmentTheme) => (
-          <ThemeLibraryCard
-            activeModes={pickedModesFor(environmentTheme.id)}
-            isActive={false}
-            key={environmentTheme.id}
-            onDuplicate={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: environmentTheme.id,
-                seedName: `${environmentTheme.label} copy`,
-                initialAppearance,
-              })
-            }
-            onUse={() => {
-              const half = singleAppearanceOf(environmentTheme);
-              if (half === null) persistTheme(environmentTheme.id);
-              else assignHalf(half, environmentTheme.id);
-            }}
-            onUseMode={handlePairPick(environmentTheme.id)}
-            theme={getThemeCardDefinition(environmentTheme)}
-          />
-        ))}
+        .map((environmentTheme) => {
+          const card = getThemeCardDefinition(environmentTheme);
+          const activeModes = pickedModesFor(environmentTheme.id);
+          return (
+            <ThemeLibraryCard
+              activeModes={activeModes}
+              isActive={activeModes.length === card.previews.length}
+              key={environmentTheme.id}
+              onDuplicate={() =>
+                openThemeEditor({
+                  editingThemeId: null,
+                  seedThemeId: environmentTheme.id,
+                  seedName: `${environmentTheme.label} copy`,
+                  initialAppearance,
+                })
+              }
+              onUse={() => {
+                const half = singleAppearanceOf(environmentTheme);
+                if (half === null) persistTheme(environmentTheme.id);
+                else assignHalf(half, environmentTheme.id);
+              }}
+              onUseMode={handlePairPick(environmentTheme.id)}
+              theme={card}
+            />
+          );
+        })}
       {customThemeCollections.map(([collectionId, themes]) => (
         <CustomThemeCollectionCard
           activeModesFor={pickedModesFor}
@@ -827,12 +851,17 @@ export function ThemeLibrary({
   );
   return (
     <div className="space-y-3">
-      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
+      <h2 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
         {setting("color-scheme").title}
-      </h3>
+      </h2>
       {renderModeTiles()}
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
-        <h3 className="text-base font-semibold text-foreground">{setting("theme").title}</h3>
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-base font-semibold text-foreground">{uiText("Appearance themes")}</h2>
+          <span className="text-xs text-muted-foreground">
+            {uiText("Three themes, switch anytime")}
+          </span>
+        </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             size="xs"

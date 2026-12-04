@@ -646,18 +646,18 @@ export function UsageResetTimeline({
               strokeDasharray="3 3"
             />
             <rect
-              x={nowX - 16}
-              y={22}
-              width={32}
-              height={15}
-              rx={7}
+              x={nowX - 18}
+              y={21}
+              width={36}
+              height={16}
+              rx={8}
               fill="var(--ac, var(--primary))"
             />
             <text
               x={nowX}
-              y={33}
+              y={32.5}
               textAnchor="middle"
-              fontSize="9.5"
+              fontSize="10"
               fontWeight="700"
               fill="var(--v9-on-ac, var(--primary-foreground))"
             >

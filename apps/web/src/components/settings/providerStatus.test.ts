@@ -107,7 +107,7 @@ describe("getProviderSummary", () => {
         zhResolve,
       ),
     ).toEqual({
-      headline: "登录已失效 · ChatGPT Business Subscription",
+      headline: "登录已失效 · ChatGPT 商业版订阅",
       detail: "登录已失效或已被撤销，请重新登录以继续使用此账号。",
     });
 
@@ -118,9 +118,9 @@ describe("getProviderSummary", () => {
       }),
     ).toBe("登录已失效或已被撤销，请重新登录以继续使用此账号。");
 
-    expect(
-      localizeProviderAuthMessage("CLI returned exit code 2.", { resolve: zhResolve }),
-    ).toBe("CLI returned exit code 2.");
+    expect(localizeProviderAuthMessage("CLI returned exit code 2.", { resolve: zhResolve })).toBe(
+      "CLI returned exit code 2.",
+    );
   });
 });
 
