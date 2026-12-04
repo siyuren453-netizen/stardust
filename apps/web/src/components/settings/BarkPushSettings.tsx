@@ -278,7 +278,7 @@ export function BarkPushSettings() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={() => setRevealedEnvKey(revealed ? null : envKey)}
             >
               {revealed ? t("Hide Bark push URL") : t("Show Bark push URL")}
