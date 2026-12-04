@@ -78,7 +78,9 @@ export const layer = Layer.unwrap(
           ...(delegate ? { delegate } : {}),
         });
 
-        const heapAttribution = yield* HeapAttribution.make(tracer);
+        const heapAttribution = yield* HeapAttribution.make(tracer, {
+          sampleNestedSpans: sampleRoutineSpans,
+        });
         yield* heapAttribution.run;
 
         return Layer.mergeAll(
