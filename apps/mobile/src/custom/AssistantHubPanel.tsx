@@ -516,6 +516,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   props: AssistantHubPanelProps<T>,
 ) {
   const gt = useGT();
+  const colorScheme = useColorScheme();
+  const resolvedAppearance: MobileThemeAppearance =
+    props.appearance ?? (colorScheme === "light" ? "light" : "dark");
   const [filter, setFilter] = useState<"all" | "assistants" | "rooms" | "tasks">("all");
   const [query, setQuery] = useState("");
   const [clock] = useState(() => Date.now());
@@ -605,7 +608,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             preview={card.subtitle || card.role}
             time={formatAssistantListTime(card.latestActivityAt, now)}
             mood={card.mood}
-            appearance={props.appearance}
+            appearance={resolvedAppearance}
             {...(card.isButler ? { tag: gt("Lead") } : {})}
             avatar={
               <AssistantAvatarSvg
@@ -626,7 +629,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           name={butler.name}
           preview={gt("Enable the butler")}
           mood="idle"
-          appearance={props.appearance}
+          appearance={resolvedAppearance}
           tag={gt("Lead")}
           avatar={
             <AssistantAvatarSvg
@@ -652,7 +655,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           preview={room.preview}
           tag={gt("Group chat")}
           mood="idle"
-          appearance={props.appearance}
+          appearance={resolvedAppearance}
           avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
           onPress={room.onPress}
         />
@@ -662,7 +665,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           name={gt("New group chat")}
           preview={gt("Choose members")}
           mood="idle"
-          appearance={props.appearance}
+          appearance={resolvedAppearance}
           tag={gt("Group chat")}
           avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
           onPress={rooms}
@@ -676,7 +679,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           mood={
             task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status
           }
-          appearance={props.appearance}
+          appearance={resolvedAppearance}
           preview={[
             task.status === "error"
               ? gt("Error")
