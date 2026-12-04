@@ -1,3 +1,4 @@
+import { OverviewTaskList } from "./OverviewTaskList";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   presentThreadShell,
@@ -1382,6 +1383,21 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 }, arePanoramicOverviewContentPropsEqual);
 
 export function PanoramicOverviewPage() {
+  const threads = useThreadShells();
+  const { targets } = useMultiHostEnvironments();
+  const providers = useEnvironmentProviders();
+  const entries = deriveProviderEntriesByEnvironment(providers);
+  return (
+    <OverviewTaskList
+      threads={threads}
+      online={targets.length > 0}
+      providerFor={(thread) => resolveThreadProviderInfo(thread, entries)}
+      flow={<PanoramicFlowView />}
+    />
+  );
+}
+
+export function PanoramicFlowView() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const liveThreads = useThreadShells();
   const projects = useProjects();

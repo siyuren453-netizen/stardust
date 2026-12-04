@@ -77,7 +77,11 @@ const taskLists = new Map<string, Atom.Writable<AsyncResult.AsyncResult<TaskList
 function taskList(id: string) {
   const existing = taskLists.get(id);
   if (existing) return existing;
-  const created = Atom.make<AsyncResult.AsyncResult<TaskList>>(AsyncResult.initial());
+  const created = Atom.make<AsyncResult.AsyncResult<TaskList>>(
+    state.secondary || !state.tasksLoaded
+      ? AsyncResult.initial()
+      : AsyncResult.success({ tasks: state.tasks, timeZone: "UTC" }),
+  );
   taskLists.set(id, created);
   return created;
 }
@@ -286,7 +290,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
       );
       if (!editing) {
-        await screen.getByRole("button", { name: "New task" }).click();
+        await screen.getByRole("button", { name: "New schedule" }).click();
         await page.getByRole("combobox", { name: "Workspace" }).click();
         await page.getByRole("option", { name: "Use the project checkout" }).click();
       }
@@ -350,7 +354,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
-    const create = screen.getByRole("button", { name: "New task" });
+    const create = screen.getByRole("button", { name: "New schedule" });
     await expect.element(create).toBeEnabled();
     await act(() => registry.set(permissions.get(secondaryId)!, false));
     await expect.element(create).toBeDisabled();
@@ -393,7 +397,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.secondary = true;
     await using screen = await render(<ScheduledTasksSettings />);
-    await screen.getByRole("button", { name: "New task" }).click();
+    await screen.getByRole("button", { name: "New schedule" }).click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
   });
 
@@ -401,7 +405,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.connected = false;
     await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "New schedule" })).toBeDisabled();
   });
 
   it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {
@@ -441,7 +445,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.tasksLoaded = false;
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await userEvent.click(page.getByRole("button", { name: "New schedule" }));
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "My draft");
@@ -456,7 +460,7 @@ describe("ScheduledTasksSettings", () => {
   it("keeps a new task's draft when the user clicks outside the editor", async () => {
     setup();
     await using _screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await userEvent.click(page.getByRole("button", { name: "New schedule" }));
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "My draft");

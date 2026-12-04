@@ -1,6 +1,7 @@
+import { WorkspaceList } from "../components/shell/WorkspaceList";
+import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
 import {
-  formatDropboxSubtitle,
   LONG_TEXT_EXPAND_THRESHOLD,
   renderFileTypeIcon,
   DROPBOX_ITEMS_LOAD_STEP,
@@ -120,6 +121,7 @@ export function FileTransferDropboxPane({
   | "handleLoadMoreDropboxItems"
   | "handleShowAllDropboxItems"
 >) {
+  const text = useUiText();
   return (
     <section
       ref={dropboxScrollRef}
@@ -128,19 +130,11 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-3 py-2 sm:px-5 @min-[900px]/transfer:block @min-[900px]/transfer:py-5 @min-[900px]/transfer:border-l @min-[900px]/transfer:pr-8 @min-[900px]/transfer:pl-7",
+        "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4",
         !dropboxPaneVisible && "hidden",
       )}
     >
-      <div className="flex flex-col gap-2 pb-6 @min-[900px]/transfer:gap-3">
-        <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
-          <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
-            {t("Tab dropbox")}
-          </h2>
-          <span className="text-xs text-muted-foreground">{formatDropboxSubtitle(locale)}</span>
-        </div>
-
-        {/* Clean frameless drop zone */}
+      <div className="flex flex-col gap-3.5 pb-6">
         <input
           id={fileInputId}
           ref={fileInputRef}
@@ -160,58 +154,56 @@ export function FileTransferDropboxPane({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className={cn(
-            "flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-start transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[900px]/transfer:flex-col @min-[900px]/transfer:justify-center @min-[900px]/transfer:gap-1 @min-[900px]/transfer:rounded-xl @min-[900px]/transfer:px-4 @min-[900px]/transfer:py-4.5 @min-[900px]/transfer:text-center",
+            "flex w-full cursor-pointer items-center gap-3 rounded-rail-item border border-dashed border-input px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             draggingZone === "dropbox"
               ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
               : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
           )}
         >
-          <UploadIcon aria-hidden className="size-4 shrink-0 @min-[900px]/transfer:hidden" />
-          <span className="text-xs font-medium text-foreground @min-[900px]/transfer:hidden">
-            {t("Choose files aria")}
-          </span>
-          <span className="hidden text-sm leading-5 font-medium text-foreground @min-[900px]/transfer:inline">
-            {t("Upload title")}
-          </span>
-          <span className="hidden text-xs leading-4 text-muted-foreground @min-[900px]/transfer:inline">
+          <UploadIcon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+          <span className="text-stardust-body text-muted-foreground">
+            <strong className="font-medium text-foreground">{t("Upload title")}</strong> ?{" "}
             {t("Upload subtitle", { limit: maxLimitLabel })}
           </span>
         </button>
 
         {/* Quick text snippet composer */}
-        <div className="flex items-end gap-2 @min-[900px]/transfer:flex-col @min-[900px]/transfer:items-stretch @min-[900px]/transfer:rounded-rail-item @min-[900px]/transfer:bg-(--glimmer-seg) @min-[900px]/transfer:p-2.5">
-          <Textarea
-            ref={textInputRef}
-            rows={2}
-            value={textDraft}
-            aria-label={t("Text input aria")}
-            placeholder={t("Text placeholder")}
-            onChange={(event) => setTextDraft(event.target.value)}
-            onKeyDown={handleTextKeyDown}
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="hidden text-xs text-muted-foreground @min-[900px]/transfer:inline">
-              {t("Shortcut hint")}
-            </span>
-            <button
-              type="button"
-              aria-label={t(sendingText ? "Sending text" : "Send text")}
-              disabled={sendingText || textDraft.trim().length === 0}
-              onClick={() => void handleSendText()}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
-                textDraft.trim().length > 0
-                  ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
-                  : "bg-(--glimmer-seg) text-muted-foreground",
-              )}
-            >
-              {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
-              <span className="hidden @min-[900px]/transfer:inline">
-                {sendingText ? t("Sending text") : t("Send text")}
+        <details open={textDraft.length > 0} className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{text("Write a text snippet")}</summary>
+          <div className="mt-2 flex items-end gap-2">
+            <Textarea
+              ref={textInputRef}
+              rows={2}
+              value={textDraft}
+              aria-label={t("Text input aria")}
+              placeholder={t("Text placeholder")}
+              onChange={(event) => setTextDraft(event.target.value)}
+              onKeyDown={handleTextKeyDown}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="hidden text-xs text-muted-foreground @min-[900px]/transfer:inline">
+                {t("Shortcut hint")}
               </span>
-            </button>
+              <button
+                type="button"
+                aria-label={t(sendingText ? "Sending text" : "Send text")}
+                disabled={sendingText || textDraft.trim().length === 0}
+                onClick={() => void handleSendText()}
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
+                  textDraft.trim().length > 0
+                    ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
+                    : "bg-(--glimmer-seg) text-muted-foreground",
+                )}
+              >
+                {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
+                <span className="hidden @min-[900px]/transfer:inline">
+                  {sendingText ? t("Sending text") : t("Send text")}
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        </details>
 
         {/* Isolated dropbox upload queue */}
         <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
@@ -267,184 +259,206 @@ export function FileTransferDropboxPane({
             </div>
           ) : (
             <div>
-              {visibleDropboxItems.map((item, itemIndex) => {
-                const isText = item.kind === "text";
-                const resolvedFullText = isText
-                  ? (item.textContent ?? loadedTextById[item.id])
-                  : undefined;
-                const displayText = isText
-                  ? (resolvedFullText ?? item.textPreview ?? item.name)
-                  : "";
-                const needsFullTextFetch =
-                  isText && resolvedFullText === undefined && item.hasFullText === true;
-                const isLoadingText = loadingTextIds.has(item.id);
-                const canExpand =
-                  isText &&
-                  (needsFullTextFetch ||
-                    displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
-                    displayText.split("\n").length > 4);
-                const isExpanded = expandedTextIds.has(item.id);
-                const expiry = formatFileTransferRemainingExpiry(item.expiresAt, nowMs, locale);
-                const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
-                const sourceLabel = formatFileTransferSourceLabel(
-                  item.sourceClient,
-                  item.sourceLabel,
-                  locale,
+              {(["file", "text"] as const).map((kind) => {
+                const group = visibleDropboxItems.filter((item) =>
+                  kind === "text" ? item.kind === "text" : item.kind !== "text",
                 );
-                const isBusy = busyItemIds.has(item.id);
-                const isCopied = copiedId === item.id;
-                const showCustomTextTitle =
-                  isText &&
-                  item.name.trim().length > 0 &&
-                  !displayText.startsWith(item.name.trim()) &&
-                  item.name.trim() !== t("Text badge");
-
+                if (group.length === 0) return null;
                 return (
-                  <article
-                    key={item.id}
-                    className={cn(
-                      "grid grid-cols-[32px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-2.5",
-                      itemIndex > 0 && "border-t border-(--glimmer-line)",
-                    )}
-                  >
-                    {item.isImage ? (
-                      <FileTransferImageThumb
-                        item={item}
-                        environmentId={effectiveEnvironmentId}
-                        ariaLabel={t("Image preview aria", { name: item.name })}
-                        onPreview={(target, src) =>
-                          setImagePreview({ item: target, initialSrc: src })
-                        }
-                      />
-                    ) : (
-                      <span className="inline-grid size-8 shrink-0 place-items-center rounded-lg bg-(--glimmer-seg)">
-                        {renderFileTypeIcon(item)}
-                      </span>
-                    )}
+                  <div key={kind} className="mb-3.5">
+                    <WorkspaceList
+                      title={kind === "text" ? text("Text snippets") : text("Installers and files")}
+                      count={
+                        items.filter((item) =>
+                          kind === "text" ? item.kind === "text" : item.kind !== "text",
+                        ).length
+                      }
+                    >
+                      {group.map((item) => {
+                        const isText = item.kind === "text";
+                        const resolvedFullText = isText
+                          ? (item.textContent ?? loadedTextById[item.id])
+                          : undefined;
+                        const displayText = isText
+                          ? (resolvedFullText ?? item.textPreview ?? item.name)
+                          : "";
+                        const needsFullTextFetch =
+                          isText && resolvedFullText === undefined && item.hasFullText === true;
+                        const isLoadingText = loadingTextIds.has(item.id);
+                        const canExpand =
+                          isText &&
+                          (needsFullTextFetch ||
+                            displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
+                            displayText.split("\n").length > 4);
+                        const isExpanded = expandedTextIds.has(item.id);
+                        const expiry = formatFileTransferRemainingExpiry(
+                          item.expiresAt,
+                          nowMs,
+                          locale,
+                        );
+                        const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
+                        const sourceLabel = formatFileTransferSourceLabel(
+                          item.sourceClient,
+                          item.sourceLabel,
+                          locale,
+                        );
+                        const isBusy = busyItemIds.has(item.id);
+                        const isCopied = copiedId === item.id;
+                        const showCustomTextTitle =
+                          isText &&
+                          item.name.trim().length > 0 &&
+                          !displayText.startsWith(item.name.trim()) &&
+                          item.name.trim() !== t("Text badge");
 
-                    <div className="min-w-0">
-                      {isText ? (
-                        <div>
-                          {showCustomTextTitle ? (
-                            <p className="truncate text-xs font-medium text-muted-foreground">
-                              {item.name}
-                            </p>
-                          ) : null}
-                          <p
-                            className={cn(
-                              "font-mono text-xs leading-4.5 break-words whitespace-pre-wrap text-foreground select-text",
-                              !isExpanded && "line-clamp-2",
+                        return (
+                          <article
+                            key={item.id}
+                            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5"
+                          >
+                            {item.isImage ? (
+                              <FileTransferImageThumb
+                                item={item}
+                                environmentId={effectiveEnvironmentId}
+                                ariaLabel={t("Image preview aria", { name: item.name })}
+                                onPreview={(target, src) =>
+                                  setImagePreview({ item: target, initialSrc: src })
+                                }
+                              />
+                            ) : (
+                              <span className="inline-grid size-8 shrink-0 place-items-center rounded-lg bg-(--glimmer-seg)">
+                                {renderFileTypeIcon(item)}
+                              </span>
                             )}
-                          >
-                            {displayText}
-                          </p>
-                          {canExpand ? (
-                            <button
-                              type="button"
-                              disabled={isLoadingText}
-                              onClick={() => toggleExpandText(item)}
-                              className="mt-0.5 inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                            >
-                              {isLoadingText ? <Spinner size="xs" /> : null}
-                              <span>{isExpanded ? t("Collapse text") : t("Expand text")}</span>
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <p className="truncate text-stardust-body leading-4.5 font-medium text-foreground">
-                          {item.name}
-                        </p>
-                      )}
 
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
-                        <span className="glimmer-num">
-                          {isText
-                            ? resolvedFullText !== undefined
-                              ? `${t("Text badge")} ${t("{count} chars", { count: resolvedFullText.length })}`
-                              : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
-                            : formatFileTransferBytes(item.sizeBytes)}
-                        </span>
-                        <span>{sourceLabel}</span>
-                        {createdLabel ? <span>{createdLabel}</span> : null}
-                        {expiry.label ? (
-                          <span
-                            className={cn(
-                              expiry.expired
-                                ? "text-(--glimmer-bad)"
-                                : expiry.soon
-                                  ? "font-medium text-foreground"
-                                  : "text-muted-foreground",
-                            )}
-                          >
-                            {expiry.label}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
+                            <div className="min-w-0 flex-1 basis-32">
+                              {isText ? (
+                                <div>
+                                  {showCustomTextTitle ? (
+                                    <p className="truncate text-xs font-medium text-muted-foreground">
+                                      {item.name}
+                                    </p>
+                                  ) : null}
+                                  <p
+                                    className={cn(
+                                      "font-mono text-xs leading-4.5 break-words whitespace-pre-wrap text-foreground select-text",
+                                      !isExpanded && "line-clamp-2",
+                                    )}
+                                  >
+                                    {displayText}
+                                  </p>
+                                  {canExpand ? (
+                                    <button
+                                      type="button"
+                                      disabled={isLoadingText}
+                                      onClick={() => toggleExpandText(item)}
+                                      className="mt-0.5 inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                                    >
+                                      {isLoadingText ? <Spinner size="xs" /> : null}
+                                      <span>
+                                        {isExpanded ? t("Collapse text") : t("Expand text")}
+                                      </span>
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <p className="truncate text-stardust-body leading-4.5 font-medium text-foreground">
+                                  {item.name}
+                                </p>
+                              )}
 
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        disabled={isLoadingText || isBusy}
-                        aria-label={t("Insert into composer")}
-                        onClick={() => void handleInsertItemIntoComposer(item)}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                      >
-                        <SendIcon aria-hidden className="size-3.5" />
-                        <span className="hidden sm:inline">{t("Insert into composer")}</span>
-                      </button>
-                      {isText ? (
-                        <button
-                          type="button"
-                          disabled={isLoadingText}
-                          onClick={() => void handleCopyTextItem(item)}
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                        >
-                          {isLoadingText ? (
-                            <Spinner size="xs" />
-                          ) : isCopied ? (
-                            <CheckIcon aria-hidden className="size-3.5" />
-                          ) : (
-                            <CopyIcon aria-hidden className="size-3.5" />
-                          )}
-                          <span>{isCopied ? t("Copied") : t("Copy text")}</span>
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleDownloadItem(item)}
-                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                          >
-                            {isBusy ? <Spinner size="xs" /> : null}
-                            <span>{t("Download")}</span>
-                          </button>
-                          {isElectron ? (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              aria-label={t("Open folder")}
-                              onClick={() => void handleRevealItem(item)}
-                              className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                            >
-                              <FolderOpenIcon aria-hidden className="size-3.5" />
-                            </button>
-                          ) : null}
-                        </>
-                      )}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                                <span className="glimmer-num">
+                                  {isText
+                                    ? resolvedFullText !== undefined
+                                      ? `${t("Text badge")} ${t("{count} chars", { count: resolvedFullText.length })}`
+                                      : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
+                                    : formatFileTransferBytes(item.sizeBytes)}
+                                </span>
+                                <span>{sourceLabel}</span>
+                                {createdLabel ? <span>{createdLabel}</span> : null}
+                                {expiry.label ? (
+                                  <span
+                                    className={cn(
+                                      expiry.expired
+                                        ? "text-(--glimmer-bad)"
+                                        : expiry.soon
+                                          ? "font-medium text-foreground"
+                                          : "text-muted-foreground",
+                                    )}
+                                  >
+                                    {expiry.label}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        aria-label={t("Delete")}
-                        onClick={() => void handleDeleteItem(item)}
-                        className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground/75 transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-(--glimmer-bad) disabled:opacity-45"
-                      >
-                        <Trash2Icon aria-hidden className="size-3.5" />
-                      </button>
-                    </div>
-                  </article>
+                            <div className="ml-auto flex flex-wrap items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={isLoadingText || isBusy}
+                                aria-label={t("Insert into composer")}
+                                onClick={() => void handleInsertItemIntoComposer(item)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                              >
+                                <SendIcon aria-hidden className="size-3.5" />
+                                <span className="hidden sm:inline">{text("Send to thread")}</span>
+                              </button>
+                              {isText ? (
+                                <button
+                                  type="button"
+                                  disabled={isLoadingText}
+                                  onClick={() => void handleCopyTextItem(item)}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                                >
+                                  {isLoadingText ? (
+                                    <Spinner size="xs" />
+                                  ) : isCopied ? (
+                                    <CheckIcon aria-hidden className="size-3.5" />
+                                  ) : (
+                                    <CopyIcon aria-hidden className="size-3.5" />
+                                  )}
+                                  <span>{isCopied ? t("Copied") : t("Copy text")}</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleDownloadItem(item)}
+                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                                  >
+                                    {isBusy ? <Spinner size="xs" /> : null}
+                                    <span>{t("Download")}</span>
+                                  </button>
+                                  {isElectron ? (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      aria-label={t("Open folder")}
+                                      onClick={() => void handleRevealItem(item)}
+                                      className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                                    >
+                                      <FolderOpenIcon aria-hidden className="size-3.5" />
+                                    </button>
+                                  ) : null}
+                                </>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-label={t("Delete")}
+                                onClick={() => void handleDeleteItem(item)}
+                                className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground/75 transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-(--glimmer-bad) disabled:opacity-45"
+                              >
+                                <Trash2Icon aria-hidden className="size-3.5" />
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </WorkspaceList>
+                  </div>
                 );
               })}
 
