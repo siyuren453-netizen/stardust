@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load concurrency settings card renders concise Chinese UI copy */
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { NavigationContext, StackActions } from "@react-navigation/native";
 import * as Option from "effect/Option";
@@ -12,6 +13,7 @@ import { AppText } from "../components/ui/AppText";
 import { ListSection } from "../components/ui/ListSection";
 import { ListToggleRow } from "../components/ui/ListToggleRow";
 import { Notice } from "../components/ui/Notice";
+import { m } from "../i18n/messages";
 import { cn } from "../lib/cn";
 import { usePreparedConnection } from "../state/session";
 import { startOpeningEnvironmentThread } from "../state/threads";
@@ -41,7 +43,7 @@ export interface HeavyLoadQueueSettingsCardProps {
 
 function formatQueueItemTitle(title: string, threadId: string): string {
   const trimmed = title.trim();
-  if (trimmed.length > 0) return trimmed;
+  if (trimmed.length > 0) return displayThreadTitle(trimmed, m);
   return `会话 ${threadId.slice(0, 8)}`;
 }
 

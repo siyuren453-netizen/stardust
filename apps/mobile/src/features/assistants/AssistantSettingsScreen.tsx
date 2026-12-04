@@ -1,6 +1,7 @@
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { ReactNode } from "react";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
@@ -29,7 +30,7 @@ import {
   type ModelSelection,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -48,6 +49,7 @@ export function AssistantSettingsScreen({
   route,
 }: StaticScreenProps<{ environmentId: string; threadId: string }>) {
   const gt = useGT();
+  const m = useMessages();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const threadId = ThreadId.make(route.params.threadId);
   const state = useEnvironmentThread(environmentId, threadId);
@@ -76,7 +78,7 @@ export function AssistantSettingsScreen({
           ?.workspaceRoot ??
         null
       }
-      initialName={thread.title}
+      initialName={displayThreadTitle(thread.title, m)}
       profile={thread.assistantProfile}
       model={thread.modelSelection}
     />

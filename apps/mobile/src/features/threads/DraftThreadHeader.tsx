@@ -1,6 +1,7 @@
 import { uuidv4 } from "../../lib/uuid";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
+import { DEFAULT_THREAD_TITLE, displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useGT, useMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
@@ -54,7 +55,7 @@ export function DraftThreadHeader(props: {
   return (
     <ThreadHeader
       draft
-      title={gt("New thread")}
+      title={displayThreadTitle(DEFAULT_THREAD_TITLE, messages)}
       subtitle=""
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}

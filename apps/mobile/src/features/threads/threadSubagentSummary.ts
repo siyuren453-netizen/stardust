@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -16,6 +17,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
+import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 
 export interface ThreadSubagentSummary {
@@ -159,13 +161,13 @@ export function mergeThreadAllSubagents(input: {
                 input.environmentLabels?.get(shell.environmentId) ??
                 shell.linkOrigin?.label ??
                 String(shell.environmentId),
-              title: shell.title,
+              title: displayThreadTitle(shell.title, m),
             },
           }
         : {}),
       nativeTaskRef: null,
       prompt: "",
-      title: shell.title,
+      title: displayThreadTitle(shell.title, m),
       model: shell.modelSelection.model,
       modelSelection: shell.modelSelection,
       status,

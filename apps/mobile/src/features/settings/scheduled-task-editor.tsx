@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -46,7 +47,8 @@ export function useScheduledTaskDestinationLabel(
   const m = useMessages();
   const thread = useScheduledTaskThread(environmentId, threadId);
   if (environmentId === null || threadId === null) return m(NEW_THREAD_DESTINATION_LABEL);
-  return thread?.title.trim() || m(msg("Thread {id}", { id: threadId }));
+  const title = thread?.title.trim();
+  return title ? displayThreadTitle(title, m) : m(msg("Thread {id}", { id: threadId }));
 }
 
 /** The form draft lives in an atom, so it survives while its native picker routes are on top. */

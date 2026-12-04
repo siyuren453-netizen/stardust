@@ -1,5 +1,6 @@
 import type { ServerProvider } from "@t3tools/contracts";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board logic intentionally uses concise Chinese status and relative-time labels */
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   threadRuntimeIsActive,
   type EnvironmentProject,
@@ -7,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
+import { m } from "../i18n/messages";
 import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
@@ -409,6 +411,7 @@ function matchesQuery(
   if (normalizedQuery.length === 0) return true;
   const haystacks = [
     thread.title,
+    displayThreadTitle(thread.title, m),
     projectName,
     environmentLabel ?? "",
     thread.branch ?? "",
@@ -537,7 +540,10 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     const visitChildren = (parentKey: string, depth: number) => {
       const directChildren = directChildrenByParent.get(parentKey);
       if (!directChildren || directChildren.length === 0) return;
-      const parentShortTitle = boardShortTitle(entriesByKey.get(parentKey)?.thread.title);
+      const rawParentTitle = entriesByKey.get(parentKey)?.thread.title;
+      const parentShortTitle = boardShortTitle(
+        rawParentTitle === undefined ? undefined : displayThreadTitle(rawParentTitle, m),
+      );
       const sortedSiblings = [...directChildren].sort(compareChildEntries);
       for (const entry of sortedSiblings) {
         if (visited.has(entry.threadKey)) continue;

@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import Constants from "expo-constants";
@@ -18,7 +19,7 @@ import {
   type ResolvedSharePayload,
   type SharePayload,
 } from "expo-sharing";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { Keyboard, Modal, Platform, Pressable, ScrollView, View } from "react-native";
@@ -396,6 +397,7 @@ function openNewTaskForShare(shareId: string) {
 
 export function IncomingShareDestinationHost() {
   const gt = useGT();
+  const messages = useMessages();
   const insets = useSafeAreaInsets();
   const choice = useAtomValue(shareDestinationAtom);
   if (choice === null) return null;
@@ -429,24 +431,27 @@ export function IncomingShareDestinationHost() {
         >
           <SheetHeader presentation="inline" title={gt("Shared content")} onClose={close} />
           <ScrollView className="grow-0 px-4" keyboardShouldPersistTaps="handled">
-            {threads.map((thread, index) => (
-              <Pressable
-                key={scopedThreadKey(thread.environmentId, thread.id)}
-                accessibilityRole="button"
-                accessibilityLabel={gt("Append to {title}", { title: thread.title })}
-                onPress={() => append(thread)}
-                className="min-h-[48px] justify-center gap-0.5 rounded-xl px-3 py-2 active:bg-subtle"
-              >
-                {index === 0 ? (
-                  <AppText textRole="caption" className="text-foreground-muted">
-                    {gt("Append to existing thread")}
+            {threads.map((thread, index) => {
+              const title = displayThreadTitle(thread.title, messages);
+              return (
+                <Pressable
+                  key={scopedThreadKey(thread.environmentId, thread.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Append to {title}", { title })}
+                  onPress={() => append(thread)}
+                  className="min-h-[48px] justify-center gap-0.5 rounded-xl px-3 py-2 active:bg-subtle"
+                >
+                  {index === 0 ? (
+                    <AppText textRole="caption" className="text-foreground-muted">
+                      {gt("Append to existing thread")}
+                    </AppText>
+                  ) : null}
+                  <AppText textRole="body" numberOfLines={2}>
+                    {title}
                   </AppText>
-                ) : null}
-                <AppText textRole="body" numberOfLines={2}>
-                  {thread.title}
-                </AppText>
-              </Pressable>
-            ))}
+                </Pressable>
+              );
+            })}
           </ScrollView>
           {share.destination === undefined ? (
             <View className="px-4 pt-3">

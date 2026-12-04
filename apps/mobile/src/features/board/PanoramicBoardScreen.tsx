@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -12,7 +13,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -1240,6 +1241,7 @@ function createScreenTaskRefreshController(
 
 export function PanoramicBoardScreen() {
   const gt = useGT();
+  const m = useMessages();
   const isFocused = useIsFocused();
   const navigation = useNavigation();
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -1617,7 +1619,9 @@ export function PanoramicBoardScreen() {
     }
     Dialog.confirm({
       title: gt("Stop this task?"),
-      message: gt("This will interrupt the current turn in {title}.", { title: thread.title }),
+      message: gt("This will interrupt the current turn in {title}.", {
+        title: displayThreadTitle(thread.title, m),
+      }),
       confirmText: gt("Stop"),
       destructive: true,
       onConfirm: () => {

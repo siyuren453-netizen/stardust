@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 import type { PullRequestDetail } from "@t3tools/contracts";
@@ -46,7 +47,7 @@ export function usePullRequestAgentActions(
             (item) =>
               item.subactions?.map((child) => ({
                 ...child,
-                title: m(msg("Settled: {title}", { title: child.title })),
+                title: m(msg("Settled: {title}", { title: displayThreadTitle(child.title, m) })),
               })) ?? [item],
           )
         : items;
