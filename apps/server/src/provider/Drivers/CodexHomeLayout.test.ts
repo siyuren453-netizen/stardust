@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem cannot create Windows junctions.
-import NodeFSP from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 import { vi } from "vite-plus/test";
 
 import { CodexSettings } from "@t3tools/contracts";
@@ -23,6 +23,17 @@ import {
 } from "./CodexHomeLayout.ts";
 import { codexAppServerArgs, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return {
+    ...actual,
+    stat: vi.fn(actual.stat),
+    lstat: vi.fn(actual.lstat),
+    copyFile: vi.fn(actual.copyFile),
+  };
+});
+
 const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
 
 const decodeCodexSettings = (input: {
@@ -968,17 +979,27 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         yield* fileSystem.utimes(sharedFile, earlierMtime, earlierMtime);
         yield* writeTextFile(path.join(sharedHome, "config.toml.bak"), "old backup");
         yield* writeTextFile(path.join(sharedHome, "sandbox.audit.log"), "old log");
-        const stat = NodeFSP.stat.bind(NodeFSP);
-        const lstat = NodeFSP.lstat.bind(NodeFSP);
-        using _stat = vi.spyOn(NodeFSP, "stat").mockImplementation((file, options) =>
-          stat(file, options).then((info) => {
+        const native = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const stat = vi.mocked(NodeFSP.stat);
+        const lstat = vi.mocked(NodeFSP.lstat);
+        const copyFile = vi.mocked(NodeFSP.copyFile);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stat.mockReset().mockImplementation(native.stat);
+            lstat.mockReset().mockImplementation(native.lstat);
+          }),
+        );
+        stat.mockImplementation((file, options) =>
+          native.stat(file, options).then((info) => {
             if (file === shadowHome)
               info.dev = typeof info.dev === "bigint" ? info.dev + 1n : info.dev + 1;
             return info;
           }),
         );
-        using _lstat = vi.spyOn(NodeFSP, "lstat").mockImplementation((file, options) =>
-          lstat(file, options).then((info) => {
+        lstat.mockImplementation((file, options) =>
+          native.lstat(file, options).then((info) => {
             if (file === shadowFile)
               info.dev = typeof info.dev === "bigint" ? info.dev + 1n : info.dev + 1;
             return info;
@@ -988,7 +1009,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         const materialize = materializeWithWindowsFallback(layout, false, () => {
           hardLinkAttempts++;
         });
-        using copyFile = vi.spyOn(NodeFSP, "copyFile");
+        copyFile.mockClear();
 
         yield* materialize;
         yield* materialize;

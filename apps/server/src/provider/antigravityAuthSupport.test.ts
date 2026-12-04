@@ -689,7 +689,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
-  it.effect.skipIf(!symlinksSupported || process.platform === "win32")(
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {

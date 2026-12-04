@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem lacks junctions and lossless Windows file IDs.
-import NodeFSP from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
