@@ -9,13 +9,13 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
   Settings2Icon,
   ZapIcon,
   BookOpenIcon,
   CheckIcon,
-  EllipsisIcon,
   ExternalLinkIcon,
   HistoryIcon,
   PencilIcon,
@@ -187,28 +187,30 @@ function ButlerWorkspace({
     const existing = store.getComposerDraft(threadRef)?.prompt ?? "";
     store.setPrompt(threadRef, appendComposerSnippet(existing, text));
   };
+  const activeProjectSummaries = projects.flatMap((project) => {
+    const belongs = ({ thread }: (typeof active.ordered)[number]) =>
+      thread.projectId === project.id && thread.environmentId === project.environmentId;
+    const attention = active.attention.filter(belongs).length;
+    const errors = active.error.filter(belongs).length;
+    const running = active.running.filter(belongs).length;
+    if (attention + errors + running === 0) return [];
+    return [{ project, attention, errors, running }];
+  });
   const situationBar = (
     <div
       role="group"
       aria-label={t("Cross-project status")}
-      className="flex h-9 shrink-0 items-center gap-3.5 border-b border-border px-4.5 text-xs text-muted-foreground"
+      className="flex min-w-0 items-center gap-2 overflow-hidden text-xs text-muted-foreground [-webkit-app-region:no-drag]"
     >
-      <span className="shrink-0">{t("Cross-project status")}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-3.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
-        {projects.map((project) => {
-          const belongs = ({ thread }: (typeof active.ordered)[number]) =>
-            thread.projectId === project.id && thread.environmentId === project.environmentId;
-          const attention = active.attention.filter(belongs).length;
-          const errors = active.error.filter(belongs).length;
-          const running = active.running.filter(belongs).length;
-          if (attention + errors + running === 0) return null;
-          return (
+      {activeProjectSummaries.length > 0 ? (
+        <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+          {activeProjectSummaries.map(({ project, attention, errors, running }) => (
             <span
               key={scopeProjectKey(project.environmentId, project.id)}
-              className="inline-flex shrink-0 items-center gap-1.5"
+              className="inline-flex shrink-0 items-center gap-1"
             >
-              <FolderIcon className="size-3.5" aria-hidden />
-              {project.title}
+              <FolderIcon className="size-3 shrink-0" aria-hidden />
+              <span>{project.title}</span>
               {attention > 0 ? (
                 <span className="text-warning-foreground">
                   {t("{count} approvals", { count: String(attention) })}
@@ -221,15 +223,15 @@ function ButlerWorkspace({
               ) : null}
               {running > 0 ? <span>{t("{count} running", { count: String(running) })}</span> : null}
             </span>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      ) : null}
       <Link
         to="/overview"
-        className="inline-flex shrink-0 items-center gap-0.5 hover:text-foreground"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-foreground/5 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground"
       >
         {t("Overview")}
-        <ChevronRightIcon className="size-3" />
+        <ChevronRightIcon className="size-3" aria-hidden />
       </Link>
     </div>
   );
@@ -426,7 +428,7 @@ export function AssistantConversation({
           ? "error"
           : "idle";
 
-  const header = (
+  const renderHeader = (situation?: React.ReactNode) => (
     <PageTopBar
       title={
         <span data-assistant-conversation-header="" className="flex min-w-0 items-center gap-2">
@@ -459,12 +461,12 @@ export function AssistantConversation({
                 <button
                   type="button"
                   aria-label={t("Assistant options")}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+                  className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
                 />
               }
             >
               <span className="truncate">{assistant.title}</span>
-              <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             </PopoverTrigger>
             <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
               <div className="space-y-2">
@@ -647,16 +649,13 @@ export function AssistantConversation({
         </span>
       }
       tags={
-        <span
-          className={cn(
-            "whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs",
-            profile.kind === "butler"
-              ? "bg-primary/10 text-primary"
-              : "bg-muted text-muted-foreground",
-          )}
-        >
-          {t(profile.kind === "butler" ? "Coordinator" : "Specialist")}
-        </span>
+        profile.kind === "butler" ? (
+          situation
+        ) : (
+          <span className="whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            {t("Specialist")}
+          </span>
+        )
       }
       actions={
         <>
@@ -694,8 +693,7 @@ export function AssistantConversation({
   );
   const workspaceHeader = (situation?: React.ReactNode) => (
     <>
-      {header}
-      {situation}
+      {renderHeader(situation)}
       {(!supported ||
         (!showMenu && selectedId !== undefined && !requested && familyStatus === "failed")) && (
         <p className="p-1.5 text-center text-xs text-muted-foreground" role="status">

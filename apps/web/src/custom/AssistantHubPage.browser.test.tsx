@@ -210,7 +210,11 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
   store.setPrompt(ref, "My existing draft");
   try {
     await using screen = await render(show([approval, failure]));
+    const topBar = screen.container.querySelector("[data-page-top-bar]")!;
+    expect(topBar).not.toBeNull();
     const situation = screen.getByRole("group", { name: "Cross-project status" });
+    expect(topBar.contains(situation.element())).toBe(true);
+    expect(topBar.textContent).not.toContain("Coordinator");
     await expect.element(situation.getByText(/1 approvals/)).toBeVisible();
     await expect.element(situation.getByText(/1 errors/)).toBeVisible();
     await expect
@@ -228,11 +232,14 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
   }
 });
 
-it("exposes group chat rooms and delegated tasks directly in the assistant list", async () => {
+it("exposes group chat rooms and delegated tasks once in the top filter bar without bottom duplicates", async () => {
   await using screen = await render(<AssistantSecondaryNav />, { router: "/bots" });
+  const roomLinks = screen.container.querySelectorAll('a[href="/rooms"]');
+  expect(roomLinks).toHaveLength(1);
   await expect
     .element(screen.getByRole("link", { name: "Group chat rooms" }))
     .toHaveAttribute("href", "/rooms");
+  expect(screen.container.textContent).not.toContain("Delegated tasks");
   await screen.getByRole("button", { name: "Tasks filter" }).click();
   await expect
     .element(screen.getByRole("button", { name: "Tasks filter", pressed: true }))
