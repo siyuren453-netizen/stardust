@@ -42,14 +42,15 @@ function Harness({ high = false, multi = false }: { high?: boolean; multi?: bool
               label: "Weekly reset",
               description: "Refills your weekly limit.",
               availableCount: 1,
-              expiresAt: "2026-12-05T00:00:00Z",
+              // Midday UTC keeps the shown local date the same in every test time zone.
+              expiresAt: "2026-12-04T12:00:00Z",
             },
             {
               creditId: "session",
               label: "5-hour reset",
               description: "Refills your 5-hour limit.",
               availableCount: 2,
-              expiresAt: "2026-11-24T00:00:00Z",
+              expiresAt: "2026-11-24T12:00:00Z",
             },
           ],
         }
