@@ -1,4 +1,4 @@
-import { uiText } from "~/i18n";
+import { readUiLocale, uiText } from "~/i18n";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -37,9 +37,13 @@ export function providerAuthLabel(
   if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
   const raw = auth.label ?? auth.type;
   if (!raw) return raw;
+  const fallbackLocale =
+    resolve(msg("Authenticated")) === uiText("Authenticated", undefined, "zh-CN")
+      ? "zh-CN"
+      : readUiLocale();
   return quotaPlanLabel(raw, (source) => {
     const resolved = resolve(source);
-    return resolved !== source ? resolved : uiText(source);
+    return resolved !== source ? resolved : uiText(source, undefined, fallbackLocale);
   });
 }
 
