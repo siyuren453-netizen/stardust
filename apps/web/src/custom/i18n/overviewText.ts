@@ -8,6 +8,7 @@ const OVERVIEW_ZH_CN = {
   "Nav chat": "对话",
   "Nav board": "看板",
   "Panoramic board": "全景看板",
+  "Flow graph": "流向图",
   "Sessions overview": "会话全景",
   "New conversation title": "新会话",
   "Assistants overview": "助手全景",

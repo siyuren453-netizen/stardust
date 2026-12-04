@@ -593,7 +593,7 @@ function MobileCanvasModeBar({
   const { t } = useOverviewText();
   const uiText = useUiText();
   const listLabel = uiText("Flat view");
-  const canvasLabel = t("Panoramic board");
+  const canvasLabel = t("Flow graph");
 
   return (
     <div
@@ -754,9 +754,21 @@ function SessionFlowCard({
         cardSurfaceClassName(highlighted, dimmed, isCardRunning, status.column),
       )}
     >
+      <SharedTooltipTrigger
+        label={title}
+        render={
+          <button
+            type="button"
+            aria-label={title}
+            onClick={() => onOpenThread(thread)}
+            className="absolute inset-0 z-0 cursor-pointer rounded-lg text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      />
+
       <div
         className={cn(
-          "grid min-w-0 items-center gap-x-1.5",
+          "pointer-events-none grid min-w-0 items-center gap-x-1.5",
           status.column === "running"
             ? "grid-cols-[22px_minmax(0,1fr)_auto]"
             : "grid-cols-[14px_minmax(0,1fr)_auto]",
@@ -768,24 +780,17 @@ function SessionFlowCard({
           providerDisplay={status.column === "running" ? providerDisplay : undefined}
         />
 
-        <SharedTooltipTrigger
-          label={title}
-          render={
-            <button
-              type="button"
-              onClick={() => onOpenThread(thread)}
-              className={cn(
-                "min-w-0 cursor-pointer text-left text-xs leading-snug font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
-                compactMobile ? "line-clamp-2 min-h-0" : "truncate",
-              )}
-            >
-              {title}
-            </button>
-          }
-        />
+        <span
+          className={cn(
+            "min-w-0 text-left text-xs leading-snug font-medium text-foreground",
+            compactMobile ? "line-clamp-2 min-h-0" : "truncate",
+          )}
+        >
+          {title}
+        </span>
 
         {/* Keep status badge and hover actions in adjacent flex slots so quick buttons never overlap status text. */}
-        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+        <div className="pointer-events-auto relative z-10 flex shrink-0 items-center gap-1.5">
           <div data-slot="session-status-slot" className="flex shrink-0 items-center">
             {renderStatusEnd()}
           </div>
@@ -829,7 +834,7 @@ function SessionFlowCard({
         </div>
       </div>
 
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
+      <div className="pointer-events-none mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
         <span className="inline-flex max-w-60 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
@@ -951,17 +956,6 @@ function SubagentCapsuleCard({
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}
     >
-      <span
-        aria-hidden
-        data-status-dot={child.status.column}
-        className="inline-grid size-5.5 shrink-0 place-items-center"
-      >
-        <AgentStatusMark
-          driverKind={providerDisplay.driverKind}
-          displayName={providerDisplay.displayName}
-          status={toAgentStatus(child.status.column)}
-        />
-      </span>
       <SharedTooltipTrigger
         label={title}
         render={
@@ -969,18 +963,32 @@ function SubagentCapsuleCard({
             type="button"
             aria-label={tooltipParts.join(" · ")}
             onClick={() => onOpenThread(child.thread)}
-            className={cn(
-              "min-w-0 cursor-pointer truncate text-start text-xs outline-none after:absolute after:inset-0 focus-visible:underline",
-              isRunning ? "font-semibold text-foreground" : "font-medium text-foreground/85",
-            )}
-          >
-            {title}
-          </button>
+            className="absolute inset-0 z-0 cursor-pointer rounded-md text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
         }
       />
       <span
+        aria-hidden
+        data-status-dot={child.status.column}
+        className="pointer-events-none inline-grid size-5.5 shrink-0 place-items-center"
+      >
+        <AgentStatusMark
+          driverKind={providerDisplay.driverKind}
+          displayName={providerDisplay.displayName}
+          status={toAgentStatus(child.status.column)}
+        />
+      </span>
+      <span
+        className={cn(
+          "pointer-events-none min-w-0 truncate text-start text-xs",
+          isRunning ? "font-semibold text-foreground" : "font-medium text-foreground/85",
+        )}
+      >
+        {title}
+      </span>
+      <span
         data-slot="subagent-status-pill"
-        className="min-w-0 max-w-24 truncate whitespace-nowrap"
+        className="pointer-events-none min-w-0 max-w-24 truncate whitespace-nowrap"
       >
         {isRunning ? (
           <RunningElapsedText
@@ -1003,14 +1011,14 @@ function SubagentCapsuleCard({
           <SharedTooltipTrigger
             label={modelTag}
             render={
-              <span className="block truncate rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
+              <span className="pointer-events-auto relative z-10 block truncate rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
                 {modelTag}
               </span>
             }
           />
         )}
       </span>
-      <div className="relative z-10">
+      <div className="pointer-events-auto relative z-10">
         <SharedTooltipTrigger
           label={t("Open in split")}
           render={
