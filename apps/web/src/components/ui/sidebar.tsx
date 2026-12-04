@@ -440,7 +440,7 @@ function Sidebar({
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "[[data-utility-sidebar-hidden=true]_&]:transition-none! [[data-utility-sidebar-hidden=true]_&]:invisible [[data-utility-sidebar-hidden=true]_&]:pointer-events-none",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
+              ? "left-0 [[data-has-activity-rail=true]_&]:left-12 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]_[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]:not([data-sidebar-drag-state=expanded])_[data-collapsible=offcanvas]_&]:invisible"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -542,7 +542,8 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
         const width = clampSidebarWidth(nextWidth, options);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
+        const expandedLeft = wrapper.dataset.hasActivityRail === "true" ? "48px" : "0px";
+        container.style.left = restorePending ? expandedLeft : `${-width}px`;
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
           element.style.transitionDuration = "0ms";
@@ -569,7 +570,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const { ref: handleRef, ...drag } = resize;
   return (
     <div
-      className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag]"
+      className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag] [[data-has-activity-rail=true]_&]:left-[calc(3rem+8px)]"
       data-slot="sidebar-restore-edge"
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") setNear(true);
@@ -653,7 +654,8 @@ function SidebarRail({
       });
       // Match the offcanvas left offset so releasing a drag cannot restart the slide.
       if (canCollapse) {
-        sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
+        const expandedLeft = wrapper.dataset.hasActivityRail === "true" ? "48px" : "0px";
+        sidebarContainer.style.left = collapsePending ? `${-value}px` : expandedLeft;
       }
     };
     widthTargets.forEach((element) => {

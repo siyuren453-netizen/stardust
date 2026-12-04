@@ -86,8 +86,10 @@ import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPrefe
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  showQuickPrompts = true,
 }: {
   isElectron: boolean;
+  showQuickPrompts?: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -120,28 +122,32 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           {pillLabel}
         </span>
       )}
-      <div className="shell-brand-extras">
-        {isElectron && (
-          <>
-            <HistoryNavigationButton direction="back" onBackdrop={!!backdropVariant} />
-            <HistoryNavigationButton direction="forward" onBackdrop={!!backdropVariant} />
-          </>
-        )}
-        <QuickPromptsPopover
-          side="bottom"
-          align="end"
-          trigger={
-            <Button
-              size="icon-xs"
-              variant={actionButtonVariant}
-              aria-label={customT("Quick prompts")}
-              data-sidebar-header-action="quick-prompts"
-            >
-              <BookmarkIcon />
-            </Button>
-          }
-        />
-      </div>
+      {isElectron || showQuickPrompts ? (
+        <div className="shell-brand-extras">
+          {isElectron && (
+            <>
+              <HistoryNavigationButton direction="back" onBackdrop={!!backdropVariant} />
+              <HistoryNavigationButton direction="forward" onBackdrop={!!backdropVariant} />
+            </>
+          )}
+          {showQuickPrompts ? (
+            <QuickPromptsPopover
+              side="bottom"
+              align="end"
+              trigger={
+                <Button
+                  size="icon-xs"
+                  variant={actionButtonVariant}
+                  aria-label={customT("Quick prompts")}
+                  data-sidebar-header-action="quick-prompts"
+                >
+                  <BookmarkIcon />
+                </Button>
+              }
+            />
+          ) : null}
+        </div>
+      ) : null}
       <SharedTooltipTrigger
         side="bottom"
         label={toggleLabel}

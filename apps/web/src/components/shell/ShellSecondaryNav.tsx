@@ -19,7 +19,7 @@ function isAssistantPage(pathname: string) {
 }
 
 function isSettingsListPage(pathname: string) {
-  return pathname === "/usage" || pathname === "/settings" || pathname.startsWith("/settings/");
+  return pathname === "/settings" || pathname.startsWith("/settings/");
 }
 
 /** Whether the left column shows the thread list on this page. */

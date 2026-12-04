@@ -1,41 +1,164 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpDownIcon, BotIcon, ClockIcon, LayoutGridIcon } from "lucide-react";
+import { useGT } from "gt-react";
+import {
+  ActivityIcon,
+  ArrowUpDownIcon,
+  BookmarkIcon,
+  BotMessageSquareIcon,
+  ChartNoAxesColumnIcon,
+  ClockIcon,
+  Columns3Icon,
+  LayoutGridIcon,
+  MessagesSquareIcon,
+  PanelLeftOpenIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { memo } from "react";
-import { useSidebar } from "../components/ui/sidebar";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { useUiText } from "../i18n/useUiText";
-import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
 
-export const PrimaryActivityRail = memo(function PrimaryActivityRail() {
-  const text = useUiText();
-  const { isMobile, setOpenMobile } = useSidebar();
-  const nav = usePrimaryNavigationState({ mountActiveFamilies: true });
+import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
+import { StardustMark } from "../components/sidebar/StardustMark";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useSidebar } from "../components/ui/sidebar";
+import { useUiText } from "../i18n/useUiText";
+import { shortcutLabelForCommand } from "../keybindings";
+import { cn } from "../lib/utils";
+import { useEnvironments } from "../state/environments";
+import { primaryServerKeybindingsAtom } from "../state/server";
+import {
+  ERROR_DOT_CLASS,
+  OVERVIEW_LIST_VIEW_PARAM,
+  usePrimaryNavigationState,
+} from "./AssistantSidebarEntry";
+import { useCustomText } from "./i18n/customText";
+import { QuickPromptsPopover } from "./QuickPromptsPopover";
+
+export interface PrimaryActivityRailProps {
+  readonly isElectron?: boolean;
+  readonly isMacosDesktop?: boolean;
+  readonly isWindowFullscreen?: boolean;
+  readonly isUtilitySidebarHidden?: boolean;
+  readonly mobileDrawer?: boolean;
+}
+
+export const PrimaryActivityRail = memo(function PrimaryActivityRail({
+  isElectron = false,
+  isMacosDesktop = false,
+  isWindowFullscreen = false,
+  isUtilitySidebarHidden = false,
+  mobileDrawer = false,
+}: PrimaryActivityRailProps) {
+  const gt = useGT();
+  const uiText = useUiText();
+  const customT = useCustomText();
+  const navigateToMainApp = useNavigateToMainApp();
+  const { isMobile, open, setOpenMobile, toggleSidebar } = useSidebar();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const { environments } = useEnvironments();
+  const nav = usePrimaryNavigationState({ mountActiveFamilies: !isMobile || mobileDrawer });
+
+  const hasPendingMemoryProposal = environments.some(
+    (environment) => (environment.serverConfig?.settings.memory?.pending?.length ?? 0) > 0,
+  );
+  const attention = nav.overviewIndicator?.kind === "attention" ? nav.overviewIndicator.count : 0;
+
+  const toggleShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+    context: { usagePageOpen: nav.isUsage },
+  });
+  const expandSidebarLabel = toggleShortcut
+    ? gt("Toggle main sidebar ({shortcut})", { shortcut: toggleShortcut })
+    : gt("Toggle main sidebar");
+
+  const reserveTrafficLightsTop = isMacosDesktop && !isWindowFullscreen;
+
   const closeDrawer = () => {
     if (isMobile) setOpenMobile(false);
   };
-  const attention = nav.overviewIndicator?.kind === "attention" ? nav.overviewIndicator.count : 0;
-  const scheduleLabel = text("Scheduled runs");
-  return (
-    <nav className="shell-primary-nav" aria-label={text("Navigation")}>
+
+  const handleChatClick = () => {
+    if (!nav.isChat) {
+      closeDrawer();
+      void navigateToMainApp();
+      return;
+    }
+    toggleSidebar();
+  };
+
+  const navLinks = (
+    <>
+      <SharedTooltipTrigger
+        side="right"
+        label={nav.chatShortLabel}
+        render={
+          <button
+            type="button"
+            aria-label={nav.chatShortLabel}
+            aria-current={nav.isChat ? "page" : undefined}
+            data-activity-rail-item="chat"
+            data-mode-dock-item="chat"
+            onClick={handleChatClick}
+          />
+        }
+      >
+        <MessagesSquareIcon aria-hidden="true" />
+        <span className="sr-only">{nav.chatShortLabel}</span>
+      </SharedTooltipTrigger>
+
       <SharedTooltipTrigger
         side="right"
         label={nav.overviewTooltip}
         render={
           <Link
             to="/overview"
+            search={{ view: OVERVIEW_LIST_VIEW_PARAM } as never}
             onClick={closeDrawer}
-            data-mode-dock-item="overview"
-            aria-current={nav.isOverview ? "page" : undefined}
             aria-label={nav.overviewTooltip}
+            aria-current={nav.isOverviewList ? "page" : undefined}
+            data-activity-rail-item="overview"
+            data-mode-dock-item="overview"
           />
         }
       >
-        <LayoutGridIcon />
-        <span className="sr-only">{text("Overview")}</span>
-        {attention > 0 && (
-          <span className="shell-rail-badge shell-attention-count">{attention}</span>
-        )}
+        <LayoutGridIcon aria-hidden="true" />
+        <span className="sr-only">{nav.overviewLabel}</span>
+        {attention > 0 ? (
+          <span aria-hidden="true" className="shell-rail-badge shell-attention-count">
+            {attention}
+          </span>
+        ) : nav.overviewIndicator && nav.overviewDotClass ? (
+          <span
+            aria-hidden="true"
+            data-overview-status={nav.overviewIndicator.kind}
+            className={cn("shell-rail-dot", nav.overviewDotClass)}
+          />
+        ) : null}
       </SharedTooltipTrigger>
+
+      <SharedTooltipTrigger
+        side="right"
+        label={nav.boardTooltip}
+        render={
+          <Link
+            to="/overview"
+            onClick={closeDrawer}
+            aria-label={nav.boardTooltip}
+            aria-current={nav.isBoard ? "page" : undefined}
+            data-activity-rail-item="board"
+            data-mode-dock-item="board"
+          />
+        }
+      >
+        <Columns3Icon aria-hidden="true" />
+        <span className="sr-only">{nav.boardLabel}</span>
+        {nav.overviewIndicator && nav.overviewDotClass ? (
+          <span
+            aria-hidden="true"
+            data-board-status={nav.overviewIndicator.kind}
+            className={cn("shell-rail-dot", nav.overviewDotClass)}
+          />
+        ) : null}
+      </SharedTooltipTrigger>
+
       <SharedTooltipTrigger
         side="right"
         label={nav.assistantTooltip}
@@ -47,16 +170,25 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail() {
               host: (nav.isBots ? nav.environmentId : nav.primaryActiveHostId) ?? undefined,
             }}
             activeOptions={{ includeSearch: false }}
-            data-mode-dock-item="bots"
-            aria-current={nav.isBots || nav.pathname === "/rooms" ? "page" : undefined}
             aria-label={nav.assistantTooltip}
+            aria-current={nav.isBots ? "page" : undefined}
+            data-activity-rail-item="bots"
+            data-mode-dock-item="bots"
+            data-butler-sidebar-row=""
           />
         }
       >
-        <BotIcon />
-        <span className="sr-only">{text("Assistant")}</span>
-        {nav.assistantUnread && <span className="shell-unread-dot" />}
+        <BotMessageSquareIcon aria-hidden="true" />
+        <span className="sr-only">{uiText("Assistant")}</span>
+        {nav.assistantIndicator && nav.assistantDotClass ? (
+          <span
+            aria-hidden="true"
+            data-butler-status={nav.assistantIndicator.kind}
+            className={cn("shell-rail-dot", nav.assistantDotClass)}
+          />
+        ) : null}
       </SharedTooltipTrigger>
+
       <SharedTooltipTrigger
         side="right"
         label={nav.transferTooltip}
@@ -64,33 +196,231 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail() {
           <Link
             to="/transfer"
             onClick={closeDrawer}
-            data-mode-dock-item="transfer"
-            aria-current={nav.isTransfer ? "page" : undefined}
             aria-label={nav.transferTooltip}
+            aria-current={nav.isTransfer ? "page" : undefined}
+            data-activity-rail-item="transfer"
+            data-mode-dock-item="transfer"
           />
         }
       >
-        <ArrowUpDownIcon />
-        <span className="sr-only">{text("File exchange")}</span>
-        {nav.transferActiveCount > 0 && (
-          <span className="shell-rail-badge">{nav.transferCountLabel}</span>
-        )}
+        <ArrowUpDownIcon aria-hidden="true" />
+        <span className="sr-only">{uiText("File exchange")}</span>
+        {nav.transferActiveCount > 0 ? (
+          <>
+            <span
+              aria-hidden="true"
+              data-sidebar-transfer-badge="active"
+              className="shell-rail-badge"
+            >
+              {nav.transferCountLabel}
+            </span>
+            {nav.transferProgressPercent !== null ? (
+              <span
+                aria-hidden="true"
+                data-sidebar-transfer-progress={String(nav.transferProgressPercent)}
+                className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-(--glimmer-seg-on)"
+              >
+                <span
+                  className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
+                  style={{ width: `${nav.transferProgressPercent}%` }}
+                />
+              </span>
+            ) : null}
+          </>
+        ) : nav.transferHasError ? (
+          <span
+            aria-hidden="true"
+            data-sidebar-transfer-badge="error"
+            className={cn("shell-rail-dot", ERROR_DOT_CLASS)}
+          />
+        ) : null}
       </SharedTooltipTrigger>
+
       <SharedTooltipTrigger
         side="right"
-        label={scheduleLabel}
+        label={nav.scheduleLabel}
         render={
           <Link
-            to="/settings/scheduled-tasks"
+            to="/schedule"
             onClick={closeDrawer}
-            aria-current={nav.pathname === "/settings/scheduled-tasks" ? "page" : undefined}
-            aria-label={scheduleLabel}
+            aria-label={nav.scheduleLabel}
+            aria-current={nav.isSchedule ? "page" : undefined}
+            data-activity-rail-item="schedule"
+            data-mode-dock-item="schedule"
           />
         }
       >
-        <ClockIcon />
-        <span className="sr-only">{scheduleLabel}</span>
+        <ClockIcon aria-hidden="true" />
+        <span className="sr-only">{nav.scheduleLabel}</span>
       </SharedTooltipTrigger>
-    </nav>
+
+      <SharedTooltipTrigger
+        side="right"
+        label={nav.metricsLabel}
+        render={
+          <Link
+            to="/metrics"
+            onClick={closeDrawer}
+            aria-label={nav.metricsLabel}
+            aria-current={nav.isMetrics ? "page" : undefined}
+            data-activity-rail-item="metrics"
+            data-mode-dock-item="metrics"
+          />
+        }
+      >
+        <ActivityIcon aria-hidden="true" />
+        <span className="sr-only">{nav.metricsShortLabel}</span>
+      </SharedTooltipTrigger>
+
+      <SharedTooltipTrigger
+        side="right"
+        label={nav.usageLabel}
+        render={
+          <Link
+            to="/usage"
+            onClick={closeDrawer}
+            aria-label={nav.usageLabel}
+            aria-current={nav.isUsage ? "page" : undefined}
+            data-activity-rail-item="usage"
+            data-mode-dock-item="usage"
+          />
+        }
+      >
+        <ChartNoAxesColumnIcon aria-hidden="true" />
+        <span className="sr-only">{nav.usageLabel}</span>
+      </SharedTooltipTrigger>
+    </>
+  );
+
+  if (mobileDrawer) {
+    return (
+      <nav
+        aria-label={uiText("Navigation")}
+        data-primary-activity-rail="drawer"
+        className="shell-primary-nav shell-primary-nav-drawer"
+      >
+        {navLinks}
+      </nav>
+    );
+  }
+
+  return (
+    <aside
+      data-primary-activity-rail=""
+      aria-label={uiText("Navigation")}
+      className={cn(
+        "shell-primary-rail relative z-30 hidden h-full w-12 shrink-0 select-none flex-col items-center min-[906px]:flex",
+        isUtilitySidebarHidden && "border-(--glimmer-hair,transparent)",
+      )}
+    >
+      {reserveTrafficLightsTop ? (
+        <div
+          data-activity-rail-macos-spacer=""
+          aria-hidden="true"
+          className="h-[var(--workspace-topbar-height)] w-full shrink-0 drag-region"
+        />
+      ) : (
+        <div
+          className={cn(
+            "flex h-[var(--workspace-topbar-height)] w-full shrink-0 items-center justify-center",
+            isElectron && "drag-region",
+          )}
+        >
+          <SharedTooltipTrigger
+            side="right"
+            label={gt("Stardust home")}
+            render={
+              <button
+                type="button"
+                aria-label={gt("Stardust home")}
+                data-activity-rail-brand=""
+                onClick={() => {
+                  void navigateToMainApp();
+                }}
+                className="flex size-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors duration-(--motion-hover) [-webkit-app-region:no-drag] hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <StardustMark tone="neutral" className="shell-brand-mark" />
+              </button>
+            }
+          />
+        </div>
+      )}
+
+      <nav
+        aria-label={uiText("Navigation")}
+        data-slot="primary-activity-rail-nav"
+        className="shell-primary-nav min-h-0 flex-1 overflow-y-auto scrollbar-none [-webkit-app-region:no-drag]"
+      >
+        {navLinks}
+      </nav>
+
+      <div
+        data-slot="primary-activity-rail-utilities"
+        className="shell-primary-utilities mt-auto flex flex-none flex-col items-center gap-1 pb-2.5 [-webkit-app-region:no-drag]"
+      >
+        {!isUtilitySidebarHidden && !open ? (
+          <SharedTooltipTrigger
+            side="right"
+            label={expandSidebarLabel}
+            render={
+              <button
+                type="button"
+                aria-label={expandSidebarLabel}
+                data-activity-rail-item="expand-sidebar"
+                data-sidebar="trigger"
+                onClick={toggleSidebar}
+              >
+                <PanelLeftOpenIcon aria-hidden="true" />
+                <span className="sr-only">{expandSidebarLabel}</span>
+              </button>
+            }
+          />
+        ) : null}
+
+        <QuickPromptsPopover
+          side="right"
+          align="end"
+          trigger={
+            <SharedTooltipTrigger
+              side="right"
+              label={customT("Quick prompts")}
+              render={
+                <button
+                  type="button"
+                  aria-label={customT("Quick prompts")}
+                  data-activity-rail-item="quick-prompts"
+                >
+                  <BookmarkIcon aria-hidden="true" />
+                  <span className="sr-only">{customT("Quick prompts")}</span>
+                </button>
+              }
+            />
+          }
+        />
+
+        <SharedTooltipTrigger
+          side="right"
+          label={gt("Settings")}
+          render={
+            <Link
+              to="/settings"
+              aria-label={gt("Settings")}
+              aria-current={nav.isSettings ? "page" : undefined}
+              data-activity-rail-item="settings"
+            >
+              <SettingsIcon aria-hidden="true" />
+              <span className="sr-only">{gt("Settings")}</span>
+              {hasPendingMemoryProposal ? (
+                <span
+                  aria-hidden="true"
+                  data-memory-proposal-dot=""
+                  className="shell-rail-dot bg-(--glimmer-accent,var(--primary))"
+                />
+              ) : null}
+            </Link>
+          }
+        />
+      </div>
+    </aside>
   );
 });

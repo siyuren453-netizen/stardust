@@ -55,6 +55,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
 import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
@@ -84,6 +85,22 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 const NARROW_SPLIT_COLLAPSE_MAX_WIDTH = 1180;
+const PRIMARY_ACTIVITY_RAIL_WIDTH = 48;
+const MOBILE_VIEWPORT_MAX_WIDTH = 906;
+
+function isUtilitySidebarHiddenPath(pathname: string): boolean {
+  if (
+    pathname === "/bots" ||
+    pathname.startsWith("/bots/") ||
+    pathname === "/rooms" ||
+    pathname === "/schedule" ||
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/")
+  ) {
+    return false;
+  }
+  return isSidebarUtilityPage(pathname);
+}
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -390,7 +407,13 @@ function NarrowViewportRightPanelSidebarGuard({
   return null;
 }
 
-function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+function SidebarControl({
+  showSidebar,
+  isUtilitySidebarHidden,
+}: {
+  readonly showSidebar: boolean;
+  readonly isUtilitySidebarHidden: boolean;
+}) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -408,8 +431,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   useEffect(() => {
     // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
     if (!showSidebar) return;
+    const isDesktopUtilityHidden = () =>
+      isUtilitySidebarHidden && !window.matchMedia("(width < 906px)").matches;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || isDesktopUtilityHidden()) return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
@@ -444,7 +469,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "sidebar.toggle") {
+      if (action === "sidebar.toggle" && !isDesktopUtilityHidden()) {
         toggleSidebar();
       }
     });
@@ -452,7 +477,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [isUtilitySidebarHidden, keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -476,8 +501,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && !isMobile && "hidden",
+                "pointer-events-auto min-[906px]:hidden",
                 isMobile &&
                   isSidebarVisible &&
                   stageBackdropVariant &&
@@ -528,6 +552,7 @@ export function AppSidebarLayout({
       ? null
       : pathname;
   const isSettingsPath = pathname === "/settings" || pathname.startsWith("/settings/");
+  const isUtilitySidebarHidden = showSidebar && isUtilitySidebarHiddenPath(pathname);
   const [lastPanelNavKey, setLastPanelNavKey] = useState(panelNavPathname ?? "/");
   if (panelNavPathname !== null && panelNavPathname !== lastPanelNavKey) {
     setLastPanelNavKey(panelNavPathname);
@@ -538,8 +563,13 @@ export function AppSidebarLayout({
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+  const isMobileViewport = viewportWidth < MOBILE_VIEWPORT_MAX_WIDTH;
+  const activityRailWidth = showSidebar && !isMobileViewport ? PRIMARY_ACTIVITY_RAIL_WIDTH : 0;
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(0);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
+    viewportWidth - activityRailWidth,
+    sidebarMinimumWidth,
+  );
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -558,7 +588,9 @@ export function AppSidebarLayout({
   ) as CSSProperties;
   const sidebarHeaderInsetStyle = {
     "--sidebar-header-left-inset": showMacosTrafficLightsInset
-      ? MACOS_TRAFFIC_LIGHTS_LEFT_INSET
+      ? showSidebar && !isMobileViewport
+        ? "calc(var(--desktop-window-controls-inset, 90px) - 3rem)"
+        : MACOS_TRAFFIC_LIGHTS_LEFT_INSET
       : "0.75rem",
   } as CSSProperties;
   const sidebarProviderStyle = {
@@ -573,7 +605,8 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        suspended={focusSuspended}
+        suspended={focusSuspended || isUtilitySidebarHidden}
+        allowMobileSheetWhenSuspended={isUtilitySidebarHidden && !focusSuspended}
         onResume={() => {
           if (focusSuspended) {
             useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
@@ -581,6 +614,8 @@ export function AppSidebarLayout({
         }}
         className="relative h-dvh! min-h-0!"
         data-glimmer-shell={showSidebar || undefined}
+        data-has-activity-rail={showSidebar && !isMobileViewport ? "true" : undefined}
+        data-utility-sidebar-hidden={isUtilitySidebarHidden ? "true" : undefined}
         data-macos-window-controls-inset={showMacosTrafficLightsInset ? "" : undefined}
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
@@ -589,6 +624,12 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
+            <PrimaryActivityRail
+              isElectron={isElectron}
+              isMacosDesktop={isMacosDesktop}
+              isWindowFullscreen={isWindowFullscreen}
+              isUtilitySidebarHidden={isUtilitySidebarHidden}
+            />
             <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
             <Sidebar
               side="left"
@@ -603,15 +644,16 @@ export function AppSidebarLayout({
                 minWidth: sidebarMinimumWidth,
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  wrapper.clientWidth - activityRailWidth - nextWidth >=
+                    THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}
               style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
-              <SidebarChromeHeader isElectron={isElectron} />
+              <SidebarChromeHeader isElectron={isElectron} showQuickPrompts={isMobileViewport} />
+              {isMobileViewport ? <PrimaryActivityRail mobileDrawer /> : null}
               <div className="shell-sidebar-body">
-                <PrimaryActivityRail />
                 <div className="shell-sidebar-column">
                   <ShellSecondaryNav pathname={pathname}>
                     {customSidebar && workbenchMode !== "full" ? (
@@ -640,7 +682,7 @@ export function AppSidebarLayout({
         </div>
         {showSidebar ? <ShellStatusBar /> : null}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
+        <SidebarControl showSidebar={showSidebar} isUtilitySidebarHidden={isUtilitySidebarHidden} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

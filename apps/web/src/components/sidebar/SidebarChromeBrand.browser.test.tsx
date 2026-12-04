@@ -64,9 +64,12 @@ describe("sidebar brand", () => {
           const quickPromptsAction = screen.container.querySelector<HTMLElement>(
             '[data-sidebar-header-action="quick-prompts"]',
           );
+          const extrasContainer =
+            screen.container.querySelector<HTMLElement>(".shell-brand-extras");
           expect(collapseAction!.getBoundingClientRect().width).toBeGreaterThan(0);
           expect(settingsAction).toBeNull();
           expect(quickPromptsAction).not.toBeNull();
+          expect(getComputedStyle(extrasContainer!).opacity).toBe("1");
         }
         // Static: nothing in the brand animates.
         for (const node of link!.querySelectorAll("*")) {
@@ -80,8 +83,8 @@ describe("sidebar brand", () => {
 });
 
 describe("shell navigation", () => {
-  it.for([390, 905, 906, 1440])(
-    "uses the same four labeled destinations at %i px",
+  it.for([906, 1440])(
+    "shows all 8 primary destinations and bottom utilities on desktop rail at %i px",
     async (width) => {
       await page.viewport(width, 812);
       using _locale = testUiLocale("zh-CN");
@@ -91,16 +94,40 @@ describe("shell navigation", () => {
         </SidebarProvider>,
         { router: "/overview" },
       );
-      const links = Array.from(screen.container.querySelectorAll("nav a"));
-      expect(links.map((link) => link.textContent)).toEqual(["总览", "助手", "互传", "定时"]);
-      expect(links.map((link) => link.getAttribute("href")?.split("?")[0])).toEqual([
-        "/overview",
-        "/bots",
-        "/transfer",
-        "/settings/scheduled-tasks",
+      const navItems = Array.from(screen.container.querySelectorAll("nav a, nav button"));
+      expect(navItems.map((item) => item.textContent)).toEqual([
+        "对话",
+        "总览",
+        "看板",
+        "助手",
+        "互传",
+        "定时",
+        "性能",
+        "用量",
       ]);
-      expect(links[0]?.getAttribute("aria-current")).toBe("page");
-      expect(links.every((link) => link.getBoundingClientRect().height === 34)).toBe(true);
+      expect(
+        navItems
+          .find((item) => item.getAttribute("data-activity-rail-item") === "board")
+          ?.getAttribute("aria-current"),
+      ).toBe("page");
+      expect(navItems.every((item) => item.getBoundingClientRect().height === 34)).toBe(true);
+      expect(
+        screen.container.querySelector('[data-activity-rail-item="quick-prompts"]'),
+      ).not.toBeNull();
+      expect(screen.container.querySelector('[data-activity-rail-item="settings"]')).not.toBeNull();
     },
   );
+
+  it("highlights schedule clock icon when on /schedule", async () => {
+    await page.viewport(1280, 812);
+    using _locale = testUiLocale("zh-CN");
+    await using screen = await render(
+      <SidebarProvider>
+        <PrimaryActivityRail />
+      </SidebarProvider>,
+      { router: "/schedule" },
+    );
+    const scheduleLink = screen.container.querySelector('[data-activity-rail-item="schedule"]');
+    expect(scheduleLink?.getAttribute("aria-current")).toBe("page");
+  });
 });
