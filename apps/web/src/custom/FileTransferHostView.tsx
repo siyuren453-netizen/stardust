@@ -17,7 +17,7 @@ import {
   ArrowDownWideNarrowIcon,
 } from "lucide-react";
 import { PageTopBar } from "../components/shell/PageTopBar";
-import { WorkspaceTag, WorkspaceTab } from "../components/shell/WorkspaceList";
+import { WorkspaceSubbar, WorkspaceTag, WorkspaceTab } from "../components/shell/WorkspaceList";
 import { useUiText } from "../i18n/useUiText";
 
 import { Button } from "../components/ui/button";
@@ -350,8 +350,8 @@ export function FileTransferHostView({
                 </Select>
               ) : null}
               <Button
-                size="xs"
-                variant="outline"
+                size="compact"
+                variant="ghost-muted"
                 disabled={pastingClipboard}
                 aria-label={t("Paste and send clipboard")}
                 onClick={() => void handlePasteAndSendClipboard()}
@@ -381,15 +381,12 @@ export function FileTransferHostView({
             </>
           }
         />
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5.5 py-1">
-          <div
-            role="tablist"
-            aria-label={t("File transfer")}
-            className="flex items-center gap-0.5 rounded-lg bg-foreground/5 p-0.5"
-          >
+        <WorkspaceSubbar>
+          <div role="tablist" aria-label={t("File transfer")} className="flex items-center gap-1.5">
             <WorkspaceTab
               role="tab"
               aria-selected={activeTab === "dropbox"}
+              count={items.length}
               onClick={() => onSwitchTab("dropbox")}
             >
               {t("Tab dropbox")}
@@ -407,7 +404,7 @@ export function FileTransferHostView({
               {text("Available on this computer and paired phones")}
             </span>
           ) : null}
-        </div>
+        </WorkspaceSubbar>
         <div className="grid min-h-0 flex-1 grid-cols-1">
           {/* Left pane: Host PC Filesystem */}
           <section

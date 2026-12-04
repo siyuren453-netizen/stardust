@@ -21,6 +21,7 @@ import { PageTopBar } from "../components/shell/PageTopBar";
 import {
   WorkspaceList,
   WorkspaceRow,
+  WorkspaceSubbar,
   WorkspaceTab,
   WorkspaceTag,
 } from "../components/shell/WorkspaceList";
@@ -292,12 +293,13 @@ export function OverviewTaskList({
     });
   }
 
+  const needsYouCount = groups.needs_you.length + groups.error.length;
   const tabs = [
-    ["all", text("All tasks")],
-    ["needs_you", text("Needs your attention")],
-    ["running", text("In progress")],
-    ["done", text("Recently completed")],
-    ["flow", text("Flow diagram")],
+    ["all", text("All tasks"), needsYouCount + groups.running.length + groups.done.length],
+    ["needs_you", text("Needs your attention"), needsYouCount],
+    ["running", text("In progress"), groups.running.length],
+    ["done", text("Recently completed"), groups.done.length],
+    ["flow", text("Flow diagram"), undefined],
   ] as const;
   const sections = [
     {
@@ -321,7 +323,7 @@ export function OverviewTaskList({
           <>
             <Button
               size="compact"
-              variant="outline"
+              variant="ghost-muted"
               aria-label={text("Ask the butler for a summary")}
               onClick={askButler}
             >
@@ -330,6 +332,7 @@ export function OverviewTaskList({
             </Button>
             <Button
               size="compact"
+              variant="ghost-muted"
               disabled={!defaultProjectRef}
               onClick={() => {
                 if (defaultProjectRef) void handleNewThread(defaultProjectRef);
@@ -341,17 +344,18 @@ export function OverviewTaskList({
           </>
         }
       />
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5.5 py-1">
+      <WorkspaceSubbar>
         <div
           role="tablist"
           aria-label={text("Overview workspace")}
-          className="flex flex-wrap gap-0.5 rounded-lg bg-foreground/5 p-0.5"
+          className="flex flex-wrap gap-1.5"
         >
-          {tabs.map(([id, label]) => (
+          {tabs.map(([id, label, count]) => (
             <WorkspaceTab
               key={id}
               role="tab"
               aria-selected={view === id}
+              count={count}
               onClick={() => setView(id)}
             >
               {label}
@@ -361,7 +365,7 @@ export function OverviewTaskList({
         <span className="text-xs text-muted-foreground">
           {text("{count} active projects", { count: activeProjects.size })}
         </span>
-      </div>
+      </WorkspaceSubbar>
       <div
         hidden={view !== "flow"}
         className="min-h-0 flex-1 overflow-hidden [&>[data-slot=sidebar-inset]]:h-full!"

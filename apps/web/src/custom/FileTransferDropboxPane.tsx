@@ -8,14 +8,7 @@ import {
 } from "./fileTransferPagePresentation";
 import { Textarea } from "../components/ui/textarea";
 import { Spinner } from "../components/ui/spinner";
-import {
-  SendIcon,
-  CheckIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  Trash2Icon,
-  UploadIcon,
-} from "lucide-react";
+import { SendIcon, CheckIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { DropboxUploadQueueSection } from "./FileTransferActivity";
 import { Button } from "../components/ui/button";
 import {
@@ -150,22 +143,47 @@ export function FileTransferDropboxPane({
             event.target.value = "";
           }}
         />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
+        <div
           className={cn(
-            "flex w-full cursor-pointer items-center gap-3 rounded-rail-item border border-dashed border-input px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex items-center gap-2 rounded-rail-item border border-dashed border-input pe-3",
             draggingZone === "dropbox"
               ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
-              : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
+              : "bg-(--glimmer-seg)",
           )}
         >
-          <UploadIcon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-          <span className="text-stardust-body text-muted-foreground">
-            <strong className="font-medium text-foreground">{t("Upload title")}</strong> ?{" "}
-            {t("Upload subtitle", { limit: maxLimitLabel })}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-rail-item py-3 ps-4 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span className="inline-grid size-7 shrink-0 place-items-center rounded-composer-control bg-foreground/6 text-muted-foreground">
+              <UploadIcon aria-hidden className="size-3.5" />
+            </span>
+            <span className="text-stardust-body text-muted-foreground">
+              <strong className="font-medium text-foreground">{t("Upload title")}</strong>
+              {" · "}
+              {t("Upload subtitle", { limit: maxLimitLabel })}
+            </span>
+          </button>
+          <Button
+            size="compact"
+            variant="secondary"
+            disabled={clearingScope !== null}
+            onClick={() => void handleClearScope("expired")}
+          >
+            {t("Clear expired")}
+          </Button>
+          {items.length > 0 ? (
+            <Button
+              size="compact"
+              variant="ghost-destructive"
+              disabled={clearingScope !== null}
+              onClick={() => setClearAllDialogOpen(true)}
+            >
+              {t("Clear all")}
+            </Button>
+          ) : null}
+        </div>
 
         {/* Quick text snippet composer */}
         <details open={textDraft.length > 0} className="text-xs text-muted-foreground">
@@ -219,33 +237,9 @@ export function FileTransferDropboxPane({
 
         {/* Hairline records list */}
         <div className="mt-1">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 text-xs text-muted-foreground">
-            <span className="glimmer-num">
-              {t("List summary", { count: items.length, days: retentionDays })}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={clearingScope !== null}
-                aria-label={t("Clear expired")}
-                onClick={() => void handleClearScope("expired")}
-                className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
-              >
-                {t("Clear expired")}
-              </button>
-              {items.length > 0 ? (
-                <button
-                  type="button"
-                  disabled={clearingScope !== null}
-                  aria-label={t("Clear all")}
-                  onClick={() => setClearAllDialogOpen(true)}
-                  className="cursor-pointer text-xs text-(--glimmer-bad) transition-colors hover:underline disabled:opacity-45"
-                >
-                  {t("Clear all")}
-                </button>
-              ) : null}
-            </div>
-          </div>
+          <p className="glimmer-num pb-1.5 text-xs text-muted-foreground">
+            {t("List summary", { count: items.length, days: retentionDays })}
+          </p>
 
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
@@ -340,7 +334,7 @@ export function FileTransferDropboxPane({
                                   ) : null}
                                   <p
                                     className={cn(
-                                      "font-mono text-xs leading-4.5 break-words whitespace-pre-wrap text-foreground select-text",
+                                      "text-stardust-body font-medium break-words whitespace-pre-wrap text-foreground select-text",
                                       !isExpanded && "line-clamp-2",
                                     )}
                                   >
@@ -366,7 +360,7 @@ export function FileTransferDropboxPane({
                                 </p>
                               )}
 
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground [&>*+*]:before:me-1.5 [&>*+*]:before:content-['·']">
                                 <span className="glimmer-num">
                                   {isText
                                     ? resolvedFullText !== undefined
@@ -374,8 +368,8 @@ export function FileTransferDropboxPane({
                                       : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
                                     : formatFileTransferBytes(item.sizeBytes)}
                                 </span>
-                                <span>{sourceLabel}</span>
                                 {createdLabel ? <span>{createdLabel}</span> : null}
+                                <span>{sourceLabel}</span>
                                 {expiry.label ? (
                                   <span
                                     className={cn(
@@ -392,67 +386,61 @@ export function FileTransferDropboxPane({
                               </div>
                             </div>
 
-                            <div className="ml-auto flex flex-wrap items-center gap-0.5">
-                              <button
-                                type="button"
+                            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                              <Button
+                                size="compact"
+                                variant="secondary"
                                 disabled={isLoadingText || isBusy}
                                 aria-label={t("Insert into composer")}
                                 onClick={() => void handleInsertItemIntoComposer(item)}
-                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
                               >
-                                <SendIcon aria-hidden className="size-3.5" />
-                                <span className="hidden sm:inline">{text("Send to thread")}</span>
-                              </button>
+                                {text("Send to thread")}
+                              </Button>
                               {isText ? (
-                                <button
-                                  type="button"
+                                <Button
+                                  size="compact"
+                                  variant="outline"
                                   disabled={isLoadingText}
                                   onClick={() => void handleCopyTextItem(item)}
-                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
                                 >
                                   {isLoadingText ? (
                                     <Spinner size="xs" />
                                   ) : isCopied ? (
-                                    <CheckIcon aria-hidden className="size-3.5" />
-                                  ) : (
-                                    <CopyIcon aria-hidden className="size-3.5" />
-                                  )}
-                                  <span>{isCopied ? t("Copied") : t("Copy text")}</span>
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => void handleDownloadItem(item)}
-                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                                  >
-                                    {isBusy ? <Spinner size="xs" /> : null}
-                                    <span>{t("Download")}</span>
-                                  </button>
-                                  {isElectron ? (
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      aria-label={t("Open folder")}
-                                      onClick={() => void handleRevealItem(item)}
-                                      className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
-                                    >
-                                      <FolderOpenIcon aria-hidden className="size-3.5" />
-                                    </button>
+                                    <CheckIcon aria-hidden />
                                   ) : null}
-                                </>
+                                  {isCopied ? t("Copied") : t("Copy text")}
+                                </Button>
+                              ) : isElectron &&
+                                (item.sourceClient === "windows-desktop" ||
+                                  item.sourceClient === "desktop") ? (
+                                <Button
+                                  size="compact"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  onClick={() => void handleRevealItem(item)}
+                                >
+                                  {t("Open folder")}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="compact"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  onClick={() => void handleDownloadItem(item)}
+                                >
+                                  {isBusy ? <Spinner size="xs" /> : null}
+                                  {t("Save")}
+                                </Button>
                               )}
-
-                              <button
-                                type="button"
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-destructive"
                                 disabled={isBusy}
                                 aria-label={t("Delete")}
                                 onClick={() => void handleDeleteItem(item)}
-                                className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground/75 transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-(--glimmer-bad) disabled:opacity-45"
                               >
-                                <Trash2Icon aria-hidden className="size-3.5" />
-                              </button>
+                                <Trash2Icon aria-hidden />
+                              </Button>
                             </div>
                           </article>
                         );

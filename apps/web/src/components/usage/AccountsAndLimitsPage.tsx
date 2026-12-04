@@ -146,7 +146,7 @@ export function AccountsAndLimitsPage() {
             </Popover>
             <Button
               size="compact"
-              variant="outline"
+              variant="ghost-muted"
               aria-label={text("Refresh limits")}
               disabled={refreshing}
               onClick={() => void refresh()}
@@ -154,7 +154,12 @@ export function AccountsAndLimitsPage() {
               <RefreshCwIcon />
               <span className="max-sm:sr-only">{text("Refresh limits")}</span>
             </Button>
-            <Button size="compact" disabled={!canAdd || !primary} onClick={() => setAdding(true)}>
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              disabled={!canAdd || !primary}
+              onClick={() => setAdding(true)}
+            >
               <PlusIcon />
               {text("Add account")}
             </Button>
@@ -184,6 +189,13 @@ export function AccountsAndLimitsPage() {
                   : driver === "antigravity"
                     ? "Antigravity"
                     : driver;
+            const isSelected = (account: LimitAccount) =>
+              currentAccount != null &&
+              account.instances?.some((instance) => instance.instanceId === currentAccount);
+            // A service with one account always runs on it, so it is in use even when the
+            // default selection points at another service.
+            const currentKey =
+              entries.find(isSelected)?.key ?? (entries.length === 1 ? entries[0]!.key : null);
             return (
               <section
                 key={driver}
@@ -203,9 +215,7 @@ export function AccountsAndLimitsPage() {
                 </h3>
                 <div className="divide-y divide-border">
                   {entries.map((account) => {
-                    const current =
-                      currentAccount != null &&
-                      account.instances?.some((instance) => instance.instanceId === currentAccount);
+                    const current = account.key === currentKey;
                     const windows = account.limits.windows;
                     const pool = { driver, accounts: [account] };
                     const selection =
@@ -259,7 +269,9 @@ export function AccountsAndLimitsPage() {
                           )}
                         </div>
                         {current ? (
-                          <span className="text-xs text-muted-foreground">{text("In use")}</span>
+                          <Button size="compact" variant="secondary" disabled>
+                            {text("In use")}
+                          </Button>
                         ) : (
                           <Button
                             size="compact"

@@ -75,15 +75,35 @@ export function WorkspaceRow({
   );
 }
 
-export function WorkspaceTab({ className, ...props }: ComponentProps<"button">) {
+/** A page's filter pill in the bar under PageTopBar, with an optional count after the label. */
+export function WorkspaceTab({
+  className,
+  count,
+  children,
+  ...props
+}: ComponentProps<"button"> & { readonly count?: number | undefined }) {
   return (
     <button
       type="button"
       {...props}
       className={cn(
-        "h-7 whitespace-nowrap rounded-composer-control px-2.5 text-stardust-body text-muted-foreground hover:text-foreground focus-visible:outline-ring aria-selected:bg-card aria-selected:text-foreground aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-border",
+        "inline-flex h-6 items-center gap-1.25 whitespace-nowrap rounded-full px-2.25 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring aria-selected:bg-foreground/8 aria-selected:font-medium aria-selected:text-foreground",
         className,
       )}
-    />
+    >
+      {children}
+      {count === undefined ? null : (
+        <span className="text-2xs font-normal tabular-nums text-muted-foreground">{count}</span>
+      )}
+    </button>
+  );
+}
+
+/** The 38px bar under PageTopBar that holds a page's filter pills and a short note on the right. */
+export function WorkspaceSubbar({ children }: { readonly children: ReactNode }) {
+  return (
+    <div className="flex min-h-9.5 shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-border px-4.5 py-1">
+      {children}
+    </div>
   );
 }

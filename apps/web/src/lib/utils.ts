@@ -8,10 +8,22 @@ import { DraftId } from "../composerDraftStore";
 import { m, type MessageResolver } from "../i18n/messages";
 
 // Register extra font sizes and background images so tailwind-merge does not
-// treat text-2xs or bg-composer-seam-below as colors.
+// treat text-2xs or bg-composer-seam-below as colors. utils.test.ts checks every
+// --text-* size in index.css is listed here.
 const twMerge = extendTailwindMerge({
   extend: {
-    theme: { text: ["2xs", "3xs", "4xs", "5xs"] },
+    theme: {
+      text: [
+        "2xs",
+        "3xs",
+        "4xs",
+        "5xs",
+        "stardust-title",
+        "stardust-section",
+        "stardust-card",
+        "stardust-body",
+      ],
+    },
     classGroups: { "bg-image": [{ bg: ["composer-seam-below", "composer-seam-above"] }] },
   },
 });
