@@ -19,7 +19,7 @@ const ENV_ID = EnvironmentId.make("env-local");
 const THREAD_ID = ThreadId.make("thread-parent");
 
 function makeSubagent(
-  overrides: Partial<OrchestrationV2Subagent> & { readonly id: string },
+  overrides: Omit<Partial<OrchestrationV2Subagent>, "id"> & { readonly id: string },
 ): OrchestrationV2Subagent {
   const { id, ...rest } = overrides;
   return {

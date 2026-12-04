@@ -15,7 +15,7 @@ import {
 } from "./threadSubagentsPopover.logic";
 
 function makeSubagent(
-  overrides: Partial<OrchestrationV2Subagent> & { readonly id: string },
+  overrides: Omit<Partial<OrchestrationV2Subagent>, "id"> & { readonly id: string },
 ): OrchestrationV2Subagent {
   const { id, ...rest } = overrides;
   return {
