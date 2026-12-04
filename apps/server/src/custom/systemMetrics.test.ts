@@ -519,33 +519,39 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
     }),
   );
 
-  it.effect("reuses recent Windows CPU counters and resamples after a long gap", () =>
-    Effect.gen(function* () {
-      const readHostBasicInfo = vi.fn(makeFakeHostReader());
-      const service = yield* makeSystemMetricsService({
-        readHostBasicInfo,
-        probeOsMetrics: async () => null,
-        probeGpuMetrics: async () => ({ status: "missing", gpu: null }),
-      });
-      const summary = service.getMetrics({ summary: true });
-      const cold = yield* summary.pipe(Effect.forkChild);
-      yield* TestClock.adjust("100 millis");
-      expect((yield* Fiber.join(cold)).snapshot.cpu.usagePercent).toBe(40);
-      expect(readHostBasicInfo).toHaveBeenCalledTimes(2);
+  it.effect(
+    "reuses Windows CPU counters across the sidebar poll and resamples after a long gap",
+    () =>
+      Effect.gen(function* () {
+        const readHostBasicInfo = vi.fn(makeFakeHostReader());
+        const service = yield* makeSystemMetricsService({
+          readHostBasicInfo,
+          probeOsMetrics: async () => null,
+          probeGpuMetrics: async () => ({ status: "missing", gpu: null }),
+        });
+        const summary = service.getMetrics({ summary: true });
+        const cold = yield* summary.pipe(Effect.forkChild);
+        yield* TestClock.adjust("100 millis");
+        expect((yield* Fiber.join(cold)).snapshot.cpu.usagePercent).toBe(40);
+        expect(readHostBasicInfo).toHaveBeenCalledTimes(2);
 
-      yield* TestClock.adjust("2 seconds");
-      expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
-      expect(readHostBasicInfo).toHaveBeenCalledTimes(3);
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
+        expect(readHostBasicInfo).toHaveBeenCalledTimes(3);
 
-      expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
-      expect(readHostBasicInfo).toHaveBeenCalledTimes(4);
+        expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
+        expect(readHostBasicInfo).toHaveBeenCalledTimes(4);
 
-      yield* TestClock.adjust("16 seconds");
-      const stale = yield* summary.pipe(Effect.forkChild);
-      yield* TestClock.adjust("100 millis");
-      expect((yield* Fiber.join(stale)).snapshot.cpu.usagePercent).toBe(40);
-      expect(readHostBasicInfo).toHaveBeenCalledTimes(6);
-    }),
+        yield* TestClock.adjust("15100 millis");
+        expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
+        expect(readHostBasicInfo).toHaveBeenCalledTimes(5);
+
+        yield* TestClock.adjust("61 seconds");
+        const stale = yield* summary.pipe(Effect.forkChild);
+        yield* TestClock.adjust("100 millis");
+        expect((yield* Fiber.join(stale)).snapshot.cpu.usagePercent).toBe(40);
+        expect(readHostBasicInfo).toHaveBeenCalledTimes(7);
+      }),
   );
 
   it.effect("auto-expires the 12s poll lease and caps history at 30 points", () =>
