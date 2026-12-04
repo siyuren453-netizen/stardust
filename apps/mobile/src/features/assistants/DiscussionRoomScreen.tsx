@@ -1,3 +1,5 @@
+import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
@@ -8,7 +10,7 @@ import {
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -151,6 +153,10 @@ function discussionRepliesAtom(environmentId: EnvironmentId, threadIds: string) 
   });
 }
 
+const roomRepliesByEnvironment = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((threadIds: string) => discussionRepliesAtom(environmentId, threadIds)),
+);
+
 function Discussion({
   room,
   environmentId,
@@ -158,6 +164,7 @@ function Discussion({
   room: DiscussionRoom;
   environmentId: EnvironmentId;
 }) {
+  const insets = useSafeAreaInsets();
   const gt = useGT();
   const navigation = useNavigation();
   const threads = useThreadShells();
@@ -172,10 +179,7 @@ function Discussion({
     threads.some((t) => t.environmentId === environmentId && t.id === m.threadId),
   );
   const threadIds = known.map((m) => String(m.threadId)).join(",");
-  const repliesAtom = useMemo(
-    () => discussionRepliesAtom(environmentId, threadIds),
-    [environmentId, threadIds],
-  );
+  const repliesAtom = roomRepliesByEnvironment(environmentId)(threadIds);
   const answers = useAtomValue(repliesAtom);
   const last = room.rounds.at(-1);
   const transcript = (last?.replies ?? [])
@@ -262,7 +266,7 @@ function Discussion({
       editDiscussionRooms(environmentId, (rooms) =>
         rooms.map((r) => (r.id === room.id ? edit(r) : r)),
       );
-    try {
+    const submit = async () => {
       change((r) => ({ ...r, rounds: [...r.rounds, round] }));
       setPrompt("");
       await Promise.all(
@@ -334,14 +338,27 @@ function Discussion({
           if (result._tag === "Failure") fail(gt("Could not send the message"));
         }),
       );
-    } catch (cause) {
-      setFailure(cause instanceof Error ? cause.message : String(cause));
-    }
-    setBusy(false);
+    };
+    await submit()
+      .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false));
   };
   const project = threads.find(
     (t) => t.environmentId === environmentId && room.members.some((m) => m.assistantId === t.id),
   )?.projectId;
+  const avatar = (assistantId: ThreadId, size: number) => {
+    const thread = threads.find((t) => t.id === assistantId && t.environmentId === environmentId);
+    return (
+      <AssistantAvatarSvg
+        environmentId={environmentId}
+        assistantId={assistantId}
+        seed={assistantId}
+        preset={thread?.assistantProfile?.preset}
+        size={size}
+        hideStatusDot
+      />
+    );
+  };
   return (
     <SettingsScreen title={room.title}>
       <ScreenScrollView
@@ -357,8 +374,9 @@ function Discussion({
               accessibilityRole="button"
               accessibilityState={{ selected: selected === m.assistantId }}
               onPress={() => setSelected(selected === m.assistantId ? null : m.assistantId)}
-              className={`rounded-full px-3 py-1.5 ${selected === m.assistantId ? "bg-inline-skill-background" : "bg-subtle-strong"}`}
+              className={`flex-row items-center gap-1 rounded-full border border-border px-2 py-1 ${selected === m.assistantId ? "bg-inline-skill-background" : "bg-subtle-strong"}`}
             >
+              {avatar(m.assistantId, 16)}
               <Text className="text-sm text-foreground">{m.name}</Text>
             </Pressable>
           ))}
@@ -372,16 +390,23 @@ function Discussion({
               {round.prompt}
             </Text>
             {round.replies.map((reply) => (
-              <View key={reply.messageId} className="gap-1">
-                <Text className="font-t3-semibold text-sm text-foreground-secondary">
-                  {room.members.find((m) => m.assistantId === reply.memberId)?.name}
-                </Text>
-                <Text
-                  selectable
-                  className={reply.error ? "text-danger-foreground" : "text-foreground"}
-                >
-                  {reply.error ?? answers.get(reply.messageId) ?? gt("Waiting for reply")}
-                </Text>
+              <View key={reply.messageId} className="flex-row items-start gap-2.5">
+                {avatar(reply.memberId, 28)}
+                <View className="flex-1 gap-1">
+                  <Text className="font-t3-semibold text-sm text-foreground-secondary">
+                    {room.members.find((m) => m.assistantId === reply.memberId)?.name}
+                  </Text>
+                  <Text
+                    selectable
+                    className={
+                      reply.error
+                        ? "rounded-xl border border-border p-3 text-danger-foreground"
+                        : "rounded-xl border border-border p-3 text-foreground"
+                    }
+                  >
+                    {reply.error ?? answers.get(reply.messageId) ?? gt("Waiting for reply")}
+                  </Text>
+                </View>
               </View>
             ))}
           </View>
@@ -430,7 +455,10 @@ function Discussion({
           {failure}
         </Text>
       ) : null}
-      <View className="gap-2 border-t border-border bg-card px-4 py-3">
+      <View
+        style={{ marginBottom: Math.max(8, insets.bottom) }}
+        className="mx-3 gap-2 rounded-2xl border border-border bg-card px-3 py-2"
+      >
         <AppTextInput
           accessibilityLabel={gt("Follow-up question")}
           placeholder={

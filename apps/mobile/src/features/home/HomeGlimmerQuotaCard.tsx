@@ -235,13 +235,14 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 ]
               : [];
           });
+          const currentChoice = choices.find((c) => c.id === selected?.instanceId);
           const backup = choices
             .filter(
               (c) =>
                 c.id !== selected?.instanceId &&
                 c.remaining != null &&
                 c.remaining > 25 &&
-                preferred?.model === c.model.model,
+                currentChoice?.model.model === c.model.model,
             )
             .sort((a, b) => (b.remaining ?? 0) - (a.remaining ?? 0))[0];
           const quick = low && backup;

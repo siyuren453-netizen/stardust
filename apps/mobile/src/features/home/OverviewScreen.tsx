@@ -26,7 +26,7 @@ import {
   findMobileRetrySourceUserMessage,
 } from "../../custom/FailureDiagnosticCard";
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
-import { useFileTransferBadge } from "../../custom/useFileTransferBadge";
+import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { useNowMinuteMs } from "../../lib/clock";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -131,7 +131,7 @@ function AttentionRow({
     if (!allowed || busy) return;
     setBusy(true);
     setFailure(null);
-    try {
+    const submit = async () => {
       if (decision === "retry" && detail && failed) {
         const resumable = deriveResumableRunId(detail.projection, thread.runtime);
         const feed = buildThreadFeed(detail.projection.visibleTurnItems, {
@@ -164,10 +164,10 @@ function AttentionRow({
           input: { threadId: thread.id, requestId: approval.requestId, decision },
         });
       }
-    } catch (cause) {
-      setFailure(cause instanceof Error ? cause.message : String(cause));
-    }
-    setBusy(false);
+    };
+    await submit()
+      .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false));
   };
   const minutes = Math.max(
     0,
@@ -247,7 +247,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const { themeAppearance } = useAppearancePreferences();
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const badge = useFileTransferBadge(focused);
+  const badge = useUnreadFileTransferCount(focused);
   const { environments, isReady } = useEnvironments();
   const workspace = useWorkspaceTabs();
   const now = useNowMinuteMs(focused);

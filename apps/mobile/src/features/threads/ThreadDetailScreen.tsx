@@ -1,3 +1,4 @@
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useMemo } from "react";
@@ -1803,10 +1804,11 @@ function ThreadDetailBody(
       ),
     [historicalRuns, historicalProviders],
   );
-  const activeModelCompactPillLabel = activeThreadEffortLabel
-    ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
-    : activeThreadModelLabel;
-  const handleOpenQuickModelPicker = () => {
+  const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find(
+    (d) =>
+      d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
+  );
+  const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
     void Haptics.selectionAsync();
     Keyboard.dismiss();
@@ -1814,6 +1816,7 @@ function ThreadDetailBody(
       StackActions.push("ThreadSettingsSheet", {
         environmentId: props.environmentId,
         threadId: props.selectedThread.id,
+        ...(initialTrait ? { initialTrait } : {}),
         draftKey: props.composerDraftKey ?? selectedThreadKey,
       } satisfies ExistingThreadSettingsRouteParams),
     );
@@ -2396,10 +2399,10 @@ function ThreadDetailBody(
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={gt("Quick switch model: {model}", {
-                              model: activeModelCompactPillLabel,
+                              model: activeThreadModelLabel,
                             })}
                             disabled={!props.canOperateThread}
-                            onPress={handleOpenQuickModelPicker}
+                            onPress={() => handleOpenQuickModelPicker()}
                             hitSlop={4}
                             className="h-[30px] max-w-[55%] min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                             style={toolPillStyle}
@@ -2414,7 +2417,7 @@ function ThreadDetailBody(
                               numberOfLines={1}
                               className="shrink font-t3-semibold text-foreground"
                             >
-                              {activeModelCompactPillLabel}
+                              {activeThreadModelLabel}
                             </AppText>
                             <SymbolView
                               name="chevron.down"
@@ -2422,6 +2425,33 @@ function ThreadDetailBody(
                               tintColorClassName="accent-icon-muted"
                             />
                           </Pressable>
+                          {effortTrait ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={!props.canOperateThread}
+                              onPress={() =>
+                                handleOpenQuickModelPicker({
+                                  id: effortTrait.id,
+                                  title: effortTrait.label,
+                                })
+                              }
+                              hitSlop={5}
+                              className="max-w-[24%] shrink flex-row items-center gap-1 border-l border-border pl-2"
+                            >
+                              <AppText
+                                numberOfLines={1}
+                                className="shrink text-xs text-foreground-secondary"
+                              >
+                                {activeThreadEffortLabel ?? effortTrait.label}
+                              </AppText>
+                              <SymbolView
+                                name="chevron.down"
+                                size={9}
+                                tintColorClassName="accent-icon-muted"
+                              />
+                            </Pressable>
+                          ) : null}
+                          <View className="flex-1" />
                           <ContextUsagePill
                             state={contextLiquidState}
                             appearance={themeAppearance}

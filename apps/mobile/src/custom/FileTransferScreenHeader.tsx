@@ -1,12 +1,12 @@
+import { Menu } from "../components/ui/Menu";
+import { SymbolView } from "../components/ui/AppSymbol";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { View, ScrollView, Pressable } from "react-native";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
-import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
@@ -14,6 +14,10 @@ import type { createFileTransferScreenActions } from "./createFileTransferScreen
 
 export function fileTransferScreenHeaderContent({
   tokens,
+  onText,
+  handleTakePhoto,
+  handlePickMedia,
+  handlePickDocuments,
   isConnected,
   props,
   activeTab,
@@ -47,42 +51,58 @@ export function fileTransferScreenHeaderContent({
 > &
   Pick<
     ReturnType<typeof createFileTransferScreenActions>,
-    "tokens" | "refreshDownloadedFilesNow" | "handleCancelActiveTransfer"
-  >) {
+    | "handlePickDocuments"
+    | "handlePickMedia"
+    | "handleTakePhoto"
+    | "tokens"
+    | "refreshDownloadedFilesNow"
+    | "handleCancelActiveTransfer"
+  > & { onText: () => void }) {
   const sharedTopHeader = (
-    <View style={{ gap: tokens ? 12 : 12 }}>
-      {tokens ? (
-        <View style={{ paddingHorizontal: 20 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-            }}
+    <View className="gap-3">
+      <View className="min-h-11 flex-row items-center gap-2">
+        <AppText
+          accessibilityRole="header"
+          className="flex-1 font-t3-bold text-[30px] text-foreground"
+        >
+          {m(msg("Transfer", { $context: "mobile file transfer page title" }))}
+        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={m(msg("Send text"))}
+          disabled={!isConnected}
+          onPress={onText}
+          className="size-9 items-center justify-center rounded-full bg-subtle-strong disabled:opacity-50"
+        >
+          <SymbolView name="doc.on.doc" size={16} tintColorClassName="accent-icon" />
+        </Pressable>
+        <Menu
+          actions={[
+            { id: "files", title: m(msg("Choose files")) },
+            { id: "photos", title: m(msg("Choose photos")) },
+            { id: "camera", title: m(msg("Take a photo")) },
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            if (!isConnected || transferBusy) return;
+            if (nativeEvent.event === "files") void handlePickDocuments();
+            if (nativeEvent.event === "photos") void handlePickMedia();
+            if (nativeEvent.event === "camera") void handleTakePhoto();
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={m(msg("Upload"))}
+            disabled={!isConnected || transferBusy}
+            className="size-9 items-center justify-center rounded-full bg-primary disabled:opacity-50"
           >
-            {isConnected ? (
-              <GlimmerLampDot appearance={props.appearance} size="sm" />
-            ) : (
-              <View
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 3.5,
-                  backgroundColor: tokens.t3,
-                }}
-              />
-            )}
-            <AppText numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: tokens.t2 }}>
-              {isConnected
-                ? props.environmentLabel
-                  ? `${props.environmentLabel} · 已连接`
-                  : "电脑在线"
-                : "未连接环境 · 可离线查看已下载"}
-            </AppText>
-          </View>
-        </View>
-      ) : null}
-
+            <SymbolView
+              name="square.and.arrow.up"
+              size={16}
+              tintColorClassName="accent-primary-foreground"
+            />
+          </Pressable>
+        </Menu>
+      </View>
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
         <ScrollView
           horizontal

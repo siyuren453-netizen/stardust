@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { Sheet } from "../components/ui/Sheet";
+import { AppTextInput } from "../components/ui/AppText";
 import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
@@ -8,7 +11,6 @@ import { AppBar } from "../components/ui/AppBar";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
-import { GlimmerHeaderTitle } from "../components/ui/GlimmerHeaderTitle";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { cn } from "../lib/cn";
@@ -39,9 +41,14 @@ export type {
 
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const gt = useGT();
+  const [textOpen, setTextOpen] = useState(false);
   const data = useFileTransferScreenData(props);
   const actions = createFileTransferScreenActions(data);
-  const { sharedTopHeader } = fileTransferScreenHeaderContent({ ...data, ...actions });
+  const { sharedTopHeader } = fileTransferScreenHeaderContent({
+    ...data,
+    ...actions,
+    onText: () => setTextOpen(true),
+  });
   const content = { ...data, ...actions, sharedTopHeader };
   const { downloadsHeaderElement, downloadsEmptyElement } =
     fileTransferDownloadsSectionContent(content);
@@ -155,11 +162,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     (a, b) => groupOf(a) - groupOf(b) || b.createdAt.localeCompare(a.createdAt),
   );
   const groupNames = [gt("Latest installers"), gt("Files and images"), gt("Clipboard text")];
-  const rainyHeaderTitleNode =
-    isRainyWindow && props.onBack === undefined ? (
-      <GlimmerHeaderTitle title="文件互传" appearance={props.appearance} fit />
-    ) : undefined;
-
   return (
     <View
       collapsable={false}
@@ -168,10 +170,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {isRainyWindow ? <RainyWindowBackground appearance={props.appearance} /> : null}
 
       <AppBar
-        title="文件互传"
-        titleContent={rainyHeaderTitleNode}
-        iosTitleContent={rainyHeaderTitleNode}
-        subtitle={isRainyWindow ? undefined : (props.environmentLabel ?? undefined)}
+        title=""
         onBack={props.onBack}
         hideBottomBorder
         refresh={
@@ -493,6 +492,40 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         />
       )}
 
+      {textOpen ? (
+        <Sheet title={gt("Send text")} onClose={() => setTextOpen(false)}>
+          <ScreenScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerClassName="gap-3 px-4 py-3"
+          >
+            {displayFeedback?.tone === "danger" ? (
+              <Notice message={displayFeedback.message} tone="danger" />
+            ) : null}
+            <AppTextInput
+              value={data.textDraft}
+              onChangeText={data.setTextDraft}
+              multiline
+              autoFocus
+              accessibilityLabel={gt("Text to send")}
+              className="min-h-24 rounded-xl bg-input px-3 py-2 text-foreground"
+            />
+            <View className="flex-row justify-between">
+              <Button
+                label={gt("Paste")}
+                onPress={() => void actions.handlePasteText()}
+                tone="secondary"
+              />
+              <Button
+                label={gt("Send")}
+                disabled={!data.textDraft.trim() || data.sendingText || !data.isConnected}
+                onPress={async () => {
+                  if (await actions.handleSendText()) setTextOpen(false);
+                }}
+              />
+            </View>
+          </ScreenScrollView>
+        </Sheet>
+      ) : null}
       <DownloadedImagePreviewModal
         file={previewImage}
         opening={previewImage !== null && openingDownloadId === previewImage.id}

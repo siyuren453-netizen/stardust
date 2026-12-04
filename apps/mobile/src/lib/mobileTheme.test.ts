@@ -1,3 +1,4 @@
+import { glimmerPalettes } from "./glimmerPalettes";
 import { describe, expect, it } from "vite-plus/test";
 import {
   BUILT_IN_THEMES,
@@ -58,6 +59,20 @@ function compositeOver(overlay: string, background: string): string {
 }
 
 describe("mobile themes", () => {
+  it.each(["stardust", "glimmer-paper", "glimmer-celadon"] as const)(
+    "applies the mobile palette to both platform surfaces for %s",
+    (id) => {
+      for (const appearance of ["light", "dark"] as const) {
+        for (const platform of ["ios", "android"] as const) {
+          const vars = getMobileThemeRuntimeVariables(id, appearance, platform);
+          expect(vars["--color-screen"]).toBe(glimmerPalettes[id][appearance].bg.toLowerCase());
+          expect(vars["--color-primary"]).toBe(
+            glimmerPalettes[id][appearance].accent.toLowerCase(),
+          );
+        }
+      }
+    },
+  );
   it("declares every runtime theme variable in the static stylesheet", () => {
     const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(

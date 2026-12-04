@@ -1,3 +1,10 @@
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
+import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import {
+  resolveProviderOptionDescriptors,
+  applyProviderOptionSelection,
+} from "../../lib/providerOptions";
 import { ALL_ASSISTANT_PRESETS, createAssistantPresetDraft } from "../../custom/assistantProfiles";
 import {
   localAssistantProfile,
@@ -102,6 +109,14 @@ function AssistantSettingsForm(props: {
     ...new Map(options.map((option) => [option.providerKey, option])).values(),
   ];
   const models = options.filter((option) => option.selection.instanceId === model.instanceId);
+  const descriptors = resolveProviderOptionDescriptors({
+    capabilities: models.find((o) => o.selection.model === model.model)?.capabilities,
+    selections: model.options,
+  });
+  const effort = descriptors.find(
+    (d) =>
+      d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
+  );
   const nextInstructions = [instructions.trim(), ...(delegate ? [] : [NO_DELEGATION])]
     .filter(Boolean)
     .join("\n");
@@ -223,6 +238,20 @@ function AssistantSettingsForm(props: {
               if (next) setModel(next.selection);
             },
           )}
+          {effort?.type === "select"
+            ? picker(
+                effort.label,
+                getProviderOptionCurrentLabel(effort, model) ?? gt("Default"),
+                selectableProviderOptionChoices(effort).map((o) => ({ id: o.id, title: o.label })),
+                (id) => {
+                  const next = applyProviderOptionSelection(descriptors, {
+                    id: effort.id,
+                    value: id,
+                  });
+                  if (next) setModel({ ...model, options: next });
+                },
+              )
+            : null}
           <View className="min-h-12 flex-row items-center px-3.5">
             <Text className="flex-1 text-foreground">
               {gt("Accept delegated work and group chats")}

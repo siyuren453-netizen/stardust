@@ -556,9 +556,9 @@ export function createFileTransferScreenActions({
   };
 
   const handleSendText = async () => {
-    if (!connection || !hostKey) return;
+    if (!connection || !hostKey) return false;
     const draftSnapshot = beginSend();
-    if (draftSnapshot === null) return;
+    if (draftSnapshot === null) return false;
     const targetHostKey = hostKey;
     const targetEnvironmentId = activeEnvironmentId;
     Keyboard.dismiss();
@@ -573,13 +573,14 @@ export function createFileTransferScreenActions({
 
     if (!result.ok) {
       showFeedback({ tone: "danger", message: result.error });
-      return;
+      return false;
     }
     applyAddedItemForHost(targetHostKey, targetEnvironmentId, result.item, result.version);
     if (hostKeyRef.current === targetHostKey) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
     showFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
+    return true;
   };
 
   const resolveTextContentForItem = async (item: FileTransferItem): Promise<string | null> => {

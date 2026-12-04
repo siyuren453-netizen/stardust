@@ -43,9 +43,9 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly label: string;
   readonly labelZh?: string;
 }> = [
-  { id: "stardust", label: "Night Voyage", labelZh: "夜航" },
-  { id: "glimmer-paper", label: "Paper", labelZh: "书页" },
-  { id: "glimmer-celadon", label: "Celadon", labelZh: "青瓷" },
+  { id: "stardust", label: "Night Voyage" },
+  { id: "glimmer-paper", label: "Paper" },
+  { id: "glimmer-celadon", label: "Celadon" },
   {
     id: DEFAULT_MOBILE_THEME_ID,
     label: RAINY_WINDOW_THEME.label,

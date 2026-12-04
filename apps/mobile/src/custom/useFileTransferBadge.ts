@@ -22,7 +22,7 @@ export function markFileTransferItemsSeen(hostKey: string, items: readonly FileT
   seenByHost.set(hostKey, Math.max(seenByHost.get(hostKey) ?? 0, newestItemTime(items)));
 }
 
-export function useFileTransferBadge(visible: boolean): boolean {
+export function useUnreadFileTransferCount(visible: boolean): number {
   const { environments } = useEnvironments();
   const host = environments.find((entry) => entry.connection.phase === "connected");
   const environmentId = host?.environmentId ?? null;
@@ -33,7 +33,7 @@ export function useFileTransferBadge(visible: boolean): boolean {
   );
   const hostKey = resolveFileTransferHostKey(environmentId, connection);
   const active = useAppActive();
-  const [latest, setLatest] = useState<{ hostKey: string; timestamp: number } | null>(null);
+  const [latest, setLatest] = useState<{ hostKey: string; times: readonly number[] } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the connected host's inbox only while its Home is visible
   useEffect(() => {
@@ -49,7 +49,7 @@ export function useFileTransferBadge(visible: boolean): boolean {
           version = list.version;
           const timestamp = newestItemTime(list.items);
           if (!seenByHost.has(hostKey)) seenByHost.set(hostKey, timestamp);
-          setLatest({ hostKey, timestamp });
+          setLatest({ hostKey, times: list.items.map((item) => Date.parse(item.createdAt)) });
         }
         const update = await waitForMobileFileTransferChange({
           connection,
@@ -64,9 +64,10 @@ export function useFileTransferBadge(visible: boolean): boolean {
     return () => controller.abort();
   }, [active, connection, hostKey, visible]);
 
-  return (
-    hostKey !== null &&
-    latest?.hostKey === hostKey &&
-    latest.timestamp > (seenByHost.get(hostKey) ?? 0)
-  );
+  if (!hostKey || latest?.hostKey !== hostKey) return 0;
+  const seen = seenByHost.get(hostKey) ?? 0;
+  return latest.times.filter((time) => time > seen).length;
+}
+export function useFileTransferBadge(visible: boolean) {
+  return useUnreadFileTransferCount(visible) > 0;
 }

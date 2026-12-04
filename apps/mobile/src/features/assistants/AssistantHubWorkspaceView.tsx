@@ -1,6 +1,6 @@
 import { useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
-import { useFileTransferBadge } from "../../custom/useFileTransferBadge";
+import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -3541,7 +3541,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   };
 
   const rooms = useDiscussionRooms(activeEnvironmentId);
-  const hasTransfer = useFileTransferBadge(viewVisible);
+  const hasTransfer = useUnreadFileTransferCount(viewVisible);
   return (
     <View
       className="flex-1 bg-screen"
