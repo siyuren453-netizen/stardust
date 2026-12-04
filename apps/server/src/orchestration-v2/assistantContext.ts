@@ -37,7 +37,8 @@ function serializeSpecialists(
   >,
 ): string {
   const specialists = threads.flatMap((thread) =>
-    thread.assistantProfile?.kind === "assistant"
+    thread.assistantProfile?.kind === "assistant" &&
+    thread.assistantProfile.allowDelegation !== false
       ? [
           {
             name: thread.title,
