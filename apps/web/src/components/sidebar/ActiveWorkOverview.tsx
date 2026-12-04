@@ -21,12 +21,7 @@ import { cn } from "~/lib/utils";
 import { observeSidebarList } from "~/lib/sidebarListMotion";
 import { MOTION, useInboxExitRows, withExitingRows } from "~/lib/workbenchMotion";
 import { DisclosureChevron, WorkbenchDisclosure } from "./WorkbenchDisclosure";
-
-const LAMP_DOT_CLASS = "glimmer-lamp";
-
-const LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
-
-const ATTENTION_DOT_CLASS = "inline-block size-1.75 shrink-0 rounded-full bg-(--glimmer-inv)";
+import { SidebarStatusGlyph } from "../shell/AgentStatusMark";
 
 const ATTENTION_PILL_CLASS =
   "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
@@ -168,12 +163,11 @@ export function ActiveWorkOverview({
                   <span
                     aria-hidden="true"
                     data-sidebar-status-slot
-                    className="grid w-3.25 shrink-0 place-items-center"
+                    className="grid w-3.5 shrink-0 place-items-center"
                   >
-                    <span
-                      data-active-work-dot
-                      className={attention ? ATTENTION_DOT_CLASS : LAMP_DOT_CLASS}
-                    />
+                    <span data-active-work-dot className="inline-flex items-center justify-center">
+                      <SidebarStatusGlyph status={attention ? "waiting" : "running"} />
+                    </span>
                   </span>
                   <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
                     {thread.title || uiText("Untitled thread")}
@@ -331,16 +325,15 @@ export function ActiveWorkOverview({
           onClick={() => setSectionExpanded((value) => !value)}
           className="flex h-6 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs leading-4 font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span
-            aria-hidden="true"
-            className={
-              hasAttention
-                ? ATTENTION_DOT_CLASS
-                : groups.length > 0
-                  ? LAMP_DOT_SM_CLASS
-                  : "size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45"
-            }
-          />
+          <span aria-hidden="true" className="grid w-3.5 shrink-0 place-items-center">
+            {hasAttention ? (
+              <SidebarStatusGlyph status="waiting" />
+            ) : groups.length > 0 ? (
+              <SidebarStatusGlyph status="running" />
+            ) : (
+              <span className="size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45" />
+            )}
+          </span>
           <span className="truncate font-medium text-sidebar-muted-foreground">
             {text("Running")}
           </span>
