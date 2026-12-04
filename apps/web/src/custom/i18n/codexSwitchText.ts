@@ -56,6 +56,8 @@ const CODEX_SWITCH_ZH_CN = {
     "达到这个用量后，新一轮任务会优先改用额度更充足的账号。",
   "Codex accounts": "Codex 账号",
   "No enabled Codex accounts found.": "当前没有已启用的 Codex 账号。",
+  "Only 1 Codex account connected. Add another account to switch automatically.":
+    "当前只有 1 个 Codex 账号，添加第二个账号后即可自动切换。",
   "5h": "5 小时",
   Weekly: "每周",
   "Resets in {duration}": "{duration}后重置",

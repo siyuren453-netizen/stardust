@@ -225,7 +225,7 @@ export function AccountsAndLimitsPage() {
           </h2>
           <Link
             to="/usage"
-            className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+            className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:bg-accent/50 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {text("Usage details")}
           </Link>

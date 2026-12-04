@@ -130,7 +130,11 @@ function QuotaWindowMeter({
         <div
           className={cn(
             "h-full rounded-full",
-            used >= 95 ? "bg-destructive" : used >= threshold ? "bg-warning" : "bg-primary",
+            used >= 95
+              ? "bg-destructive"
+              : used >= threshold
+                ? "bg-warning"
+                : "bg-muted-foreground",
           )}
           style={{ width: `${window.percent}%` }}
         />
@@ -367,13 +371,19 @@ export function CodexAutoSwitchSettingsCard({
       >
         <QuotaThresholdSelect {...controls} />
       </SettingsRow>
-      <div className="flex flex-col gap-2 px-3 py-3 sm:px-4">
-        <div className="text-sm font-medium text-foreground">{t("Codex accounts")}</div>
-        <CodexAccountPoolList
-          providers={codexProviders}
-          threshold={settings.codexQuotaPoolThreshold}
-        />
-      </div>
+      {codexProviders.length === 1 ? (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          {t("Only 1 Codex account connected. Add another account to switch automatically.")}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2 px-3 py-3 sm:px-4">
+          <div className="text-sm font-medium text-foreground">{t("Codex accounts")}</div>
+          <CodexAccountPoolList
+            providers={codexProviders}
+            threshold={settings.codexQuotaPoolThreshold}
+          />
+        </div>
+      )}
     </FoldedSettingsSection>
   );
 }
