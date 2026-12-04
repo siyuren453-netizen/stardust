@@ -100,7 +100,7 @@ describe("shell navigation", () => {
         "/settings/scheduled-tasks",
       ]);
       expect(links[0]?.getAttribute("aria-current")).toBe("page");
-      expect(links.every((link) => link.getBoundingClientRect().height === 32)).toBe(true);
+      expect(links.every((link) => link.getBoundingClientRect().height === 34)).toBe(true);
     },
   );
 });

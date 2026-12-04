@@ -156,7 +156,7 @@ describe("shared desktop shell", () => {
     ]) {
       await act(() => router.navigate({ to: path as never }));
       expect(sidebar.getBoundingClientRect().left).toBe(0);
-      expect(sidebar.getBoundingClientRect().width).toBe(236);
+      expect(sidebar.getBoundingClientRect().width).toBe(284);
       expect(sidebar.querySelectorAll(".shell-primary-nav a")).toHaveLength(4);
       expect(footer.getBoundingClientRect().width).toBe(906);
       expect(footer.getBoundingClientRect().top).toBe(782);
@@ -300,7 +300,7 @@ describe("shared desktop shell", () => {
     await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.getBoundingClientRect().width).toBe(670);
+    expect(usagePage.getBoundingClientRect().width).toBe(622);
     expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });

@@ -537,7 +537,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         }
       >
         <Minimize2Icon aria-hidden="true" />
-        <span className="@max-[480px]/composer-surface:hidden">
+        <span className="@max-[640px]/composer-surface:hidden">
           {keepFullHistory
             ? gt("Keep", { $context: "keep full history instead of compacting" })
             : gt("Compact", { $context: "verb, compact history before sending" })}

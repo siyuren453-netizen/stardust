@@ -78,17 +78,29 @@ html:root:is(
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-inline: max(16px, var(--sidebar-header-left-inset, 0px)) 12px;
+  padding-inline: var(--sidebar-header-left-inset, 12px) 12px;
+}
+/* The mark sits over the icon rail; the divider runs through the header so rail and list read as two columns. */
+.shell-brand::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 47px;
+  width: 1px;
+  background: var(--glimmer-line);
+}
+[data-macos-window-controls-inset] .shell-brand::after {
+  display: none;
 }
 .shell-brand > button,
 .shell-brand-extras {
   -webkit-app-region: no-drag;
 }
 .shell-brand-mark {
-  width: 20px;
-  height: 20px;
-  padding: 4px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  border-radius: 7px;
   color: white;
   background: linear-gradient(160deg, #4b93ff, #1d66e5);
 }
@@ -103,6 +115,9 @@ html:root:is(
   width: 16px;
   height: 16px;
   stroke-width: 1.6;
+}
+.shell-brand [data-stardust-wordmark] {
+  gap: 22px;
 }
 .shell-brand [data-stardust-label] {
   font-size: 14px;
@@ -135,19 +150,33 @@ html:root:is(
   opacity: 1;
   pointer-events: auto;
 }
+.shell-sidebar-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.shell-sidebar-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
 .shell-primary-nav {
-  display: grid;
   flex: none;
-  gap: 1px;
-  margin: 0 8px 12px;
-  font-size: 14px;
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-inline-end: 1px solid var(--glimmer-line);
 }
 .shell-primary-nav a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 8px;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
   border-radius: 8px;
 }
 .shell-primary-nav a:hover,
@@ -158,28 +187,40 @@ html:root:is(
 }
 .shell-primary-nav a[aria-current="page"] {
   background: var(--glimmer-seg-on);
-  font-weight: 500;
 }
 .shell-primary-nav svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   stroke-width: 1.6;
   color: var(--glimmer-t2);
 }
 .shell-primary-nav a[aria-current="page"] svg {
   color: var(--glimmer-t1);
 }
-.shell-attention-count {
-  margin-left: auto;
-  min-width: 20px;
+.shell-rail-badge {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
   text-align: center;
-  padding: 0 6px;
-  line-height: 18px;
-  border-radius: 9px;
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 600;
+  line-height: 15px;
+  color: var(--glimmer-t2);
+  background: var(--glimmer-seg-on);
+  font-variant-numeric: tabular-nums;
+}
+.shell-rail-badge.shell-attention-count {
   color: var(--warning-foreground);
-  background: color-mix(in srgb, var(--glimmer-warn) 16%, transparent);
+  background: color-mix(in srgb, var(--glimmer-warn) 22%, var(--glimmer-bg));
+}
+.shell-primary-nav .shell-unread-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin: 0;
 }
 .shell-unread-dot {
   display: block;

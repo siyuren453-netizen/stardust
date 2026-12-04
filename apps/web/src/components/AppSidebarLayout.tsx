@@ -610,14 +610,18 @@ export function AppSidebarLayout({
               style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
               <SidebarChromeHeader isElectron={isElectron} />
-              <PrimaryActivityRail />
-              <ShellSecondaryNav pathname={pathname}>
-                {customSidebar && workbenchMode !== "full" ? (
-                  <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                ) : (
-                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                )}
-              </ShellSecondaryNav>
+              <div className="shell-sidebar-body">
+                <PrimaryActivityRail />
+                <div className="shell-sidebar-column">
+                  <ShellSecondaryNav pathname={pathname}>
+                    {customSidebar && workbenchMode !== "full" ? (
+                      <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+                    ) : (
+                      <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                    )}
+                  </ShellSecondaryNav>
+                </div>
+              </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>
