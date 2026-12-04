@@ -682,7 +682,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
               <Button
                 size="xs"
                 variant="ghost-muted"
-                onClick={() => void navigate({ href: "/overview" })}
+                onClick={() => void navigate({ href: "/board" })}
               >
                 <LayoutGridIcon aria-hidden />
                 <span className="hidden sm:inline">{overviewText("Panoramic board")}</span>

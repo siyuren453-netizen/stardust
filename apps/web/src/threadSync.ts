@@ -10,6 +10,7 @@ export function resolveThreadSyncPhase(input: {
   readonly shellExists: boolean;
   readonly status: EnvironmentThreadStatus;
   readonly hasError: boolean;
+  readonly emptyThread?: boolean;
 }): ThreadSyncPhase | null {
   if (!input.shellExists) {
     return null;
@@ -20,7 +21,9 @@ export function resolveThreadSyncPhase(input: {
     case "cached":
     case "synchronizing":
       if (!input.detailExists) return "loading";
-      return input.hasError ? "failed" : "syncing";
+      if (input.hasError) return "failed";
+      if (input.emptyThread) return null;
+      return "syncing";
     case "deleted":
     case "live":
       return null;

@@ -49,6 +49,7 @@ const FILE_TRANSFER_ZH_CN = {
 
   // List summary & empty / error states
   "List summary": "共 {count} 条记录，自动保留 {days} 天",
+  "Retention policy": "自动保留 {days} 天",
   "Loading items": "正在加载传输记录...",
   Retry: "重试",
   "Empty title": "还没有传输记录",
@@ -207,6 +208,7 @@ const FILE_TRANSFER_EN_OVERRIDES: Partial<Record<FileTransferCopyKey, string>> =
   "Upload canceled": "Upload canceled",
   "Dismiss upload": "Dismiss",
   "List summary": "{count} items, kept for {days} days",
+  "Retention policy": "Auto-kept for {days} days",
   "Loading items": "Loading transfers...",
   "Empty title": "No transfers yet",
   "Empty hint": "Drop files, paste screenshots, or send text snippets to sync across devices.",

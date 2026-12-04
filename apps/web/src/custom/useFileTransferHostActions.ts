@@ -57,7 +57,9 @@ export function useFileTransferHostActions({
   pastingClipboard,
   setPastingClipboard,
   enqueueFiles,
+  isWideSplitRef,
   activeTab,
+  onSwitchTab,
   enqueueHostFiles,
   textInputRef,
   keepAliveHidden,
@@ -95,6 +97,7 @@ export function useFileTransferHostActions({
   setExpandedTextIds,
   connectionState,
   maxFileBytes,
+  isWideSplit,
   hostListLoading,
   hostRootsLoading,
   refreshing,
@@ -126,7 +129,9 @@ export function useFileTransferHostActions({
   | "pastingClipboard"
   | "setPastingClipboard"
   | "enqueueFiles"
+  | "isWideSplitRef"
   | "activeTab"
+  | "onSwitchTab"
   | "enqueueHostFiles"
   | "textInputRef"
   | "keepAliveHidden"
@@ -164,6 +169,7 @@ export function useFileTransferHostActions({
   | "setExpandedTextIds"
   | "connectionState"
   | "maxFileBytes"
+  | "isWideSplit"
   | "hostListLoading"
   | "hostRootsLoading"
   | "refreshing"
@@ -327,7 +333,7 @@ export function useFileTransferHostActions({
     const payload = extractClipboardTransferPayload(event.clipboardData, readNowMs());
     if (payload.files.length > 0) {
       event.preventDefault();
-      if (activeTab === "host-fs") {
+      if (!isWideSplitRef.current && activeTab === "host-fs") {
         enqueueHostFiles(payload.files);
       } else {
         enqueueFiles(payload.files);
@@ -335,18 +341,22 @@ export function useFileTransferHostActions({
       return;
     }
 
-    if (activeTab !== "dropbox") {
-      return;
-    }
-
     const pastedText = payload.text.trim();
     if (!pastedText) return;
 
     event.preventDefault();
+    const shouldSwitchToDropbox = !isWideSplitRef.current && activeTab !== "dropbox";
+    if (shouldSwitchToDropbox) {
+      onSwitchTab("dropbox");
+    }
     setTextDraft((current) =>
       current.trim().length > 0 ? `${current}\n${payload.text}` : payload.text,
     );
-    textInputRef.current?.focus();
+    if (shouldSwitchToDropbox) {
+      queueMicrotask(() => textInputRef.current?.focus());
+    } else {
+      textInputRef.current?.focus();
+    }
     notify({ type: "info", title: t("Pasted into text box") });
   });
 
@@ -769,8 +779,11 @@ export function useFileTransferHostActions({
           : t("Status connecting");
 
   const maxLimitLabel = formatFileTransferBytes(maxFileBytes);
-  const headerRefreshing =
-    activeTab === "host-fs" ? hostListLoading || hostRootsLoading : refreshing;
+  const headerRefreshing = isWideSplit
+    ? hostListLoading || hostRootsLoading || refreshing
+    : activeTab === "host-fs"
+      ? hostListLoading || hostRootsLoading
+      : refreshing;
   const normalizedHostPath = hostPath ? normalizePathForCompare(hostPath) : "";
   const activeFolderDisplayName = currentFolderLabel(hostPath, hostBreadcrumbs);
   const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
@@ -813,8 +826,8 @@ export function useFileTransferHostActions({
     setDropboxVisibleLimit(items.length);
   };
 
-  const hostPaneVisible = !keepAliveHidden && activeTab === "host-fs";
-  const dropboxPaneVisible = !keepAliveHidden && activeTab === "dropbox";
+  const hostPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "host-fs");
+  const dropboxPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "dropbox");
 
   return {
     effectiveConnectionState,

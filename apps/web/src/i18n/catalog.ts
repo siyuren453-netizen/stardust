@@ -17,6 +17,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "No tasks in this group": "这里还没有任务",
   "{count} enabled · Next {time}": "{count} 个已启用 · 下次 {time}",
   "{count} enabled": "{count} 个已启用",
+  "Next run at {time}": "下次运行 {time}",
+  "Last run: {status}": "上次运行：{status}",
   "New schedule": "新建定时",
   "Recent scheduled runs": "最近运行记录",
   "No scheduled runs yet": "还没有运行记录",

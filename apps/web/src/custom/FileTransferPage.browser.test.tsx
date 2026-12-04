@@ -491,4 +491,53 @@ describe("FileTransferPage handleSendText draft preservation", () => {
     expect(mocks.listFileTransferItems).toHaveBeenCalledTimes(2);
     expect(mocks.fetchHostFsRoots).toHaveBeenCalledTimes(1);
   });
+
+  it("shows wide split panes, keeps text composer expanded, separates clear actions from upload zone, and accepts Ctrl+V text from any tab", async () => {
+    mocks.listFileTransferItems.mockResolvedValue({
+      ok: true,
+      data: {
+        version: 1,
+        retentionDays: 7,
+        maxFileBytes: 500 * 1024 * 1024,
+        items: [makeTextItem("t-1", "跨设备测试文字")],
+      },
+    });
+    await page.viewport(1280, 800);
+    await using screen = await render(<FileTransferPage />);
+
+    // Both host-fs and dropbox headings are visible side-by-side at >= 900px
+    const uploadZone = screen.container.querySelector("[data-dropbox-upload-zone]")!;
+    const listToolbar = screen.container.querySelector("[data-dropbox-list-toolbar]")!;
+    expect(uploadZone).not.toBeNull();
+    expect(listToolbar).not.toBeNull();
+    expect(uploadZone.textContent).not.toContain(fileTransferText("Clear expired"));
+    expect(uploadZone.textContent).not.toContain(fileTransferText("Clear all"));
+    expect(listToolbar.textContent).toContain(fileTransferText("Clear expired"));
+    expect(listToolbar.textContent).toContain(fileTransferText("Clear all"));
+    expect(listToolbar.textContent).toContain(fileTransferText("Retention policy", { days: 7 }));
+    expect(listToolbar.textContent).not.toContain("1 items");
+
+    // Text composer is expanded by default (no <details>)
+    expect(screen.container.querySelector("details")).toBeNull();
+    await expect
+      .element(screen.getByRole("textbox", { name: fileTransferText("Text input aria") }))
+      .toBeVisible();
+
+    // Narrow mode on host-fs tab: Ctrl+V text paste still populates dropbox textarea
+    await page.viewport(640, 800);
+    try {
+      await screen.getByRole("tab", { name: /Host files|电脑文件/ }).click();
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "从电脑文件标签直接粘贴");
+      await act(async () => {
+        window.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      });
+      const textarea = screen.container.querySelector("textarea")!;
+      expect(textarea.value).toBe("从电脑文件标签直接粘贴");
+    } finally {
+      await page.viewport(1280, 800);
+    }
+  });
 });

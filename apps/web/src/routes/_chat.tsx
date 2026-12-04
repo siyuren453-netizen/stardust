@@ -18,7 +18,7 @@ import {
 import { useComposerDraftStore } from "../composerDraftStore";
 import { AssistantHubPage } from "../custom/AssistantHubPage";
 import { FileTransferPage } from "../custom/FileTransferPage";
-import { PanoramicOverviewPage } from "../custom/PanoramicOverviewPage";
+import { PanoramicFlowView, PanoramicOverviewPage } from "../custom/PanoramicOverviewPage";
 import { SplitWorkbenchHost } from "../custom/SplitWorkbenchHost";
 import { SystemMetricsPage } from "../custom/SystemMetricsPage";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -36,10 +36,11 @@ const HIDDEN_KEEP_ALIVE_STYLE: CSSProperties = {
   contain: "layout style paint",
 };
 
-type KeepAliveUtilityPage = "overview" | "bots" | "transfer" | "metrics";
+type KeepAliveUtilityPage = "overview" | "board" | "bots" | "transfer" | "metrics";
 
 const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
   "overview",
+  "board",
   "bots",
   "transfer",
   "metrics",
@@ -49,6 +50,8 @@ function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | n
   switch (pathname) {
     case "/overview":
       return "overview";
+    case "/board":
+      return "board";
     case "/bots":
       return "bots";
     case "/transfer":
@@ -105,6 +108,8 @@ const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
           <HiddenThreadContext value={background}>
             {pageKey === "overview" ? (
               <PanoramicOverviewPage />
+            ) : pageKey === "board" ? (
+              <PanoramicFlowView />
             ) : pageKey === "bots" ? (
               <AssistantHubPage />
             ) : pageKey === "transfer" ? (
@@ -229,11 +234,13 @@ function ChatRouteLayout() {
 
   const [mountedUtilityPages, setMountedUtilityPages] = useState<{
     readonly overview: boolean;
+    readonly board: boolean;
     readonly bots: boolean;
     readonly transfer: boolean;
     readonly metrics: boolean;
   }>(() => ({
     overview: activeUtilityPage === "overview",
+    board: activeUtilityPage === "board",
     bots: activeUtilityPage === "bots",
     transfer: activeUtilityPage === "transfer",
     metrics: activeUtilityPage === "metrics",

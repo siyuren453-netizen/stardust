@@ -123,11 +123,20 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4",
+        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-5.5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
         !dropboxPaneVisible && "hidden",
       )}
     >
       <div className="flex flex-col gap-3.5 pb-6">
+        <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
+          <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
+            {t("Tab dropbox")}
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            {text("Available on this computer and paired phones")}
+          </span>
+        </div>
+
         <input
           id={fileInputId}
           ref={fileInputRef}
@@ -144,17 +153,18 @@ export function FileTransferDropboxPane({
           }}
         />
         <div
+          data-dropbox-upload-zone=""
           className={cn(
-            "flex items-center gap-2 rounded-rail-item border border-dashed border-input pe-3",
+            "rounded-rail-item border border-dashed border-input transition-colors duration-120",
             draggingZone === "dropbox"
               ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
-              : "bg-(--glimmer-seg)",
+              : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
           )}
         >
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-rail-item py-3 ps-4 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-rail-item px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="inline-grid size-7 shrink-0 place-items-center rounded-composer-control bg-foreground/6 text-muted-foreground">
               <UploadIcon aria-hidden className="size-3.5" />
@@ -165,63 +175,41 @@ export function FileTransferDropboxPane({
               {t("Upload subtitle", { limit: maxLimitLabel })}
             </span>
           </button>
-          <Button
-            size="compact"
-            variant="secondary"
-            disabled={clearingScope !== null}
-            onClick={() => void handleClearScope("expired")}
-          >
-            {t("Clear expired")}
-          </Button>
-          {items.length > 0 ? (
-            <Button
-              size="compact"
-              variant="ghost-destructive"
-              disabled={clearingScope !== null}
-              onClick={() => setClearAllDialogOpen(true)}
-            >
-              {t("Clear all")}
-            </Button>
-          ) : null}
         </div>
 
         {/* Quick text snippet composer */}
-        <details open={textDraft.length > 0} className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer">{text("Write a text snippet")}</summary>
-          <div className="mt-2 flex items-end gap-2">
-            <Textarea
-              ref={textInputRef}
-              rows={2}
-              value={textDraft}
-              aria-label={t("Text input aria")}
-              placeholder={t("Text placeholder")}
-              onChange={(event) => setTextDraft(event.target.value)}
-              onKeyDown={handleTextKeyDown}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="hidden text-xs text-muted-foreground @min-[900px]/transfer:inline">
-                {t("Shortcut hint")}
-              </span>
-              <button
-                type="button"
-                aria-label={t(sendingText ? "Sending text" : "Send text")}
-                disabled={sendingText || textDraft.trim().length === 0}
-                onClick={() => void handleSendText()}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
-                  textDraft.trim().length > 0
-                    ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
-                    : "bg-(--glimmer-seg) text-muted-foreground",
-                )}
-              >
-                {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
-                <span className="hidden @min-[900px]/transfer:inline">
-                  {sendingText ? t("Sending text") : t("Send text")}
-                </span>
-              </button>
-            </div>
+        <div
+          data-dropbox-text-composer=""
+          className="flex flex-col gap-2 rounded-rail-item border border-border/70 bg-(--glimmer-seg) p-2.5"
+        >
+          <Textarea
+            ref={textInputRef}
+            rows={2}
+            value={textDraft}
+            aria-label={t("Text input aria")}
+            placeholder={t("Text placeholder")}
+            onChange={(event) => setTextDraft(event.target.value)}
+            onKeyDown={handleTextKeyDown}
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">{t("Shortcut hint")}</span>
+            <button
+              type="button"
+              aria-label={t(sendingText ? "Sending text" : "Send text")}
+              disabled={sendingText || textDraft.trim().length === 0}
+              onClick={() => void handleSendText()}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
+                textDraft.trim().length > 0
+                  ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
+                  : "bg-(--glimmer-seg-on) text-muted-foreground",
+              )}
+            >
+              {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
+              <span>{sendingText ? t("Sending text") : t("Send text")}</span>
+            </button>
           </div>
-        </details>
+        </div>
 
         {/* Isolated dropbox upload queue */}
         <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
@@ -237,9 +225,34 @@ export function FileTransferDropboxPane({
 
         {/* Hairline records list */}
         <div className="mt-1">
-          <p className="glimmer-num pb-1.5 text-xs text-muted-foreground">
-            {t("List summary", { count: items.length, days: retentionDays })}
-          </p>
+          <div
+            data-dropbox-list-toolbar=""
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 mb-3"
+          >
+            <p className="glimmer-num text-xs text-muted-foreground">
+              {t("Retention policy", { days: retentionDays })}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={clearingScope !== null}
+                onClick={() => void handleClearScope("expired")}
+              >
+                {t("Clear expired")}
+              </Button>
+              {items.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost-destructive"
+                  disabled={clearingScope !== null}
+                  onClick={() => setClearAllDialogOpen(true)}
+                >
+                  {t("Clear all")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
 
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
@@ -410,27 +423,28 @@ export function FileTransferDropboxPane({
                                   ) : null}
                                   {isCopied ? t("Copied") : t("Copy text")}
                                 </Button>
-                              ) : isElectron &&
-                                (item.sourceClient === "windows-desktop" ||
-                                  item.sourceClient === "desktop") ? (
-                                <Button
-                                  size="compact"
-                                  variant="outline"
-                                  disabled={isBusy}
-                                  onClick={() => void handleRevealItem(item)}
-                                >
-                                  {t("Open folder")}
-                                </Button>
                               ) : (
-                                <Button
-                                  size="compact"
-                                  variant="outline"
-                                  disabled={isBusy}
-                                  onClick={() => void handleDownloadItem(item)}
-                                >
-                                  {isBusy ? <Spinner size="xs" /> : null}
-                                  {t("Save")}
-                                </Button>
+                                <>
+                                  <Button
+                                    size="compact"
+                                    variant="outline"
+                                    disabled={isBusy}
+                                    onClick={() => void handleDownloadItem(item)}
+                                  >
+                                    {isBusy ? <Spinner size="xs" /> : null}
+                                    {t("Save")}
+                                  </Button>
+                                  {isElectron ? (
+                                    <Button
+                                      size="compact"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      onClick={() => void handleRevealItem(item)}
+                                    >
+                                      {t("Open folder")}
+                                    </Button>
+                                  ) : null}
+                                </>
                               )}
                               <Button
                                 size="icon-xs"

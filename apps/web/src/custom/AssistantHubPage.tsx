@@ -20,15 +20,7 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import {
-  ArrowLeftIcon,
-  CheckIcon,
-  ListTodoIcon,
-  MessagesSquareIcon,
-  PlusIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
@@ -65,6 +57,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
 import { Button } from "../components/ui/button";
+import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
@@ -978,11 +971,49 @@ const AssistantHubContent = memo(function AssistantHubContent({
           >
             {t("Assistant")}
           </SecondaryFilter>
-          <Link to="/rooms" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
-            {t("Rooms filter")}
+          <Link
+            to="/rooms"
+            aria-label={t("Group chat rooms")}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+          >
+            <span>{t("Rooms filter")}</span>
+            {rooms.length > 0 ? (
+              <span className="glimmer-num text-2xs tabular-nums">{rooms.length}</span>
+            ) : null}
+            {activeRoomCount > 0 ? (
+              <span aria-hidden className="relative inline-block size-2.5 shrink-0">
+                <AgentStatusRing status="running" />
+              </span>
+            ) : null}
           </Link>
           <SecondaryFilter selected={showDelegated} onClick={() => selectFilter("tasks")}>
-            {t("Tasks filter")}
+            <span className="inline-flex items-center gap-1">
+              <span>{t("Tasks filter")}</span>
+              {hubStatus.delegatedCount > 0 ? (
+                <span className="glimmer-num text-2xs tabular-nums">
+                  {hubStatus.delegatedCount}
+                </span>
+              ) : null}
+              {delegatedAlertTone ? (
+                delegatedAlertTone === "running" ? (
+                  <span aria-hidden className="relative inline-block size-2.5 shrink-0">
+                    <AgentStatusRing status="running" />
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "shrink-0",
+                      delegatedAlertTone === "warning"
+                        ? GLIMMER_INV_DOT_CLASS
+                        : delegatedAlertTone === "error"
+                          ? "size-1.5 rounded-full bg-(--glimmer-bad)"
+                          : "size-1.5 rounded-full bg-foreground",
+                    )}
+                  />
+                )
+              ) : null}
+            </span>
           </SecondaryFilter>
         </div>
         <div
@@ -1173,26 +1204,14 @@ const AssistantHubContent = memo(function AssistantHubContent({
           ) : null}
         </div>
 
-        <div
-          data-slot="assistant-shortcuts"
-          className={cn(
-            "mt-auto grid shrink-0 gap-0.5 border-t border-border px-2 py-2",
-            (assistantOnly || showDelegated) && "hidden",
-          )}
-        >
-          <Link to="/rooms" aria-label={t("Group chat rooms")} className={ASSISTANT_SHORTCUT_CLASS}>
-            <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
-            {t("Group chat rooms")}
-            <span className="tabular-nums text-muted-foreground">{rooms.length}</span>
-            {activeRoomCount > 0 ? (
-              <span className="ml-auto text-muted-foreground">
-                {t("{count} running", { count: String(activeRoomCount) })} ›
-              </span>
-            ) : rooms.some((room) => room.messages.at(-1)?.discussionCompleted) ? (
-              <span className="ml-auto text-muted-foreground">{t("Summarized")} ›</span>
-            ) : null}
-          </Link>
-          {supported && groups.length > 0 ? (
+        {supported && groups.length > 0 ? (
+          <div
+            data-slot="assistant-shortcuts"
+            className={cn(
+              "mt-auto grid shrink-0 gap-0.5 border-t border-border px-2 py-2",
+              (assistantOnly || showDelegated) && "hidden",
+            )}
+          >
             <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
               <PopoverTrigger
                 render={
@@ -1219,44 +1238,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 </div>
               </PopoverPopup>
             </Popover>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => selectFilter("tasks")}
-            aria-pressed={showDelegated}
-            className={cn(
-              ASSISTANT_SHORTCUT_CLASS,
-              "cursor-pointer",
-              showDelegated
-                ? "bg-(--glimmer-pick-desk) text-foreground"
-                : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
-            )}
-          >
-            <ListTodoIcon className="size-3.5 shrink-0" aria-hidden />
-            <span>{t("Delegated tasks")}</span>
-            {hubStatus.delegatedCount > 0 ? (
-              <span className="glimmer-num text-xs text-muted-foreground">
-                {hubStatus.delegatedCount}
-              </span>
-            ) : null}
-            {delegatedAlertTone ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "shrink-0",
-                  delegatedAlertTone === "warning"
-                    ? GLIMMER_INV_DOT_CLASS
-                    : delegatedAlertTone === "error"
-                      ? "size-1.5 rounded-full bg-(--glimmer-bad)"
-                      : delegatedAlertTone === "running"
-                        ? "glimmer-lamp-sm"
-                        : "size-1.5 rounded-full bg-foreground",
-                )}
-              />
-            ) : null}
-          </button>
-        </div>
+          </div>
+        ) : null}
       </aside>
     );
 
