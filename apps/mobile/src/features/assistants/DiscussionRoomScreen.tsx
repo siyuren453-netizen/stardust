@@ -198,15 +198,20 @@ function Discussion({
   const summariesReady = last?.replies.every(
     (reply) => reply.error || answers.has(reply.messageId),
   );
+  const summarySource = threads.find(
+    (t) =>
+      t.environmentId === environmentId &&
+      !t.deletedAt &&
+      !t.archivedAt &&
+      assistantAllowsDelegation(t.assistantProfile) &&
+      last?.replies.some((reply) => reply.memberId === t.id && answers.has(reply.messageId)),
+  );
   const summarize = async () => {
-    if (!last || !transcript || busy || active || !canOperate || !summariesReady) return;
-    const member = room.members.find((m) =>
-      last.replies.some((r) => r.memberId === m.assistantId && answers.has(r.messageId)),
-    );
-    const source = threads.find(
-      (t) => t.environmentId === environmentId && t.id === member?.assistantId,
-    );
-    if (!source || !member) return;
+    if (!last || !transcript || busy || active || !canOperate || !summariesReady || !summarySource)
+      return;
+    const source = summarySource;
+    const member = room.members.find((m) => m.assistantId === source.id);
+    if (!member) return;
     const messageId = MessageId.make(uuidv4());
     setBusy(true);
     const result = await start({
@@ -417,7 +422,7 @@ function Discussion({
         {transcript && !conclusion ? (
           <Pressable
             accessibilityRole="button"
-            disabled={!canOperate || active || busy || !summariesReady}
+            disabled={!canOperate || active || busy || !summariesReady || !summarySource}
             onPress={() => void summarize()}
             className="self-start rounded-full bg-inline-skill-background px-3 py-2 disabled:opacity-50"
           >
