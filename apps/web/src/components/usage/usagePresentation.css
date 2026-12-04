@@ -1,15 +1,16 @@
 :root {
-  --usage-codex: #2a78d6;
-  --usage-claude: #eb6834;
-  --usage-grok: #1baf7a;
-  --usage-antigravity: #eda100;
-  --usage-other: #8e8e93;
+  --usage-codex: #2563eb;
+  --usage-claude: #b45309;
+  --usage-grok: #475569;
+  --usage-antigravity: #0f766e;
+  --usage-other: #6d28d9;
 
   @variant dark {
-    --usage-codex: #3987e5;
-    --usage-claude: #d95926;
-    --usage-grok: #199e70;
-    --usage-antigravity: #c98500;
+    --usage-codex: #60a5fa;
+    --usage-claude: #f59e0b;
+    --usage-grok: #cbd5e1;
+    --usage-antigravity: #2dd4bf;
+    --usage-other: #c084fc;
   }
 }
 .usage-grow {
@@ -2011,17 +2012,25 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-variant-numeric: tabular-nums;
 }
 
-/* Usage analysis accent ramp derived from active theme --primary (no hardcoded legacy orange). */
+/* Distinct, graphite-compatible provider chart palette with >= 4.7:1 contrast in light and dark. */
 html:root {
   [data-usage-page],
   [data-usage-sheet],
   [data-usage-dialog],
   [data-usage-portal] {
-    --usage-codex: var(--primary);
-    --usage-claude: color-mix(in srgb, var(--primary) 72%, var(--card));
-    --usage-grok: color-mix(in srgb, var(--primary) 46%, var(--card));
-    --usage-antigravity: color-mix(in srgb, var(--primary) 24%, var(--card));
-    --usage-other: var(--muted-foreground);
+    --usage-codex: #2563eb;
+    --usage-claude: #b45309;
+    --usage-grok: #475569;
+    --usage-antigravity: #0f766e;
+    --usage-other: #6d28d9;
+
+    @variant dark {
+      --usage-codex: #60a5fa;
+      --usage-claude: #f59e0b;
+      --usage-grok: #cbd5e1;
+      --usage-antigravity: #2dd4bf;
+      --usage-other: #c084fc;
+    }
   }
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {

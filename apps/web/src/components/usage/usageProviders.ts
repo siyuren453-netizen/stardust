@@ -8,6 +8,7 @@ import type { UsageMetric } from "./usageShortcuts";
 type UsageProviderPresentation = {
   readonly label: string;
   readonly color: string;
+  readonly strokeDasharray?: string | undefined;
   readonly driverKind: ProviderDriverKind;
 };
 
@@ -15,41 +16,49 @@ export const PROVIDER_PRESENTATION = {
   codex: {
     label: "Codex",
     color: "var(--usage-codex)",
+    strokeDasharray: undefined,
     driverKind: ProviderDriverKind.make("codex"),
   },
   claude: {
     label: "Claude Code",
     color: "var(--usage-claude)",
+    strokeDasharray: "7 3.5",
     driverKind: ProviderDriverKind.make("claudeAgent"),
   },
   grok: {
     label: "Grok Build",
     color: "var(--usage-grok)",
+    strokeDasharray: "6 3 2 3",
     driverKind: ProviderDriverKind.make("grok"),
   },
   cursor: {
     label: "Cursor",
     color: "var(--usage-other)",
+    strokeDasharray: "4 3",
     driverKind: ProviderDriverKind.make("cursor"),
   },
   opencode: {
     label: "OpenCode",
     color: "var(--usage-other)",
+    strokeDasharray: "4 3",
     driverKind: ProviderDriverKind.make("opencode"),
   },
   antigravity: {
     label: "Antigravity",
     color: "var(--usage-antigravity)",
+    strokeDasharray: "2 3",
     driverKind: ProviderDriverKind.make("antigravity"),
   },
   pi: {
     label: "Pi",
     color: "var(--usage-other)",
+    strokeDasharray: "4 3",
     driverKind: ProviderDriverKind.make("pi"),
   },
   muse: {
     label: "Muse Code",
     color: "var(--usage-other)",
+    strokeDasharray: "4 3",
     driverKind: ProviderDriverKind.make("muse"),
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;

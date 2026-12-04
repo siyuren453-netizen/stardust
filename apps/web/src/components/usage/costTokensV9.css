@@ -35,7 +35,7 @@
 
   --ctv9-prov-codex: var(--ac);
   --ctv9-prov-claude: #c25e3e;
-  --ctv9-prov-antigravity: #0066cc;
+  --ctv9-prov-antigravity: #0f766e;
   --ctv9-prov-grok: #5e6674;
   --ctv9-prov-other: #6d4cd4;
   --ctv9-claude-logo: #c25e3e;
@@ -97,7 +97,7 @@
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #18181b));
 
     --ctv9-prov-claude: #e28769;
-    --ctv9-prov-antigravity: #3b9eff;
+    --ctv9-prov-antigravity: #2dd4bf;
     --ctv9-prov-grok: #858e9e;
     --ctv9-prov-other: #a78bfa;
 

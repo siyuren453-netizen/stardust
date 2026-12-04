@@ -838,12 +838,6 @@ function UsageOverview({
     prior.selectedEnvironments.every((e) => e.summary !== null && !e.error && !e.isPending);
   const previous = complete ? prior.merged : undefined;
 
-  const providerColors = Object.fromEntries(
-    rankedProviders.map((provider, index) => [
-      `--usage-${provider}`,
-      `color-mix(in srgb, var(--primary) ${[100, 72, 46, 24][Math.min(index, 3)]}%, var(--card))`,
-    ]),
-  );
   if (!apple && metric === "cost" && !loadingPartial && merged.costUsd === 0) {
     return (
       <p className="py-4 text-sm text-muted-foreground">
@@ -892,7 +886,6 @@ function UsageOverview({
         data-usage-overview
         data-apple-dashboard
         data-updating={loadingPartial || undefined}
-        style={providerColors}
         aria-busy={loadingPartial}
       >
         {metric === "cost" ? (
@@ -1092,13 +1085,24 @@ function UsageOverview({
                 <div key={provider} data-provider-row className="flex flex-col gap-1">
                   <dl className="flex items-baseline justify-between gap-4">
                     <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                      <span
+                      <svg
+                        width="16"
+                        height="6"
+                        viewBox="0 0 16 6"
                         aria-hidden
-                        className="size-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: PROVIDER_PRESENTATION[provider].color,
-                        }}
-                      />
+                        className="shrink-0"
+                      >
+                        <line
+                          x1="1"
+                          y1="3"
+                          x2="15"
+                          y2="3"
+                          stroke={PROVIDER_PRESENTATION[provider].color}
+                          strokeWidth="2"
+                          strokeDasharray={PROVIDER_PRESENTATION[provider].strokeDasharray}
+                          strokeLinecap="round"
+                        />
+                      </svg>
                       <span className="flex min-w-0 items-baseline gap-1.5">
                         <span className="truncate">{usageSeriesLabel(provider)}</span>
                         <span
@@ -1177,14 +1181,28 @@ function UsageOverview({
             >
               {(apple
                 ? rankedProviders
-                : (["codex", "claude", "grok", "antigravity"] as const)
+                : ([
+                    "codex",
+                    "claude",
+                    "grok",
+                    "antigravity",
+                    ...(activeProviders.includes("cursor") ? (["cursor"] as const) : []),
+                  ] as const)
               ).map((provider) => (
                 <span key={provider} className="inline-flex items-center gap-1.5">
-                  <span
-                    className="size-1.5 rounded-full"
-                    style={{ background: PROVIDER_PRESENTATION[provider].color }}
-                  />
-                  {PROVIDER_PRESENTATION[provider].label}
+                  <svg width="18" height="6" viewBox="0 0 18 6" aria-hidden className="shrink-0">
+                    <line
+                      x1="1"
+                      y1="3"
+                      x2="17"
+                      y2="3"
+                      stroke={PROVIDER_PRESENTATION[provider].color}
+                      strokeWidth="2"
+                      strokeDasharray={PROVIDER_PRESENTATION[provider].strokeDasharray}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  {usageSeriesLabel(provider)}
                 </span>
               ))}
             </div>
