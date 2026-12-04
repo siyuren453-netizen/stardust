@@ -153,6 +153,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
+import { ThreadSubagentsPopover } from "./chat/ThreadSubagentsPopover";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -675,6 +676,13 @@ export default function ChatView(props: ChatViewProps) {
     shellExists: serverThread !== null,
     status: threadStatus,
     hasError: threadSyncError !== null,
+    emptyThread:
+      serverProjection !== null &&
+      serverProjection.runs.length === 0 &&
+      serverProjection.turnItems.length === 0 &&
+      serverThread !== null &&
+      serverThread.latestRun === null &&
+      serverThread.itemCount === 0,
   });
   const threadDetailLoading = threadSyncPhase === "loading";
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
@@ -4128,7 +4136,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const diffUsesPaneToolbar = splitManagedHeader || paneToolbarTarget !== null;
   const topbarDiffControl =
-    !isMobile && isServerThread && diffAvailable && activeProject?.isScratch !== true ? (
+    !isMobile && isServerThread && diffAvailable ? (
       <>
         <div
           className={cn(
@@ -4296,6 +4304,19 @@ export default function ChatView(props: ChatViewProps) {
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
+              subagentsControl={
+                !isMobile &&
+                isServerThread &&
+                serverProjection &&
+                serverProjection.subagents.length > 0 ? (
+                  <ThreadSubagentsPopover
+                    environmentId={activeThread.environmentId}
+                    threadId={activeThread.id}
+                    subagents={serverProjection.subagents}
+                    onOpenThread={onOpenRelatedThreadStable}
+                  />
+                ) : undefined
+              }
               swarmBoardControl={swarmBoardControl}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4615,7 +4636,7 @@ export default function ChatView(props: ChatViewProps) {
                     ) : null}
 
                     <div className="relative">
-                      {composerMounted && !assistantConversation ? (
+                      {composerMounted && isDraftHeroState && !assistantConversation ? (
                         <div
                           ref={setPetStageHost}
                           inert={queuedRunEdit.isSaving}
@@ -4686,9 +4707,11 @@ export default function ChatView(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 petStageHost={
-                                  assistantConversation || activePendingApproval
-                                    ? null
-                                    : petStageHost
+                                  isDraftHeroState &&
+                                  !assistantConversation &&
+                                  !activePendingApproval
+                                    ? petStageHost
+                                    : null
                                 }
                                 footerLeading={
                                   <>
@@ -4888,6 +4911,19 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
+                        {isServerThread && serverProjection && activeThreadShell ? (
+                          <SessionStatsBar
+                            projection={serverProjection}
+                            environmentId={environmentId}
+                            threadId={threadId}
+                            disconnected={Boolean(activeEnvironmentUnavailable)}
+                            hasComposerContextRing={Boolean(
+                              activeWorkspaceRoot &&
+                              settings.longConversationReminderEnabled &&
+                              activeThread.lineage.relationshipToParent !== "subagent",
+                            )}
+                          />
+                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
@@ -5013,17 +5049,6 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
-                  sessionStats={
-                    isServerThread && serverProjection && activeThreadShell ? (
-                      <SessionStatsBar
-                        projection={serverProjection}
-                        environmentId={environmentId}
-                        threadId={threadId}
-                        disconnected={Boolean(activeEnvironmentUnavailable)}
-                        hasComposerContextRing
-                      />
-                    ) : null
-                  }
                   continuation={{
                     thread: activeThread,
                     projection: serverProjection ?? null,

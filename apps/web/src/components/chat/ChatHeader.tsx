@@ -63,6 +63,7 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  subagentsControl?: ReactNode | undefined;
   swarmBoardControl?: ReactNode | undefined;
   branch?: string | null;
   waiting?: "approval" | "input" | undefined;
@@ -92,6 +93,7 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  subagentsControl,
   swarmBoardControl,
   branch,
   waiting,
@@ -392,6 +394,7 @@ export const ChatHeader = memo(function ChatHeader({
         }
         tags={
           <>
+            {subagentsControl}
             {activeProject ? (
               <>
                 <div
