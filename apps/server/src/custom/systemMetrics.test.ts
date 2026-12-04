@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -515,6 +516,35 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
         pollLeaseActive: false,
         sampleCount: 0,
       });
+    }),
+  );
+
+  it.effect("reuses recent Windows CPU counters and resamples after a long gap", () =>
+    Effect.gen(function* () {
+      const readHostBasicInfo = vi.fn(makeFakeHostReader());
+      const service = yield* makeSystemMetricsService({
+        readHostBasicInfo,
+        probeOsMetrics: async () => null,
+        probeGpuMetrics: async () => ({ status: "missing", gpu: null }),
+      });
+      const summary = service.getMetrics({ summary: true });
+      const cold = yield* summary.pipe(Effect.forkChild);
+      yield* TestClock.adjust("100 millis");
+      expect((yield* Fiber.join(cold)).snapshot.cpu.usagePercent).toBe(40);
+      expect(readHostBasicInfo).toHaveBeenCalledTimes(2);
+
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
+      expect(readHostBasicInfo).toHaveBeenCalledTimes(3);
+
+      expect((yield* summary).snapshot.cpu.usagePercent).toBe(40);
+      expect(readHostBasicInfo).toHaveBeenCalledTimes(4);
+
+      yield* TestClock.adjust("16 seconds");
+      const stale = yield* summary.pipe(Effect.forkChild);
+      yield* TestClock.adjust("100 millis");
+      expect((yield* Fiber.join(stale)).snapshot.cpu.usagePercent).toBe(40);
+      expect(readHostBasicInfo).toHaveBeenCalledTimes(6);
     }),
   );
 
