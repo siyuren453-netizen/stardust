@@ -51,7 +51,7 @@ export function UsageShareBar({
           />
         ))}
       </div>
-      <ul aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      <ul aria-label={uiText(label)} className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {visible.map((segment) => (
           <li key={uiText(segment.label)} className="flex items-center gap-1.5">
             <span

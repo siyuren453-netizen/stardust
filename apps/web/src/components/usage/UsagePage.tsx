@@ -1021,10 +1021,10 @@ function UsageOverview({
                 <Popover>
                   <PopoverTrigger
                     openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label="Unpriced usage details"
+                    render={<Button variant="ghost-muted" size="icon-xs" />}
+                    aria-label={uiText("Unpriced usage details")}
                   >
-                    <InfoIcon className="size-3" aria-hidden />
+                    <InfoIcon aria-hidden />
                   </PopoverTrigger>
                   <PopoverPopup data-usage-portal side="top" tooltipStyle>
                     {uiText("Estimate excludes {share} of unpriced records.", {
@@ -1506,7 +1506,7 @@ function UsageOverview({
           <div
             className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
-            aria-label="Usage breakdown by time"
+            aria-label={uiText("Usage breakdown by time")}
             tabIndex={0}
           >
             <table className="w-full text-sm whitespace-nowrap">
@@ -1738,7 +1738,10 @@ function UsageEnvironmentFilter({
     contractMismatches.length > 0;
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton />}
+        className="group/usage-environment min-h-6 min-w-0 max-w-full"
+      >
         <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {showUsageStatus && hasIssue ? (
@@ -1860,7 +1863,10 @@ function UsageProviderFilter({
           : qt("{count} providers", { count: visible.length });
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton />}
+        className="group/usage-provider min-h-6 min-w-0 max-w-full"
+      >
         <span className="min-w-0 truncate">{label}</span>
         <ChevronDownIcon
           className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"

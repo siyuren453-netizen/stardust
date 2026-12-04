@@ -6657,6 +6657,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Cost by type": "按类型的费用",
   "Tokens by type": "按类型的令牌",
   "Cost by speed": "按速度的费用",
+  "Usage breakdown by time": "按时间分布的用量明细",
   "tokens have no known price": "令牌尚无标价",
   "Set price": "设置价格",
 

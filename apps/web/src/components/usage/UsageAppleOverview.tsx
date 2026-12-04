@@ -535,140 +535,142 @@ function V9ActivityHeatmapCard({
               {copy("Expand")}
             </button>
           </div>
-          <div
-            data-ctv9="hm-grid"
-            role="group"
-            aria-label={copy("Hourly usage over the last 7 days")}
-            onMouseLeave={() => setDotReadout(null)}
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                setDotReadout(null);
-              }
-            }}
-          >
-            <div />
-            {HOURS.map((hour) => (
-              <div key={hour} data-ctv9="hm-axis-lbl" data-ctv9-num>
-                {hour % 4 === 0 ? hour : ""}
-              </div>
-            ))}
-            {days.map((day, row) => {
-              const dLabel = weekdayLabel(row);
-              const handleDotKeyDown = (
-                event: KeyboardEvent<HTMLButtonElement>,
-                rowIndex: number,
-                hourIndex: number,
-              ) => {
-                let nextRow = rowIndex;
-                let nextHour = hourIndex;
-                if (event.key === "ArrowRight") nextHour = Math.min(23, hourIndex + 1);
-                else if (event.key === "ArrowLeft") nextHour = Math.max(0, hourIndex - 1);
-                else if (event.key === "ArrowDown")
-                  nextRow = Math.min(days.length - 1, rowIndex + 1);
-                else if (event.key === "ArrowUp") nextRow = Math.max(0, rowIndex - 1);
-                else return;
-                event.preventDefault();
-                const gridEl = event.currentTarget.parentElement;
-                gridEl
-                  ?.querySelector<HTMLButtonElement>(
-                    `[data-ctv9="hm-dot"][data-hm-row="${nextRow}"][data-hm-hour="${nextHour}"]`,
-                  )
-                  ?.focus();
-              };
-              return (
-                <Fragment key={day}>
-                  <div data-ctv9="hm-lbl">{dLabel}</div>
-                  {HOURS.map((hour) => {
-                    const hrText = `${String(hour).padStart(2, "0")}:00`;
-                    const covered = coveredSlots.has(`${day}#${hour}`);
-                    const val = grid[row]?.[hour] ?? 0;
-                    if (!covered) {
-                      const info = text("{day} {hour} · Missing data", {
-                        day: dLabel,
-                        hour: hrText,
-                      });
-                      return (
-                        <button
-                          key={hour}
-                          type="button"
-                          data-ctv9="hm-dot"
-                          data-hm-state="missing"
-                          data-hm-row={row}
-                          data-hm-hour={hour}
-                          aria-label={info}
-                          onMouseEnter={() => setDotReadout(info)}
-                          onFocus={() => setDotReadout(info)}
-                          onClick={() => setDotReadout(info)}
-                          onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
-                        />
-                      );
-                    }
-                    if (val <= 0) {
-                      const info = text("{day} {hour} · Zero usage", {
-                        day: dLabel,
-                        hour: hrText,
-                      });
-                      return (
-                        <button
-                          key={hour}
-                          type="button"
-                          data-ctv9="hm-dot"
-                          data-hm-state="zero"
-                          data-hm-row={row}
-                          data-hm-hour={hour}
-                          aria-label={info}
-                          onMouseEnter={() => setDotReadout(info)}
-                          onFocus={() => setDotReadout(info)}
-                          onClick={() => setDotReadout(info)}
-                          onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
-                        />
-                      );
-                    }
-                    const lv = Math.min(3, Math.floor((val / Math.max(peak, 0.0001)) * 3.999));
-                    const hitCell = hitGrid[row]?.[hour];
-                    const hitPct =
-                      hitCell && hitCell.input > 0
-                        ? formatPercent(hitCell.cached / hitCell.input)
-                        : null;
-                    const info =
-                      metric === "cost"
-                        ? text("{day} {hour} · Est. {value}", {
-                            day: dLabel,
-                            hour: hrText,
-                            value: formatUsd(val),
-                          })
-                        : hitPct
-                          ? qt("{day} {hour} · {value} tokens · Hit {rate}", {
+          <div data-ctv9="hm-scroll">
+            <div
+              data-ctv9="hm-grid"
+              role="group"
+              aria-label={copy("Hourly usage over the last 7 days")}
+              onMouseLeave={() => setDotReadout(null)}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  setDotReadout(null);
+                }
+              }}
+            >
+              <div />
+              {HOURS.map((hour) => (
+                <div key={hour} data-ctv9="hm-axis-lbl" data-ctv9-num>
+                  {hour % 4 === 0 ? hour : ""}
+                </div>
+              ))}
+              {days.map((day, row) => {
+                const dLabel = weekdayLabel(row);
+                const handleDotKeyDown = (
+                  event: KeyboardEvent<HTMLButtonElement>,
+                  rowIndex: number,
+                  hourIndex: number,
+                ) => {
+                  let nextRow = rowIndex;
+                  let nextHour = hourIndex;
+                  if (event.key === "ArrowRight") nextHour = Math.min(23, hourIndex + 1);
+                  else if (event.key === "ArrowLeft") nextHour = Math.max(0, hourIndex - 1);
+                  else if (event.key === "ArrowDown")
+                    nextRow = Math.min(days.length - 1, rowIndex + 1);
+                  else if (event.key === "ArrowUp") nextRow = Math.max(0, rowIndex - 1);
+                  else return;
+                  event.preventDefault();
+                  const gridEl = event.currentTarget.parentElement;
+                  gridEl
+                    ?.querySelector<HTMLButtonElement>(
+                      `[data-ctv9="hm-dot"][data-hm-row="${nextRow}"][data-hm-hour="${nextHour}"]`,
+                    )
+                    ?.focus();
+                };
+                return (
+                  <Fragment key={day}>
+                    <div data-ctv9="hm-lbl">{dLabel}</div>
+                    {HOURS.map((hour) => {
+                      const hrText = `${String(hour).padStart(2, "0")}:00`;
+                      const covered = coveredSlots.has(`${day}#${hour}`);
+                      const val = grid[row]?.[hour] ?? 0;
+                      if (!covered) {
+                        const info = text("{day} {hour} · Missing data", {
+                          day: dLabel,
+                          hour: hrText,
+                        });
+                        return (
+                          <button
+                            key={hour}
+                            type="button"
+                            data-ctv9="hm-dot"
+                            data-hm-state="missing"
+                            data-hm-row={row}
+                            data-hm-hour={hour}
+                            aria-label={info}
+                            onMouseEnter={() => setDotReadout(info)}
+                            onFocus={() => setDotReadout(info)}
+                            onClick={() => setDotReadout(info)}
+                            onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
+                          />
+                        );
+                      }
+                      if (val <= 0) {
+                        const info = text("{day} {hour} · Zero usage", {
+                          day: dLabel,
+                          hour: hrText,
+                        });
+                        return (
+                          <button
+                            key={hour}
+                            type="button"
+                            data-ctv9="hm-dot"
+                            data-hm-state="zero"
+                            data-hm-row={row}
+                            data-hm-hour={hour}
+                            aria-label={info}
+                            onMouseEnter={() => setDotReadout(info)}
+                            onFocus={() => setDotReadout(info)}
+                            onClick={() => setDotReadout(info)}
+                            onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
+                          />
+                        );
+                      }
+                      const lv = Math.min(3, Math.floor((val / Math.max(peak, 0.0001)) * 3.999));
+                      const hitCell = hitGrid[row]?.[hour];
+                      const hitPct =
+                        hitCell && hitCell.input > 0
+                          ? formatPercent(hitCell.cached / hitCell.input)
+                          : null;
+                      const info =
+                        metric === "cost"
+                          ? text("{day} {hour} · Est. {value}", {
                               day: dLabel,
                               hour: hrText,
-                              value: formatTokens(val),
-                              rate: hitPct,
+                              value: formatUsd(val),
                             })
-                          : qt("{day} {hour} · {value} tokens", {
-                              day: dLabel,
-                              hour: hrText,
-                              value: formatTokens(val),
-                            });
-                    return (
-                      <button
-                        key={hour}
-                        type="button"
-                        data-ctv9="hm-dot"
-                        data-lv={lv}
-                        data-hm-state="active"
-                        data-hm-row={row}
-                        data-hm-hour={hour}
-                        aria-label={info}
-                        onMouseEnter={() => setDotReadout(info)}
-                        onFocus={() => setDotReadout(info)}
-                        onClick={() => setDotReadout(info)}
-                        onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
-                      />
-                    );
-                  })}
-                </Fragment>
-              );
-            })}
+                          : hitPct
+                            ? qt("{day} {hour} · {value} tokens · Hit {rate}", {
+                                day: dLabel,
+                                hour: hrText,
+                                value: formatTokens(val),
+                                rate: hitPct,
+                              })
+                            : qt("{day} {hour} · {value} tokens", {
+                                day: dLabel,
+                                hour: hrText,
+                                value: formatTokens(val),
+                              });
+                      return (
+                        <button
+                          key={hour}
+                          type="button"
+                          data-ctv9="hm-dot"
+                          data-lv={lv}
+                          data-hm-state="active"
+                          data-hm-row={row}
+                          data-hm-hour={hour}
+                          aria-label={info}
+                          onMouseEnter={() => setDotReadout(info)}
+                          onFocus={() => setDotReadout(info)}
+                          onClick={() => setDotReadout(info)}
+                          onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
+                        />
+                      );
+                    })}
+                  </Fragment>
+                );
+              })}
+            </div>
           </div>
         </div>
         <div data-ctv9="hm-foot">
@@ -1374,21 +1376,19 @@ export function V9CostDashboard({
               ) : null}
             </div>
             {periodRows.length > 0 ? (
-              <div data-ctv9="comp-ribbon">
+              <div data-ctv9="comp-ribbon" aria-hidden>
                 {periodRows.map((row) => {
                   const pct = (row.costUsd / totalProviderCost) * 100;
                   const col = v9ProviderColor(row.provider);
                   const sel = selectedProvider === row.provider;
                   const dim = selectedProvider !== null && !sel;
                   return (
-                    <button
+                    <div
                       key={row.provider}
-                      type="button"
                       data-ctv9="comp-seg"
+                      data-static="true"
                       data-dim={dim ? "true" : undefined}
                       style={{ width: `${Math.max(1.5, pct).toFixed(1)}%`, background: col }}
-                      aria-label={`${usageSeriesLabel(row.provider)} ${pct.toFixed(1)}%`}
-                      onClick={() => onSelectProvider(sel ? null : row.provider)}
                     />
                   );
                 })}
@@ -1555,7 +1555,7 @@ export function V9CostDashboard({
         </section>
       </div>
 
-      <div data-ctv9="two-col-eq">
+      <div data-ctv9="two-col-heatmap">
         <V9ActivityHeatmapCard
           environmentIds={environmentIds}
           hiddenProviders={hiddenProviders}
@@ -2180,7 +2180,7 @@ export function V9TokensDashboard({
         </section>
       </div>
 
-      <div data-ctv9="two-col-eq">
+      <div data-ctv9="two-col-heatmap">
         <V9ActivityHeatmapCard
           environmentIds={environmentIds}
           hiddenProviders={hiddenProviders}
