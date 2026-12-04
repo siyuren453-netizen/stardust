@@ -57,6 +57,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 
 import ChatMarkdown from "../components/ChatMarkdown";
 import { PageTopBar } from "../components/shell/PageTopBar";
@@ -194,9 +195,7 @@ function roomDiscussionCompletions(messages: readonly GroupRoomMessage[]) {
 const ROUND_BUDGET_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
 
 function shortModelName(raw: string | null | undefined): string {
-  if (!raw) return "";
-  const trimmed = raw.trim();
-  return trimmed.split("/").at(-1) ?? trimmed;
+  return humanizeModelSlug(raw) ?? "";
 }
 
 function buildModelCatalogOptions(

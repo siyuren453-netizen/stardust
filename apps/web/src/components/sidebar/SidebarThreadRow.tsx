@@ -1,3 +1,4 @@
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import {
   ThreadListMark,
   ThreadListTime,
@@ -952,7 +953,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const modelLabel = selectedModel
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
+    : (humanizeModelSlug(thread.modelSelection.model) ?? thread.modelSelection.model);
 
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1674,7 +1675,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   );
   const modelLabel = selectedModel
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
+    : (humanizeModelSlug(thread.modelSelection.model) ?? thread.modelSelection.model);
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,

@@ -1,4 +1,5 @@
 import { ChevronDownIcon } from "lucide-react";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { AgentStatusMark } from "../shell/AgentStatusMark";
 import { useUiText } from "~/i18n/useUiText";
 
@@ -294,8 +295,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       entry,
       label: model
         ? `${getTriggerDisplayModelName(model, entry?.driverKind)}${unavailable}`
-        : selection.model,
-      fullLabel: model ? `${getDisplayModelName(model)}${unavailable}` : selection.model,
+        : (humanizeModelSlug(selection.model) ?? selection.model),
+      fullLabel: model
+        ? `${getDisplayModelName(model)}${unavailable}`
+        : (humanizeModelSlug(selection.model) ?? selection.model),
     };
   });
   const multipleLabel = selectedEntries
@@ -325,6 +328,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       "min-w-0 flex-1 overflow-hidden truncate",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
       props.isComposerOwned && "max-w-56",
+      // The model name outranks the effort detail beside it, which truncates first.
+      props.splitComposerTrigger && "shrink-0 flex-none",
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -551,7 +556,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.splitComposerTrigger && props.triggerDetail ? (
-            <span className="shrink-0 truncate">· {uiText(props.triggerDetail)}</span>
+            <span className="min-w-0 truncate">· {uiText(props.triggerDetail)}</span>
           ) : (
             props.triggerSuffix
           )}

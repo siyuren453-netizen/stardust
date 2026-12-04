@@ -293,7 +293,7 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
-        props.desktopConversation && "max-w-40",
+        props.desktopConversation && "max-w-64",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}

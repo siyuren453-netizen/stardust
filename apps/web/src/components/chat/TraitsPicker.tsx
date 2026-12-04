@@ -513,6 +513,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         ? { instanceId: props.instanceId, model: props.model, options: props.modelOptions ?? [] }
         : null,
     reportedModelSelection: props.reportedModelSelection,
+    translateLabel: (label) => uiText(label),
   });
   const isCodexStyle = props.provider === "codex";
 

@@ -1,4 +1,5 @@
 import { useUiText } from "../../i18n/useUiText";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { AgentStatusMark } from "../shell/AgentStatusMark";
 import { PageTopBar } from "../shell/PageTopBar";
 import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../shell/WorkspaceList";
@@ -893,7 +894,7 @@ function ScheduledTaskRow({
               messages,
               locale,
             )}{" "}
-            · {model?.name ?? task.modelSelection.model} ·{" "}
+            · {model?.name ?? humanizeModelSlug(task.modelSelection.model)} ·{" "}
             {task.blockedByPolicy !== undefined ? (
               task.blockedByPolicy
             ) : !task.enabled ? (

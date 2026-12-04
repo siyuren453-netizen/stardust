@@ -1,4 +1,5 @@
 import { useUiText } from "~/i18n/useUiText";
+import { uiText as translateUiText } from "~/i18n";
 
 import {
   buildTraitsTriggerDisplay,
@@ -167,6 +168,7 @@ export function describeComposerEffort(
     ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
     modelSelection,
     reportedModelSelection: traits.reportedModelSelection,
+    translateLabel: (label) => translateUiText(label),
   });
   // The same reasoning control the column lists, wherever the agent put it among its options.
   const reasoning =

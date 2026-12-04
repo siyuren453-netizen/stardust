@@ -1,4 +1,5 @@
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -669,7 +670,9 @@ export function ModelSwitchRow(props: {
   const describe = (selection: ModelSelection, effort: string | undefined) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
+    const modelName = model
+      ? getTriggerDisplayModelName(model, provider?.driver)
+      : humanizeModelSlug(selection.model);
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
   const { from, to } = props.modelSwitch;

@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -560,10 +561,9 @@ function memberPhaseDotClass(member: SwarmBoardMemberData): string {
 }
 
 function shortModelLabel(model: string | null): string | null {
-  if (!model) return null;
-  const trimmed = model.trim();
-  if (trimmed.length <= 28) return trimmed;
-  return `${trimmed.slice(0, 26)}…`;
+  const readable = humanizeModelSlug(model);
+  if (!readable || readable.length <= 28) return readable;
+  return `${readable.slice(0, 26)}…`;
 }
 
 /* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps SwarmBoardView active/history section zh-CN/en copy self-contained without touching shared i18n catalogs */

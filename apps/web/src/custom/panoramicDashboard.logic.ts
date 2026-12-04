@@ -10,6 +10,7 @@ import {
 import type { EnvironmentId, ServerProviderModel, ThreadId } from "@t3tools/contracts";
 
 import { getDisplayModelName } from "../components/chat/providerIconUtils";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import type { UiLocale } from "~/i18n";
 
 import {
@@ -307,11 +308,7 @@ export interface PanoramicGroupRoomInput {
 const DAY_MS = 86_400_000;
 
 export function shortModelName(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const segments = trimmed.split("/");
-  return segments.at(-1) ?? trimmed;
+  return humanizeModelSlug(raw);
 }
 
 export function extractModelEffort(

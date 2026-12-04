@@ -114,6 +114,8 @@ export function buildTraitsTriggerDisplay(
     ultrathinkPromptControlled: boolean;
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
+    /** Localizes agent-reported option labels such as "Medium" or "Fast" before they are joined. */
+    translateLabel?: (label: string) => string;
   },
   resolve: MFunctionType = mFallback,
 ): {
@@ -122,6 +124,7 @@ export function buildTraitsTriggerDisplay(
   speedLabel: string | null;
   ultracode: boolean;
 } {
+  const translate = input.translateLabel ?? ((label: string) => label);
   let fastModeFallbackLabel: string | null = null;
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
@@ -137,7 +140,7 @@ export function buildTraitsTriggerDisplay(
     if (descriptor.id === "ultracode" && descriptor.type === "boolean") {
       if (descriptor.currentValue === true) {
         ultracodeLabelIndex = labels.length;
-        labels.push(descriptor.label);
+        labels.push(translate(descriptor.label));
       }
       continue;
     }
@@ -162,6 +165,8 @@ export function buildTraitsTriggerDisplay(
         continue;
       }
     }
+    // A select with a single choice (such as Codex's "Standard" access program) tells the user nothing.
+    if (descriptor.type === "select" && descriptor.options.length < 2) continue;
     const label =
       input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
         ? "Ultrathink"
@@ -178,19 +183,19 @@ export function buildTraitsTriggerDisplay(
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;
       }
-      labels.push(label);
+      labels.push(translate(label));
     }
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
   if (labels.length === 0 && fastModeFallbackLabel !== null) {
-    return { label: fastModeFallbackLabel, speedLabel, ultracode };
+    return { label: translate(fastModeFallbackLabel), speedLabel, ultracode };
   }
   if (speedLabel) {
     if (reasoningLabelIndex >= 0) {
-      labels[reasoningLabelIndex] = `${labels[reasoningLabelIndex]} ${speedLabel}`;
+      labels[reasoningLabelIndex] = `${labels[reasoningLabelIndex]} ${translate(speedLabel)}`;
     } else {
-      labels.push(speedLabel);
+      labels.push(translate(speedLabel));
     }
   }
   return { label: labels.join(" · "), speedLabel, ultracode };

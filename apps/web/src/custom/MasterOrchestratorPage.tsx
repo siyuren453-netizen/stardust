@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
@@ -113,10 +114,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 function shortModelLabel(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  return trimmed.split("/").at(-1) ?? trimmed;
+  return humanizeModelSlug(raw);
 }
 
 function statusDotClassName(kind: PersonalThreadStatusKind | "idle"): string {

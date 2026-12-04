@@ -33,3 +33,48 @@ describe("buildTraitsTriggerDisplay", () => {
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);
   });
 });
+
+describe("buildTraitsTriggerDisplay labels", () => {
+  const descriptors: ReadonlyArray<ProviderOptionDescriptor> = [
+    {
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+      ],
+      currentValue: "medium",
+    },
+    {
+      id: "serviceTier",
+      label: "Speed",
+      type: "select",
+      options: [
+        { id: "default", label: "Standard" },
+        { id: "priority", label: "Fast" },
+      ],
+      currentValue: "priority",
+    },
+    {
+      id: "cyberAccessProgram",
+      label: "Access program",
+      type: "select",
+      options: [{ id: "standard", label: "Standard" }],
+      currentValue: "standard",
+    },
+  ];
+  const zh: Record<string, string> = { Medium: "中", Fast: "快速", Standard: "标准" };
+
+  it("localizes every part and drops options that offer a single choice", () => {
+    const display = buildTraitsTriggerDisplay({
+      descriptors,
+      primarySelectDescriptorId: "reasoningEffort",
+      ultrathinkPromptControlled: false,
+      translateLabel: (label) => zh[label] ?? label,
+    });
+    expect(display.label).toBe("中 快速");
+    expect(display.speedLabel).toBe("Fast");
+  });
+});

@@ -119,7 +119,10 @@ describe("panoramicDashboard.logic", () => {
   });
 
   it("formats compact relative time, short model names, and dispatches stardust:open-in-split event", () => {
-    expect(shortModelName("openai/gpt-5.4-codex")).toBe("gpt-5.4-codex");
+    expect(shortModelName("openai/gpt-5.4-codex")).toBe("GPT 5.4 Codex");
+    expect(shortModelName("gemini-4-neon")).toBe("Gemini 4 Neon");
+    expect(shortModelName("claude-opus-5-5")).toBe("Claude Opus 5.5");
+    expect(shortModelName("gpt-6.2-astra")).toBe("GPT 6.2 Astra");
     expect(shortModelName("   ")).toBeNull();
     expect(shortModelName(null)).toBeNull();
     const now = Date.parse("2026-11-27T12:00:00.000Z");
@@ -490,7 +493,7 @@ describe("panoramicDashboard.logic", () => {
       column: "running",
       labelKey: "Running",
     });
-    expect(byId.get("thread:subagent:swarm-run")?.modelLabel).toBe("gemini-pro-orchestrator-neon");
+    expect(byId.get("thread:subagent:swarm-run")?.modelLabel).toBe("Gemini Pro Orchestrator Neon");
     expect(byId.get("thread:subagent:swarm-wait")?.status).toEqual({
       column: "done",
       labelKey: "Phase WAITING",

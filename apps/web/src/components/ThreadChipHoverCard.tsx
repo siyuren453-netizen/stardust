@@ -1,4 +1,5 @@
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
@@ -41,7 +42,7 @@ export function ThreadChipHoverCard(props: {
     : undefined;
   const modelLabel = model
     ? getTriggerDisplayModelName(model, provider?.driver)
-    : shell?.modelSelection.model.trim();
+    : humanizeModelSlug(shell?.modelSelection.model);
   return (
     <ThreadHoverCard
       title={stardustDisplayText(props.title)}
