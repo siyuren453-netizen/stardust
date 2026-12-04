@@ -407,7 +407,7 @@ export const ChatHeader = memo(function ChatHeader({
                         data-project-breadcrumb-trigger=""
                         aria-label={gt("New thread in {project}", { project: activeProjectName })}
                         onClick={onNewThreadInProject}
-                        className="inline-flex min-w-0 max-w-24 cursor-pointer items-center gap-1.5 rounded-sm text-xs font-normal text-muted-foreground/85 transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
+                        className="inline-flex h-5.5 min-w-0 max-w-32 cursor-pointer items-center gap-1.25 rounded-md px-1.75 text-xs font-normal text-muted-foreground transition-colors hover:bg-(--chat-fill-strong) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
                       />
                     }
                     label={
@@ -421,7 +421,7 @@ export const ChatHeader = memo(function ChatHeader({
                     <ProjectFavicon
                       project={activeProject}
                       className={cn(
-                        "size-3.5 shrink-0",
+                        "size-3.25 shrink-0 rounded-xs",
                         !activeProject.projectIcon && "text-primary",
                       )}
                     />

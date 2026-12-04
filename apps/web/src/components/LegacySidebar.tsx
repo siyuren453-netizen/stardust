@@ -2850,7 +2850,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             <ProjectFolderMark project={project} name={project.displayName} />
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <span
-                className="truncate text-stardust-body font-medium text-(--glimmer-t2)"
+                className="truncate text-stardust-body text-(--glimmer-t2)"
                 // oxlint-disable-next-line t3code/no-native-title-tooltip -- The legacy sidebar exposes truncated names through a native hover title.
                 title={stardustDisplayText(project.displayName)}
               >
@@ -2863,9 +2863,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
               project.groupedProjectCount > 1 &&
               !isCategoryProjectKey(project.projectKey) &&
               !/(workspace|automation)-collection/.test(project.projectKey) ? (
-                <span className="shrink-0 text-secondary-label text-3xs">
-                  {project.groupedProjectCount}
-                  {uiText("projects")}
+                <span className="shell-folder-count shell-folder-members">
+                  {project.groupedProjectCount} {uiText("projects")}
                 </span>
               ) : null}
             </span>

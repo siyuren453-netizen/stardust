@@ -35,7 +35,10 @@ export function PageTopBar(props: {
       ) : null}
       <div className="flex-1" />
       {props.actions ? (
-        <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+        <div
+          data-page-top-bar-actions=""
+          className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
+        >
           {props.actions}
         </div>
       ) : null}

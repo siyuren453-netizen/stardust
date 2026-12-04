@@ -12,7 +12,7 @@ import {
   CompassIcon,
   EllipsisIcon,
   MessagesSquareIcon,
-  PanelLeftCloseIcon,
+  PanelLeftIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -39,7 +39,6 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -117,9 +116,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <SidebarBrand onBackdrop={backdropVariant !== null} />
       {pillLabel && (
-        <Badge data-environment-identification="pill" size="sm" variant="secondary">
+        <span data-environment-identification="pill" className="shell-stage-chip">
           {pillLabel}
-        </Badge>
+        </span>
       )}
       <div className="shell-brand-extras">
         {isElectron && (
@@ -158,7 +157,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           />
         }
       >
-        <PanelLeftCloseIcon />
+        <PanelLeftIcon />
       </SharedTooltipTrigger>
     </div>
   );

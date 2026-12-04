@@ -95,6 +95,31 @@ html:root:is(
 .shell-brand > [data-slot="sidebar-header-collapse"] {
   margin-inline-start: auto;
   flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.shell-brand > [data-slot="sidebar-header-collapse"] svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+.shell-brand [data-stardust-label] {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.shell-stage-chip {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--glimmer-t2);
+  background: var(--glimmer-seg-on);
 }
 .shell-brand-extras {
   position: absolute;
@@ -141,6 +166,9 @@ html:root:is(
   stroke-width: 1.6;
   color: var(--glimmer-t2);
 }
+.shell-primary-nav a[aria-current="page"] svg {
+  color: var(--glimmer-t1);
+}
 .shell-attention-count {
   margin-left: auto;
   min-width: 20px;
@@ -168,8 +196,13 @@ html:root:is(
   align-items: center;
   gap: 2px;
   padding: 0 2px 0 8px;
-  font-weight: 500;
+  font-weight: 400;
   font-size: 14px;
+}
+.shell-list-heading [data-slot="sidebar-new-thread-pill"] {
+  background: var(--glimmer-hover);
+  color: var(--glimmer-t1);
+  box-shadow: none;
 }
 [data-slot="sidebar-group"]:has(.shell-list-heading) {
   padding-top: 0;
@@ -179,6 +212,8 @@ html:root:is(
   margin-inline: 8px;
 }
 .shell-folder-count {
+  flex: none;
+  white-space: nowrap;
   color: var(--glimmer-t3);
   margin-left: 6px;
   font-weight: 400;
@@ -186,6 +221,12 @@ html:root:is(
 }
 .shell-list-heading .shell-folder-count {
   margin-right: auto;
+}
+.shell-folder-count.shell-folder-members {
+  margin-left: 0;
+}
+.shell-folder-count.shell-folder-members::before {
+  content: "· ";
 }
 .shell-status-bar {
   position: absolute;
@@ -399,4 +440,127 @@ html:root:is(
 
 html:root[data-theme-id="stardust"]:not(.dark) {
   --glimmer-sub: var(--app-theme-chrome);
+}
+
+/* Chat top bar: every action is the mockup's quiet 28px icon button; the split pair reads as one group. */
+[data-glimmer-shell] [data-page-top-bar-actions] {
+  gap: 2px;
+}
+[data-glimmer-shell] [data-page-top-bar-actions] [data-pane-layout-controls] {
+  gap: 2px;
+}
+[data-glimmer-shell]
+  [data-page-top-bar-actions]
+  :is([data-pane-layout-controls] button, button[data-slot="button"]):not(
+    [data-split-workbench-menu]
+  ) {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--glimmer-t2);
+}
+[data-glimmer-shell]
+  [data-page-top-bar-actions]
+  :is([data-pane-layout-controls] button, button[data-slot="button"]):hover {
+  background: var(--glimmer-hover);
+  color: var(--glimmer-t1);
+}
+[data-glimmer-shell]
+  [data-page-top-bar-actions]
+  :is([data-pane-layout-controls] button, button[data-slot="button"]):is(
+    [aria-pressed="true"],
+    [data-pressed]
+  ) {
+  background: var(--glimmer-seg-on);
+  color: var(--glimmer-t1);
+}
+[data-glimmer-shell]
+  [data-page-top-bar-actions]
+  :is([data-pane-layout-controls] button, button[data-slot="button"]):not(
+    [data-split-workbench-menu]
+  )
+  svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+[data-glimmer-shell] [data-page-top-bar-actions] [data-split-workbench-menu] {
+  width: 16px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--glimmer-t3);
+}
+[data-glimmer-shell]
+  [data-page-top-bar-actions]
+  [data-pane-layout-controls]
+  > div:has([data-split-workbench-toggle])::before {
+  content: "";
+  width: 1px;
+  height: 16px;
+  margin: 0 5px 0 3px;
+  background: var(--glimmer-line);
+}
+
+/* A finished plan reads like the mockup's tool rows: one thin bordered 30px line. */
+[data-glimmer-shell] .plan-summary {
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--glimmer-line);
+}
+[data-glimmer-shell] .plan-summary-bar {
+  height: 30px;
+  gap: 8px;
+  padding: 0 12px;
+}
+[data-glimmer-shell] .plan-summary-bar:hover {
+  background: var(--glimmer-hover);
+}
+[data-glimmer-shell] .plan-summary-check {
+  width: 16px;
+  height: 16px;
+  background: transparent;
+  color: var(--glimmer-ok);
+}
+[data-glimmer-shell] .plan-summary-check svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+[data-glimmer-shell] .plan-summary-title {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--glimmer-t2);
+}
+[data-glimmer-shell] .plan-summary-chevron {
+  color: var(--glimmer-t3);
+}
+[data-glimmer-shell] .plan-card {
+  border-radius: 10px;
+}
+[data-glimmer-shell] .plan-bar {
+  height: 34px;
+  border-radius: 10px;
+}
+
+/* Composer footer: the model and the history-compaction toggle read as quiet controls like the mockup. */
+[data-glimmer-shell] [data-chat-composer-footer] [data-chat-provider-model-picker="true"] {
+  font-weight: 400;
+  color: var(--glimmer-t2);
+}
+[data-glimmer-shell] [data-chat-composer-footer] [data-chat-provider-model-picker="true"]:hover {
+  color: var(--glimmer-t1);
+}
+[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed] {
+  font-weight: 400;
+  color: var(--glimmer-t2);
+  background: transparent;
+}
+[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed]:hover {
+  background: var(--glimmer-hover);
+  color: var(--glimmer-t1);
+}
+[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed="true"] {
+  color: var(--glimmer-t1);
 }

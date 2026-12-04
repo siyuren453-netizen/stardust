@@ -1,4 +1,5 @@
 import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
+import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { AgentStatusMark } from "../shell/AgentStatusMark";
 import type { ModelSelection } from "@t3tools/contracts";
 import { useUiText } from "~/i18n/useUiText";
@@ -2325,7 +2326,7 @@ function TurnHeader({
       ) : null}
       <span className="shrink-0 text-sm font-medium">{name}</span>
       <span className="min-w-0 truncate">
-        {model?.name ?? run.modelSelection.model}
+        {model ? getTriggerDisplayModelName(model, provider?.driver) : run.modelSelection.model}
         {effort ? ` · ${uiText(effort)}` : ""}
       </span>
       {createdAt ? (

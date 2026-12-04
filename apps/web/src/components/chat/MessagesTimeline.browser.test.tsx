@@ -320,6 +320,37 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+it("names the agent once in a turn heading, followed by the short model name", async () => {
+  await using screen = await renderTimeline(
+    [message("Found it.", { role: "assistant", runId: "run-1" as never }, "assistant-1")],
+    {
+      approvalsInComposer: true,
+      runs: [
+        {
+          id: "run-1",
+          ordinal: 1,
+          status: "completed",
+          userMessageId: null,
+          providerInstanceId: "claudeAgent",
+          modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+        },
+      ] as unknown as TimelineProps["runs"],
+      providers: [
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude",
+          models: [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+        },
+      ] as unknown as NonNullable<TimelineProps["providers"]>,
+    },
+  );
+  await expect.poll(() => screen.text()).toContain("Found it.");
+  const heading = document.querySelector("[data-chat-turn-heading]");
+  expect(heading?.textContent).toContain("ClaudeOpus 5.5");
+  expect(heading?.textContent).not.toContain("Claude Opus 5.5");
+});
+
 describe("MessagesTimeline work rows", () => {
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();

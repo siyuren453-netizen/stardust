@@ -16,10 +16,10 @@ import {
   type PetPose,
 } from "./petSprites";
 
-export const PET_PIXEL_SIZE = 3;
+export const PET_PIXEL_SIZE = 2;
 const PET_WIDTH_PX = PET_SPRITE_WIDTH * PET_PIXEL_SIZE;
 export const PET_HEIGHT_PX = PET_SPRITE_HEIGHT * PET_PIXEL_SIZE;
-const PET_STACK_STEP_PX = 24;
+const PET_STACK_STEP_PX = PET_HEIGHT_PX - 2 * PET_PIXEL_SIZE;
 export const PET_STAGE_HEIGHT_PX = 122;
 export const MAX_STACK_LAYERS = 4;
 export const BUBBLE_MAX_WIDTH_PX = 180;
