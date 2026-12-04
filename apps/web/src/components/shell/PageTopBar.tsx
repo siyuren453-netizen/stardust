@@ -1,7 +1,8 @@
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
-import type { ReactNode } from "react";
+import { type ReactNode, use } from "react";
 
 import { cn } from "~/lib/utils";
+import { KeepAliveHiddenContext } from "../chat/backgroundThread";
 
 /**
  * The 46px bar every workspace page starts with: title and small tags on the left, the page's own
@@ -15,11 +16,13 @@ export function PageTopBar(props: {
   readonly className?: string;
 }) {
   const Heading = props.titleLevel === 2 ? "h2" : "h1";
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   return (
     <header
       data-page-top-bar=""
       className={cn(
-        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5 [-webkit-app-region:drag]",
+        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5",
+        !keepAliveHidden && "drag-region",
         COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         props.className,
       )}

@@ -36,8 +36,8 @@ import { type CommandHandler, registerCommands } from "./dispatcher";
 const CHAT_ROUTE_ID = "/_chat";
 
 /**
- * New-thread and preview commands, live while a chat route is showing and no
- * modal page (Settings, Usage) covers it. Everything is read at event time, so
+ * New-thread and preview commands, live on every page inside the app shell.
+ * Everything is read at event time, so
  * the scope is registered once instead of re-registering on every store change.
  */
 export function installChatRouteCommands(router: AnyRouter): () => void {

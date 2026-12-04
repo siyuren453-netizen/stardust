@@ -139,20 +139,6 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(panel.button);
   });
 
-  it("moves only between the areas of an open Settings modal", () => {
-    using fixture = setup();
-    fixture.area("sidebar", 0);
-    fixture.area("composer", 2);
-    const modal = fixture.append('<div role="dialog" data-app-modal=""></div>');
-    const nav = fixture.area("settings-nav", 0, modal);
-    const content = fixture.area("settings", 1, modal);
-    nav.button.focus();
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(content.button);
-    expect(fixture.controller.move(1)).toBe(true);
-    expect(document.activeElement).toBe(nav.button);
-  });
-
   it("enters the Settings sections on the open section", () => {
     using fixture = setup();
     const nav = fixture.area("settings-nav", 0);

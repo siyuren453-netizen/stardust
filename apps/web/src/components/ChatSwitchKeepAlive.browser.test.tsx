@@ -168,7 +168,7 @@ function mountStylesheet(): Disposable {
 }
 
 describe("ChatSwitchKeepAlive", () => {
-  it("preserves workspace DOM, timeline viewport, and scrollTop across utility pages, modals, and bounded LRU thread switches", async () => {
+  it("preserves workspace DOM, timeline viewport, and scrollTop across utility pages, Settings, and bounded LRU thread switches", async () => {
     await page.viewport(1440, 900);
     const previousThemeId = document.documentElement.dataset.themeId;
     document.documentElement.dataset.themeId = "stardust";
@@ -313,7 +313,7 @@ describe("ChatSwitchKeepAlive", () => {
       const activeUtilityDragRegions = Array.from(
         activeUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
       );
-      expect(activeUtilityDragRegions.length).toBeGreaterThan(0);
+      expect(activeUtilityDragRegions.length, key).toBeGreaterThan(0);
       expect(activeUtilityDragRegions.some((dragEl) => readAppRegion(dragEl) === "drag")).toBe(
         true,
       );
@@ -366,7 +366,7 @@ describe("ChatSwitchKeepAlive", () => {
     }
 
     // Re-visiting /overview after /metrics & /transfer parked must leave zero parked .drag-region
-    // elements and keep /overview's own header draggable while /settings keeps it visible underneath.
+    // elements, and the Settings page parks /overview without remounting it.
     await act(() => router.navigate({ href: "/overview" }));
     await expect
       .poll(() =>
@@ -389,22 +389,20 @@ describe("ChatSwitchKeepAlive", () => {
     await act(() => router.navigate({ href: "/settings/general" }));
     await expect
       .poll(() =>
-        document
-          .querySelector<HTMLElement>(
-            '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
-          )
-          ?.hasAttribute("inert"),
+        document.querySelector<HTMLElement>(
+          '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="hidden"]',
+        ),
       )
-      .toBe(true);
+      .toBe(utilityDomByKey.get("overview"));
     await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadA.id}` }));
     await expect
       .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
       .not.toBeNull();
 
-    // 2. Modal page (/settings/general): keeps workspace & scroll steady without remounting.
+    // 2. Settings page (/settings/general): parks the workspace and keeps scroll without remounting.
     await act(() => router.navigate({ href: "/settings/general" }));
     await expect
-      .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))
+      .poll(() => document.querySelector('[data-keep-alive-workbench="hidden"]'))
       .not.toBeNull();
     expect(document.querySelector("[data-chat-workspace-root]")).toBe(initialWorkspaceRoot);
 

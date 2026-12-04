@@ -2809,7 +2809,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The collapsed mobile web composer keeps a second controls row inside the card.
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
-  // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
+  // A parked thread's open menu would otherwise float over the page that replaced it.
   const composerMenusClosed = composerControlsHidden || hiddenThread;
   if (composerMenusClosed && isComposerModelPickerOpen) {
     setIsComposerModelPickerOpen(false);

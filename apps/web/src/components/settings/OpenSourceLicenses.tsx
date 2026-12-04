@@ -219,9 +219,6 @@ function LicenseHeaderAction({
             if (event.key !== "Escape") return;
             event.preventDefault();
             event.stopPropagation();
-            // Unmounting the focused input lets the dialog move focus to a control whose
-            // tooltip would swallow the next Esc; the surface keeps Esc closing Settings.
-            event.currentTarget.closest<HTMLElement>("[data-app-modal]")?.focus();
             onQueryChange("");
             onSearchOpenChange(false);
           }}
@@ -284,10 +281,12 @@ export function OpenSourceLicensesPanel() {
               <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
               {title}
             </CollapsibleTrigger>
-            <CollapsiblePanel className="px-9 pb-4 sm:px-10">
-              <pre className="max-w-[76ch] whitespace-pre-wrap break-words font-mono text-xs/5 text-foreground/80">
-                {contents}
-              </pre>
+            <CollapsiblePanel>
+              <div className="px-9 pb-4 sm:px-10">
+                <pre className="max-w-[76ch] whitespace-pre-wrap break-words font-mono text-xs/5 text-foreground/80">
+                  {contents}
+                </pre>
+              </div>
             </CollapsiblePanel>
           </Collapsible>
         ))}

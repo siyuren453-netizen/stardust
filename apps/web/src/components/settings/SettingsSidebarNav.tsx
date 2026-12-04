@@ -65,7 +65,6 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useEnvironments } from "../../state/environments";
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useCustomText } from "../../custom/i18n/customText";
 import { setCompactSettings, usePersonalPreferences } from "../../custom/personalPreferences";
 
@@ -167,7 +166,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const customT = useCustomText();
   const gt = useGT();
   const m = useMessages();
-  const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
   const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
@@ -343,7 +341,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     );
   return (
     <nav
-      {...navArea}
       aria-label={gt("Settings sections")}
       className="flex min-h-0 flex-1 flex-col text-foreground"
     >

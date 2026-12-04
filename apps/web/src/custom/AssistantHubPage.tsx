@@ -68,6 +68,7 @@ import { Button } from "../components/ui/button";
 import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
+import { PageTopBar } from "../components/shell/PageTopBar";
 import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
 import {
   SPECIALIST_PRESETS,
@@ -1341,26 +1342,29 @@ const AssistantHubContent = memo(function AssistantHubContent({
               }}
             />
           ) : (
-            <div className="m-auto w-full max-w-sm space-y-3 px-6 text-center text-sm text-muted-foreground">
-              <p>{t("No assistants yet")}</p>
-              {createBlockedReason ? (
-                <p>{createBlockedReason}</p>
-              ) : (
-                <>
-                  <div className="grid gap-1 text-start">
-                    {presetRows(["butler", ...SPECIALIST_PRESETS])}
-                  </div>
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      void navigate({ to: "/bots", search: { ...search, create: true } })
-                    }
-                  >
-                    {t("New assistant")}
-                  </Button>
-                </>
-              )}
-            </div>
+            <>
+              <PageTopBar title={t("Assistant")} />
+              <div className="m-auto w-full max-w-sm space-y-3 px-6 text-center text-sm text-muted-foreground">
+                <p>{t("No assistants yet")}</p>
+                {createBlockedReason ? (
+                  <p>{createBlockedReason}</p>
+                ) : (
+                  <>
+                    <div className="grid gap-1 text-start">
+                      {presetRows(["butler", ...SPECIALIST_PRESETS])}
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        void navigate({ to: "/bots", search: { ...search, create: true } })
+                      }
+                    >
+                      {t("New assistant")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </>
           )}
         </div>
       </div>

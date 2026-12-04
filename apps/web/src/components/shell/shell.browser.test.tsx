@@ -55,4 +55,20 @@ describe("PageTopBar", () => {
     document.documentElement.style.removeProperty("--wco-caption-right");
     document.documentElement.classList.remove("wco");
   });
+
+  it("drags the window from the bar but not from links and buttons in its tags", async () => {
+    await using screen = await render(
+      <PageTopBar
+        title="总览"
+        tags={<a href="#queue">等你处理</a>}
+        actions={<button>新任务</button>}
+      />,
+    );
+    const region = (element: Element) =>
+      getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
+    const bar = screen.container.querySelector("[data-page-top-bar]")!;
+    expect(region(bar)).toBe("drag");
+    expect(region(screen.getByRole("link", { name: "等你处理" }).element())).toBe("no-drag");
+    expect(region(screen.getByRole("button", { name: "新任务" }).element())).toBe("no-drag");
+  });
 });
