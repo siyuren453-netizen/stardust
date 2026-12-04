@@ -445,6 +445,7 @@ html:root:is(
 }
 [data-app-sidebar] [data-shell-thread]:has(.shell-thread-mark-stack) {
   grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 6px;
 }
 [data-shell-thread]:hover {
   --row-background: var(--glimmer-hover);
@@ -473,14 +474,14 @@ html:root:is(
 .shell-thread-mark-stack {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 .shell-thread-mark-previous {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   opacity: 0.72;
 }
 .shell-thread-subagents {

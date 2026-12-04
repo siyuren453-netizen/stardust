@@ -1219,20 +1219,29 @@ function SidebarSubtaskControl({
     }
   };
   return (
-    <span className="inline-flex shrink-0 items-center gap-0.5" data-thread-selection-safe>
-      <button
-        type="button"
-        className="inline-flex h-4.5 cursor-pointer items-center justify-center rounded-md px-1 hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-        aria-label={uiText("Subtask {count}", { count: total })}
-        aria-expanded={expanded}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggle();
-        }}
-        onContextMenu={(event) => void openMenu(event)}
-      >
-        <ThreadSubagentBadge total={total} running={running} />
-      </button>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5",
+        total === 0 &&
+          "pointer-events-none opacity-0 transition-opacity duration-(--motion-hover) ease-standard group-hover/menu-sub-item:pointer-events-auto group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:pointer-events-auto group-focus-within/menu-sub-item:opacity-100 motion-reduce:transition-none",
+      )}
+      data-thread-selection-safe
+    >
+      {total > 0 ? (
+        <button
+          type="button"
+          className="inline-flex h-4.5 cursor-pointer items-center justify-center rounded-md px-1 hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          aria-label={uiText("Subtask {count}", { count: total })}
+          aria-expanded={expanded}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle();
+          }}
+          onContextMenu={(event) => void openMenu(event)}
+        >
+          <ThreadSubagentBadge total={total} running={running} />
+        </button>
+      ) : null}
       {archived.length ? (
         <button
           type="button"
@@ -1387,7 +1396,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
       data-sidebar="menu-sub"
       data-slot="sidebar-menu-sub"
       data-shell-folder-list=""
-      className="my-0 mr-0 ml-2.5 flex min-w-0 flex-col gap-0.5 overflow-hidden border-l border-sidebar-border/60 py-0.5 pr-0 pl-1.5 group-data-[collapsible=icon]:hidden"
+      className="my-0 mr-0 ml-2 flex min-w-0 flex-col gap-0.5 overflow-hidden border-l border-sidebar-border/60 py-0.5 pr-0 pl-1 group-data-[collapsible=icon]:hidden"
     >
       {shouldShowThreadPanel && showEmptyThreadState ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
