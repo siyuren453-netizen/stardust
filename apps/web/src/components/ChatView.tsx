@@ -4154,6 +4154,7 @@ export default function ChatView(props: ChatViewProps) {
                 variant="ghost-muted"
                 aria-pressed={diffOpen}
                 aria-label={gt("Toggle code changes panel")}
+                data-topbar-diff-toggle=""
                 onClick={onToggleDiffStable}
               />
             }

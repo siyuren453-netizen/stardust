@@ -451,7 +451,7 @@ html:root[data-theme-id="stardust"]:not(.dark) {
 }
 [data-glimmer-shell]
   [data-page-top-bar-actions]
-  :is([data-pane-layout-controls] button, button[data-slot="button"]):not(
+  :is([data-pane-layout-controls] button, [data-topbar-diff-toggle]):not(
     [data-split-workbench-menu]
   ) {
   width: 28px;
@@ -463,13 +463,13 @@ html:root[data-theme-id="stardust"]:not(.dark) {
 }
 [data-glimmer-shell]
   [data-page-top-bar-actions]
-  :is([data-pane-layout-controls] button, button[data-slot="button"]):hover {
+  :is([data-pane-layout-controls] button, [data-topbar-diff-toggle]):hover {
   background: var(--glimmer-hover);
   color: var(--glimmer-t1);
 }
 [data-glimmer-shell]
   [data-page-top-bar-actions]
-  :is([data-pane-layout-controls] button, button[data-slot="button"]):is(
+  :is([data-pane-layout-controls] button, [data-topbar-diff-toggle]):is(
     [aria-pressed="true"],
     [data-pressed]
   ) {
@@ -478,7 +478,7 @@ html:root[data-theme-id="stardust"]:not(.dark) {
 }
 [data-glimmer-shell]
   [data-page-top-bar-actions]
-  :is([data-pane-layout-controls] button, button[data-slot="button"]):not(
+  :is([data-pane-layout-controls] button, [data-topbar-diff-toggle]):not(
     [data-split-workbench-menu]
   )
   svg {
