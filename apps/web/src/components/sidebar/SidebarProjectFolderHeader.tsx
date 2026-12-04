@@ -19,7 +19,7 @@ const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
   unread: "bg-success",
-  working: "bg-info",
+  working: "bg-(--glimmer-ok,var(--success))",
 } as const;
 
 const FOLDER_DOT_LABEL = {
@@ -86,7 +86,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ProjectFolderMark project={group} name={group.displayName} />
-        <span className="min-w-0 truncate text-sm font-medium text-sidebar-foreground/90">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {stardustDisplayText(group.displayName)}
         </span>
         {dot ? (

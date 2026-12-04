@@ -1,21 +1,32 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
 import type { ProjectFaviconProject } from "../ProjectFavicon";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { FolderIcon } from "lucide-react";
+import { FolderIcon, GitForkIcon } from "lucide-react";
 import { useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { readUiLocale } from "../../i18n";
 import { translateSessionError } from "../../i18n/sessionErrorTranslation";
 import { useUiText } from "../../i18n/useUiText";
+import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   resolveSidebarThreadStatus,
   resolveWorkingStartedAt,
   type SidebarThreadStatus,
 } from "../Sidebar.logic";
 import { AgentStatusMark, type AgentStatus } from "./AgentStatusMark";
+
+export interface ThreadListProviderEntry {
+  readonly driverKind: ProviderDriverKind;
+  readonly displayName: string;
+  readonly acpRegistryAgentId?: string | null | undefined;
+  readonly acpRegistryIconUrl?: string | null | undefined;
+}
 
 export function threadListStatus(thread: SidebarThreadSummary): SidebarThreadStatus {
   const status = resolveSidebarThreadStatus(thread);
@@ -34,20 +45,47 @@ export function threadMarkStatus(status: SidebarThreadStatus, unread: boolean): 
 export function ThreadListMark({
   thread,
   provider,
+  providerEntryByInstanceId,
   status,
 }: {
   thread: SidebarThreadSummary;
-  provider: { driverKind: ProviderDriverKind; displayName: string } | null | undefined;
+  provider: ThreadListProviderEntry | null | undefined;
+  providerEntryByInstanceId?: ReadonlyMap<string, ThreadListProviderEntry> | null;
   status: AgentStatus;
 }) {
-  const instance = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  return (
+  const stack = resolveThreadProviderStack(thread);
+  const currentId =
+    stack.at(-1) ?? thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const previousId = stack.length >= 2 ? stack[stack.length - 2] : null;
+  const previousEntry = previousId ? providerEntryByInstanceId?.get(previousId) : null;
+  const mark = (
     <AgentStatusMark
       status={status}
-      driverKind={provider?.driverKind ?? ProviderDriverKind.make(instance)}
-      displayName={provider?.displayName ?? thread.runtime?.providerName ?? instance}
-      className="shell-thread-mark"
+      driverKind={provider?.driverKind ?? ProviderDriverKind.make(currentId)}
+      displayName={provider?.displayName ?? thread.runtime?.providerName ?? currentId}
+      {...(previousId ? {} : { className: "shell-thread-mark" })}
     />
+  );
+
+  if (!previousId) {
+    return mark;
+  }
+
+  return (
+    <span className="shell-thread-mark shell-thread-mark-stack" data-provider-stack="true">
+      <span className="shell-thread-mark-previous">
+        <ProviderInstanceIcon
+          driverKind={previousEntry?.driverKind ?? ProviderDriverKind.make(previousId)}
+          displayName={previousEntry?.displayName ?? previousId}
+          acpRegistryAgentId={previousEntry?.acpRegistryAgentId ?? undefined}
+          acpRegistryIconUrl={previousEntry?.acpRegistryIconUrl ?? undefined}
+          showBadge={false}
+          size="compact"
+          iconClassName="size-3"
+        />
+      </span>
+      {mark}
+    </span>
   );
 }
 
@@ -74,19 +112,80 @@ export function ThreadListTime({
 
 function RunningTime({ thread }: { thread: SidebarThreadSummary }) {
   const text = useUiText();
-  const tick = useNowMinute();
+  const nowMs = useNowSecond();
   const started = resolveWorkingStartedAt(thread);
-  const minutes = started
-    ? Math.max(
-        0,
-        Math.floor(
-          (toServerClock(thread.environmentId, Date.parse(tick + ":00.000Z")) -
-            Date.parse(started)) /
-            60000,
-        ),
-      )
+  if (!started) {
+    return text("Running");
+  }
+  const startedMs = Date.parse(started);
+  const elapsedSeconds = Number.isFinite(startedMs)
+    ? Math.max(0, Math.floor((toServerClock(thread.environmentId, nowMs) - startedMs) / 1000))
     : 0;
-  return minutes >= 1 ? text("Running · {minutes} min elapsed", { minutes }) : text("Running");
+  const hours = Math.floor(elapsedSeconds / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+  if (hours >= 1) {
+    return text("Running · {hours}h {minutes}m elapsed", { hours, minutes });
+  }
+  if (minutes >= 1) {
+    return seconds > 0
+      ? text("Running · {minutes}m {seconds}s elapsed", { minutes, seconds })
+      : text("Running · {minutes} min elapsed", { minutes });
+  }
+  return text("Running · {seconds}s elapsed", { seconds });
+}
+
+export function ThreadSubagentBadge({
+  total,
+  running,
+}: {
+  readonly total: number;
+  readonly running: number;
+}) {
+  const text = useUiText();
+  if (total <= 0) {
+    return null;
+  }
+  if (running > 0) {
+    return (
+      <span
+        className="shell-thread-subagents"
+        data-running="true"
+        data-subagent-total={total}
+        data-subagent-running={running}
+      >
+        <svg
+          ref={observeVisibleAnimation}
+          aria-hidden
+          viewBox="0 0 16 16"
+          fill="none"
+          strokeWidth={1.75}
+          className="size-3 shrink-0 motion-safe:visible-animate-spin"
+        >
+          <circle cx="8" cy="8" r="6.2" className="stroke-(--glimmer-ok,var(--success))/25" />
+          <circle
+            cx="8"
+            cy="8"
+            r="6.2"
+            pathLength={100}
+            className="stroke-(--glimmer-ok,var(--success)) [stroke-dasharray:42_100] [stroke-linecap:round]"
+          />
+        </svg>
+        <span>{text("Subagents {total} · {running} running", { total, running })}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className="shell-thread-subagents"
+      data-running="false"
+      data-subagent-total={total}
+      data-subagent-running={0}
+    >
+      <GitForkIcon className="size-3 shrink-0" aria-hidden />
+      <span>{text("Subagents {total}", { total })}</span>
+    </span>
+  );
 }
 
 export function ThreadStatusLine({

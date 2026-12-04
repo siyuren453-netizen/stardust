@@ -37,6 +37,7 @@ import {
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_MAXIMIZED_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -914,10 +915,25 @@ export const make = Effect.gen(function* () {
       event.preventDefault();
       window.setTitle(environment.displayName);
     });
+    const sendWindowFrameState = () => {
+      if (window.isDestroyed()) return;
+      window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, window.isMaximized());
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, window.isFullScreen());
+    };
     window.on("resize", scheduleBoundsPersist);
     window.on("move", scheduleBoundsPersist);
-    window.on("maximize", scheduleBoundsPersist);
-    window.on("unmaximize", scheduleBoundsPersist);
+    window.on("maximize", () => {
+      scheduleBoundsPersist();
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, true);
+      }
+    });
+    window.on("unmaximize", () => {
+      scheduleBoundsPersist();
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, false);
+      }
+    });
     let hiddenCacheTrimFiber: Fiber.Fiber<void, never> | undefined;
     const cancelHiddenCacheTrim = () => {
       if (hiddenCacheTrimFiber === undefined) return;
@@ -987,19 +1003,23 @@ export const make = Effect.gen(function* () {
         }
       });
     }
+    window.on("enter-full-screen", () => {
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+      }
+    });
+    window.on("leave-full-screen", () => {
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+      }
+    });
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
         const history = window.webContents.navigationHistory;
         if (direction === "left" && history.canGoBack()) history.goBack();
         else if (direction === "right" && history.canGoForward()) history.goForward();
-      });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
-      window.on("leave-full-screen", () => {
-        syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
       });
     }
 
@@ -1059,6 +1079,7 @@ export const make = Effect.gen(function* () {
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      sendWindowFrameState();
     });
     window.webContents.on(
       "did-fail-load",

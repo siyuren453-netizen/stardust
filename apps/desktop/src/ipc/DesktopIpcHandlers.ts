@@ -53,6 +53,7 @@ import {
   getPreferredSystemLanguages,
   getPrimaryPasteEnabled,
   getWindowFullscreenState,
+  getWindowMaximizedState,
   getOnBatteryPower,
   installBatteryPowerForwarding,
   openExternal,
@@ -118,6 +119,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getPreferredSystemLanguages);
   yield* ipc.handleSync(getPrimaryPasteEnabled);
   yield* ipc.handleSync(getWindowFullscreenState);
+  yield* ipc.handleSync(getWindowMaximizedState);
   yield* ipc.handle(getOnBatteryPower);
   yield* installBatteryPowerForwarding();
   yield* ipc.handleSync(getLocalEnvironmentBootstraps);

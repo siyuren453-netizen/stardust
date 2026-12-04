@@ -1,7 +1,7 @@
-// v2: the stored width now includes the 48px icon rail, so older list-only widths would shrink the list.
-export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width_v2";
-const THREAD_SIDEBAR_DEFAULT_WIDTH = 284;
-const THREAD_SIDEBAR_MIN_WIDTH = 256;
+// v3: the 48px PrimaryActivityRail lives outside the resizable thread sidebar again.
+export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width_v3";
+const THREAD_SIDEBAR_DEFAULT_WIDTH = 236;
+const THREAD_SIDEBAR_MIN_WIDTH = 208;
 export const THREAD_MAIN_CONTENT_MIN_WIDTH = 600;
 
 export function resolveThreadSidebarMinimumWidth(brandWidth: number): number {

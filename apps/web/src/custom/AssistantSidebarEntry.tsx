@@ -10,6 +10,7 @@ import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
 import { isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
+import { useUiText } from "../i18n/useUiText";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useThreadShells } from "../state/entities";
 import { threadFamilies } from "../state/threads";
@@ -25,10 +26,25 @@ import {
 import { useAssistantText } from "./i18n/assistantText";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
+import { useSystemMetricsText } from "./i18n/systemMetricsText";
 import { useMultiHostEnvironments, useScopedMultiHostTargets } from "./multiHostEnvironments";
 import { useWebFileTransferBadge } from "./webFileTransferManager";
 
 const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
+
+export const OVERVIEW_LIST_VIEW_PARAM = "list";
+
+const ATTENTION_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn,var(--warning))";
+
+export const ERROR_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-del,var(--destructive))";
+
+const RUNNING_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-ok,var(--success))";
+
+const UNREAD_DOT_CLASS =
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-accent,var(--primary))";
 
 export function isDedicatedDockPath(pathname: string): boolean {
   return (
@@ -328,11 +344,59 @@ function useAssistantSidebarEntryState(enabled: boolean) {
   };
 }
 
-export function usePrimaryNavigationState(options?: { readonly mountActiveFamilies?: boolean }) {
+export interface PrimaryNavigationState {
+  readonly pathname: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly primaryActiveHostId: EnvironmentId | null;
+  readonly isMultiHost: boolean;
+  readonly activeHostBadges: readonly ActiveAssistantHostBadge[];
+  readonly isChat: boolean;
+  readonly isBoard: boolean;
+  readonly isOverviewList: boolean;
+  readonly isOverview: boolean;
+  readonly isBots: boolean;
+  readonly isTransfer: boolean;
+  readonly isSchedule: boolean;
+  readonly isMetrics: boolean;
+  readonly isUsage: boolean;
+  readonly isSettings: boolean;
+  readonly chatShortLabel: string;
+  readonly boardLabel: string;
+  readonly overviewLabel: string;
+  readonly scheduleLabel: string;
+  readonly metricsLabel: string;
+  readonly metricsShortLabel: string;
+  readonly usageLabel: string;
+  readonly boardTooltip: string;
+  readonly overviewTooltip: string;
+  readonly overviewIndicator: OverviewSidebarIndicator | null;
+  readonly overviewDotClass: string | null;
+  readonly assistantUnread: boolean;
+  readonly assistantTooltip: string;
+  readonly assistantIndicator: ButlerSidebarIndicator | null;
+  readonly assistantDotClass: string | null;
+  readonly transferLabel: string;
+  readonly transferTooltip: string;
+  readonly transferActiveCount: number;
+  readonly transferCountLabel: string;
+  readonly transferProgressPercent: number | null;
+  readonly transferHasError: boolean;
+}
+
+export function usePrimaryNavigationState(options?: {
+  readonly mountActiveFamilies?: boolean;
+}): PrimaryNavigationState {
+  const uiText = useUiText();
   const t = useAssistantText();
   const { t: overview } = useOverviewText();
   const { t: fileTransfer } = useFileTransferText();
+  const { t: systemMetrics } = useSystemMetricsText();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const isOverviewListView = useLocation({
+    select: (location) =>
+      (location.search as { readonly view?: unknown } | undefined)?.view ===
+      OVERVIEW_LIST_VIEW_PARAM,
+  });
   const { environmentId, hubStatus, overviewIndicator, isMultiHost, activeHostBadges } =
     useAssistantSidebarEntryState(options?.mountActiveFamilies ?? true);
   const transferBadge = useWebFileTransferBadge();
@@ -348,10 +412,20 @@ export function usePrimaryNavigationState(options?: { readonly mountActiveFamili
   const primaryActiveHostId = activeHostBadges[0]?.environmentId ?? environmentId;
 
   const isOverview = pathname === "/overview";
-  const isBots = pathname === "/bots" || pathname.startsWith("/bots/");
+  const isBoard = isOverview && !isOverviewListView;
+  const isOverviewList = isOverview && isOverviewListView;
+  const isBots = pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms";
   const isTransfer = pathname === "/transfer";
+  const isSchedule = pathname === "/schedule" || pathname === "/settings/scheduled-tasks";
+  const isMetrics = pathname === "/metrics";
+  const isUsage = pathname === "/usage";
+  const isSettings =
+    (pathname === "/settings" || pathname.startsWith("/settings/")) &&
+    pathname !== "/settings/scheduled-tasks";
+  const isChat = !isDedicatedDockPath(pathname);
 
-  const overviewFullLabel = overview("Panoramic board");
+  const boardFullLabel = overview("Panoramic board");
+  const overviewLabel = uiText("Overview");
   const overviewStatusText =
     overviewIndicator?.kind === "attention"
       ? overviewIndicator.count > 1
@@ -362,9 +436,18 @@ export function usePrimaryNavigationState(options?: { readonly mountActiveFamili
           ? t("{count} running", { count: String(overviewIndicator.count) })
           : t("Running")
         : null;
+  const boardTooltip = overviewStatusText
+    ? `${boardFullLabel} · ${overviewStatusText}`
+    : boardFullLabel;
   const overviewTooltip = overviewStatusText
-    ? `${overviewFullLabel} · ${overviewStatusText}`
-    : overviewFullLabel;
+    ? `${overviewLabel} · ${overviewStatusText}`
+    : overviewLabel;
+  const overviewDotClass =
+    overviewIndicator?.kind === "attention"
+      ? ATTENTION_DOT_CLASS
+      : overviewIndicator?.kind === "running"
+        ? RUNNING_DOT_CLASS
+        : null;
   const assistantStatusText =
     assistantIndicator?.kind === "waiting"
       ? assistantIndicator.count > 1
@@ -390,6 +473,16 @@ export function usePrimaryNavigationState(options?: { readonly mountActiveFamili
       ? `${t("Assistant messages")} · ${assistantStatusText} · ${activeHostSummary}`
       : `${t("Assistant messages")} · ${assistantStatusText}`
     : t("Assistant messages");
+  const assistantDotClass =
+    assistantIndicator?.kind === "error"
+      ? ERROR_DOT_CLASS
+      : assistantIndicator?.kind === "waiting"
+        ? ATTENTION_DOT_CLASS
+        : assistantIndicator?.kind === "working"
+          ? RUNNING_DOT_CLASS
+          : assistantIndicator?.kind === "unread"
+            ? UNREAD_DOT_CLASS
+            : null;
   const transferStatusText =
     transferActiveCount > 0
       ? transferProgressPercent !== null
@@ -407,15 +500,38 @@ export function usePrimaryNavigationState(options?: { readonly mountActiveFamili
     pathname,
     environmentId,
     primaryActiveHostId,
+    isMultiHost,
+    activeHostBadges,
+    isChat,
+    isBoard,
+    isOverviewList,
     isOverview,
     isBots,
     isTransfer,
+    isSchedule,
+    isMetrics,
+    isUsage,
+    isSettings,
+    chatShortLabel: overview("Nav chat"),
+    boardLabel: overview("Nav board"),
+    overviewLabel,
+    scheduleLabel: uiText("Scheduled runs"),
+    metricsLabel: systemMetrics("System metrics"),
+    metricsShortLabel: systemMetrics("Nav stats"),
+    usageLabel: uiText("Usage"),
+    boardTooltip,
     overviewTooltip,
     overviewIndicator,
+    overviewDotClass,
     assistantUnread: hubStatus.unreadCount > 0,
     assistantTooltip,
+    assistantIndicator,
+    assistantDotClass,
+    transferLabel,
     transferTooltip,
     transferActiveCount,
     transferCountLabel,
+    transferProgressPercent,
+    transferHasError: transferBadge.hasError,
   };
 }
