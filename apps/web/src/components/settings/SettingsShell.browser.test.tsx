@@ -100,10 +100,12 @@ it("defaults /settings to general, renders Chinese grouped nav, breadcrumbs, uni
   )!;
   expect(Math.round(accountsFirstSection.getBoundingClientRect().width)).toBe(generalWidth);
 
-  // Switch to appearance and verify Appearance themes cards.
+  // Switch to appearance and verify merged Appearance themes cards (no duplicate cards).
   await act(() => router.navigate({ to: "/settings/appearance" }));
   await expect.element(breadcrumbNav).toHaveTextContent("设置/外观");
   await expect.element(page.getByRole("heading", { name: "外观主题", level: 2 })).toBeVisible();
+  expect(page.getByRole("heading", { name: "主题" }).query()).toBeNull();
+  expect(document.querySelectorAll('[data-theme-library-card="stardust"]')).toHaveLength(1);
   const nightVoyageBtn = page.getByRole("button", { name: "夜航 中性石墨 · 默认" });
   const paperBtn = page.getByRole("button", { name: "书页 暖米纸面" });
   await expect.element(nightVoyageBtn).toHaveAttribute("aria-pressed", "true");
