@@ -7,7 +7,6 @@ import type {
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -101,7 +100,7 @@ export function resolveSubagentMetadata(
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
-    ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
+    ? catalogModel.name
     : model
       ? formatModelSlugName(model)
       : resolve(msg("Not reported"));

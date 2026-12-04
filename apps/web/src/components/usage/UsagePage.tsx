@@ -1,3 +1,4 @@
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { useGT, useLocale } from "gt-react";
 import { uiText as copy } from "~/i18n";
@@ -1376,7 +1377,7 @@ function UsageOverview({
                             className="size-2 shrink-0 rounded-xs"
                             style={{ background: PROVIDER_PRESENTATION[model.provider].color }}
                           />
-                          {model.model}
+                          {humanizeModelSlug(model.model) ?? model.model}
                         </button>
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-[3px] max-w-48", rowFigures)}>

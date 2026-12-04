@@ -252,7 +252,7 @@ describe("workflow member rows", () => {
           ],
         },
       ),
-    ).toMatchObject({ model: "Opus 5.5", effort: "Extra High" });
+    ).toMatchObject({ model: "Claude Opus 5.5", effort: "Extra High" });
   });
 
   it("shows a failed agent's error under its prompt", () => {

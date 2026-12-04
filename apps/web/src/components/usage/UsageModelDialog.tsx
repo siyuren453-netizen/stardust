@@ -1,3 +1,4 @@
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { uiText as copy } from "~/i18n";
 import { UsageBusiestHour } from "./UsageBusiestHour";
 
@@ -163,7 +164,7 @@ export function UsageModelDialog({
         onOpenChange={(open) => {
           if (!open) onClose();
         }}
-        title={model.model}
+        title={humanizeModelSlug(model.model) ?? model.model}
         description={`${presentation.label} · ${period} · ${share}`}
       >
         <div className="flex min-w-0 flex-col gap-4">
@@ -273,7 +274,7 @@ export function UsageModelDialog({
               displayName={presentation.label}
               iconClassName="size-5"
             />
-            <DialogTitle>{model.model}</DialogTitle>
+            <DialogTitle>{humanizeModelSlug(model.model) ?? model.model}</DialogTitle>
           </div>
           <DialogDescription>
             {presentation.label}

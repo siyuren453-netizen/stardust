@@ -299,9 +299,7 @@ function CascadingEffortColumn(props: {
       )}
     >
       <div className="shrink-0 px-2 pb-1">
-        <div className="truncate text-2xs font-medium text-foreground">
-          {target.shortName ?? target.name}
-        </div>
+        <div className="truncate text-2xs font-medium text-foreground">{target.name}</div>
         <div className="text-2xs text-muted-foreground">{t("Reasoning effort")}</div>
       </div>
       {descriptor && choices.length >= 2 ? (

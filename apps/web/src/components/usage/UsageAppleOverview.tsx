@@ -26,6 +26,7 @@ import {
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { UsageDetailsSheet } from "./UsageDetailsSheet";
@@ -1056,7 +1057,7 @@ export function V9CostDashboard({
           return {
             key,
             provider: model.provider,
-            name: model.model,
+            name: humanizeModelSlug(model.model) ?? model.model,
             costUsd: model.costUsd,
             shownCost: unknown ? copy("Unpriced") : formatUsd(model.costUsd),
             share: modelShare(model, "cost"),
@@ -1537,7 +1538,7 @@ export function V9CostDashboard({
                       {
                         percent: `${(saveRate * 100).toFixed(1)}%`,
                         savings: formatUsdCompact(savedUsd),
-                        model: topModel.model,
+                        model: humanizeModelSlug(topModel.model) ?? topModel.model,
                         share: formatPercent(topModel.costShare),
                       },
                     )
@@ -2220,7 +2221,9 @@ export function V9TokensDashboard({
                     <tr
                       key={key}
                       tabIndex={0}
-                      aria-label={copy("View details for {model}", { model: model.model })}
+                      aria-label={copy("View details for {model}", {
+                        model: humanizeModelSlug(model.model) ?? model.model,
+                      })}
                       onClick={() => onSelectModel(key)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -2235,7 +2238,7 @@ export function V9TokensDashboard({
                       <td>
                         <span data-ctv9="rank-name-cell">
                           <V9BrandLogo provider={model.provider} />
-                          <b>{model.model}</b>
+                          <b>{humanizeModelSlug(model.model) ?? model.model}</b>
                         </span>
                       </td>
                       <td data-align="right" data-ctv9-num>

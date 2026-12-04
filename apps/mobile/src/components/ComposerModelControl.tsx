@@ -65,7 +65,6 @@ export function ComposerModelControl(props: {
         showBadge: badge.showBadge,
       })
     : null;
-  const shortLabel = props.modelOption?.shortName ?? label;
   const poolBadgeText = isPooledCodex ? tPool("Smart pool") : null;
   const textClassName =
     props.size === "large" ? "text-sm text-foreground-muted" : "text-xs text-foreground-muted";
@@ -105,14 +104,14 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={providerNameLabel ?? shortLabel}
+      label={providerNameLabel ?? label}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (
           <Text className={textClassName} numberOfLines={1}>
-            {shortLabel}
+            {label}
             {summary ? ` · ${summary}` : ""}
           </Text>
         ) : isPooledCodex ? (

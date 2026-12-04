@@ -1,6 +1,7 @@
 import { glimmerPalettes, isGlimmerPalette, type GlimmerPaletteId } from "./glimmerPalettes";
 import {
   BUILT_IN_THEMES,
+  DESKTOP_THEMES,
   IRIS_THEME,
   RAINY_WINDOW_THEME,
   T3_CHAT_THEME,
@@ -38,14 +39,23 @@ export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
+function glimmerThemeOption(id: GlimmerPaletteId) {
+  const theme = DESKTOP_THEMES.find((candidate) => candidate.id === id);
+  return {
+    id,
+    label: theme?.label ?? id,
+    ...(theme?.labelZh ? { labelZh: theme.labelZh } : {}),
+  };
+}
+
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
   readonly label: string;
   readonly labelZh?: string;
 }> = [
-  { id: "stardust", label: "Night Voyage" },
-  { id: "glimmer-paper", label: "Paper" },
-  { id: "glimmer-celadon", label: "Celadon" },
+  glimmerThemeOption("stardust"),
+  glimmerThemeOption("glimmer-paper"),
+  glimmerThemeOption("glimmer-celadon"),
   {
     id: DEFAULT_MOBILE_THEME_ID,
     label: RAINY_WINDOW_THEME.label,
