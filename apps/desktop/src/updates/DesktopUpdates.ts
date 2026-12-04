@@ -39,6 +39,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
+import { downloadProgressMilestone } from "../electron/StardustUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -377,8 +378,8 @@ function shouldBroadcastDownloadProgress(
     return true;
   }
 
-  const previousStep = Math.floor(currentPercent / 10);
-  const nextStep = Math.floor(nextPercent / 10);
+  const previousStep = downloadProgressMilestone(currentPercent);
+  const nextStep = downloadProgressMilestone(nextPercent);
   return nextStep !== previousStep || nextPercent === 100;
 }
 
@@ -1405,7 +1406,7 @@ export const make = Effect.gen(function* () {
           if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
             yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
           }
-          const milestone = percent - (percent % 10);
+          const milestone = downloadProgressMilestone(progress.percent);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
           if (milestone > lastLoggedMilestone) {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, milestone);

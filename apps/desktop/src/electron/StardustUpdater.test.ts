@@ -71,6 +71,7 @@ function makeStreamResponse(options: {
   readonly headers?: Record<string, string>;
   readonly chunks: ReadonlyArray<Buffer | Uint8Array>;
   readonly failAfterChunks?: Error;
+  readonly beforeChunk?: () => void;
 }): StardustFetchResponse {
   const status = options.status ?? 200;
   const headerMap = new Map(
@@ -82,6 +83,7 @@ function makeStreamResponse(options: {
       if (index < options.chunks.length) {
         const chunk = options.chunks[index]!;
         index += 1;
+        options.beforeChunk?.();
         controller.enqueue(new Uint8Array(chunk));
         return;
       }
@@ -145,13 +147,19 @@ function createUpdaterFixture(options: {
   ) => Promise<StardustFetchResponse>;
   readonly releaseJson?: () => unknown;
   readonly checkActiveWork?: () => Promise<ActiveWorkSummary>;
+  readonly now?: () => number;
 }) {
   const cacheRoot =
     options.cacheRoot ?? NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "stardust-updater-"));
   if (options.cacheRoot === undefined) temporaryDirs.push(cacheRoot);
   const sleeps: number[] = [];
   const requestHeaders: Array<Record<string, string>> = [];
-  const progressEvents: Array<{ percent: number; transferred: number; total: number }> = [];
+  const progressEvents: Array<{
+    percent: number;
+    transferred: number;
+    total: number;
+    bytesPerSecond: number;
+  }> = [];
   let downloadAttempt = 0;
   let quitCount = 0;
   let startCount = 0;
@@ -171,7 +179,7 @@ function createUpdaterFixture(options: {
         quitCount += 1;
       },
       onWillQuit: () => () => {},
-      now: () => 1_000,
+      now: options.now ?? (() => 1_000),
       sleep: async (ms) => {
         sleeps.push(ms);
       },
@@ -199,7 +207,7 @@ function createUpdaterFixture(options: {
     downloadAttempts: () => downloadAttempt,
     subscribeProgress: service.on(
       "download-progress",
-      (progress: { percent: number; transferred: number; total: number }) => {
+      (progress: (typeof progressEvents)[number]) => {
         progressEvents.push(progress);
       },
     ),
@@ -264,7 +272,10 @@ describe("StardustUpdater resilience and active-work protection", () => {
             if (attempt === 1) {
               return makeStreamResponse({
                 status: 200,
-                chunks: [FULL_PAYLOAD.subarray(0, splitAt)],
+                chunks: [
+                  FULL_PAYLOAD.subarray(0, splitAt - 1),
+                  FULL_PAYLOAD.subarray(splitAt - 1, splitAt),
+                ],
                 failAfterChunks: new Error("ECONNRESET"),
               });
             }
@@ -289,6 +300,9 @@ describe("StardustUpdater resilience and active-work protection", () => {
         expect(fixture.requestHeaders[0]?.Range).toBeUndefined();
         expect(fixture.requestHeaders[1]?.Range).toBe(`bytes=${splitAt}-`);
         expect(fixture.progressEvents.map((p) => p.transferred)).toEqual([
+          0,
+          splitAt - 1,
+          splitAt,
           splitAt,
           FULL_PAYLOAD.length,
         ]);
@@ -329,6 +343,12 @@ describe("StardustUpdater resilience and active-work protection", () => {
 
         expect(fixture.downloadAttempts()).toBe(2);
         expect(fixture.sleeps).toEqual([1_000]);
+        expect(fixture.progressEvents.map(({ transferred }) => transferred)).toEqual([
+          0,
+          splitAt,
+          30,
+          FULL_PAYLOAD.length,
+        ]);
         const finalFile = findDownloadedAsset(fixture.cacheRoot, ASSET_NAME);
         expect(NodeFS.readFileSync(finalFile)).toEqual(FULL_PAYLOAD);
         expect(fixture.progressEvents.at(-1)).toMatchObject({
@@ -336,6 +356,78 @@ describe("StardustUpdater resilience and active-work protection", () => {
           transferred: FULL_PAYLOAD.length,
           total: FULL_PAYLOAD.length,
         });
+      }),
+    ),
+  );
+
+  it.effect(
+    "coalesces 2816 chunks into 11 progress events and completes with the verified file",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const payload = Buffer.alloc(2816, 97);
+          const sha256 = NodeCrypto.createHash("sha256").update(payload).digest("hex");
+          const chunks = Array.from(payload, (byte) => Uint8Array.of(byte));
+          let now = 0;
+          const fixture = createUpdaterFixture({
+            releaseJson: () => makeReleaseJson({ size: payload.length, sha256 }),
+            now: () => now,
+            handleDownload: async () =>
+              makeStreamResponse({
+                chunks,
+                beforeChunk: () => {
+                  now += 1_000;
+                },
+              }),
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(fixture.dispose));
+          yield* fixture.subscribeProgress;
+          const downloaded: string[] = [];
+          yield* fixture.service.on("update-downloaded", (info: { downloadedFile: string }) => {
+            expect(fixture.progressEvents.at(-1)?.percent).toBe(100);
+            downloaded.push(info.downloadedFile);
+          });
+
+          yield* fixture.service.checkForUpdates;
+          yield* fixture.service.downloadUpdate;
+
+          expect(fixture.progressEvents.map(({ percent }) => Math.floor(percent / 10))).toEqual(
+            Array.from({ length: 11 }, (_, index) => index),
+          );
+          expect(fixture.progressEvents[0]).toMatchObject({ transferred: 0, bytesPerSecond: 0 });
+          expect(fixture.progressEvents.at(-1)).toMatchObject({
+            transferred: payload.length,
+            bytesPerSecond: 1,
+          });
+          expect(downloaded).toHaveLength(1);
+          expect(
+            NodeCrypto.createHash("sha256")
+              .update(NodeFS.readFileSync(downloaded[0]!))
+              .digest("hex"),
+          ).toBe(sha256);
+        }),
+      ),
+  );
+
+  it.effect("reports the last block but never completes an update with a bad digest", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = createUpdaterFixture({
+          handleDownload: async () =>
+            makeStreamResponse({ chunks: [Buffer.alloc(FULL_PAYLOAD.length)] }),
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(fixture.dispose));
+        yield* fixture.subscribeProgress;
+        let completed = false;
+        yield* fixture.service.on("update-downloaded", () => {
+          completed = true;
+        });
+        yield* fixture.service.checkForUpdates;
+        const result = yield* Effect.exit(fixture.service.downloadUpdate);
+        expect(extractStardustError(result)?.code).toBe("digest-mismatch");
+        expect(fixture.progressEvents.map(({ percent }) => percent)).toEqual([0, 100]);
+        expect(completed).toBe(false);
+        expect(findAllDownloadedAssets(fixture.cacheRoot, ASSET_NAME)).toEqual([]);
       }),
     ),
   );

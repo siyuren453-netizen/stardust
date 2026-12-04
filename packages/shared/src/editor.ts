@@ -1,4 +1,5 @@
 import type { EDITORS } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -7,9 +8,96 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
-import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
+import {
+  CommandResolutionCache,
+  isCommandAvailable,
+  makePathDirectoryListings,
+  PathDirectoryListings,
+  resolveCommandPath,
+  resolveCommandPaths,
+} from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
+
+const makeWindowsEditorSearch = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directories = yield* Cache.makeWith(
+    (directory: string) =>
+      fs.readDirectory(directory).pipe(
+        Effect.map((entries) => ({
+          entries,
+          names: entries.map((entry) => entry.toUpperCase().toLowerCase()),
+        })),
+      ),
+    { capacity: Infinity, requireServicesAt: "lookup" },
+  );
+  const pathEntries = new Set(
+    (env.PATH ?? env.Path ?? env.path ?? "")
+      .split(";")
+      .map((entry) => entry.trim().replace(/^"+|"+$/g, ""))
+      .filter(Boolean),
+  );
+  const mayContain = (directory: string, command: string) =>
+    Cache.get(directories, directory).pipe(
+      Effect.map(({ names }) => {
+        const name = command.toLowerCase();
+        return names.some((entry) => entry === name || entry.startsWith(`${name}.`));
+      }),
+      Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+    );
+  return {
+    fileSystem: FileSystem.FileSystem.of({
+      ...fs,
+      readDirectory: Effect.fnUntraced(function* (
+        directory: string,
+        options?: { readonly recursive?: boolean | undefined },
+      ) {
+        if (options?.recursive) return yield* fs.readDirectory(directory, options);
+        return (yield* Cache.get(directories, directory)).entries;
+      }),
+    }),
+    // The shell resolver still verifies the entry, extension order and case-sensitive directories.
+    mayContainPath: (candidate: string) =>
+      mayContain(path.dirname(candidate), path.basename(candidate)),
+    mayContainCommand: (command: string) =>
+      Effect.findFirst(pathEntries, (directory) =>
+        path.isAbsolute(directory) ? mayContain(directory, command) : Effect.succeed(true),
+      ).pipe(Effect.map(Option.isSome)),
+  };
+});
+
+export const probeAvailableEditors = Effect.fn("editor.probeAvailableEditors")(function* (
+  editors: ReadonlyArray<Editor>,
+  env: NodeJS.ProcessEnv,
+) {
+  const platform = yield* HostProcess.Platform;
+  const pathExt =
+    env.PATHEXT ??
+    Object.entries(env).find(
+      ([key, value]) => key.toUpperCase() === "PATHEXT" && value !== undefined,
+    )?.[1];
+  // Unusual PATHEXT values can name entries the directory snapshot cannot safely rule out.
+  const search =
+    platform === "win32" &&
+    (pathExt === undefined || /^[\w.;+\- \t]*$/u.test(pathExt)) &&
+    !pathExt?.split(";").some((extension) => extension.trim().endsWith("."))
+      ? yield* makeWindowsEditorSearch(env)
+      : undefined;
+  const probe = Effect.filter(
+    editors,
+    (editor) => resolveEditorCommand(editor, env, search).pipe(Effect.map(Option.isSome)),
+    { concurrency: 8 },
+  );
+  return yield* search
+    ? probe.pipe(
+        Effect.provideService(FileSystem.FileSystem, search.fileSystem),
+        // Directory snapshots taken for one probe must not seed the process-wide resolver caches.
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+        Effect.provideService(CommandResolutionCache, new Map()),
+      )
+    : probe;
+});
 
 // The nearest Zed folder identifies the channel, even below a user named zedpreview.
 const isPrereleaseZedPath = (filePath: string) => {
@@ -65,6 +153,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
   env: NodeJS.ProcessEnv,
+  search?: Effect.Success<ReturnType<typeof makeWindowsEditorSearch>>,
 ) {
   if (editor.commands === null) return Option.none();
   const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
@@ -77,6 +166,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
     for (const command of editor.commands) {
+      if (search && !(yield* search.mayContainCommand(command))) continue;
       const matches = yield* resolveCommandPaths(command, { env, until: isStable });
       const stable = matches.find(isStable);
       // Bypass PATH only when stable is behind a prerelease install.
@@ -89,6 +179,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
   } else if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
+      if (search && !(yield* search.mayContainCommand(command))) continue;
       if (yield* isCommandAvailable(command, { env })) return Option.some({ command, baseArgs });
     }
   }
@@ -220,6 +311,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const probeZed = editor.id === "zed" && platform !== "win32";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
+    if (search && !(yield* search.mayContainPath(candidate))) continue;
     // An earlier PATH entry can hold OpenZFS zed or the Cursor Agent CLI's cursor script.
     const matches =
       (probeZed || probeCursor) && candidate === command

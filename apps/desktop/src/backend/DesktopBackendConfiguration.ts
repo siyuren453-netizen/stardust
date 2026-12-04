@@ -941,7 +941,10 @@ export const make = Effect.gen(function* () {
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     // Providers with instance overrides capture their environment when the backend starts.
-    const shellEnvironmentPrepared = yield* shellEnvironment.awaitDiscovery;
+    // The local backend receives the refreshed environment over its telemetry descriptor.
+    const shellEnvironmentPrepared =
+      (environment.platform === "win32" && (yield* shellEnvironment.installIntoProcess)) ||
+      (yield* shellEnvironment.awaitDiscovery);
     // Re-read on each restart so a proxy switched on after launch reaches the next backend.
     const proxyEnv = Option.isSome(systemProxy) ? yield* systemProxy.value.backendEnvPatch : {};
     return yield* resolvePrimaryStartConfig({

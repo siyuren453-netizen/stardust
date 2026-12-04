@@ -37,6 +37,8 @@ const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
 const DOWNLOAD_MAX_RETRIES = 3;
 const DOWNLOAD_RETRY_BASE_DELAY_MS = 1_000;
 
+export const downloadProgressMilestone = (percent: number) => Math.floor(percent / 10) * 10;
+
 export interface StardustFetchResponse {
   readonly ok: boolean;
   readonly status: number;
@@ -224,17 +226,19 @@ async function writePartialMeta(metaPath: string, release: StardustRelease): Pro
   await NodeFS.promises.writeFile(metaPath, JSON.stringify(payload), "utf8");
 }
 
+interface DownloadProgress {
+  readonly percent: number;
+  readonly transferred: number;
+  readonly total: number;
+  readonly bytesPerSecond: number;
+}
+
 async function downloadAttempt(options: {
   readonly fetch: StardustUpdaterDeps["fetch"];
   readonly url: string;
   readonly filePath: string;
   readonly expectedSize: number;
-  readonly onProgress: (progress: {
-    percent: number;
-    transferred: number;
-    total: number;
-    bytesPerSecond: number;
-  }) => void;
+  readonly onProgress: (progress: DownloadProgress, boundary?: boolean) => void;
   readonly now: () => number;
 }): Promise<DownloadAttemptFailure | null> {
   const existingBytes = await readExistingFileSize(options.filePath);
@@ -247,12 +251,10 @@ async function downloadAttempt(options: {
     };
   }
   if (existingBytes === options.expectedSize && options.expectedSize > 0) {
-    options.onProgress({
-      percent: 100,
-      transferred: existingBytes,
-      total: options.expectedSize,
-      bytesPerSecond: 0,
-    });
+    options.onProgress(
+      { percent: 100, transferred: existingBytes, total: options.expectedSize, bytesPerSecond: 0 },
+      true,
+    );
     return null;
   }
 
@@ -272,6 +274,7 @@ async function downloadAttempt(options: {
 
   let output: NodeFS.WriteStream | undefined;
   let closed: Promise<void> | undefined;
+  let lastChunk: DownloadProgress | undefined;
   try {
     let response: StardustFetchResponse;
     try {
@@ -347,6 +350,10 @@ async function downloadAttempt(options: {
     const startedAt = options.now();
     let received = 0;
     let transferred = startOffset;
+    options.onProgress(
+      { percent: (startOffset / total) * 100, transferred: startOffset, total, bytesPerSecond: 0 },
+      true,
+    );
     const reader = response.body.getReader();
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
@@ -379,12 +386,13 @@ async function downloadAttempt(options: {
         output!.write(chunk.value, (error) => (error ? reject(error) : resolve())),
       );
       const elapsedSeconds = Math.max(0.001, (options.now() - startedAt) / 1000);
-      options.onProgress({
+      lastChunk = {
         percent: (transferred / total) * 100,
         transferred,
         total,
         bytesPerSecond: Math.round(received / elapsedSeconds),
-      });
+      };
+      options.onProgress(lastChunk);
     }
     if (transferred !== total) {
       return {
@@ -403,6 +411,7 @@ async function downloadAttempt(options: {
     controller.abort();
     if (output) {
       output.end();
+      if (lastChunk) options.onProgress(lastChunk, true);
       await closed;
     }
   }
@@ -413,19 +422,29 @@ async function downloadToFile(options: {
   readonly url: string;
   readonly filePath: string;
   readonly expectedSize: number;
-  readonly onProgress: (progress: {
-    percent: number;
-    transferred: number;
-    total: number;
-    bytesPerSecond: number;
-  }) => void;
+  readonly onProgress: (progress: DownloadProgress) => void;
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
 }): Promise<void> {
   let retryCount = 0;
   let backoffCount = 0;
+  let published: DownloadProgress | undefined;
+  const onProgress = (progress: DownloadProgress, boundary = false) => {
+    // A retried response can start over when the server ignores Range.
+    if (published) {
+      if (progress === published || progress.transferred < published.transferred) return;
+      if (
+        !boundary &&
+        downloadProgressMilestone(progress.percent) === downloadProgressMilestone(published.percent)
+      ) {
+        return;
+      }
+    }
+    published = progress;
+    options.onProgress(progress);
+  };
   for (;;) {
-    const failure = await downloadAttempt(options);
+    const failure = await downloadAttempt({ ...options, onProgress });
     if (!failure) return;
     if (failure.resetPartial) {
       await NodeFS.promises.rm(options.filePath, { force: true }).catch(() => {});
