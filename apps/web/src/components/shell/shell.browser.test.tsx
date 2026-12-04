@@ -36,6 +36,7 @@ describe("AgentStatusMark", () => {
 
 describe("PageTopBar", () => {
   it("keeps actions clear of the Windows caption buttons", async () => {
+    document.documentElement.classList.add("wco");
     document.documentElement.style.setProperty("--wco-caption-right", "138px");
     await using screen = await render(
       <div style={{ width: 670 }}>
@@ -52,5 +53,6 @@ describe("PageTopBar", () => {
       bar.getBoundingClientRect().right - action.getBoundingClientRect().right,
     ).toBeGreaterThanOrEqual(138);
     document.documentElement.style.removeProperty("--wco-caption-right");
+    document.documentElement.classList.remove("wco");
   });
 });

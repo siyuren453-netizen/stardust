@@ -16,8 +16,7 @@ export function PageTopBar(props: {
     <header
       data-page-top-bar=""
       className={cn(
-        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pl-4.5 [-webkit-app-region:drag]",
-        "pr-(--workspace-native-controls-inset)",
+        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5 [-webkit-app-region:drag]",
         props.className,
       )}
     >
@@ -31,6 +30,7 @@ export function PageTopBar(props: {
           {props.actions}
         </div>
       ) : null}
+      <div aria-hidden className="w-(--workspace-native-controls-inset) shrink-0" />
     </header>
   );
 }
