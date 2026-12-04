@@ -73,6 +73,15 @@ describe("mobile themes", () => {
       }
     },
   );
+  it("aligns the legacy rainy-window default theme onto Night Voyage graphite tokens", () => {
+    for (const appearance of ["light", "dark"] as const) {
+      for (const platform of ["ios", "android"] as const) {
+        expect(
+          getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, appearance, platform),
+        ).toEqual(getMobileThemeRuntimeVariables("stardust", appearance, platform));
+      }
+    }
+  });
   it("declares every runtime theme variable in the static stylesheet", () => {
     const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(
@@ -86,37 +95,44 @@ describe("mobile themes", () => {
   it.each(MOBILE_THEME_IDS)("uses the web color roles for %s in both appearances", (themeId) => {
     const mobileThemes = [RAINY_WINDOW_THEME, T3_CHAT_THEME, ...BUILT_IN_THEMES, IRIS_THEME];
     for (const appearance of ["light", "dark"] as const) {
-      const theme = mobileThemes.find((candidate) => candidate.id === themeId);
-      const colors = theme
-        ? getThemeColorsForAppearance(theme, appearance)!
-        : appearance === "dark"
-          ? T3_CODE_DARK_THEME_COLORS
-          : T3_CODE_LIGHT_THEME_COLORS;
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)
           : getMobileThemeVariables(themeId, appearance);
-      expect(variables["--color-screen"]).toBe(themeColorToNativeColor(colors.canvas));
-      expect(variables["--color-thread-canvas"]).toBe(variables["--color-screen"]);
-      expect(variables["--color-drawer"]).toBe(themeColorToNativeColor(colors.sidebar));
-      expect(variables["--color-thread-hover"]).toBe(
-        themeColorToNativeColor(colors.sidebarRowHover),
-      );
-      expect(variables["--color-card"]).toBe(themeColorToNativeColor(colors.surface));
-      expect(variables["--color-composer-surface"]).toBe(
-        themeColorWithAlpha(variables["--color-grouped-card"], appearance === "dark" ? 0.9 : 0.94),
-      );
-      expect(variables["--color-thread-selected"]).toBe(
-        themeColorToNativeColor(colors.sidebarRowActive),
-      );
-      expect(variables["--color-thread-selected-foreground"]).toBe(
-        themeColorToNativeColor(colors.sidebarForeground),
-      );
-      expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
-      if (themeId !== "t3-code") {
-        expect(variables["--color-user-bubble"]).toBe(
-          themeColorToNativeColor(colors.messageSurface),
+      if (themeId === DEFAULT_MOBILE_THEME_ID) {
+        expect(variables).toEqual(getMobileThemeVariables("stardust", appearance));
+      } else {
+        const theme = mobileThemes.find((candidate) => candidate.id === themeId);
+        const colors = theme
+          ? getThemeColorsForAppearance(theme, appearance)!
+          : appearance === "dark"
+            ? T3_CODE_DARK_THEME_COLORS
+            : T3_CODE_LIGHT_THEME_COLORS;
+        expect(variables["--color-screen"]).toBe(themeColorToNativeColor(colors.canvas));
+        expect(variables["--color-thread-canvas"]).toBe(variables["--color-screen"]);
+        expect(variables["--color-drawer"]).toBe(themeColorToNativeColor(colors.sidebar));
+        expect(variables["--color-thread-hover"]).toBe(
+          themeColorToNativeColor(colors.sidebarRowHover),
         );
+        expect(variables["--color-card"]).toBe(themeColorToNativeColor(colors.surface));
+        expect(variables["--color-composer-surface"]).toBe(
+          themeColorWithAlpha(
+            variables["--color-grouped-card"],
+            appearance === "dark" ? 0.9 : 0.94,
+          ),
+        );
+        expect(variables["--color-thread-selected"]).toBe(
+          themeColorToNativeColor(colors.sidebarRowActive),
+        );
+        expect(variables["--color-thread-selected-foreground"]).toBe(
+          themeColorToNativeColor(colors.sidebarForeground),
+        );
+        expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
+        if (themeId !== "t3-code") {
+          expect(variables["--color-user-bubble"]).toBe(
+            themeColorToNativeColor(colors.messageSurface),
+          );
+        }
       }
       expect(
         contrastRatio(variables["--color-foreground"], variables["--color-screen"]),
@@ -210,7 +226,7 @@ describe("mobile themes", () => {
               `${appearance}: ${role} on Android header`,
             ).toBeGreaterThanOrEqual(4.5);
           }
-          if (appearance === "dark") {
+          if (appearance === "dark" && themeId !== DEFAULT_MOBILE_THEME_ID) {
             for (const surface of [variables["--color-screen"], header]) {
               expect(
                 contrastRatio(group, surface),

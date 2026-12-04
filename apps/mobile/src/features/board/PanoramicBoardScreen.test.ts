@@ -348,19 +348,19 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(BOARD_HORIZONTAL_INSET).toBe(16);
     expect(MIN_TOUCH_TARGET_HEIGHT).toBeGreaterThanOrEqual(44);
 
-    // WCAG 2.1 AA exact palette verification.
+    // WCAG 2.1 AA exact palette verification (graphite Night Voyage / Glimmer tokens).
     const light = getGlimmerDepthTokens("light");
     const dark = getGlimmerDepthTokens("dark");
-    expect(light.warn).toBe("#9A4306");
-    expect(dark.warn).toBe("#FBBF24");
-    expect(light.bad).toBe("#B91C1C");
-    expect(dark.bad).toBe("#F97066");
-    expect(light.lampText).toBe("#0066CC");
-    expect(dark.lampText).toBe("#3B9EFF");
-    expect(light.t3).toBe("#5E6674");
-    expect(dark.t3).toBe("#858E9E");
-    expect(light.t4).toBe("#8891A0");
-    expect(dark.t4).toBe("#555E6E");
+    expect(light.warn).toBe("#92400E");
+    expect(dark.warn).toBe("#F0B44C");
+    expect(light.bad).toBe("#DC2626");
+    expect(dark.bad).toBe("#F26B60");
+    expect(light.lampText).toBe("#2563EB");
+    expect(dark.lampText).toBe("#6EA2FF");
+    expect(light.t3).toBe("#76787F");
+    expect(dark.t3).toBe("#868990");
+    expect(light.t4).toBe("#90939B");
+    expect(dark.t4).toBe("#696C74");
 
     // Android WorkspaceAppBar fixes rainy-window transparency and action.selected highlight.
     expect(androidBarSource).toContain('isRainyWindow ? "bg-transparent" : "bg-header"');

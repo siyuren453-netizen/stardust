@@ -12,6 +12,8 @@ export interface ListRowContentProps {
   readonly label: string;
   readonly description?: string;
   readonly detail?: string;
+  /** Static online/connection dot drawn beside detail. */
+  readonly detailDotColor?: string;
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
   readonly disabled?: boolean;
@@ -23,6 +25,7 @@ export function ListRowLayout({
   label,
   description,
   detail,
+  detailDotColor,
   meta,
   disabled,
   accessory,
@@ -64,21 +67,49 @@ export function ListRowLayout({
           </AppText>
         ) : null}
         {meta}
-        {detail && stackDetail ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
-            {detail}
-          </AppText>
+        {(detail || detailDotColor) && stackDetail ? (
+          <View className="flex-row items-center gap-1.5">
+            {detailDotColor ? (
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 3.5,
+                  backgroundColor: detailDotColor,
+                }}
+              />
+            ) : null}
+            {detail ? (
+              <AppText textRole="footnote" className="text-foreground-muted">
+                {detail}
+              </AppText>
+            ) : null}
+          </View>
         ) : null}
       </View>
-      {detail && !stackDetail ? (
-        <AppText
-          textRole="footnote"
-          className="max-w-[40%] shrink text-right text-foreground-muted"
-          numberOfLines={1}
-          ellipsizeMode="middle"
-        >
-          {detail}
-        </AppText>
+      {(detail || detailDotColor) && !stackDetail ? (
+        <View className="max-w-[44%] shrink flex-row items-center justify-end gap-1.5">
+          {detailDotColor ? (
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: detailDotColor,
+              }}
+            />
+          ) : null}
+          {detail ? (
+            <AppText
+              textRole="footnote"
+              className="shrink text-right text-foreground-muted"
+              numberOfLines={1}
+              ellipsizeMode="middle"
+            >
+              {detail}
+            </AppText>
+          ) : null}
+        </View>
       ) : null}
       {accessory}
     </View>

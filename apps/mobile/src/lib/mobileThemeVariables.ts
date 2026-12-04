@@ -56,21 +56,15 @@ function platformThemeVariables(
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  if (isGlimmerPalette(themeId)) return getMobileThemeVariables(themeId, appearance);
-  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  if (isGlimmerPalette(themeId) || themeId === DEFAULT_MOBILE_THEME_ID) {
+    return getMobileThemeVariables(themeId, appearance);
+  }
+  const usesDefaultPalette = themeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]
     : getMobileThemeVariables(themeId, appearance);
-  const darkDefaultAndroidFrame =
-    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark" && platform === "android";
   const frame = themeColorWithAlpha(
-    variables[
-      darkDefaultAndroidFrame
-        ? "--color-screen"
-        : usesDefaultPalette
-          ? "--color-row-hover"
-          : "--color-drawer"
-    ],
+    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,
   );
   if (platform === "ios" && usesDefaultPalette && appearance === "light") {

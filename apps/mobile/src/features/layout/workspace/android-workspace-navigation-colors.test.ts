@@ -55,29 +55,31 @@ describe("Android workspace navigation colors", () => {
     }
   });
 
-  it("aligns rainy-window navigation bar surfaces to #0A0B0E (matte black) / #F1F3F7 (porcelain light) with visible selection", () => {
-    const darkVars = getMobileThemeRuntimeVariables("rainy-window", "dark", "android");
-    const darkBar = androidWorkspaceNavigationColors(darkVars, false, false, "rainy-window");
-    const darkRail = androidWorkspaceNavigationColors(darkVars, true, false, "rainy-window");
-    const darkFloating = androidWorkspaceNavigationColors(darkVars, false, true, "rainy-window");
-
-    expect(darkBar.containerColor).toBe("#0A0B0E");
-    expect(darkRail.containerColor).toBe("#0A0B0E");
-    expectVisibleSelection(darkBar);
-    expectVisibleSelection(darkRail);
-    expectVisibleSelection(darkFloating);
-
-    const lightVars = getMobileThemeRuntimeVariables("rainy-window", "light", "android");
-    const lightBar = androidWorkspaceNavigationColors(lightVars, false, false, "rainy-window");
-    const lightRail = androidWorkspaceNavigationColors(lightVars, true, false, "rainy-window");
-    const lightFloating = androidWorkspaceNavigationColors(lightVars, false, true, "rainy-window");
-
-    expect(lightBar.containerColor).toBe("#F1F3F7");
-    expect(lightRail.containerColor).toBe("#F1F3F7");
-    expect(lightFloating.containerColor).toBe("#FFFFFF");
-    expectVisibleSelection(lightBar);
-    expectVisibleSelection(lightRail);
-    expectVisibleSelection(lightFloating);
+  it("aligns rainy-window navigation bar colors with Night Voyage (stardust) graphite surfaces", () => {
+    for (const appearance of ["dark", "light"] as const) {
+      const rainyVars = getMobileThemeRuntimeVariables("rainy-window", appearance, "android");
+      const stardustVars = getMobileThemeRuntimeVariables("stardust", appearance, "android");
+      for (const [rail, floating] of [
+        [false, false],
+        [true, false],
+        [false, true],
+      ] as const) {
+        const rainyColors = androidWorkspaceNavigationColors(
+          rainyVars,
+          rail,
+          floating,
+          "rainy-window",
+        );
+        const stardustColors = androidWorkspaceNavigationColors(
+          stardustVars,
+          rail,
+          floating,
+          "stardust",
+        );
+        expect(rainyColors).toEqual(stardustColors);
+        expectVisibleSelection(rainyColors);
+      }
+    }
   });
 
   it.each(["#6750a4", "#9c4146"])(
