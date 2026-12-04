@@ -958,6 +958,7 @@ export interface SidebarQuotaSummaryRow {
   readonly accountCount?: number | undefined;
   readonly usableAccountCount?: number | undefined;
   readonly statusMessage?: string | undefined;
+  readonly probeFailed?: true;
   readonly tooltip: string;
 }
 
@@ -1150,11 +1151,23 @@ export function buildSidebarQuotaSummaryRows(input: {
   for (const card of cards) {
     coveredAccountIds.add(card.id);
     const shortLabel = card.isCodexPool ? "Codex" : shortLabelForAccount(card.driver, card.title);
+    const account = input.accounts.find(({ id }) => id === card.id);
+    const failedPoolMember =
+      card.windows.length === 0
+        ? card.codexPool?.accounts.find(
+            ({ provider }) => provider.usageLimits?.unavailable?.reason === "probeFailed",
+          )
+        : undefined;
+    const probeFailed = !card.authIssue && !card.blocked && (account?.failed || failedPoolMember);
     const statusMessage = card.authIssue
       ? codexSwitchText(card.authIssue)
       : card.blocked
         ? codexSwitchText(card.blocked as CodexSwitchCopyKey)
-        : undefined;
+        : probeFailed
+          ? (account?.limits?.unavailable?.message ??
+            failedPoolMember?.provider.usageLimits?.unavailable?.message ??
+            quotaPanelText("Temporarily unreadable"))
+          : undefined;
     const hasError = Boolean(statusMessage);
     const remaining = hasError ? null : card.minRemaining;
     const tightestWindow = leastRemainingWindow(card.windows, (window) => window.remainingPercent);
@@ -1170,6 +1183,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       remainingPercent: remaining,
       window: tightestWindow?.window,
       health: classifySidebarQuotaHealth(remaining, hasError),
+      ...(probeFailed ? { probeFailed: true } : {}),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(usableAccountCount !== undefined ? { usableAccountCount } : {}),
       ...(statusMessage !== undefined ? { statusMessage } : {}),
@@ -1189,7 +1203,8 @@ export function buildSidebarQuotaSummaryRows(input: {
     if (account.id === CODEX_QUOTA_POOL_ID) continue;
     if (isCodexPoolMemberAccount(account, input.codexPool)) continue;
     if (account.limits?.unavailable?.reason === "unsupported") continue;
-    if (!account.failed && account.limits === undefined) continue;
+    if (!account.failed && account.limits === undefined && account.driver !== "antigravity")
+      continue;
 
     const shortLabel = shortLabelForAccount(account.driver, account.title);
     const statusMessage = account.failed
@@ -1202,6 +1217,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       shortLabel,
       remainingPercent: null,
       health: classifySidebarQuotaHealth(null, hasError),
+      ...(hasError ? { probeFailed: true } : {}),
       ...(statusMessage !== undefined ? { statusMessage } : {}),
       tooltip: formatSummaryTooltip({
         label: shortLabel,
@@ -1222,6 +1238,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       remainingPercent: remaining,
       window: leastRemainingWindow(source.windows, remainingPercent),
       health: classifySidebarQuotaHealth(remaining, hasError),
+      ...(hasError ? { probeFailed: true } : {}),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(source.error !== undefined ? { statusMessage: source.error } : {}),
       tooltip: formatSummaryTooltip({

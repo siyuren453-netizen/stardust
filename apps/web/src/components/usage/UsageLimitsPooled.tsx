@@ -1,4 +1,4 @@
-import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
+import { formatProviderPlanName, formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { useMessages } from "gt-react";
 import "./limitsV9.css";
 import {
@@ -1773,6 +1773,7 @@ export function HttpQuotaSourceCard({
   readonly now: number;
 }) {
   const uiText = useUiText();
+  const messages = useMessages();
   const { locale, t } = useQuotaPanelText();
   const [expanded, setExpanded] = useState(false);
   const quotaAccounts = source.quotaAccounts ?? [];
@@ -1892,6 +1893,10 @@ export function HttpQuotaSourceCard({
             );
           })}
         </div>
+      ) : source.error ? (
+        <p className="text-xs text-muted-foreground">
+          {uiText("Quota read failed")} · {formatUsageErrorForClient(source.error, messages)}
+        </p>
       ) : null}
 
       {multiAccount ? (

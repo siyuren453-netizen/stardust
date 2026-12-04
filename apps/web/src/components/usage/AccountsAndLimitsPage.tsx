@@ -5,6 +5,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   isProviderAvailable,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -21,7 +22,7 @@ import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { useMessages } from "gt-react";
 import { formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
-import { CustomApiBalanceList } from "../../custom/CustomApiBalanceCard";
+import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/CustomApiBalanceCard";
 import { CodexAutoSwitchSettingsCard } from "../../custom/CodexAutoSwitchControls";
 import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -40,11 +41,10 @@ import { useUiText } from "../../i18n/useUiText";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
-import { useEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { PageTopBar } from "../shell/PageTopBar";
-import { WorkspaceTag } from "../shell/WorkspaceList";
 import { getUsageReturnThreadTarget } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import {
@@ -176,27 +176,32 @@ export function AccountsAndLimitsPage() {
   const updateCodexPool = useUpdateEnvironmentSettings(codexEnvironmentId);
   const httpSources = collectHttpQuotaSources(presentations);
   const balances = collectCustomApiBalanceProviders(presentations, environmentId);
+  const balanceSummary = useAutoCustomApiBalances(balances);
+  const canRefresh = [...presentations].some(
+    ([id, presentation]) =>
+      presentation.connection.phase === "connected" &&
+      readEnvironmentScope(id, AuthProvidersManageScope),
+  );
   const httpFailures = buildSidebarHttpQuotaCards(presentations, now).filter(
     (card) => card.error && !httpSources.some((source) => `custom:${source.key}` === card.id),
   );
-  const autoSwitchEnabled = codexPool?.settings.codexQuotaPoolEnabled;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageTopBar
         title={text("Accounts and limits")}
-        tags={
-          autoSwitchEnabled ? (
-            <WorkspaceTag online>{text("Automatic quota switching is on")}</WorkspaceTag>
-          ) : undefined
-        }
         actions={
           <>
             <Button
               size="compact"
               variant="ghost-muted"
               aria-label={text("Refresh limits")}
-              disabled={refreshing}
-              onClick={() => void refresh()}
+              disabled={
+                (!canRefresh && balances.length === 0) || refreshing || balanceSummary.checking
+              }
+              onClick={() => {
+                void refresh();
+                balanceSummary.refresh();
+              }}
             >
               <RefreshCwIcon />
               <span className="max-sm:sr-only">{text("Refresh limits")}</span>
@@ -233,13 +238,7 @@ export function AccountsAndLimitsPage() {
         <div className="grid gap-2.5">
           {[...groups].map(([driver, entries]) => {
             const service =
-              driver === "claudeAgent"
-                ? "Claude Code"
-                : driver === "codex"
-                  ? "Codex"
-                  : driver === "antigravity"
-                    ? "Gemini"
-                    : driver;
+              driver === "antigravity" ? "Gemini" : (PROVIDER_DISPLAY_NAMES[driver] ?? driver);
             const isSelected = (account: AccountRow) =>
               currentAccount != null &&
               account.instances?.some(
@@ -311,9 +310,6 @@ export function AccountsAndLimitsPage() {
                             <span className="truncate">
                               {account.displayName ?? account.email ?? service}
                             </span>
-                            {current ? (
-                              <WorkspaceTag>{text("Current account")}</WorkspaceTag>
-                            ) : null}
                           </div>
                           <p className="truncate text-xs text-muted-foreground">
                             {[
@@ -399,7 +395,7 @@ export function AccountsAndLimitsPage() {
             {switchFeedback}
           </p>
         ) : null}
-        {codexPool && codexPool.accounts.length > 1 ? (
+        {codexPool ? (
           <CodexAutoSwitchSettingsCard
             settings={codexPool.settings}
             providers={codexPool.accounts.map(({ provider }) => provider)}
@@ -412,7 +408,7 @@ export function AccountsAndLimitsPage() {
           <section key={source.id} className="rounded-rail-item border border-border px-4 py-3">
             <h2 className="text-sm font-semibold">{source.label}</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              {text("Quota read failed")} ?{" "}
+              {text("Quota read failed")} ·{" "}
               {formatUsageErrorForClient(source.error ?? "", messages)}
             </p>
           </section>

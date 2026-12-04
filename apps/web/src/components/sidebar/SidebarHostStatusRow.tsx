@@ -135,7 +135,7 @@ export function SidebarHostStatusRow() {
           ? [
               activeSnapshot.gpu.temperatureC !== null &&
               Number.isFinite(activeSnapshot.gpu.temperatureC)
-                ? text("GPU {temperature}?C", {
+                ? text("GPU {temperature}°C", {
                     temperature: Math.round(activeSnapshot.gpu.temperatureC),
                   })
                 : text("GPU {percent}%", {
@@ -143,7 +143,7 @@ export function SidebarHostStatusRow() {
                   }),
             ]
           : []),
-      ].join(" ? ")
+      ].join(" · ")
     : null;
   return (
     <Link
@@ -154,7 +154,7 @@ export function SidebarHostStatusRow() {
       className="shell-host-cpu"
       data-host-online={isOnline ? "true" : "false"}
       aria-label={gt("Open host performance ({summary})", {
-        summary: [statusLabel, metricsSummary].filter(Boolean).join(" ? "),
+        summary: [statusLabel, metricsSummary].filter(Boolean).join(" · "),
       })}
     >
       <span

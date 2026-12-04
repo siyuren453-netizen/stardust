@@ -624,7 +624,7 @@ function buildOverviewAccounts({
   readonly now: number;
   readonly followedId: string | null;
 }): readonly QuotaAccount[] {
-  const detailed = accounts.filter(hasQuotaDetails);
+  const detailed = accounts.filter((account) => hasQuotaDetails(account) || account.failed);
   const list =
     codexPool && !detailed.some((account) => account.id === CODEX_QUOTA_POOL_ID)
       ? [...detailed, codexPool.account]
@@ -1278,7 +1278,9 @@ export function QuotaTopbarView({
                     const statText = blocked
                       ? t(blocked)
                       : primaryStatus.remaining === null
-                        ? stateLabel(primaryStatus.state)
+                        ? account.failed
+                          ? copy("Quota read failed")
+                          : stateLabel(primaryStatus.state)
                         : primaryStatus.state === "stale"
                           ? `${primaryStatus.remaining}% · ${copy("Cached")}`
                           : primaryStatus.state === "reset"
@@ -1741,7 +1743,7 @@ export function SidebarQuotaSummaryCardView({
   const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  if (loading && rows.length === 0) {
+  if (loading && rows.length === 0 && customApiBalanceProviders.length === 0) {
     return (
       <div
         data-sidebar-quota-summary=""
@@ -1797,7 +1799,10 @@ export function SidebarQuotaSummaryCardView({
       ref={cardRef}
       data-sidebar-quota-summary=""
       data-state="ready"
-      className={cn(variant ? "min-w-0" : styles["quota-sidebar-card"], className)}
+      className={cn(
+        variant ? "flex min-w-0 items-center" : styles["quota-sidebar-card"],
+        className,
+      )}
     >
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
@@ -1843,20 +1848,22 @@ export function SidebarQuotaSummaryCardView({
                     <span>{row.shortLabel}</span>
                     {row.health === "error" || windows.length === 0 ? (
                       <span>
-                        {row.health === "error" ? text("Quota read failed") : text("Unavailable")}
+                        {row.probeFailed ? text("Quota read failed") : text("Unavailable")}
                       </span>
                     ) : (
                       windows.slice(0, 2).map(({ window, remainingPercent: percent }, index) => (
                         <span
                           key={window.id}
-                          className="shell-quota-window"
+                          className={cn("shell-quota-window", index > 0 && "max-[1060px]:hidden")}
                           data-low={
                             (percent !== null &&
                               percent <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) ||
                             undefined
                           }
                         >
-                          <span>{summaryQuotaWindowLabel(window, qt)}</span>
+                          <span className="max-[690px]:hidden">
+                            {summaryQuotaWindowLabel(window, qt)}
+                          </span>
                           <b>{percent === null ? text("Unavailable") : `${percent}%`}</b>
                           {index === 0 && percent !== null ? (
                             <i aria-hidden="true">
@@ -1958,6 +1965,7 @@ export function SidebarQuotaSummaryCardView({
             {hasPopoverCards ? (
               <>
                 {cards.map((card, cardIndex) => {
+                  const row = rows.find(({ id }) => id === card.id);
                   const isMultiCodex = card.isCodexPool && (card.totalCount ?? 0) >= 2;
                   const displayTitle =
                     isMultiCodex && card.codexPoolEnabled
@@ -2013,6 +2021,11 @@ export function SidebarQuotaSummaryCardView({
                         <p className="text-xs font-medium text-destructive-foreground">
                           {t(card.blocked as Parameters<typeof t>[0])}
                         </p>
+                      ) : row?.probeFailed ? (
+                        <p className="text-xs text-muted-foreground">
+                          {text("Quota read failed")} ·{" "}
+                          {formatUsageErrorForClient(row.statusMessage ?? "", messages)}
+                        </p>
                       ) : card.windows.length > 0 ? (
                         <div className="flex flex-col gap-1">
                           {card.windows.map((entry, windowIndex) => (
@@ -2029,7 +2042,7 @@ export function SidebarQuotaSummaryCardView({
                         <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
                       )}
 
-                      {card.isCodexPool && card.codexPool && card.codexPool.accounts.length >= 2 ? (
+                      {card.codexPool && (isMultiCodex || row?.probeFailed) ? (
                         <div className="pt-0.5">
                           <CodexPoolDetails
                             pool={card.codexPool}

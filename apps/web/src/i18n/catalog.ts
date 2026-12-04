@@ -71,6 +71,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Memory {percent}%": "内存 {percent}%",
   "GPU {temperature}°C": "显卡 {temperature}°C",
   "GPU {percent}%": "显卡 {percent}%",
+  "Disk usage": "磁盘占用",
   "Quota read failed": "读取失败",
   "ChatGPT Business Subscription": "ChatGPT 商业版订阅",
   "Claude Pro Subscription": "Claude 专业版订阅",

@@ -1549,9 +1549,9 @@ describe("sidebar quota popover model", () => {
         access: { status: "creditsDepleted", checkedAt: new Date(now).toISOString() },
       },
     });
-    const failedCursor = provider({
-      instanceId: ProviderInstanceId.make("cursor-failed"),
-      driver: ProviderDriverKind.make("cursor"),
+    const failedGemini = provider({
+      instanceId: ProviderInstanceId.make("gemini-failed"),
+      driver: ProviderDriverKind.make("antigravity"),
       auth: { status: "authenticated", email: "failed@example.invalid" },
       usageLimits: {
         checkedAt: new Date(now).toISOString(),
@@ -1579,7 +1579,7 @@ describe("sidebar quota popover model", () => {
       },
     ];
     const errorPresentations = present(
-      [expiredCodex, blockedClaude, failedCursor, unknownGrok],
+      [expiredCodex, blockedClaude, failedGemini, unknownGrok],
       "connected",
       "env",
       undefined,
@@ -1606,11 +1606,42 @@ describe("sidebar quota popover model", () => {
     ).toEqual([
       { shortLabel: "Codex", remainingPercent: null, health: "error" },
       { shortLabel: "Claude", remainingPercent: null, health: "error" },
-      { shortLabel: "Cursor", remainingPercent: null, health: "error" },
+      { shortLabel: "Gemini", remainingPercent: null, health: "error" },
       { shortLabel: "Grok", remainingPercent: null, health: "unknown" },
       { shortLabel: "Broken Proxy", remainingPercent: null, health: "error" },
     ]);
     expect(sidebarQuotaSummaryAlertHealth(errorRows)).toBe("critical");
+
+    const geminiWithCachedWindows = present([
+      {
+        ...failedGemini,
+        usageLimits: {
+          ...failedGemini.usageLimits!,
+          windows: [{ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+        },
+      },
+    ]);
+    expect(
+      buildSidebarQuotaSummaryRows({
+        accounts: quotaAccounts(geminiWithCachedWindows),
+        codexPool: null,
+        now,
+      }),
+    ).toMatchObject([
+      {
+        shortLabel: "Gemini",
+        remainingPercent: null,
+        health: "error",
+        statusMessage: "Temporarily unreadable",
+      },
+    ]);
+    expect(
+      buildSidebarQuotaSummaryRows({
+        accounts: quotaAccounts(present([{ ...failedGemini, usageLimits: undefined }])),
+        codexPool: null,
+        now,
+      }),
+    ).toMatchObject([{ shortLabel: "Gemini", remainingPercent: null, health: "unknown" }]);
 
     const disconnectedCodex = present([provider()], "disconnected");
     const unknownPool = codexQuotaPool(

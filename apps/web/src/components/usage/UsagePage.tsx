@@ -319,10 +319,10 @@ export function UsagePage() {
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
-    if (command === "usage.disk" && diskEnvironmentId) {
+    if (command === "usage.disk" && canReadDiagnostics) {
       event.preventDefault();
       event.stopPropagation();
-      void navigate({ to: "/settings/storage" });
+      void navigate({ to: diskEnvironmentId ? "/settings/storage" : "/metrics" });
       return;
     }
     if (!metricOption && !periodOption) return;
@@ -438,7 +438,7 @@ export function UsagePage() {
           showingLimits ? "@lg/usage-header:flex" : "@4xl/usage-header:flex",
         )}
       >
-        {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
+        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits || apple ? null : (
@@ -510,7 +510,7 @@ export function UsagePage() {
           showingLimits ? "@lg/usage-header:hidden" : "@4xl/usage-header:hidden",
         )}
       >
-        {diskEnvironmentId ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
+        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
@@ -595,7 +595,7 @@ export function UsagePage() {
         data-usage-page
         className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
       >
-        <WorkspacePageHeader electron={isElectron} className="border-b">
+        <WorkspacePageHeader electron={isElectron} showQuota className="border-b">
           <div className="shrink-0 [-webkit-app-region:no-drag]">
             <Button
               size="icon-xs"

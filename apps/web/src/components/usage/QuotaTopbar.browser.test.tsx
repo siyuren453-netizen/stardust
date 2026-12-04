@@ -1,5 +1,11 @@
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+﻿import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  UsageLimitSourceId,
+} from "@t3tools/contracts";
+import { collectHttpQuotaSources } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -28,6 +34,7 @@ import {
   DEFAULT_QUOTA_PREFERENCES,
   QUOTA_PREFERENCES_KEY,
   QuotaPreferencesSchema,
+  buildSidebarHttpQuotaCards,
   buildSidebarQuotaCards,
   buildSidebarQuotaSummaryRows,
   codexQuotaPool,
@@ -876,6 +883,81 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     await expect.element(page.getByText("Codex Plus", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Full usage and costs" }).click();
     expect(onOpenUsage).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an unreadable Gemini visible and expands Magpie logins from the desktop footer", async () => {
+    await page.viewport(906, 812);
+    const gemini = {
+      ...accounts[2]!,
+      failed: true,
+      limits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+        unavailable: { reason: "probeFailed" as const, message: "Upstream 503" },
+      },
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env"),
+        {
+          entry: { target: { label: "Local" } },
+          connection: { phase: "connected" as const },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("magpie"),
+                kind: "http" as const,
+                label: "Magpie",
+                checkedAt: new Date(now).toISOString(),
+                accounts: [],
+                quotaAccounts: ["Work login", "Backup login"].map((label) => ({
+                  id: label,
+                  label,
+                  windows: [
+                    { id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 10 },
+                  ],
+                })),
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const rows = buildSidebarQuotaSummaryRows({
+      accounts: [gemini],
+      codexPool: null,
+      presentations,
+      now,
+    });
+    function DesktopFooter() {
+      const [open, setOpen] = useState(false);
+      return (
+        <footer className="shell-status-bar">
+          <SidebarQuotaSummaryCardView
+            rows={rows}
+            cards={[]}
+            httpCards={buildSidebarHttpQuotaCards(presentations, now)}
+            httpSources={collectHttpQuotaSources(presentations)}
+            now={now}
+            variant="shell"
+            open={open}
+            onOpenChange={setOpen}
+            onRefresh={noop}
+            onOpenUsage={noop}
+          />
+        </footer>
+      );
+    }
+    await using screen = await render(<DesktopFooter />);
+
+    const trigger = screen.getByRole("button", { name: /Gemini.*Magpie/ });
+    await expect.element(trigger.getByText("Quota read failed", { exact: true })).toBeVisible();
+    await trigger.click();
+    await expect.element(page.getByText("Upstream 503", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Show 2 accounts", exact: true }).click();
+    await expect.element(page.getByText("Work login", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Backup login", { exact: true })).toBeVisible();
   });
 
   it("renders a compact loading row and empty usage link", async () => {
