@@ -198,6 +198,7 @@ import {
   resolveBoardBottomPadding,
   resolveBoardChildIndentMetrics,
   resolveBoardItemRunningStartedAt,
+  resolveBoardKpiTileColors,
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
@@ -416,6 +417,35 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       },
     ]);
     expect(tiles.reduce((sum, tile) => sum + tile.count, 0)).toBe(11);
+  });
+
+  it("renders all zero-count KPI tiles including error in uniform neutral gray without green dots", () => {
+    for (const appearance of ["light", "dark"] as const) {
+      const surface = resolveBoardSurface(appearance, true);
+      const { tokens } = surface;
+      for (const tone of ["warn", "live", "error", "done"] as const) {
+        const zeroColors = resolveBoardKpiTileColors({
+          tile: { tone, count: 0 },
+          selected: false,
+          surface,
+        });
+        expect(zeroColors.dotColor).toBe(tokens.t4);
+        expect(zeroColors.dotColor).not.toBe(tokens.ok);
+        expect(zeroColors.countColor).toBe(tokens.t3);
+        expect(zeroColors.labelColor).toBe(tokens.t2);
+        expect(zeroColors.borderColor).toBe(tokens.line);
+      }
+
+      const activeError = resolveBoardKpiTileColors({
+        tile: { tone: "error", count: 2 },
+        selected: false,
+        surface,
+      });
+      expect(activeError.dotColor).toBe(tokens.bad);
+      expect(activeError.countColor).toBe(tokens.bad);
+      expect(activeError.labelColor).toBe(tokens.bad);
+      expect(activeError.borderColor).toBe(surface.errorBorderColor);
+    }
   });
 
   it("caps 3+ level delegation tree indentation at 36pt with L3/L4 badges and parent hints", () => {

@@ -96,6 +96,7 @@ import {
   resolveBoardBottomPadding,
   resolveBoardChildIndentMetrics,
   resolveBoardItemRunningStartedAt,
+  resolveBoardKpiTileColors,
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
@@ -133,6 +134,7 @@ export {
   resolveBoardBottomPadding,
   resolveBoardChildIndentMetrics,
   resolveBoardItemRunningStartedAt,
+  resolveBoardKpiTileColors,
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
@@ -241,32 +243,8 @@ function BoardKpiGrid(props: {
           {row.map((tile) => {
             const selected = activeBucket === tile.bucket;
             const dimmed = hasFilter && !selected;
-            const isWarn = tile.tone === "warn";
             const isLive = tile.tone === "live";
-            const isError = tile.tone === "error";
-            const accentColor = isWarn
-              ? tokens.warn
-              : isLive
-                ? tokens.statusLiveColor
-                : isError
-                  ? tile.count > 0 || selected
-                    ? tokens.bad
-                    : tokens.ok
-                  : tokens.t1;
-            const selectedBorderColor = isWarn
-              ? surface.warnBorderColor
-              : isLive
-                ? tokens.statusLiveColor
-                : isError
-                  ? surface.errorBorderColor
-                  : surface.accentBorderColor;
-            const selectedBgColor = isWarn
-              ? tokens.statusWarnBg
-              : isLive
-                ? tokens.statusLiveBg
-                : isError
-                  ? tokens.statusErrorBg
-                  : tokens.statusAccentBg;
+            const colors = resolveBoardKpiTileColors({ tile, selected, surface });
 
             return (
               <Pressable
@@ -295,14 +273,8 @@ function BoardKpiGrid(props: {
                     paddingVertical: 11,
                     justifyContent: "space-between",
                     gap: 4,
-                    borderColor: selected
-                      ? selectedBorderColor
-                      : isWarn && tile.count > 0
-                        ? surface.warnBorderColor
-                        : isError && tile.count > 0
-                          ? surface.errorBorderColor
-                          : tokens.line,
-                    backgroundColor: selected ? selectedBgColor : tokens.sheet,
+                    borderColor: colors.borderColor,
+                    backgroundColor: colors.backgroundColor,
                   },
                   dimmed ? { opacity: 0.54 } : undefined,
                 ]}
@@ -337,14 +309,7 @@ function BoardKpiGrid(props: {
                           width: 7,
                           height: 7,
                           borderRadius: 4,
-                          backgroundColor:
-                            isWarn && tile.count > 0
-                              ? tokens.warn
-                              : isError && tile.count > 0
-                                ? tokens.bad
-                                : isError
-                                  ? tokens.ok
-                                  : tokens.t4,
+                          backgroundColor: colors.dotColor,
                         }}
                       />
                     )}
@@ -354,13 +319,7 @@ function BoardKpiGrid(props: {
                         fontSize: 13,
                         lineHeight: 18,
                         fontWeight: "600",
-                        color: selected
-                          ? accentColor
-                          : isWarn && tile.count > 0
-                            ? tokens.warn
-                            : isError && tile.count > 0
-                              ? tokens.bad
-                              : tokens.t2,
+                        color: colors.labelColor,
                         includeFontPadding: false,
                       }}
                     >
@@ -402,12 +361,7 @@ function BoardKpiGrid(props: {
                         fontSize: 24,
                         lineHeight: 28,
                         fontWeight: "700",
-                        color:
-                          tile.count === 0 && !selected && !isError
-                            ? tokens.t3
-                            : isError && tile.count === 0 && !selected
-                              ? tokens.t2
-                              : accentColor,
+                        color: colors.countColor,
                       },
                     ]}
                   >
