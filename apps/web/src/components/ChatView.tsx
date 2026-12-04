@@ -1,3 +1,4 @@
+import { SessionStatsBar } from "./chat/SessionStatsBar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
 import { HeavyLoadQueueBanner } from "../custom/HeavyLoadQueueBanner";
@@ -27,7 +28,6 @@ import { SimilarThreadsHint } from "./chat/SimilarThreadsHint";
 import { useWorkbenchMode } from "../workbenchMode";
 import { StardustStart, StardustSky } from "./chat/StardustStart";
 import { ContextHandoffNotice } from "./chat/ContextHandoffNotice";
-import { SessionStatsBar } from "./chat/SessionStatsBar";
 import { TaskTrailHost } from "./chat/TaskTrailHost";
 import { TaskPlanSummary } from "./chat/TaskPlanSummary";
 import { liveActivityTrailSnapshot, taskTrailDetails } from "./chat/taskTrailModel";
@@ -260,10 +260,6 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
-import {
-  COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-  TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS,
-} from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
@@ -544,7 +540,6 @@ export default function ChatView(props: ChatViewProps) {
     threadId,
     routeKind,
     onDiffPanelOpen,
-    reserveTitleBarControlInset = true,
     assistantConversation,
     forceExpandedMobileComposer = false,
     embedded: embedding,
@@ -3795,6 +3790,7 @@ export default function ChatView(props: ChatViewProps) {
       ? taskProgressSnapshot(serverProjection, serverThreadShell, !activeEnvironmentUnavailable)
       : null;
   const liveActivityTrail =
+    (!activePendingApproval || assistantConversation) &&
     isServerThread &&
     serverProjection &&
     (!explicitTaskTrailProgress || explicitTaskTrailProgress.total === 0)
@@ -3828,7 +3824,7 @@ export default function ChatView(props: ChatViewProps) {
         projection={serverProjection}
         details={taskTrailDetailsValue}
         approvals={{
-          pending: pendingApprovals,
+          pending: assistantConversation ? pendingApprovals : [],
           respondingRequestIds,
           heldRequestIds: heldApprovalRequestIds,
           disabled:
@@ -3857,7 +3853,8 @@ export default function ChatView(props: ChatViewProps) {
       <SendFeedback feedback={sendFeedback} />
     ) : null;
   const dockedWork = composerMounted && taskTrail && !pendingSendFeedback ? workNow : null;
-  const timelineWork = dockedWork ? null : workNow;
+  const timelineWork =
+    dockedWork || (activePendingApproval && !assistantConversation) ? null : workNow;
   const hasThreadNow =
     attentionNow !== null ||
     timelineWork !== null ||
@@ -4110,6 +4107,7 @@ export default function ChatView(props: ChatViewProps) {
   } satisfies PanelLayoutControlsProps;
   const panelToggleControls = (
     <PanelLayoutControls
+      compact
       {...panelToggleControlProps}
       showThreadPanelControl={
         !inlineRightPanelOwnsTitleBar || splitManagedHeader || paneToolbarTarget !== null
@@ -4121,12 +4119,12 @@ export default function ChatView(props: ChatViewProps) {
   );
   const diffUsesPaneToolbar = splitManagedHeader || paneToolbarTarget !== null;
   const topbarDiffControl =
-    !isMobile && isServerThread && diffAvailable ? (
+    !isMobile && isServerThread && diffAvailable && activeProject?.isScratch !== true ? (
       <>
         <div
           className={cn(
             "hidden",
-            diffUsesPaneToolbar ? "lg:flex" : "@min-[40rem]/quota-header:flex",
+            diffUsesPaneToolbar ? "lg:flex" : "@min-[48rem]/quota-header:flex",
           )}
         >
           <TopbarDiffPill
@@ -4136,7 +4134,7 @@ export default function ChatView(props: ChatViewProps) {
             onToggleDiff={onToggleDiffStable}
           />
         </div>
-        <div className={diffUsesPaneToolbar ? "lg:hidden" : "@min-[40rem]/quota-header:hidden"}>
+        <div className={diffUsesPaneToolbar ? "lg:hidden" : "@min-[48rem]/quota-header:hidden"}>
           <SharedTooltipTrigger
             label={gt("Toggle code changes panel")}
             side="bottom"
@@ -4207,7 +4205,7 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       data-chat-workspace-root="true"
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card [--chat-fill:var(--app-theme-toolbar-control,color-mix(in_srgb,var(--foreground)_5%,transparent))] [--chat-fill-strong:var(--app-theme-toolbar-control-hover,color-mix(in_srgb,var(--foreground)_9%,transparent))]"
     >
       {paneToolbarControls}
       {parentPanel !== undefined || keepAliveHidden ? null : (
@@ -4225,7 +4223,7 @@ export default function ChatView(props: ChatViewProps) {
         : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "flex min-h-0 min-w-0 flex-col overflow-x-hidden sm:[&_[data-chat-canvas]_.messages-timeline-scroll]:px-7.5!",
           effectiveRightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={effectiveRightPanelMaximized ? "true" : "false"}
@@ -4254,36 +4252,12 @@ export default function ChatView(props: ChatViewProps) {
             className="pointer-events-none h-0 w-full shrink-0"
           />
         ) : (
-          <header
-            ref={threadPanelPopoverAnchorRef}
-            data-chat-header
-            className={cn(
-              "@container/quota-header relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              isElectron
-                ? cn(
-                    !keepAliveHidden && "drag-region",
-                    "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
-                    reserveTitleBarControlInset &&
-                      !inlineRightPanelOwnsTitleBar &&
-                      "wco:pr-(--workspace-native-controls-inset)",
-                  )
-                : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-              !inlineRightPanelOwnsTitleBar &&
-                !rightPanelControlsInPanel &&
-                TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS,
-            )}
+          <div
+            ref={(node) => {
+              threadPanelPopoverAnchorRef.current = node;
+            }}
+            className="relative @container/quota-header"
           >
-            {isElectron && rightPanelControlsAtRoot ? (
-              <span
-                aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-shield) [-webkit-app-region:no-drag]"
-              />
-            ) : null}
-            {paneToolbarTarget === null && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
-              ? panelLayoutControls
-              : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4291,6 +4265,23 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
               activeProject={activeProject ?? null}
+              branch={activeThreadBranch}
+              waiting={
+                activePendingApproval ? "approval" : activePendingUserInput ? "input" : undefined
+              }
+              actions={
+                paneToolbarTarget === null &&
+                !rightPanelControlsAtRoot &&
+                !rightPanelControlsInPanel ? (
+                  <>
+                    {topbarDiffControl}
+                    {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+                    {panelToggleControls}
+                  </>
+                ) : inlineRightPanelOwnsTitleBar ? (
+                  threadPanelHeaderControl
+                ) : null
+              }
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
@@ -4301,18 +4292,7 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
-            {topbarDiffControl ? (
-              <div
-                data-chat-header-telemetry=""
-                className={cn(
-                  "ml-2 flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]",
-                  inlineRightPanelOwnsTitleBar && "pr-10",
-                )}
-              >
-                {topbarDiffControl}
-              </div>
-            ) : null}
-          </header>
+          </div>
         )}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -4396,6 +4376,7 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadTimeline
                   keepAlivePoolEnabled={!embedded && assistantConversation === undefined}
                   approvalsInTaskTrail={taskTrail !== null}
+                  approvalsInComposer={composerMounted && !assistantConversation}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4513,7 +4494,7 @@ export default function ChatView(props: ChatViewProps) {
                     isDraftHeroState || threadDetailLoading || assistantConversation !== undefined
                   }
                   emptyPlaceholderInset={composerReservedHeight}
-                  topFadeEnabled={!hasTimelineTopBanner}
+                  topFadeEnabled={!hasTimelineTopBanner && assistantConversation !== undefined}
                   {...(threadHistoryControls === undefined
                     ? {}
                     : { historyControls: threadHistoryControls })}
@@ -4542,7 +4523,13 @@ export default function ChatView(props: ChatViewProps) {
               )}
             >
               {isDraftHeroState ? <StardustSky /> : null}
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane my-auto w-full">
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className={cn(
+                  "chat-composer-lane my-auto w-full",
+                  !isDraftHeroState && "sm:px-5.5",
+                )}
+              >
                 <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
@@ -4679,7 +4666,11 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                petStageHost={assistantConversation ? null : petStageHost}
+                                petStageHost={
+                                  assistantConversation || activePendingApproval
+                                    ? null
+                                    : petStageHost
+                                }
                                 footerLeading={
                                   <>
                                     {isServerThread &&
@@ -4687,6 +4678,7 @@ export default function ChatView(props: ChatViewProps) {
                                     serverProjection &&
                                     activeWorkspaceRoot ? (
                                       <ContextHandoffNotice
+                                        battery={!assistantConversation}
                                         key={routeThreadKey}
                                         environmentId={environmentId}
                                         thread={activeThreadShell}
@@ -4790,6 +4782,8 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={activeEnvironmentUnavailableState}
+                                approvalDock={!assistantConversation}
+                                onRespondToApproval={onRespondToApprovalStable}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
@@ -4875,19 +4869,6 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
-                        {isServerThread && serverProjection && activeThreadShell ? (
-                          <SessionStatsBar
-                            projection={serverProjection}
-                            environmentId={environmentId}
-                            threadId={threadId}
-                            disconnected={Boolean(activeEnvironmentUnavailable)}
-                            hasComposerContextRing={Boolean(
-                              activeWorkspaceRoot &&
-                              settings.longConversationReminderEnabled &&
-                              activeThread.lineage.relationshipToParent !== "subagent",
-                            )}
-                          />
-                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
@@ -4984,7 +4965,7 @@ export default function ChatView(props: ChatViewProps) {
                       className={cn(
                         isDraftHeroState
                           ? "h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-                          : "h-[calc(env(safe-area-inset-bottom)+0.375rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                          : "h-[calc(env(safe-area-inset-bottom)+0.375rem)] sm:h-[calc(env(safe-area-inset-bottom)+14px)]",
                       )}
                     />
                   </div>
@@ -5013,6 +4994,17 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  sessionStats={
+                    isServerThread && serverProjection && activeThreadShell ? (
+                      <SessionStatsBar
+                        projection={serverProjection}
+                        environmentId={environmentId}
+                        threadId={threadId}
+                        disconnected={Boolean(activeEnvironmentUnavailable)}
+                        hasComposerContextRing
+                      />
+                    ) : null
+                  }
                   continuation={{
                     thread: activeThread,
                     projection: serverProjection ?? null,

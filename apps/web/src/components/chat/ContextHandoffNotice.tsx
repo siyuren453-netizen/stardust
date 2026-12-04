@@ -1,3 +1,4 @@
+import { cn } from "~/lib/utils";
 import { useUiText } from "../../i18n/useUiText";
 import { ContextTokenDetails } from "./ContextTokenDetails";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -75,6 +76,7 @@ export function ContextHandoffNotice({
   projection,
   cwd,
   enabled,
+  battery = false,
   disabled,
   onCompact,
   compactDisabled = false,
@@ -85,6 +87,7 @@ export function ContextHandoffNotice({
   projection: ThreadStructure;
   cwd: string;
   enabled: boolean;
+  battery?: boolean;
   disabled: boolean;
   onCompact?: (() => void) | undefined;
   compactDisabled?: boolean;
@@ -359,7 +362,7 @@ export function ContextHandoffNotice({
     !handoffPath &&
     !budgetBlocked &&
     !continued &&
-    !(enabled && usage !== null)
+    !((battery || enabled) && usage !== null)
   )
     return null;
   const clampedRatio = ratio === null ? null : Math.max(0, Math.min(1, ratio));
@@ -438,30 +441,62 @@ export function ContextHandoffNotice({
                   "--apple-context-progress": `${(clampedRatio ?? 0) * 100}%`,
                 } as CSSProperties
               }
-              data-v9-ctx-pill={isSpecialStatus ? "status" : "compact"}
-              data-v9-ctx-tone={ctxTone}
+              className={
+                battery
+                  ? "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-(--chat-fill) focus-visible:outline-2 focus-visible:outline-ring"
+                  : undefined
+              }
+              data-composer-context-battery={battery || undefined}
+              data-v9-ctx-pill={battery ? undefined : isSpecialStatus ? "status" : "compact"}
+              data-v9-ctx-tone={battery ? undefined : ctxTone}
               data-context-handoff={
-                budgetBlocked
-                  ? "blocked"
-                  : compacting
-                    ? "compacting"
-                    : continued
-                      ? "continued"
-                      : ready
-                        ? "ready"
-                        : pending
-                          ? "pending"
-                          : (level ?? "normal")
+                battery
+                  ? undefined
+                  : budgetBlocked
+                    ? "blocked"
+                    : compacting
+                      ? "compacting"
+                      : continued
+                        ? "continued"
+                        : ready
+                          ? "ready"
+                          : pending
+                            ? "pending"
+                            : (level ?? "normal")
               }
             />
           }
         >
-          {isStatusAlert ? (
-            <CircleAlertIcon aria-hidden="true" data-v9-ctx-alert-icon="" />
+          {battery ? (
+            <>
+              {isStatusAlert ? (
+                <CircleAlertIcon aria-hidden="true" className="size-3.5 text-destructive" />
+              ) : (
+                <span aria-hidden className="flex h-2 w-[22px] rounded-xs border border-input p-px">
+                  <span
+                    className={cn(
+                      "h-full w-(--apple-context-progress) rounded-xs",
+                      (percent ?? 0) >= 85
+                        ? "bg-destructive"
+                        : (percent ?? 0) >= 60
+                          ? "bg-warning"
+                          : "bg-muted-foreground",
+                    )}
+                  />
+                </span>
+              )}
+              <span>{!isSpecialStatus && percent !== null ? `${percent}%` : compactLabel}</span>
+            </>
           ) : (
-            <span data-v9-ctx-ring="" aria-hidden="true" />
+            <>
+              {isStatusAlert ? (
+                <CircleAlertIcon aria-hidden="true" data-v9-ctx-alert-icon="" />
+              ) : (
+                <span data-v9-ctx-ring="" aria-hidden="true" />
+              )}
+              <span data-v9-ctx-pct="">{compactLabel}</span>
+            </>
           )}
-          <span data-v9-ctx-pct="">{compactLabel}</span>
         </TooltipTrigger>
         <TooltipPopup side="top">{accessibleLabel}</TooltipPopup>
       </Tooltip>

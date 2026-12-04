@@ -26,14 +26,14 @@ function Shell({
 }
 
 const outlineClasses =
-  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--chat-composer-outline) focus-within:after:border-ring";
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-input";
 
 function Host({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="composer-host"
       className={cn(
-        "relative z-10 w-full rounded-2xl bg-(--chat-composer-glass-surface) after:z-1",
+        "relative z-10 w-full rounded-xl bg-card after:z-1",
         outlineClasses,
         "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-transparent group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
         className,
@@ -48,7 +48,7 @@ function Main({ className, ...props }: ComponentProps<"div">) {
     <div
       data-chat-composer-main-surface="true"
       className={cn(
-        "group relative z-10 rounded-2xl p-px",
+        "group relative z-10 rounded-xl p-px",
         outlineClasses,
         "after:z-20 after:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:block",
         "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)",

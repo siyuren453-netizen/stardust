@@ -4,8 +4,8 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { msg, T, useMessages } from "gt-react";
-import { ShieldIcon } from "lucide-react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { ChevronDownIcon, HandIcon, ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -15,7 +15,7 @@ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-const APPROVAL_PRESENTATION = {
+export const APPROVAL_PRESENTATION = {
   command: {
     icon: "terminal",
     label: msg("Command approval"),
@@ -47,13 +47,34 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, approvalsInComposer } =
+    use(TimelineRowCtx);
+  const gt = useGT();
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
+  if (approvalsInComposer) {
+    return (
+      <button
+        type="button"
+        data-v2-item-type="approval_request"
+        className="flex min-h-[30px] items-center gap-2 rounded-sm text-start text-stardust-body text-warning-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={(event) => {
+          event.currentTarget
+            .closest("[data-chat-column]")
+            ?.querySelector<HTMLElement>("[data-composer-approval-dock]")
+            ?.focus();
+        }}
+      >
+        <HandIcon aria-hidden className="size-4 text-warning" />
+        {approval.requestKind === "command" ? gt("Waiting for you to approve a command") : m(label)}
+        <ChevronDownIcon aria-hidden className="size-3 text-warning" />
+      </button>
+    );
+  }
   return (
     <div
       role="group"

@@ -3408,6 +3408,7 @@
   "e159e35b83a86404": "Buscando archivos del espacio de trabajo...",
   "c347652bd889e70f": "Mensaje para {title}",
   "9bf7fa475fe78de5": "Mensaje",
+  "5a2929f401eb9ddf": "Add instructions, Enter to send",
   "86ba20bb0ac0e5d0": "Envía comentarios para rechazar esta solicitud",
   "880aa376639f0b04": "Envía un mensaje para rechazar y redirigir al agente",
   "d9c81b6a6bad8058": "Elige una opción de arriba",
@@ -3431,14 +3432,6 @@
   "890c34762a621a66": "Abrir el hilo principal: {title}",
   "7514746d2bd43a1c": "Título del hilo",
   "ab42a6d2ab6073d9": "Acciones del hilo {title}",
-  "cd8fd5a47060164b": [
-    "Nuevo hilo en ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "1c983a010570cdbb": [
     "Iniciado por un agente en ",
     {
@@ -3448,6 +3441,16 @@
     },
     " a través de un entorno vinculado."
   ],
+  "cd8fd5a47060164b": [
+    "Nuevo hilo en ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Vista previa de {name}",
   "922a18febd2c86d7": "Vista previa de la imagen",
   "932e6e0577492ff3": "Audio no disponible",
@@ -3521,6 +3524,13 @@
   "1f096fe18e675975": "Más controles del cuadro de mensaje",
   "8520b1297f0efd9b": "Se compacta automáticamente hacia los {tokens} tokens.",
   "e4b9b6e99d9b6da1": "El contexto se compacta automáticamente cuando hace falta.",
+  "cc9e42a71e0f734c": "Run once",
+  "292edcac01140d1f": "Allow for this conversation",
+  "6031d24c6e267d7a": "Don't run. Tell the agent what to do",
+  "ef20a2e079906524": "Run this command?",
+  "fbb69a3bddd75a63": "Approval options",
+  "6da3123eef554cea": "Press a number to select, Enter to confirm",
+  "b7419ed1c775db7e": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
   "57e30468577bb989": "Esperando al servidor para poder enviar los archivos adjuntos",
   "41b61e8d92343d7f": "Este servidor no acepta archivos adjuntos ahora mismo. Quita los archivos para enviar.",
   "c1faef1435412551": "Imagen adjunta",
@@ -3562,6 +3572,7 @@
   "061c0c9f27104d23": "No se encontraron skills. Prueba con / para explorar los comandos del proveedor.",
   "0a6fbecab03f7ef3": "No hay archivos ni carpetas que coincidan.",
   "0e7b21ab11721ca7": "Ningún comando coincide.",
+  "479d3b6823083fe2": "Account {name}",
   "2029db2cc30beb6d": "Abrir ajustes del proveedor",
   "517cfb8f24123f5b": "No hay ningún proveedor disponible",
   "7ff1a0ef1490668d": "La API del portapapeles no está disponible al copiar el ID del hilo de comentarios de Codex.",
@@ -4474,8 +4485,8 @@
   "e4e5cb6ab610e37d": "Solicitud de permiso",
   "9243d7a2b22d5f3d": "Aprobación de acceso de app",
   "847e5019e2ff249d": "Solicitud de acceso de app",
+  "2454105b6b585eaa": "Waiting for you to approve a command",
   "9c65d76ca030950f": "Esperando aprobación",
-  "b7419ed1c775db7e": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
   "87f63288c0f1ca07": "Texto pegado",
   "c336d59042368fd6": "Archivo",
   "04dd955e428e1430": "Enviando adjunto",
@@ -4512,6 +4523,8 @@
   "5a2d803b3ea43f18": "Se alcanzó el límite de uso.",
   "1afc4f46bc0675aa": "{label}, falló la llamada a herramienta",
   "e05d1bee2862c2be": "Falló la llamada a herramienta",
+  "d774680531a1b70f": "Edited",
+  "7905928d59208450": "Lectura",
   "ce591b4de647ecda": "Abrir {title}",
   "6fb5edb3f496ba7f": "Abrir el hilo creado",
   "c0f9321d0e5b50b6": "Abrir el hilo del subagente",
@@ -9653,7 +9666,6 @@
   "85de927f664ee3cb": "Bytes lógicos",
   "ec1f81bc9b395fb9": "Todos los bytes de E/S",
   "9fd31461cee8ff82": "{count, plural, one {{count} proceso} other {{count} procesos}}",
-  "7905928d59208450": "Lectura",
   "637254a20a8e24a5": "Escritura",
   "ab9f29f78275f7bd": "Disponible cuando esta página se ejecuta dentro de la app de escritorio.",
   "a51c196aa93866bf": "No se han notificado errores",

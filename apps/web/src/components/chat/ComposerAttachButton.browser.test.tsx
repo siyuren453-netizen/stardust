@@ -24,7 +24,7 @@ function AttachmentPicker({
 }
 
 describe("ComposerAttachButton", () => {
-  it("renders V9 30x30 circular '+' button with aria-label and no native title", async () => {
+  it("renders the compact attachment button with aria-label and no native title", async () => {
     const addComposerAttachments = vi.fn().mockResolvedValue(true);
     const focusComposer = vi.fn();
 
@@ -39,9 +39,7 @@ describe("ComposerAttachButton", () => {
       </GTProvider>,
     );
 
-    const button = screen
-      .getByRole("button", { name: "添加附件" })
-      .element() as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "添加附件" }).element() as HTMLButtonElement;
     expect(button.hasAttribute("title")).toBe(false);
     expect(button.getAttribute("data-v9-sf-btn")).toBe("attach");
     const rect = button.getBoundingClientRect();
@@ -131,9 +129,7 @@ describe("ComposerAttachButton", () => {
         </TooltipProvider>
       </GTProvider>,
     );
-    const button = screen
-      .getByRole("button", { name: "添加附件" })
-      .element() as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "添加附件" }).element() as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
 });

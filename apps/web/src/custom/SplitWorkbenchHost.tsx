@@ -503,7 +503,6 @@ export function SplitWorkbenchHost({
 
   const effectiveLayout: SplitWorkbenchLayout = suspended || isMobile ? "single" : state.layout;
   const isSplitActive = effectiveLayout !== "single";
-  const showWorkbenchChrome = !suspended && !isMobile;
   const maximizedPane = isSplitActive ? state.maximizedPane : null;
   const visibleSecondaryPanes = isSplitActive ? getVisibleSecondaryPanes(state) : [];
   const totalPaneCount = isSplitActive ? getSplitPaneCount(state) : 1;
@@ -522,6 +521,8 @@ export function SplitWorkbenchHost({
       : primarySplitTarget !== null
         ? [primarySplitTarget]
         : [];
+  const showWorkbenchChrome =
+    !suspended && !isMobile && (isSplitActive || resolvedPrimaryTabs.length > 1);
   const resolvedPrimaryActiveIdx = primaryGroup.tabs.length > 0 ? primaryGroup.activeTabIndex : 0;
 
   const projectTitleByKey = new Map<string, string>(

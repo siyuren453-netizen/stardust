@@ -440,7 +440,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
         stageBackdropVariant
           ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-55"
           : "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground",

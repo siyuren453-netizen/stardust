@@ -1,3 +1,6 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { CheckIcon } from "lucide-react";
+import { workEntryIndicatesToolSuccess } from "../../session-logic";
 import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { ExpandableText } from "../settings/ExpandableText";
@@ -61,6 +64,7 @@ import {
   threadReadTargetId,
   threadReadTargetTitle,
   workEntryDisplayLabel,
+  workEntryReadRawPaths,
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -543,6 +547,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
+  const fileChange = ctx.approvalsInComposer && payload?.type === "file_change" ? payload : null;
+  const readFile =
+    ctx.approvalsInComposer && toolGroupAction(workEntry) === "read"
+      ? workEntryReadRawPaths(workEntry)[0]
+      : undefined;
+  const operationFile = fileChange?.fileName ?? readFile;
   const mcpSignIn =
     payload?.type === "system_notice" &&
     payload.mcpSignIn !== undefined &&
@@ -676,6 +686,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         >
           {isQuotaSwitchNotice ? (
             <ArrowRightLeftIcon className="block size-3.5 shrink-0 stroke-2" aria-hidden />
+          ) : workEntryIndicatesToolSuccess(workEntry) ? (
+            <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
           ) : (
             <ToolActivityIconView
               icon={entryToolIcon}
@@ -691,7 +703,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p
             className={cn(
               "flex min-w-0 w-full items-baseline gap-1.5 leading-relaxed",
-              isQuotaSwitchNotice ? "text-xs" : "text-sm",
+              isQuotaSwitchNotice ? "text-xs" : "text-stardust-body",
             )}
           >
             <span
@@ -702,7 +714,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 headingClass,
               )}
             >
-              {isQuotaSwitchNotice ? (
+              {operationFile ? (
+                <>
+                  <span className="font-medium text-foreground">
+                    {fileChange ? gt("Edited") : gt("Read")}
+                  </span>{" "}
+                  <span className="font-mono text-xs">{operationFile.split(/[\\/]/).at(-1)}</span>
+                </>
+              ) : isQuotaSwitchNotice ? (
                 <>
                   <span>{noticeMessage}</span>
                   <ChevronRightIcon
@@ -821,6 +840,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !showDestructiveRowStyle &&
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
+          ) : null}
+          {fileChange &&
+          (fileChange.additions !== undefined || fileChange.deletions !== undefined) ? (
+            <span className="flex shrink-0 gap-1.5 font-mono text-xs tabular-nums">
+              <span className="text-diff-addition">
+                +{formatDiffCount(fileChange.additions ?? 0)}
+              </span>
+              <span className="text-diff-deletion">
+                −{formatDiffCount(fileChange.deletions ?? 0)}
+              </span>
+            </span>
           ) : null}
           {canExpandProjectedItem && !isQuotaSwitchNotice ? (
             <span

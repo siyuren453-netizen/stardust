@@ -1,21 +1,7 @@
+import { PaperclipIcon } from "lucide-react";
 import { useUiText } from "~/i18n/useUiText";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import "./composerV9.css";
-
-function V9PlusIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
 
 export function ComposerAttachButton({
   onOpenPicker,
@@ -43,7 +29,7 @@ export function ComposerAttachButton({
           />
         }
       >
-        <V9PlusIcon />
+        <PaperclipIcon aria-hidden className="size-3.5" strokeWidth={1.8} />
       </TooltipTrigger>
       <TooltipPopup side="top">{tooltipLabel}</TooltipPopup>
     </Tooltip>

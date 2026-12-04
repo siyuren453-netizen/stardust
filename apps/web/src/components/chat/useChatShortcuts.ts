@@ -83,8 +83,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     const shortcutContext = input.getShortcutContext(event.target);
+    const approvalHasFocus =
+      event.target instanceof Element && event.target.closest("[data-composer-approval-dock]");
 
     if (
+      !approvalHasFocus &&
       !inSideChatPane &&
       !shortcutContext.terminalFocus &&
       !shortcutContext.modelPickerOpen &&

@@ -3409,6 +3409,7 @@
   "e159e35b83a86404": "Dateien im Arbeitsbereich werden durchsucht...",
   "c347652bd889e70f": "Nachricht an {title}",
   "9bf7fa475fe78de5": "Nachricht",
+  "5a2929f401eb9ddf": "Add instructions, Enter to send",
   "86ba20bb0ac0e5d0": "Sende Feedback, um diese Anfrage abzulehnen",
   "880aa376639f0b04": "Sende eine Nachricht, um abzulehnen und den Agenten umzulenken",
   "d9c81b6a6bad8058": "Wähle oben eine Option",
@@ -3432,14 +3433,6 @@
   "890c34762a621a66": "Übergeordneten Thread öffnen: {title}",
   "7514746d2bd43a1c": "Thread-Titel",
   "ab42a6d2ab6073d9": "Thread-Aktionen für {title}",
-  "cd8fd5a47060164b": [
-    "Neuer Thread in ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "1c983a010570cdbb": [
     "Von einem Agenten auf ",
     {
@@ -3449,6 +3442,16 @@
     },
     " über eine verknüpfte Umgebung gestartet."
   ],
+  "cd8fd5a47060164b": [
+    "Neuer Thread in ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Vorschau von {name}",
   "922a18febd2c86d7": "Bildvorschau",
   "932e6e0577492ff3": "Audio nicht verfügbar",
@@ -3522,6 +3525,13 @@
   "1f096fe18e675975": "Weitere Steuerelemente des Eingabefelds",
   "8520b1297f0efd9b": "Wird bei etwa {tokens} Tokens automatisch komprimiert.",
   "e4b9b6e99d9b6da1": "Der Kontext wird bei Bedarf automatisch komprimiert.",
+  "cc9e42a71e0f734c": "Run once",
+  "292edcac01140d1f": "Allow for this conversation",
+  "6031d24c6e267d7a": "Don't run. Tell the agent what to do",
+  "ef20a2e079906524": "Run this command?",
+  "fbb69a3bddd75a63": "Approval options",
+  "6da3123eef554cea": "Press a number to select, Enter to confirm",
+  "b7419ed1c775db7e": "Der Anbieterprozess ist beendet. Unterbrich den Lauf oder starte ihn neu, um zu antworten.",
   "57e30468577bb989": "Warte auf den Server, bevor Dateianhänge gesendet werden können",
   "41b61e8d92343d7f": "Dieser Server nimmt gerade keine Dateianhänge an. Entferne die Dateien, um zu senden.",
   "c1faef1435412551": "Bildanhang",
@@ -3563,6 +3573,7 @@
   "061c0c9f27104d23": "Keine Skills gefunden. Mit / kannst du Anbieterbefehle durchsuchen.",
   "0a6fbecab03f7ef3": "Keine passenden Dateien oder Ordner.",
   "0e7b21ab11721ca7": "Kein passender Befehl.",
+  "479d3b6823083fe2": "Account {name}",
   "2029db2cc30beb6d": "Anbietereinstellungen öffnen",
   "517cfb8f24123f5b": "Kein Anbieter verfügbar",
   "7ff1a0ef1490668d": "Die Zwischenablage-API ist beim Kopieren der Codex-Feedback-Thread-ID nicht verfügbar.",
@@ -4477,8 +4488,8 @@
   "e4e5cb6ab610e37d": "Berechtigungsanfrage",
   "9243d7a2b22d5f3d": "Genehmigung des App-Zugriffs",
   "847e5019e2ff249d": "Anfrage für App-Zugriff",
+  "2454105b6b585eaa": "Waiting for you to approve a command",
   "9c65d76ca030950f": "Wartet auf Genehmigung",
-  "b7419ed1c775db7e": "Der Anbieterprozess ist beendet. Unterbrich den Lauf oder starte ihn neu, um zu antworten.",
   "87f63288c0f1ca07": "Eingefügter Text",
   "c336d59042368fd6": "Datei",
   "04dd955e428e1430": "Anhang wird gesendet",
@@ -4515,6 +4526,8 @@
   "5a2d803b3ea43f18": "Nutzungslimit erreicht.",
   "1afc4f46bc0675aa": "{label}, Tool-Aufruf fehlgeschlagen",
   "e05d1bee2862c2be": "Tool-Aufruf fehlgeschlagen",
+  "d774680531a1b70f": "Edited",
+  "7905928d59208450": "Lesen",
   "ce591b4de647ecda": "{title} öffnen",
   "6fb5edb3f496ba7f": "Erstellten Thread öffnen",
   "c0f9321d0e5b50b6": "Subagenten-Thread öffnen",
@@ -9655,7 +9668,6 @@
   "85de927f664ee3cb": "Logische Bytes",
   "ec1f81bc9b395fb9": "Alle I/O-Bytes",
   "9fd31461cee8ff82": "{count, plural, one {{count} Prozess} other {{count} Prozesse}}",
-  "7905928d59208450": "Lesen",
   "637254a20a8e24a5": "Schreiben",
   "ab9f29f78275f7bd": "Verfügbar, wenn diese Seite in der Desktop-App läuft.",
   "a51c196aa93866bf": "Keine gemeldeten Fehler",

@@ -34,7 +34,7 @@ import ProjectScriptsControl, {
   type NewProjectScriptInput,
   type ProjectScriptActionResult,
 } from "../ProjectScriptsControl";
-import { memo, useState, type ComponentProps } from "react";
+import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { InspectorTabBar } from "./InspectorTabBar";
 import { resolveInspectorTab, useInspectorTab, type InspectorTab } from "../../inspectorTabs";
@@ -70,6 +70,7 @@ interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
   "anchor" | "handle"
 > {
+  sessionStats?: ReactNode;
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -417,6 +418,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 ) : null}
 
                 {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
+                {props.sessionStats}
 
                 {visible.context && props.usage.contextWindow ? (
                   <ThreadDetailsContext usage={props.usage.contextWindow} />

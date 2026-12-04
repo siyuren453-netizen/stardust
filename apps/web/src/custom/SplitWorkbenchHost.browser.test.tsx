@@ -427,14 +427,14 @@ function renderHost(threadId: ThreadId = t1) {
 }
 
 describe("SplitWorkbenchHost browser interactions", () => {
-  it("renders unified tab bar chrome in single pane, suppresses primary chat header, and closes primary pane cleanly", async () => {
+  it("uses the chat header for a single tab and switches to tab bars when split", async () => {
     using _cleanup = setupSplitTest();
     expect(_projectId).toBe("proj-1");
     await using screen = await render(renderHost(t1), { router: false });
 
     const probe = screen.getByTestId("primary-probe");
-    await expect.element(probe).toHaveAttribute("data-managed-header", "true");
-    expect(document.querySelectorAll('[data-slot="split-pane-tabbar"]')).toHaveLength(1);
+    await expect.element(probe).toHaveAttribute("data-managed-header", "false");
+    expect(document.querySelectorAll('[data-slot="split-pane-tabbar"]')).toHaveLength(0);
     expect(document.querySelector('[data-pane-split-right="primary"]')).toBeNull();
 
     // Split open thread-2 in a second pane.
@@ -817,7 +817,9 @@ describe("SplitWorkbenchHost browser interactions", () => {
     const primaryRef = scopeThreadRef(envId, t1);
     const secondaryRef = scopeThreadRef(envId, t2);
 
-    // Single pane: PanelLayoutControls mounts inside primary's toolbar slot.
+    // Open thread-2 in a right split pane.
+    openInSplitPane({ environmentId: envId, threadId: t2, title: "副对话二" });
+
     const primarySlot = await vi.waitFor(() => {
       const slot = document.querySelector<HTMLElement>('[data-pane-toolbar-slot="primary"]');
       expect(slot).not.toBeNull();
@@ -828,9 +830,6 @@ describe("SplitWorkbenchHost browser interactions", () => {
     expect(primarySlot.querySelector("[data-terminal-panel-toggle]")).not.toBeNull();
     expect(primarySlot.querySelector("[data-right-panel-toggle]")).not.toBeNull();
     expect(primarySlot.querySelector("[data-split-workbench-toggle]")).not.toBeNull();
-
-    // Open thread-2 in a right split pane.
-    openInSplitPane({ environmentId: envId, threadId: t2, title: "副对话二" });
 
     const secondarySlot = await vi.waitFor(() => {
       const slot = document.querySelector<HTMLElement>('[data-pane-toolbar-slot="pane-1"]');

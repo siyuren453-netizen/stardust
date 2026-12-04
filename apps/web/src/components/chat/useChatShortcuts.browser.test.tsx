@@ -449,3 +449,25 @@ it("leaves project-script shortcuts alone inside a keybinding capture field", as
   await userEvent.keyboard("{Control>}{Shift>}Y{/Shift}{/Control}");
   expect(scriptsRan).toEqual(["script.build.run"]);
 });
+
+it("leaves number keys to the focused approval dock", async () => {
+  const composerKeys: string[] = [];
+  const approvalKeys: string[] = [];
+  await using _screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <section
+        ref={focusOnMount}
+        aria-label="Command approval"
+        data-composer-approval-dock=""
+        tabIndex={0}
+        onKeyDown={(event) => approvalKeys.push(event.key)}
+      />
+    </>,
+    options,
+  );
+
+  await userEvent.keyboard("3");
+  expect(approvalKeys).toEqual(["3"]);
+  expect(composerKeys).toEqual([]);
+});

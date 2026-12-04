@@ -1,3 +1,5 @@
+import type { ProviderApprovalDecision } from "@t3tools/contracts";
+import { ComposerApprovalDock } from "./ComposerApprovalDock";
 import { m } from "~/i18n/messages";
 import { useUiText } from "~/i18n/useUiText";
 import { DraftPersistenceNotice } from "./DraftPersistenceNotice";
@@ -458,6 +460,11 @@ export interface ChatComposerProps {
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
 
+  approvalDock?: boolean;
+  onRespondToApproval?: (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => Promise<unknown>;
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
@@ -1336,7 +1343,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const showComposerTopDrawer =
+    pendingUserInputs.length > 0 && !(props.approvalDock && activePendingApproval);
+  const dockedApproval = props.approvalDock ? activePendingApproval : null;
+  const approvalResponse = props.onRespondToApproval;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     !activePendingProgress ||
@@ -2836,6 +2846,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
+        desktopConversation={props.approvalDock && routeKind === "server"}
         environmentId={environmentId}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
@@ -3779,6 +3790,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       disabled={!activeThreadId || isRevertingCheckpoint}
     />
   ) : null;
+  const pendingUserInputPanel = showComposerTopDrawer ? (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={pendingUserInputs}
+      cwd={gitCwd ?? undefined}
+      threadRef={routeThreadRef}
+      disabled={!canOperateThread}
+      respondingRequestIds={
+        activePendingIsResponding && activePendingUserInput
+          ? [...respondingRequestIds, activePendingUserInput.requestId]
+          : respondingRequestIds
+      }
+      answers={activePendingDraftAnswers}
+      questionIndex={activePendingQuestionIndex}
+      onToggleOption={onSelectActivePendingUserInputOption}
+      onAdvance={onAdvanceActivePendingUserInput}
+      onDismiss={onDismissActivePendingUserInput}
+    />
+  ) : null;
   return (
     <form
       ref={composerFormRef}
@@ -3863,30 +3892,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
-          {showComposerTopDrawer ? (
+          {showComposerTopDrawer && !props.approvalDock ? (
             <ComposerBanner.Attachment>
-              <ComposerBanner.Root
-                data-chat-composer-top-drawer="true"
-                variant={pendingUserInputs.length > 0 ? "inverted" : "info"}
-              >
-                {pendingUserInputs.length > 0 ? (
-                  <ComposerPendingUserInputPanel
-                    pendingUserInputs={pendingUserInputs}
-                    cwd={gitCwd ?? undefined}
-                    threadRef={routeThreadRef}
-                    disabled={!canOperateThread}
-                    respondingRequestIds={
-                      activePendingIsResponding && activePendingUserInput
-                        ? [...respondingRequestIds, activePendingUserInput.requestId]
-                        : respondingRequestIds
-                    }
-                    answers={activePendingDraftAnswers}
-                    questionIndex={activePendingQuestionIndex}
-                    onToggleOption={onSelectActivePendingUserInputOption}
-                    onAdvance={onAdvanceActivePendingUserInput}
-                    onDismiss={onDismissActivePendingUserInput}
-                  />
-                ) : null}
+              <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="inverted">
+                {pendingUserInputPanel}
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>
           ) : null}
@@ -3906,6 +3915,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
+        {props.approvalDock && showComposerTopDrawer ? (
+          <div
+            data-composer-user-input-dock
+            className="max-h-[45dvh] overflow-auto border-b border-dashed border-input pt-1.5 pb-2"
+          >
+            {pendingUserInputPanel}
+          </div>
+        ) : null}
+        {dockedApproval && approvalResponse ? (
+          <ComposerApprovalDock
+            key={dockedApproval.requestId}
+            approval={dockedApproval}
+            disabled={
+              !canOperateThread ||
+              isRevertingCheckpoint ||
+              respondingRequestIds.includes(dockedApproval.requestId)
+            }
+            onConfirm={(decision) => {
+              if (decision === "decline" && promptRef.current.trim() && !activePendingProgress) {
+                submitComposerStable();
+              } else {
+                void approvalResponse(dockedApproval.requestId, decision);
+              }
+            }}
+          />
+        ) : null}
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
@@ -4136,9 +4171,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPaste={onComposerPasteStable}
                     placeholder={
                       isComposerApprovalState
-                        ? activePendingApproval?.supportsFeedback
-                          ? gt("Send feedback to decline this request")
-                          : gt("Send a message to decline and redirect the agent")
+                        ? dockedApproval
+                          ? gt("Add instructions, Enter to send")
+                          : activePendingApproval?.supportsFeedback
+                            ? gt("Send feedback to decline this request")
+                            : gt("Send a message to decline and redirect the agent")
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? gt("Choose an option above")
@@ -4243,14 +4280,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {composerAttachButton}
                   </div>
                 ) : null}
-                {!dictationTakesFooter ? (
-                  <div
-                    data-composer-leading
-                    className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
-                  >
-                    {props.footerLeading}
-                  </div>
-                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4264,12 +4293,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      "relative flex min-w-0 flex-1 items-center gap-0.5",
                       dictationTakesFooter && "hidden",
                     )}
                   >
                     {composerControls}
                   </div>
+                  {!dictationTakesFooter ? (
+                    <div
+                      data-composer-leading
+                      className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
+                    >
+                      {props.footerLeading}
+                    </div>
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}

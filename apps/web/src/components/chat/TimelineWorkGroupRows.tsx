@@ -21,7 +21,7 @@ import { tickTextContent } from "~/lib/tickTextContent";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
+import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { Minimize2Icon, XIcon } from "lucide-react";
@@ -99,6 +99,12 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   });
 
   if (nonEmptyEntries.length === 0) return null;
+  if (nonEmptyEntries.length === 1) {
+    const item = nonEmptyEntries[0]?.projectedItem?.item;
+    const approval =
+      item?.type === "approval_request" ? pendingApprovals.get(item.requestId) : undefined;
+    if (approval) return <TimelinePendingApprovalRow approval={approval} />;
+  }
   if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
     return <ReasoningTraceContent entries={nonEmptyEntries} />;
   }
@@ -116,18 +122,20 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   }
   return (
     <section aria-label={gt("Activity")}>
-      {nonEmptyEntries.map((workEntry) => (
-        <SimpleWorkEntryRow
-          key={workEntry.id}
-          workEntry={workEntry}
-          workspaceRoot={workspaceRoot}
-          displayLabel={displayLabel}
-          onToggleEntry={(collapsed) =>
-            onToggleWorkEntry(disclosureAnchorKey, collapsed, workEntry.id)
-          }
-          onContentReady={() => onWorkEntryContentReady?.(disclosureAnchorKey, workEntry.id)}
-        />
-      ))}
+      <WorkLogList>
+        {nonEmptyEntries.map((workEntry) => (
+          <SimpleWorkEntryRow
+            key={workEntry.id}
+            workEntry={workEntry}
+            workspaceRoot={workspaceRoot}
+            displayLabel={displayLabel}
+            onToggleEntry={(collapsed) =>
+              onToggleWorkEntry(disclosureAnchorKey, collapsed, workEntry.id)
+            }
+            onContentReady={() => onWorkEntryContentReady?.(disclosureAnchorKey, workEntry.id)}
+          />
+        ))}
+      </WorkLogList>
     </section>
   );
 });
@@ -150,7 +158,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   );
 }
 
-const compactWorkEntryHeight = 24;
+const compactWorkEntryHeight = 30;
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -607,7 +615,20 @@ export function LiveWorkEntryTimelineRow({
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  if (pendingApproval) {
+    return (
+      <>
+        {ctx.approvalsInComposer && !row.expanded ? (
+          <WorkGroupSection
+            anchorKey={row.id}
+            groupedEntries={row.groupedEntries.filter(workLogEntryIsToolLike)}
+            isExpandedToolGroup={false}
+          />
+        ) : null}
+        <TimelinePendingApprovalRow approval={pendingApproval} />
+      </>
+    );
+  }
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const noMatches = workEntryHasNoMatches(row.entry);
