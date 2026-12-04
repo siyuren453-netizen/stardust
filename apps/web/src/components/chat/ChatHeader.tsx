@@ -15,6 +15,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useLocale, Var } from "gt-react";
+import { QuotaTopbar } from "../usage/QuotaTopbar";
 import { PageTopBar } from "../shell/PageTopBar";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import {
@@ -267,6 +268,7 @@ export const ChatHeader = memo(function ChatHeader({
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
+        className="@container/quota-header"
         titleLevel={isServerThread ? 1 : 2}
         title={
           <WorkspaceBreadcrumb
@@ -458,6 +460,7 @@ export const ChatHeader = memo(function ChatHeader({
         actions={
           <>
             {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+            <QuotaTopbar />
             {swarmBoardControl}
             {actions}
           </>

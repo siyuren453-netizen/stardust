@@ -133,8 +133,13 @@ function compassBackupCandidates(pools: readonly PoolHealth[]): readonly PoolHea
     .slice(0, 2);
 }
 
+type SelectableQuotaPool = {
+  readonly driver: LimitPool["driver"];
+  readonly accounts: readonly Pick<LimitPool["accounts"][number], "instances">[];
+};
+
 export function resolveProviderSelectionForEnvironment(
-  pool: Pick<LimitPool, "driver" | "accounts">,
+  pool: SelectableQuotaPool,
   environmentId: EnvironmentId,
   presentations: LimitPresentations,
 ): ModelSelection | null {
@@ -183,7 +188,7 @@ export function resolveProviderSelectionForEnvironment(
 
 /** Sets the next model on the thread or draft that opened Usage. */
 export function applyBackupForNextMessage(
-  pool: Pick<LimitPool, "driver" | "accounts">,
+  pool: SelectableQuotaPool,
   presentations: LimitPresentations,
 ): CompassNextMessageResult {
   const draftState = useComposerDraftStore.getState();

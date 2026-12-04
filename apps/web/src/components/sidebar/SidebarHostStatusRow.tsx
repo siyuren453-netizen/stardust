@@ -4,7 +4,7 @@ import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { fetchSystemMetrics, type SystemMetricsSnapshot } from "../../custom/systemMetricsClient";
-import { CpuIcon } from "lucide-react";
+import { cn } from "../../lib/utils";
 import { useUiText } from "../../i18n/useUiText";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
@@ -126,9 +126,25 @@ export function SidebarHostStatusRow() {
     isOnline && canReadMetrics && reading !== null && reading.environmentId === targetEnvironmentId
       ? reading.snapshot
       : null;
-  const percent = activeSnapshot
-    ? Math.round(activeSnapshot.cpu.usagePercent) + "%"
-    : text("Unavailable");
+  const statusLabel = isOnline ? text("Host online") : text("Host offline");
+  const metricsSummary = activeSnapshot
+    ? [
+        text("CPU {percent}%", { percent: Math.round(activeSnapshot.cpu.usagePercent) }),
+        text("Memory {percent}%", { percent: Math.round(activeSnapshot.memory.usagePercent) }),
+        ...(activeSnapshot.gpu
+          ? [
+              activeSnapshot.gpu.temperatureC !== null &&
+              Number.isFinite(activeSnapshot.gpu.temperatureC)
+                ? text("GPU {temperature}?C", {
+                    temperature: Math.round(activeSnapshot.gpu.temperatureC),
+                  })
+                : text("GPU {percent}%", {
+                    percent: Math.round(activeSnapshot.gpu.utilizationPercent),
+                  }),
+            ]
+          : []),
+      ].join(" ? ")
+    : null;
   return (
     <Link
       to="/metrics"
@@ -136,10 +152,20 @@ export function SidebarHostStatusRow() {
         if (isMobile) setOpenMobile(false);
       }}
       className="shell-host-cpu"
-      aria-label={gt("Open host performance ({summary})", { summary: percent })}
+      data-host-online={isOnline ? "true" : "false"}
+      aria-label={gt("Open host performance ({summary})", {
+        summary: [statusLabel, metricsSummary].filter(Boolean).join(" ? "),
+      })}
     >
-      <CpuIcon size={12} />
-      {text("Host CPU")} {percent}
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 rounded-full",
+          isOnline ? "bg-(--glimmer-ok)" : "bg-(--glimmer-t4)",
+        )}
+      />
+      <span>{statusLabel}</span>
+      {metricsSummary ? <span data-slot="sidebar-host-metrics">{metricsSummary}</span> : null}
     </Link>
   );
 }
