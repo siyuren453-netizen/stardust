@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { summarizeAssistantHubStatus } from "./assistantHub.logic";
 import {
   collectActiveAssistantFamilyRoots,
@@ -10,6 +11,7 @@ import {
   isDedicatedDockPath,
   resolveButlerSidebarIndicator,
   resolveOverviewSidebarIndicator,
+  resolvePrimaryNavigationActiveFlags,
 } from "./AssistantSidebarEntry";
 
 const ENV_ID = EnvironmentId.make("env-sidebar-test");
@@ -309,8 +311,11 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     expect(summary.badgeKind).toBe("waiting");
   });
 
-  it("treats /overview and other dedicated dock routes as non-chat paths", () => {
+  it("treats /overview, /board and other dedicated dock routes as non-chat paths", () => {
+    expect(isSidebarUtilityPage("/overview")).toBe(true);
+    expect(isSidebarUtilityPage("/board")).toBe(true);
     expect(isDedicatedDockPath("/overview")).toBe(true);
+    expect(isDedicatedDockPath("/board")).toBe(true);
     expect(isDedicatedDockPath("/bots")).toBe(true);
     expect(isDedicatedDockPath("/bots/detail")).toBe(true);
     expect(isDedicatedDockPath("/transfer")).toBe(true);
@@ -319,6 +324,24 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     expect(isDedicatedDockPath("/usage")).toBe(true);
     expect(isDedicatedDockPath("/")).toBe(false);
     expect(isDedicatedDockPath("/env-1/thread-1")).toBe(false);
+  });
+
+  it("maps /overview and /board to distinct active primary rail items", () => {
+    expect(resolvePrimaryNavigationActiveFlags("/overview")).toMatchObject({
+      isOverview: true,
+      isBoard: false,
+      isChat: false,
+    });
+    expect(resolvePrimaryNavigationActiveFlags("/board")).toMatchObject({
+      isOverview: false,
+      isBoard: true,
+      isChat: false,
+    });
+    expect(resolvePrimaryNavigationActiveFlags("/env-1/thread-1")).toMatchObject({
+      isOverview: false,
+      isBoard: false,
+      isChat: true,
+    });
   });
 
   it("resolves overview board activity dot prioritizing attention over running and respecting readable environments", () => {

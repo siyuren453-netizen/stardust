@@ -25,11 +25,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import {
-  ERROR_DOT_CLASS,
-  OVERVIEW_LIST_VIEW_PARAM,
-  usePrimaryNavigationState,
-} from "./AssistantSidebarEntry";
+import { ERROR_DOT_CLASS, usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { useCustomText } from "./i18n/customText";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
 
@@ -110,10 +106,9 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/overview"
-            search={{ view: OVERVIEW_LIST_VIEW_PARAM } as never}
             onClick={closeDrawer}
             aria-label={nav.overviewTooltip}
-            aria-current={nav.isOverviewList ? "page" : undefined}
+            aria-current={nav.isOverview ? "page" : undefined}
             data-activity-rail-item="overview"
             data-mode-dock-item="overview"
           />
@@ -139,7 +134,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         label={nav.boardTooltip}
         render={
           <Link
-            to="/overview"
+            to="/board"
             onClick={closeDrawer}
             aria-label={nav.boardTooltip}
             aria-current={nav.isBoard ? "page" : undefined}

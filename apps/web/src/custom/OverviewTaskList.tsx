@@ -211,7 +211,7 @@ export function OverviewTaskList({
       id: "needs_you",
       label: text("Needs your attention"),
       count: groups.needs_you.length,
-      color: "text-warning-foreground",
+      activeColor: "text-warning-foreground",
     },
     { id: "running", label: text("Running now"), count: groups.running.length },
     { id: "done", label: text("Recently completed"), count: groups.done.length },
@@ -219,7 +219,7 @@ export function OverviewTaskList({
       id: "error",
       label: text("Needs a fix"),
       count: groups.error.length,
-      color: "text-destructive",
+      activeColor: "text-destructive",
     },
   ] as const;
   const canAskButler = useEnvironmentScope(
@@ -376,7 +376,7 @@ export function OverviewTaskList({
           {text("{count} active projects", { count: groups.activeProjectCount })}
         </span>
       </WorkspaceSubbar>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5.5 py-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4.5 py-4">
         <div className="grid shrink-0 grid-cols-2 overflow-hidden rounded-rail-item border border-border sm:grid-cols-4">
           {metrics.map((metric) => (
             <button
@@ -390,7 +390,11 @@ export function OverviewTaskList({
               <strong
                 className={cn(
                   "text-lg font-semibold tabular-nums",
-                  "color" in metric && metric.color,
+                  metric.count === 0
+                    ? "text-muted-foreground"
+                    : "activeColor" in metric
+                      ? metric.activeColor
+                      : "text-foreground",
                 )}
               >
                 {metric.count}

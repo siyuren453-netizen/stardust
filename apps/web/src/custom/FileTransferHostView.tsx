@@ -425,7 +425,7 @@ export function FileTransferHostView({
             onDragLeave={handleZoneDragLeave("host-fs")}
             onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4 @min-[900px]/transfer:block",
+              "relative min-h-0 min-w-0 overflow-y-auto px-4.5 py-4 @min-[900px]/transfer:block",
               !hostPaneVisible && "hidden",
             )}
           >

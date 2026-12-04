@@ -1108,7 +1108,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           {!showDelegated ? (
             <div className="mt-3">
               {!hasQuery && !showDelegated ? (
-                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
                   <span>{t("Specialist presets")}</span>
                   <span className="glimmer-num">{rows.length}</span>
                   <span className="flex-1" />
@@ -1159,7 +1159,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           {(hasQuery || showDelegated) && results.tasks.length > 0 ? (
             <div className="mt-3">
               {hasQuery ? (
-                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
                   <span>{t("Delegated tasks")}</span>
                   <span className="glimmer-num">{results.tasks.length}</span>
                 </div>

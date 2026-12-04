@@ -268,6 +268,11 @@ describe("PanoramicOverviewPage", () => {
     expect(childCard.dataset.subagentStatus).toBe("needs_you");
     expect(childCard.querySelector('[data-status-dot="needs_you"]')).not.toBeNull();
     expect(parseFloat(getComputedStyle(child.element()).fontSize)).toBeGreaterThanOrEqual(11);
+    expect(child.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(20);
+    const sessionCardButton = screen
+      .getByRole("button", { name: "Refactor panoramic flow canvas" })
+      .element();
+    expect(sessionCardButton.getBoundingClientRect().height).toBeGreaterThanOrEqual(20);
     await vi.waitFor(() => {
       expect(
         screen.container.querySelectorAll(

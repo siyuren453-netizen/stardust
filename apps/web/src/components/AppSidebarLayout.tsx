@@ -571,11 +571,12 @@ export function AppSidebarLayout({
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
-  // Keep-alive tool pages (/overview, /bots, /transfer, /metrics) have no sliding side panels,
+  // Keep-alive tool pages (/overview, /board, /bots, /transfer, /metrics) have no sliding side panels,
   // so leaving a parked ChatView for them must not toggle PanelAnimationSuppressionProvider or
   // root data-panel-animations (which would force a full ChatView re-render & style recalc).
   const panelNavPathname =
     pathname === "/overview" ||
+    pathname === "/board" ||
     pathname === "/bots" ||
     pathname === "/transfer" ||
     pathname === "/metrics"

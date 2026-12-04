@@ -662,25 +662,29 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
             showQuota={false}
             className="relative z-20 gap-2 border-b sm:gap-3"
           >
-            <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+            <div className="flex h-full min-w-0 flex-1 items-center gap-2">
               <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-                <CompassIcon aria-hidden className="size-4 shrink-0 text-primary" />
+                <CompassIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 <span className="truncate">{t("Master orchestrator")}</span>
               </h1>
-              <span className="shrink-0">
+              <span className="inline-flex shrink-0 items-center">
                 <Badge size="sm" variant={pinnedBinding !== null ? "success" : "secondary"}>
                   {pinnedBinding !== null ? t("Bound status") : t("Unbound status")}
                 </Badge>
               </span>
             </div>
 
-            <div className="flex h-full shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
-              <Button size="xs" variant="outline" onClick={() => void navigate({ href: "/rooms" })}>
+            <div className="flex h-full shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+              <Button
+                size="compact"
+                variant="ghost-muted"
+                onClick={() => void navigate({ href: "/rooms" })}
+              >
                 <MessagesSquareIcon aria-hidden />
                 <span>{t("Group chat rooms")}</span>
               </Button>
               <Button
-                size="xs"
+                size="compact"
                 variant="ghost-muted"
                 onClick={() => void navigate({ href: "/board" })}
               >
@@ -691,7 +695,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
           </WorkspacePageHeader>
         ) : null}
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-4 sm:px-6 sm:py-5">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-4 sm:px-5 sm:py-5">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 pb-safe sm:gap-5">
             <p className="text-xs text-muted-foreground">{t("Master orchestrator subtitle")}</p>
 
@@ -702,7 +706,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Link2Icon aria-hidden className="size-4 shrink-0 text-primary" />
+                  <Link2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                   <h2 className="text-sm font-semibold text-foreground">
                     {t("Pinned master thread")}
                   </h2>
@@ -963,45 +967,59 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-2.5">
-                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
-                  <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full bg-sidebar-running-dot"
-                    />
-                    <span className="truncate">{t("Running threads")}</span>
+                {(
+                  [
+                    {
+                      key: "running",
+                      label: t("Running threads"),
+                      count: activeSummary.running.length,
+                      activeDot: "bg-sidebar-running-dot",
+                    },
+                    {
+                      key: "attention",
+                      label: t("Attention threads"),
+                      count: activeSummary.attention.length,
+                      activeDot: "bg-warning",
+                    },
+                    {
+                      key: "error",
+                      label: t("Error threads"),
+                      count: activeSummary.error.length,
+                      activeDot: "bg-destructive",
+                    },
+                    {
+                      key: "projects",
+                      label: t("Active projects"),
+                      count: activeProjectKeys.size,
+                      activeDot: "bg-primary",
+                    },
+                  ] as const
+                ).map((metric) => (
+                  <div
+                    key={metric.key}
+                    className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3"
+                  >
+                    <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                      <span
+                        aria-hidden
+                        data-situation-dot={metric.count > 0 ? metric.key : "neutral"}
+                        className={cn(
+                          "size-2 shrink-0 rounded-full",
+                          metric.count > 0 ? metric.activeDot : "bg-muted-foreground/35",
+                        )}
+                      />
+                      <span className="truncate">{metric.label}</span>
+                    </div>
+                    <div
+                      className={cn(
+                        "mt-1 text-xl font-semibold tabular-nums",
+                        metric.count > 0 ? "text-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {metric.count}
+                    </div>
                   </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
-                    {activeSummary.running.length}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
-                  <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                    <span className="truncate">{t("Attention threads")}</span>
-                  </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
-                    {activeSummary.attention.length}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
-                  <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-destructive" />
-                    <span className="truncate">{t("Error threads")}</span>
-                  </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
-                    {activeSummary.error.length}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
-                  <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-primary" />
-                    <span className="truncate">{t("Active projects")}</span>
-                  </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
-                    {activeProjectKeys.size}
-                  </div>
-                </div>
+                ))}
               </div>
 
               {visibleSituationEntries.length === 0 ? (
@@ -1122,12 +1140,11 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                 </h2>
                 <label
                   htmlFor="orchestrator-attach-situation"
-                  className="inline-flex cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground"
+                  className="inline-flex min-h-6 cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground"
                 >
                   <span>{t("Attach live situation")}</span>
                   <Switch
                     id="orchestrator-attach-situation"
-                    size="sm"
                     checked={attachSituation}
                     onCheckedChange={setAttachSituation}
                   />
@@ -1178,7 +1195,15 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                   </Button>
                   <Button
                     size="xs"
-                    variant="default"
+                    variant={
+                      dispatching ||
+                      pinnedBinding === null ||
+                      pinnedThread === null ||
+                      !pinnedEnvOnline ||
+                      composedDirectPrompt.length === 0
+                        ? "secondary"
+                        : "default"
+                    }
                     disabled={
                       dispatching ||
                       pinnedBinding === null ||
@@ -1283,11 +1308,10 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
                       htmlFor="new-template-include-situation"
-                      className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground"
+                      className="inline-flex min-h-6 cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground"
                     >
                       <Switch
                         id="new-template-include-situation"
-                        size="sm"
                         checked={templateIncludeSituation}
                         onCheckedChange={setTemplateIncludeSituation}
                       />

@@ -391,13 +391,6 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string> = {
   failed: msg("Failed", { $context: "scheduled task run status" }),
 };
 
-function statusVariant(status: ScheduledTask["lastRunStatus"]) {
-  if (status === "failed") return "error";
-  if (status === "succeeded") return "success";
-  if (status === "running") return "info";
-  return "outline";
-}
-
 export function ScheduledTasksSettings(target: {
   readonly environmentId?: EnvironmentId;
   readonly taskId?: ScheduledTaskId | undefined;
@@ -928,17 +921,20 @@ function ScheduledTaskRow({
             )}
           </span>
           {task.lastRunStatus !== "never" ? (
-            <Badge
-              variant={
-                !task.enabled && task.lastRunStatus === "succeeded"
-                  ? "secondary"
-                  : statusVariant(task.lastRunStatus)
+            <span
+              data-scheduled-last-run={task.lastRunStatus}
+              className={
+                task.lastRunStatus === "failed"
+                  ? "text-xs font-medium text-destructive"
+                  : task.lastRunStatus === "running"
+                    ? "text-xs font-medium text-foreground"
+                    : "text-xs text-muted-foreground"
               }
             >
               {t("Last run: {status}", {
                 status: messages(RUN_STATUS_LABELS[task.lastRunStatus]),
               })}
-            </Badge>
+            </span>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
@@ -1028,9 +1024,9 @@ function ScheduledTaskThreadLink({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      className="inline-flex min-h-6 max-w-64 items-center rounded-md px-1.5 -mx-1.5 text-xs underline underline-offset-2 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      {title || gt("Open thread")}
+      <span className="truncate">{title || gt("Open thread")}</span>
     </Link>
   );
 }

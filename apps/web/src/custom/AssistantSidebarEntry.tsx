@@ -32,8 +32,6 @@ import { useWebFileTransferBadge } from "./webFileTransferManager";
 
 const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
 
-export const OVERVIEW_LIST_VIEW_PARAM = "list";
-
 const ATTENTION_DOT_CLASS =
   "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn,var(--warning))";
 
@@ -48,8 +46,38 @@ const UNREAD_DOT_CLASS =
 
 export function isDedicatedDockPath(pathname: string): boolean {
   return (
-    pathname === "/overview" || isSidebarUtilityPage(pathname) || pathname.startsWith("/bots/")
+    pathname === "/overview" ||
+    pathname === "/board" ||
+    isSidebarUtilityPage(pathname) ||
+    pathname.startsWith("/bots/")
   );
+}
+
+export function resolvePrimaryNavigationActiveFlags(pathname: string) {
+  const isOverview = pathname === "/overview";
+  const isBoard = pathname === "/board";
+  const isBots = pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms";
+  const isTransfer = pathname === "/transfer";
+  const isSchedule = pathname === "/schedule" || pathname === "/settings/scheduled-tasks";
+  const isMetrics = pathname === "/metrics";
+  const isUsage = pathname === "/usage";
+  const isSettings =
+    (pathname === "/settings" || pathname.startsWith("/settings/")) &&
+    pathname !== "/settings/scheduled-tasks";
+  const isChat = !isDedicatedDockPath(pathname);
+
+  return {
+    isChat,
+    isBoard,
+    isOverviewList: isOverview,
+    isOverview,
+    isBots,
+    isTransfer,
+    isSchedule,
+    isMetrics,
+    isUsage,
+    isSettings,
+  };
 }
 
 export type OverviewSidebarIndicator =
@@ -392,11 +420,6 @@ export function usePrimaryNavigationState(options?: {
   const { t: fileTransfer } = useFileTransferText();
   const { t: systemMetrics } = useSystemMetricsText();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const isOverviewListView = useLocation({
-    select: (location) =>
-      (location.search as { readonly view?: unknown } | undefined)?.view ===
-      OVERVIEW_LIST_VIEW_PARAM,
-  });
   const { environmentId, hubStatus, overviewIndicator, isMultiHost, activeHostBadges } =
     useAssistantSidebarEntryState(options?.mountActiveFamilies ?? true);
   const transferBadge = useWebFileTransferBadge();
@@ -411,18 +434,18 @@ export function usePrimaryNavigationState(options?: {
   const unreadLabel = hubStatus.unreadCount > 99 ? "99+" : String(hubStatus.unreadCount);
   const primaryActiveHostId = activeHostBadges[0]?.environmentId ?? environmentId;
 
-  const isOverview = pathname === "/overview";
-  const isBoard = isOverview && !isOverviewListView;
-  const isOverviewList = isOverview && isOverviewListView;
-  const isBots = pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms";
-  const isTransfer = pathname === "/transfer";
-  const isSchedule = pathname === "/schedule" || pathname === "/settings/scheduled-tasks";
-  const isMetrics = pathname === "/metrics";
-  const isUsage = pathname === "/usage";
-  const isSettings =
-    (pathname === "/settings" || pathname.startsWith("/settings/")) &&
-    pathname !== "/settings/scheduled-tasks";
-  const isChat = !isDedicatedDockPath(pathname);
+  const {
+    isChat,
+    isBoard,
+    isOverviewList,
+    isOverview,
+    isBots,
+    isTransfer,
+    isSchedule,
+    isMetrics,
+    isUsage,
+    isSettings,
+  } = resolvePrimaryNavigationActiveFlags(pathname);
 
   const boardFullLabel = overview("Panoramic board");
   const overviewLabel = uiText("Overview");
