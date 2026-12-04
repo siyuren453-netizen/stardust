@@ -1800,6 +1800,9 @@ export class SystemMetricsService extends Context.Service<
   }
 >()("t3/custom/systemMetricsService") {}
 
+// The sidebar polls every 15s after each reply lands, so gaps run just past 15s.
+const SUMMARY_CPU_REUSE_MS = 60_000;
+
 export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(function* (
   options: SystemMetricsRuntimeOptions = {},
 ) {
@@ -2328,7 +2331,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
         if (
           previous === null ||
           nowMs < previous.atMs ||
-          nowMs - previous.atMs > 15_000 ||
+          nowMs - previous.atMs > SUMMARY_CPU_REUSE_MS ||
           previous.times.length !== info.cpuTimes.length
         ) {
           const baseline = info.cpuTimes;
