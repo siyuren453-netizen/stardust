@@ -54,6 +54,7 @@ export type FileTransferHostViewProps = Pick<
   | "labelById"
   | "pastingClipboard"
   | "handleRefresh"
+  | "isWideSplit"
   | "activeTab"
   | "onSwitchTab"
   | "items"
@@ -181,6 +182,7 @@ export function FileTransferHostView({
   handlePasteAndSendClipboard,
   headerRefreshing,
   handleRefresh,
+  isWideSplit,
   activeTab,
   onSwitchTab,
   items,
@@ -372,7 +374,10 @@ export function FileTransferHostView({
                 size="compact"
                 aria-label={text("Upload file")}
                 onClick={() =>
-                  (activeTab === "dropbox" ? fileInputRef : hostUploadInputRef).current?.click()
+                  (isWideSplit || activeTab === "dropbox"
+                    ? fileInputRef
+                    : hostUploadInputRef
+                  ).current?.click()
                 }
               >
                 <UploadIcon />
@@ -381,31 +386,37 @@ export function FileTransferHostView({
             </>
           }
         />
-        <WorkspaceSubbar>
-          <div role="tablist" aria-label={t("File transfer")} className="flex items-center gap-1.5">
-            <WorkspaceTab
-              role="tab"
-              aria-selected={activeTab === "dropbox"}
-              count={items.length}
-              onClick={() => onSwitchTab("dropbox")}
+        <div className="@min-[900px]/transfer:hidden">
+          <WorkspaceSubbar>
+            <div
+              role="tablist"
+              aria-label={t("File transfer")}
+              className="flex items-center gap-1.5"
             >
-              {t("Tab dropbox")}
-            </WorkspaceTab>
-            <WorkspaceTab
-              role="tab"
-              aria-selected={activeTab === "host-fs"}
-              onClick={() => onSwitchTab("host-fs")}
-            >
-              {t("Tab host files")}
-            </WorkspaceTab>
-          </div>
-          {activeTab === "dropbox" ? (
-            <span className="text-xs text-muted-foreground">
-              {text("Available on this computer and paired phones")}
-            </span>
-          ) : null}
-        </WorkspaceSubbar>
-        <div className="grid min-h-0 flex-1 grid-cols-1">
+              <WorkspaceTab
+                role="tab"
+                aria-selected={activeTab === "dropbox"}
+                count={items.length}
+                onClick={() => onSwitchTab("dropbox")}
+              >
+                {t("Tab dropbox")}
+              </WorkspaceTab>
+              <WorkspaceTab
+                role="tab"
+                aria-selected={activeTab === "host-fs"}
+                onClick={() => onSwitchTab("host-fs")}
+              >
+                {t("Tab host files")}
+              </WorkspaceTab>
+            </div>
+            {activeTab === "dropbox" ? (
+              <span className="text-xs text-muted-foreground">
+                {text("Available on this computer and paired phones")}
+              </span>
+            ) : null}
+          </WorkspaceSubbar>
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[900px]/transfer:grid-cols-2">
           {/* Left pane: Host PC Filesystem */}
           <section
             ref={hostScrollRef}
@@ -414,7 +425,7 @@ export function FileTransferHostView({
             onDragLeave={handleZoneDragLeave("host-fs")}
             onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4",
+              "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4 @min-[900px]/transfer:block",
               !hostPaneVisible && "hidden",
             )}
           >
