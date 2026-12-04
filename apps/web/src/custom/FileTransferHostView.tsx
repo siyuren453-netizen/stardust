@@ -6,7 +6,6 @@ import {
   ClipboardPasteIcon,
   RefreshCwIcon,
   HardDriveIcon,
-  InboxIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
   FolderPlusIcon,
@@ -17,7 +16,9 @@ import {
   FolderOpenIcon,
   ArrowDownWideNarrowIcon,
 } from "lucide-react";
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { PageTopBar } from "../components/shell/PageTopBar";
+import { WorkspaceTag, WorkspaceTab } from "../components/shell/WorkspaceList";
+import { useUiText } from "../i18n/useUiText";
 
 import { Button } from "../components/ui/button";
 
@@ -33,7 +34,6 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 
-import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 
 import { normalizePathForCompare, HOST_ENTRIES_LOAD_STEP } from "./fileTransferPagePresentation";
@@ -286,6 +286,7 @@ export function FileTransferHostView({
   handleRenameSubmit,
   clearAllDialogOpen,
 }: FileTransferHostViewProps) {
+  const text = useUiText();
   if (inactiveHost) return null;
 
   const rootLabel = (root: (typeof hostRoots)[number]) => {
@@ -309,118 +310,105 @@ export function FileTransferHostView({
         ref={workspaceRef}
         className="@container/transfer relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent"
       >
-        <WorkspacePageHeader
-          electron={isElectron}
-          showQuota={false}
-          className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
-        >
-          <div className="flex h-full min-w-0 flex-1 items-center gap-2">
-            <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
-              {t("File transfer")}
-            </h1>
-            <span className="hidden shrink-0 items-center gap-2 text-xs text-muted-foreground @min-[560px]/transfer:inline-flex">
-              {effectiveConnectionState === "connected" ? (
-                <span aria-hidden className="glimmer-lamp-sm" />
-              ) : null}
-              <span>{statusLabel}</span>
-            </span>
-          </div>
-
-          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full min-w-0 items-center gap-1">
-            {allTargets.length > 1 && effectiveEnvironmentId ? (
-              <Select
-                value={effectiveEnvironmentId}
-                onValueChange={(value) => {
-                  if (value) onSelectHost(value as EnvironmentId);
-                }}
-              >
-                <SelectTrigger
-                  size="compact"
-                  variant="ghost"
-                  aria-label={t("Select host")}
-                  className="min-w-0 max-w-28 sm:max-w-48"
+        <PageTopBar
+          title={t("File transfer")}
+          tags={
+            <WorkspaceTag>
+              {effectiveConnectionState === "connected" &&
+              items.some((item) => item.sourceClient === "ios" || item.sourceClient === "android")
+                ? text("Phone synced")
+                : statusLabel}
+            </WorkspaceTag>
+          }
+          actions={
+            <>
+              {allTargets.length > 1 && effectiveEnvironmentId ? (
+                <Select
+                  value={effectiveEnvironmentId}
+                  onValueChange={(value) => {
+                    if (value) onSelectHost(value as EnvironmentId);
+                  }}
                 >
-                  <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                  <SelectValue>
-                    {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {allTargets.map((target) => (
-                    <SelectItem key={target.environmentId} value={target.environmentId}>
-                      {target.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : null}
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={pastingClipboard}
-              aria-label={t("Paste and send clipboard")}
-              onClick={() => void handlePasteAndSendClipboard()}
-            >
-              {pastingClipboard ? <Spinner size="xs" /> : <ClipboardPasteIcon aria-hidden />}
-              <span className="hidden sm:inline">{t("Paste and send clipboard")}</span>
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              disabled={headerRefreshing}
-              aria-label={t("Refresh")}
-              onClick={handleRefresh}
-            >
-              {headerRefreshing ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden />}
-            </Button>
-          </div>
-        </WorkspacePageHeader>
-
-        {/* Narrow (< 900px) two-tab switcher */}
-        <div className="shrink-0 border-b border-(--glimmer-line) bg-transparent px-3 py-1 @min-[900px]/transfer:hidden">
+                  <SelectTrigger
+                    size="compact"
+                    variant="ghost"
+                    aria-label={t("Select host")}
+                    className="min-w-0 max-w-28 sm:max-w-48"
+                  >
+                    <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                    <SelectValue>
+                      {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {allTargets.map((target) => (
+                      <SelectItem key={target.environmentId} value={target.environmentId}>
+                        {target.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pastingClipboard}
+                aria-label={t("Paste and send clipboard")}
+                onClick={() => void handlePasteAndSendClipboard()}
+              >
+                {pastingClipboard ? <Spinner size="xs" /> : <ClipboardPasteIcon aria-hidden />}
+                <span className="hidden sm:inline">{text("Paste text to dropbox")}</span>
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                disabled={headerRefreshing}
+                aria-label={t("Refresh")}
+                onClick={handleRefresh}
+              >
+                {headerRefreshing ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden />}
+              </Button>
+              <Button
+                size="compact"
+                aria-label={text("Upload file")}
+                onClick={() =>
+                  (activeTab === "dropbox" ? fileInputRef : hostUploadInputRef).current?.click()
+                }
+              >
+                <UploadIcon />
+                <span className="max-sm:sr-only">{text("Upload file")}</span>
+              </Button>
+            </>
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5.5 py-1">
           <div
             role="tablist"
             aria-label={t("File transfer")}
-            className="inline-flex items-center gap-1 rounded-rail-item bg-(--glimmer-seg) p-0.5"
+            className="flex items-center gap-0.5 rounded-lg bg-foreground/5 p-0.5"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "host-fs"}
-              onClick={() => onSwitchTab("host-fs")}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                activeTab === "host-fs"
-                  ? "bg-(--glimmer-seg-on) text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <HardDriveIcon aria-hidden className="size-3.5 shrink-0" />
-              <span>{t("Tab host files")}</span>
-            </button>
-            <button
-              type="button"
+            <WorkspaceTab
               role="tab"
               aria-selected={activeTab === "dropbox"}
               onClick={() => onSwitchTab("dropbox")}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                activeTab === "dropbox"
-                  ? "bg-(--glimmer-seg-on) text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
             >
-              <InboxIcon aria-hidden className="size-3.5 shrink-0" />
-              <span>{t("Tab dropbox")}</span>
-              {items.length > 0 ? (
-                <span className="glimmer-num text-xs text-muted-foreground">{items.length}</span>
-              ) : null}
-            </button>
+              {t("Tab dropbox")}
+            </WorkspaceTab>
+            <WorkspaceTab
+              role="tab"
+              aria-selected={activeTab === "host-fs"}
+              onClick={() => onSwitchTab("host-fs")}
+            >
+              {t("Tab host files")}
+            </WorkspaceTab>
           </div>
+          {activeTab === "dropbox" ? (
+            <span className="text-xs text-muted-foreground">
+              {text("Available on this computer and paired phones")}
+            </span>
+          ) : null}
         </div>
-
-        {/* Wide (>= 900px) even side-by-side split; narrow falls back to active tab */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[900px]/transfer:grid-cols-2">
+        <div className="grid min-h-0 flex-1 grid-cols-1">
           {/* Left pane: Host PC Filesystem */}
           <section
             ref={hostScrollRef}
@@ -429,7 +417,7 @@ export function FileTransferHostView({
             onDragLeave={handleZoneDragLeave("host-fs")}
             onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "relative min-h-0 min-w-0 overflow-y-auto px-3 py-2 sm:px-5 @min-[900px]/transfer:block @min-[900px]/transfer:py-5 @min-[900px]/transfer:pr-7 @min-[900px]/transfer:pl-8",
+              "relative min-h-0 min-w-0 overflow-y-auto px-5.5 py-4",
               !hostPaneVisible && "hidden",
             )}
           >

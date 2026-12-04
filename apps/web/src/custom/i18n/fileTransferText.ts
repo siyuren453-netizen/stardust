@@ -117,6 +117,8 @@ const FILE_TRANSFER_ZH_CN = {
   "Reveal failed": "打开所在文件夹失败，请确认文件仍在本地。",
   "Insert into composer": "发送到会话",
   "Inserted into composer": "已发送到当前会话 / 助手输入框",
+  "File too large for the conversation": "这个文件超过会话附件的 {limit} 上限",
+  "File could not be added to the conversation": "文件没能添加到会话",
   "No active composer target": "请先打开一个会话或助手页面后再发送。",
 
   // Host filesystem browser ("电脑文件")
@@ -289,6 +291,9 @@ const FILE_TRANSFER_EN_OVERRIDES: Partial<Record<FileTransferCopyKey, string>> =
   "Folder label": "Folder",
   "Insert into composer": "Send to chat",
   "Inserted into composer": "Sent to active chat / assistant composer",
+  "File too large for the conversation":
+    "This file exceeds the {limit} conversation attachment limit.",
+  "File could not be added to the conversation": "The file could not be added to the conversation.",
   "No active composer target": "Open a chat or assistant session first to send into composer.",
   "Select host": "Switch host",
   "Paste and send clipboard": "Paste & send clipboard",

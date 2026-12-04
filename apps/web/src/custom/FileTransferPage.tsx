@@ -1,3 +1,4 @@
+import { useNavigate, useLocation } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { use, useState, useRef, useEffect } from "react";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
@@ -39,7 +40,17 @@ export function FileTransferPage() {
     if (!retainedHosts.includes(effectiveEnvironmentId)) retainedHosts.push(effectiveEnvironmentId);
     setVisitedHosts(retainedHosts);
   }
-  const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
+  const place = useLocation({
+    select: (location): string | undefined =>
+      typeof location.search.place === "string" ? location.search.place : undefined,
+  });
+  const navigate = useNavigate();
+  const activeTab: ActiveTab = place ? "host-fs" : "dropbox";
+  const setActiveTab = (tab: ActiveTab) =>
+    void navigate({
+      to: "/transfer",
+      search: tab === "host-fs" ? { place: place ?? "computer" } : {},
+    });
 
   const pendingNoticesRef = useRef(new Map<EnvironmentId | null, TransferToast[]>());
   const isCurrentHost = useStableCallback(
@@ -85,6 +96,7 @@ export function FileTransferPage() {
       allTargets={allTargets}
       labelById={labelById}
       activeTab={activeTab}
+      place={place}
       onSwitchTab={setActiveTab}
       onSelectHost={setSelectedEnvironmentId}
       inactiveHost={environmentId !== effectiveEnvironmentId}
@@ -100,6 +112,7 @@ function FileTransferHostPage({
   allTargets,
   labelById,
   activeTab,
+  place,
   onSwitchTab,
   onSelectHost,
   inactiveHost,
@@ -109,6 +122,7 @@ function FileTransferHostPage({
 }: Pick<MultiHostEnvironmentsResult, "allTargets" | "labelById"> & {
   readonly effectiveEnvironmentId: EnvironmentId | null;
   readonly activeTab: ActiveTab;
+  readonly place: string | undefined;
   readonly onSwitchTab: (tab: ActiveTab) => void;
   readonly onSelectHost: (environmentId: EnvironmentId) => void;
   readonly inactiveHost: boolean;
@@ -129,5 +143,20 @@ function FileTransferHostPage({
     notifyHost,
   });
   const actions = useFileTransferHostActions(data);
+  const root = data.hostRoots.find((entry) => entry.id === place);
+  const shortcutPath =
+    root?.path ??
+    (place === "releases"
+      ? "D:/ai/releases"
+      : place === "mobile-releases"
+        ? "D:/ai/mobile-releases"
+        : place === "workspace"
+          ? "D:/ai"
+          : undefined);
+  const { navigateHostDirectory } = data;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the selected file location when its host roots arrive.
+  useEffect(() => {
+    if (!keepAliveHidden && shortcutPath) navigateHostDirectory(shortcutPath);
+  }, [shortcutPath, keepAliveHidden, navigateHostDirectory]);
   return <FileTransferHostView {...data} {...actions} />;
 }

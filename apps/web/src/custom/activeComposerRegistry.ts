@@ -106,6 +106,10 @@ export function resolveActiveCaptureTarget(): ComposerThreadTarget | null {
   return null;
 }
 
+export function resolveTransferDraftTarget(): ComposerThreadTarget | null {
+  return resolveActiveCaptureTarget() ?? lastRememberedDraftTarget;
+}
+
 export function insertTextIntoActiveComposer(
   snippet: string,
   options?: { readonly allowRememberedFallback?: boolean },

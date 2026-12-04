@@ -1,3 +1,8 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import { composerFileAttachmentMimeType } from "../components/chat/composerAttachmentFiles";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { randomUUID } from "../lib/utils";
+import { fetchWebCustomApi } from "./customHttpClient";
 import {
   restoreTextDraftAfterFailedSend,
   doesFileTransferCompletionMatchHost,
@@ -11,13 +16,14 @@ import {
   subscribeFileTransferEvents,
   type FileTransferItem,
   revealFileTransferItem,
+  buildFileTransferDownloadUrl,
   downloadFileTransferItem,
   deleteFileTransferItem,
   clearFileTransferItems,
   type FileTransferConnectionState,
   formatFileTransferBytes,
 } from "./fileTransferClient";
-import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
+import { insertTextIntoActiveComposer, resolveTransferDraftTarget } from "./activeComposerRegistry";
 import { subscribeWebFileTransferCompletion } from "./webFileTransferManager";
 import {
   readNowMs,
@@ -51,7 +57,6 @@ export function useFileTransferHostActions({
   pastingClipboard,
   setPastingClipboard,
   enqueueFiles,
-  isWideSplitRef,
   activeTab,
   enqueueHostFiles,
   textInputRef,
@@ -90,7 +95,6 @@ export function useFileTransferHostActions({
   setExpandedTextIds,
   connectionState,
   maxFileBytes,
-  isWideSplit,
   hostListLoading,
   hostRootsLoading,
   refreshing,
@@ -122,7 +126,6 @@ export function useFileTransferHostActions({
   | "pastingClipboard"
   | "setPastingClipboard"
   | "enqueueFiles"
-  | "isWideSplitRef"
   | "activeTab"
   | "enqueueHostFiles"
   | "textInputRef"
@@ -161,7 +164,6 @@ export function useFileTransferHostActions({
   | "setExpandedTextIds"
   | "connectionState"
   | "maxFileBytes"
-  | "isWideSplit"
   | "hostListLoading"
   | "hostRootsLoading"
   | "refreshing"
@@ -325,7 +327,7 @@ export function useFileTransferHostActions({
     const payload = extractClipboardTransferPayload(event.clipboardData, readNowMs());
     if (payload.files.length > 0) {
       event.preventDefault();
-      if (!isWideSplitRef.current && activeTab === "host-fs") {
+      if (activeTab === "host-fs") {
         enqueueHostFiles(payload.files);
       } else {
         enqueueFiles(payload.files);
@@ -333,7 +335,7 @@ export function useFileTransferHostActions({
       return;
     }
 
-    if (!isWideSplitRef.current && activeTab !== "dropbox") {
+    if (activeTab !== "dropbox") {
       return;
     }
 
@@ -520,18 +522,62 @@ export function useFileTransferHostActions({
     };
   }, [handleGlobalPaste, keepAliveHidden]);
 
-  const handleInsertItemIntoComposer = async (item: FileTransferItem) => {
-    let snippet: string | null = null;
-    if (item.kind === "text") {
-      snippet = item.textContent ?? loadedTextByIdRef.current[item.id] ?? null;
-      if (snippet === null) {
-        snippet = item.hasFullText
-          ? await ensureFullTextLoaded(item)
-          : (item.textPreview ?? item.name);
-      }
-    } else {
-      snippet = item.name;
+  async function attachTransferFile(item: FileTransferItem) {
+    const target = resolveTransferDraftTarget();
+    if (!target) {
+      notify({ type: "info", title: t("No active composer target") });
+      return;
     }
+    if (item.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      notify({
+        type: "info",
+        title: t("File too large for the conversation", {
+          limit: formatFileTransferBytes(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+        }),
+      });
+      return;
+    }
+    if (busyItemIds.has(item.id)) return;
+    setItemBusy(item.id, true);
+    const response = await fetchWebCustomApi(
+      buildFileTransferDownloadUrl(item.id),
+      envOption,
+    ).catch(() => null);
+    const blob = response?.ok ? await response.blob().catch(() => null) : null;
+    setItemBusy(item.id, false);
+    if (!isCurrentHost(effectiveEnvironmentId)) return;
+    if (!blob || blob.size === 0 || blob.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      notify({ type: "error", title: t("Download failed") });
+      return;
+    }
+    const mimeType = composerFileAttachmentMimeType({
+      name: item.name,
+      type: item.mimeType || blob.type,
+    });
+    const file = new File([blob], item.name, { type: mimeType });
+    const added = useComposerDraftStore
+      .getState()
+      .addFiles(target, [
+        { type: "file", id: randomUUID(), name: file.name, mimeType, sizeBytes: file.size, file },
+      ]);
+    notify({
+      type: added.length > 0 ? "success" : "info",
+      title: t(
+        added.length > 0 ? "Inserted into composer" : "File could not be added to the conversation",
+      ),
+      description: item.name,
+    });
+  }
+
+  const handleInsertItemIntoComposer = async (item: FileTransferItem) => {
+    if (item.kind !== "text") {
+      await attachTransferFile(item);
+      return;
+    }
+    const snippet =
+      item.textContent ??
+      loadedTextByIdRef.current[item.id] ??
+      (item.hasFullText ? await ensureFullTextLoaded(item) : (item.textPreview ?? item.name));
     if (!snippet || !snippet.trim() || !isCurrentHost(effectiveEnvironmentId)) return;
     const result = insertTextIntoActiveComposer(snippet, { allowRememberedFallback: true });
     if (result.inserted) {
@@ -723,11 +769,8 @@ export function useFileTransferHostActions({
           : t("Status connecting");
 
   const maxLimitLabel = formatFileTransferBytes(maxFileBytes);
-  const headerRefreshing = isWideSplit
-    ? hostListLoading || hostRootsLoading || refreshing
-    : activeTab === "host-fs"
-      ? hostListLoading || hostRootsLoading
-      : refreshing;
+  const headerRefreshing =
+    activeTab === "host-fs" ? hostListLoading || hostRootsLoading : refreshing;
   const normalizedHostPath = hostPath ? normalizePathForCompare(hostPath) : "";
   const activeFolderDisplayName = currentFolderLabel(hostPath, hostBreadcrumbs);
   const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
@@ -770,8 +813,8 @@ export function useFileTransferHostActions({
     setDropboxVisibleLimit(items.length);
   };
 
-  const hostPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "host-fs");
-  const dropboxPaneVisible = !keepAliveHidden && (isWideSplit || activeTab === "dropbox");
+  const hostPaneVisible = !keepAliveHidden && activeTab === "host-fs";
+  const dropboxPaneVisible = !keepAliveHidden && activeTab === "dropbox";
 
   return {
     effectiveConnectionState,

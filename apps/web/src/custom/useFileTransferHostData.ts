@@ -1,8 +1,7 @@
 import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/state";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useId, useRef, useState, useEffect } from "react";
+import { useId, useRef, useState } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { observeResize } from "../lib/observeResize";
 import {
   type FileTransferItem,
   DEFAULT_MAX_FILE_BYTES,
@@ -35,7 +34,6 @@ import {
   type DragZone,
   type ImagePreviewState,
   HOST_ENTRIES_INITIAL_LIMIT,
-  WIDE_SPLIT_BREAKPOINT_PX,
   showHostEntry,
   type ActiveTab,
 } from "./fileTransferPagePresentation";
@@ -73,7 +71,6 @@ export function useFileTransferHostData({
   const hostScrollRef = useRef<HTMLDivElement | null>(null);
   const dropboxScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const [isWideSplit, setIsWideSplit] = useState(true);
   const [nowMs, setNowMs] = useState(readNowMs);
 
   // Dropbox ("中转箱") state
@@ -149,28 +146,9 @@ export function useFileTransferHostData({
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostSearchQueryRef = useRef("");
   const hostRecursiveSearchRef = useRef(false);
-  const isWideSplitRef = useRef(true);
   const initializedRef = useRef(false);
   const hostRootsLoadedRef = useRef(false);
   const envOption = effectiveEnvironmentId ? { environmentId: effectiveEnvironmentId } : {};
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks workspace width via ResizeObserver while visible to switch cleanly between side-by-side split (>= 900px) and narrow two-tab mode.
-  useEffect(() => {
-    if (keepAliveHidden) return;
-    const element = workspaceRef.current;
-    if (!element) return;
-    const sync = (width: number) => {
-      if (width <= 0) return;
-      const next = width >= WIDE_SPLIT_BREAKPOINT_PX;
-      isWideSplitRef.current = next;
-      setIsWideSplit((previous) => (previous === next ? previous : next));
-    };
-    sync(element.clientWidth);
-    return observeResize(element, (entries) => {
-      const entry = entries[0];
-      if (entry) sync(entry.contentRect.width);
-    });
-  }, [keepAliveHidden]);
 
   const setItemBusy = (id: string, busy: boolean) => {
     setBusyItemIds((current) => {
@@ -461,7 +439,7 @@ export function useFileTransferHostData({
   };
 
   const handleRefresh = () => {
-    if (isWideSplit || activeTab === "host-fs") {
+    if (activeTab === "host-fs") {
       if (hostPathRef.current) {
         void loadHostDirectory(
           hostPathRef.current,
@@ -473,7 +451,7 @@ export function useFileTransferHostData({
         void loadHostRoots(true);
       }
     }
-    if (isWideSplit || activeTab === "dropbox") {
+    if (activeTab === "dropbox") {
       void fetchItems("manual");
     }
   };
@@ -610,7 +588,6 @@ export function useFileTransferHostData({
     pastingClipboard,
     setPastingClipboard,
     enqueueFiles,
-    isWideSplitRef,
     activeTab,
     enqueueHostFiles,
     textInputRef,
@@ -649,7 +626,6 @@ export function useFileTransferHostData({
     setExpandedTextIds,
     connectionState,
     maxFileBytes,
-    isWideSplit,
     hostListLoading,
     hostRootsLoading,
     refreshing,

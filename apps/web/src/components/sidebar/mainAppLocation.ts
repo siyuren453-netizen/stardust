@@ -4,13 +4,22 @@ import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
-/** Settings opens as a modal over the last main-app view. */
-export function isAppModalPage(pathname: string) {
+function isSettingsPage(pathname: string) {
   return pathname === "/settings" || pathname.startsWith("/settings/");
+}
+
+export function isAppModalPage(pathname: string) {
+  return (
+    pathname.startsWith("/settings/") &&
+    pathname !== "/settings/accounts" &&
+    pathname !== "/settings/appearance"
+  );
 }
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
+    isSettingsPage(pathname) ||
+    pathname === "/schedule" ||
     pathname.startsWith("/projects/") ||
     pathname === "/usage" ||
     pathname === "/pull-requests" ||
@@ -46,7 +55,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   const record = () => {
     const { pathname } = router.state.location;
-    if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
+    if (isSettingsPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     const returnLocation = {
       href,

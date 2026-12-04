@@ -30,8 +30,6 @@ export const DROPBOX_ITEMS_INITIAL_LIMIT = 60;
 
 export const DROPBOX_ITEMS_LOAD_STEP = 60;
 
-export const WIDE_SPLIT_BREAKPOINT_PX = 900;
-
 export type ActiveTab = "host-fs" | "dropbox";
 
 export type DragZone = "host-fs" | "dropbox" | null;
@@ -78,10 +76,6 @@ export function formatTableHeaders(locale: "zh-CN" | "en"): {
   return locale === "zh-CN"
     ? { name: "名称", size: "大小", modified: "修改时间" }
     : { name: "Name", size: "Size", modified: "Modified" };
-}
-
-export function formatDropboxSubtitle(locale: "zh-CN" | "en"): string {
-  return locale === "zh-CN" ? "电脑和手机之间互相传" : "Sync between computer and phone";
 }
 
 /* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */

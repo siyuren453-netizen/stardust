@@ -14,7 +14,7 @@ import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { act, fakeTimers, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { overviewText } from "./i18n/overviewText";
-import { PanoramicOverviewPage } from "./PanoramicOverviewPage";
+import { PanoramicFlowView } from "./PanoramicOverviewPage";
 
 const mockState = vi.hoisted(() => ({
   threads: [] as EnvironmentThreadShell[],
@@ -250,7 +250,7 @@ describe("PanoramicOverviewPage", () => {
     await using screen = await render(
       <SharedTooltipProvider>
         <div className="h-[720px] w-[1180px]">
-          <PanoramicOverviewPage />
+          <PanoramicFlowView />
         </div>
       </SharedTooltipProvider>,
     );
@@ -399,7 +399,7 @@ describe("PanoramicOverviewPage", () => {
 
     await using screen = await render(
       <div className="h-[760px] w-[1680px]">
-        <PanoramicOverviewPage />
+        <PanoramicFlowView />
       </div>,
     );
 
@@ -543,7 +543,7 @@ describe("PanoramicOverviewPage", () => {
     try {
       await using screen = await render(
         <div className="h-[720px] w-[1180px]">
-          <PanoramicOverviewPage />
+          <PanoramicFlowView />
         </div>,
       );
 
@@ -727,7 +727,7 @@ describe("PanoramicOverviewPage", () => {
     try {
       await using screen = await render(
         <div className="h-[720px] w-[1180px]">
-          <PanoramicOverviewPage />
+          <PanoramicFlowView />
         </div>,
       );
 
@@ -800,7 +800,7 @@ describe("PanoramicOverviewPage", () => {
       await using screen = await render(
         <KeepAliveHiddenContext value={false}>
           <div className="h-[720px] w-[1180px]">
-            <PanoramicOverviewPage />
+            <PanoramicFlowView />
           </div>
         </KeepAliveHiddenContext>,
       );
@@ -886,7 +886,7 @@ describe("PanoramicOverviewPage", () => {
       await screen.rerender(
         <KeepAliveHiddenContext value={true}>
           <div className="h-[720px] w-[1180px]">
-            <PanoramicOverviewPage />
+            <PanoramicFlowView />
           </div>
         </KeepAliveHiddenContext>,
       );
@@ -899,7 +899,7 @@ describe("PanoramicOverviewPage", () => {
       await screen.rerender(
         <KeepAliveHiddenContext value={false}>
           <div className="h-[720px] w-[1180px]">
-            <PanoramicOverviewPage />
+            <PanoramicFlowView />
           </div>
         </KeepAliveHiddenContext>,
       );
@@ -946,7 +946,7 @@ describe("PanoramicOverviewPage", () => {
     try {
       await using screen = await render(
         <div className="h-[720px] w-[1180px]">
-          <PanoramicOverviewPage />
+          <PanoramicFlowView />
         </div>,
       );
 
@@ -1112,7 +1112,7 @@ describe("PanoramicOverviewPage", () => {
     try {
       await using screen = await render(
         <div className="h-[760px] w-[956px]">
-          <PanoramicOverviewPage />
+          <PanoramicFlowView />
         </div>,
       );
 

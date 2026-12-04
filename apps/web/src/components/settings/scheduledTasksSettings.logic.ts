@@ -101,7 +101,10 @@ export function matchesScheduledTaskScope(
 }
 
 export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
+  const filter: "enabled" | "paused" | undefined =
+    raw.filter === "enabled" || raw.filter === "paused" ? raw.filter : undefined;
   return {
+    filter,
     ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
       ? { environmentId: EnvironmentId.make(raw.environmentId) }
       : {}),

@@ -178,7 +178,7 @@ it("keeps long names above metadata and actions at 393px while hiding system fil
   });
   await page.viewport(393, 852);
   try {
-    await using screen = await render(<FileTransferPage />, { router: false });
+    await using screen = await render(<FileTransferPage />);
     await screen.getByRole("tab", { name: /Host files|主机文件|电脑文件/ }).click();
     const name = screen.getByText(filename, { exact: true });
     await expect.element(name).toBeVisible();
@@ -216,7 +216,7 @@ describe("FileTransferPage handleSendText draft preservation", () => {
     const firstRequest = createDeferred<FileTransferSendTextResult>();
     mocks.sendFileTransferText.mockImplementationOnce(() => firstRequest.promise);
 
-    await using screen = await render(<FileTransferPage />, { router: false });
+    await using screen = await render(<FileTransferPage />);
 
     const textarea = screen.container.querySelector("textarea");
     expect(textarea).not.toBeNull();
@@ -272,7 +272,7 @@ describe("FileTransferPage handleSendText draft preservation", () => {
       .mockImplementationOnce(() => failedIdleRequest.promise)
       .mockImplementationOnce(() => failedWithNewInputRequest.promise);
 
-    await using screen = await render(<FileTransferPage />, { router: false });
+    await using screen = await render(<FileTransferPage />);
 
     const textarea = screen.container.querySelector("textarea");
     expect(textarea).not.toBeNull();
@@ -369,7 +369,7 @@ describe("FileTransferPage handleSendText draft preservation", () => {
       }),
       async () => {
         // Both hosts are supplied by the environment hook instead of routing.
-        await using screen = await render(<FileTransferPage />, { router: false });
+        await using screen = await render(<FileTransferPage />);
         const textarea = () => screen.container.querySelector("textarea")!;
         const switchHost = async (host: EnvironmentId) => {
           selected = host;
@@ -454,7 +454,6 @@ describe("FileTransferPage handleSendText draft preservation", () => {
       <KeepAliveHiddenContext value={false}>
         <FileTransferPage />
       </KeepAliveHiddenContext>,
-      { router: false },
     );
 
     await vi.waitFor(() => expect(mocks.subscribeFileTransferEvents).toHaveBeenCalledTimes(1));

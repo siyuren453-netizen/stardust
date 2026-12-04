@@ -1,0 +1,431 @@
+import { useComposerDraftStore } from "../composerDraftStore";
+import { appendComposerSnippet } from "./activeComposerRegistry";
+import { buildAssistantGroups } from "./assistantHub.logic";
+import { buildOrchestratorDispatchPrompt } from "./orchestratorRooms";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  canResumeThread,
+  deriveResumableRunId,
+  deriveThreadStructureRuntime,
+} from "@t3tools/client-runtime/state/thread-execution";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { PlusIcon, BotIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
+import { AgentStatusMark } from "../components/shell/AgentStatusMark";
+import { PageTopBar } from "../components/shell/PageTopBar";
+import {
+  WorkspaceList,
+  WorkspaceRow,
+  WorkspaceTab,
+  WorkspaceTag,
+} from "../components/shell/WorkspaceList";
+import { Button } from "../components/ui/button";
+import { SidebarInset } from "../components/ui/sidebar";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useUiText } from "../i18n/useUiText";
+import { cn, newMessageId } from "../lib/utils";
+import { derivePendingApprovals } from "../session-logic";
+import { useProjects, useThreadProjection } from "../state/entities";
+import { useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
+import { buildThreadRouteParams } from "../threadRoutes";
+import {
+  buildWebFailureRetryTurnInput,
+  findWebRetrySourceUserMessage,
+} from "./FailureDiagnosticCard";
+import type { PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
+import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
+import { useOverviewText } from "./i18n/overviewText";
+
+type OverviewGroup = "needs_you" | "running" | "done" | "error";
+
+function OverviewTaskRow({
+  thread,
+  project,
+  provider,
+  status,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly project: string | undefined;
+  readonly provider: PanoramicProviderDisplay;
+  readonly status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
+}) {
+  const text = useUiText();
+  const { t } = useOverviewText();
+  const navigate = useNavigate();
+  const ref = scopeThreadRef(thread.environmentId, thread.id);
+  const needsDetail = thread.hasPendingApprovals || status.column === "error";
+  const projection = useThreadProjection(needsDetail ? ref : null)?.projection;
+  const approval =
+    projection && thread.hasPendingApprovals
+      ? derivePendingApprovals(derivePendingThreadRequests(projection).approvals)[0]
+      : undefined;
+  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval);
+  const start = useAtomCommand(threadEnvironment.startTurn);
+  const [busy, setBusy] = useState(false);
+  const open = () =>
+    navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  const detail =
+    approval?.reason ?? approval?.detail ?? thread.runtime?.lastError ?? provider.modelDisplayName;
+
+  async function retry() {
+    if (!projection || !canOperate || busy) return;
+    setBusy(true);
+    const runtime = deriveThreadStructureRuntime(projection);
+    const resumableRunId = deriveResumableRunId(projection, runtime);
+    const held = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+    const messages = projection.turnItems.flatMap((item) =>
+      item.type === "user_message" ? [{ ...item, role: "user" as const }] : [],
+    );
+    await start({
+      environmentId: thread.environmentId,
+      input: buildWebFailureRetryTurnInput({
+        threadId: thread.id,
+        messageId: newMessageId(),
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        resumableRunId,
+        canResume: canResumeThread(projection, resumableRunId, held),
+        sourceUserMessage: findWebRetrySourceUserMessage(messages, projection.runs),
+        fallbackText: text("Retry the previous step."),
+      }),
+    });
+    setBusy(false);
+  }
+
+  return (
+    <WorkspaceRow
+      icon={
+        <AgentStatusMark
+          driverKind={provider.driverKind}
+          displayName={provider.displayName}
+          status={
+            status.column === "needs_you"
+              ? "waiting"
+              : status.column === "done"
+                ? "idle"
+                : status.column
+          }
+        />
+      }
+      tone={
+        status.column === "needs_you" ? "warning" : status.column === "error" ? "error" : undefined
+      }
+      title={
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="line-clamp-1">{thread.title}</span>
+          {project ? <WorkspaceTag>{project}</WorkspaceTag> : null}
+        </div>
+      }
+      detail={
+        <p className="line-clamp-2">
+          <span
+            className={cn(
+              status.column === "needs_you" && "text-warning-foreground",
+              status.column === "error" && "text-destructive",
+            )}
+          >
+            {t(status.labelKey)}
+          </span>
+          {detail ? ` · ${detail}` : null}
+        </p>
+      }
+      actions={
+        <>
+          <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
+            {status.column === "error"
+              ? text("View logs")
+              : status.column === "needs_you"
+                ? text("Review")
+                : status.column === "running"
+                  ? text("Enter thread")
+                  : text("Open overview task")}
+          </Button>
+          {approval ? (
+            <ComposerPendingApprovalActions
+              requestId={approval.requestId}
+              isResponding={busy}
+              canRespond={approval.responseCapability === "live"}
+              disabled={!canOperate}
+              options={approval.options}
+              onRespondToApproval={async (requestId, decision) => {
+                setBusy(true);
+                const result = await respond({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id, requestId, decision },
+                });
+                setBusy(false);
+                return result;
+              }}
+            />
+          ) : null}
+          {status.column === "error" ? (
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={!projection || !canOperate || busy}
+              onClick={() => void retry()}
+            >
+              {text("Retry task")}
+            </Button>
+          ) : null}
+        </>
+      }
+    />
+  );
+}
+
+export function OverviewTaskList({
+  threads,
+  providerFor,
+  online,
+  flow,
+}: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly providerFor: (thread: EnvironmentThreadShell) => PanoramicProviderDisplay;
+  readonly online: boolean;
+  readonly flow: ReactNode;
+}) {
+  const text = useUiText();
+  const navigate = useNavigate();
+  const projects = useProjects();
+  const { defaultProjectRef, handleNewThread } = useHandleNewThread();
+  const [view, setView] = useState<"all" | OverviewGroup | "flow">("all");
+  const groups = { needs_you: [], running: [], done: [], error: [] } as Record<
+    OverviewGroup,
+    {
+      thread: EnvironmentThreadShell;
+      status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
+    }[]
+  >;
+  const activeProjects = new Set<string>();
+  const projectNames = new Map(
+    projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project.title]),
+  );
+  const projectKey = (thread: EnvironmentThreadShell) =>
+    JSON.stringify([thread.environmentId, thread.projectId]);
+  const butler = threads.find(
+    (thread) => thread.assistantProfile?.kind === "butler" && thread.archivedAt === null,
+  );
+  for (const thread of threads) {
+    const status = classifyPanoramicThreadStatus(thread);
+    if (!status || (status.column === "done" && thread.latestRun?.status !== "completed")) continue;
+    groups[status.column].push({ thread, status });
+    if (status.column !== "done") activeProjects.add(projectKey(thread));
+  }
+  for (const rows of Object.values(groups))
+    rows.sort((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt));
+  const today = new Date(useNowMinute() + "Z").toDateString();
+  const completedToday = groups.done.filter(
+    ({ thread }) =>
+      new Date(thread.latestRun?.completedAt ?? thread.updatedAt).toDateString() === today,
+  ).length;
+  const metrics = [
+    {
+      id: "needs_you",
+      label: text("Needs your attention"),
+      count: groups.needs_you.length,
+      color: "text-warning-foreground",
+    },
+    { id: "running", label: text("Running now"), count: groups.running.length },
+    { id: "done", label: text("Completed today"), count: completedToday },
+    {
+      id: "error",
+      label: text("Needs a fix"),
+      count: groups.error.length,
+      color: "text-destructive",
+    },
+  ] as const;
+  const canAskButler = useEnvironmentScope(
+    butler?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  function askButler() {
+    const group =
+      butler &&
+      buildAssistantGroups(threads, butler.environmentId).find(
+        ({ assistant }) => assistant.id === butler.id,
+      );
+    const conversation = group?.history[0] ?? butler;
+    if (conversation && canAskButler) {
+      const ref = scopeThreadRef(conversation.environmentId, conversation.id);
+      const store = useComposerDraftStore.getState();
+      const previous = store.getComposerDraft(ref)?.prompt ?? "";
+      const prompt = buildOrchestratorDispatchPrompt({
+        templateContent: text(
+          "Summarize the status across projects and highlight what needs my attention.",
+        ),
+        includeSituationContext: true,
+        situation: {
+          runningCount: groups.running.length,
+          attentionCount: groups.needs_you.length,
+          errorCount: groups.error.length,
+          items: [...groups.needs_you, ...groups.error, ...groups.running].map(
+            ({ thread, status }) => ({
+              kind:
+                status.column === "needs_you"
+                  ? "attention"
+                  : status.column === "error"
+                    ? "error"
+                    : "running",
+              projectTitle: projectNames.get(projectKey(thread)) ?? text("No project"),
+              threadTitle: thread.title,
+            }),
+          ),
+        },
+      });
+      store.setPrompt(ref, appendComposerSnippet(previous, prompt));
+    }
+    void navigate({
+      to: "/bots",
+      search: butler
+        ? { host: butler.environmentId, assistant: butler.id, conversation: conversation?.id }
+        : { create: true },
+    });
+  }
+
+  const tabs = [
+    ["all", text("All tasks")],
+    ["needs_you", text("Needs your attention")],
+    ["running", text("In progress")],
+    ["done", text("Recently completed")],
+    ["flow", text("Flow diagram")],
+  ] as const;
+  const sections = [
+    {
+      id: "needs_you",
+      title: text("Needs your attention"),
+      rows: [...groups.needs_you, ...groups.error],
+    },
+    { id: "running", title: text("In progress"), rows: groups.running },
+    { id: "done", title: text("Recently completed"), rows: groups.done.slice(0, 8) },
+  ];
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <PageTopBar
+        title={text("Overview workspace")}
+        tags={
+          <WorkspaceTag online={online}>
+            {online ? text("Local machine online") : text("Connecting")}
+          </WorkspaceTag>
+        }
+        actions={
+          <>
+            <Button
+              size="compact"
+              variant="outline"
+              aria-label={text("Ask the butler for a summary")}
+              onClick={askButler}
+            >
+              <BotIcon />
+              <span className="max-sm:sr-only">{text("Ask the butler for a summary")}</span>
+            </Button>
+            <Button
+              size="compact"
+              disabled={!defaultProjectRef}
+              onClick={() => {
+                if (defaultProjectRef) void handleNewThread(defaultProjectRef);
+              }}
+            >
+              <PlusIcon />
+              {text("New task")}
+            </Button>
+          </>
+        }
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5.5 py-1">
+        <div
+          role="tablist"
+          aria-label={text("Overview workspace")}
+          className="flex flex-wrap gap-0.5 rounded-lg bg-foreground/5 p-0.5"
+        >
+          {tabs.map(([id, label]) => (
+            <WorkspaceTab
+              key={id}
+              role="tab"
+              aria-selected={view === id}
+              onClick={() => setView(id)}
+            >
+              {label}
+            </WorkspaceTab>
+          ))}
+        </div>
+        <span className="text-xs text-muted-foreground">
+          {text("{count} active projects", { count: activeProjects.size })}
+        </span>
+      </div>
+      <div
+        hidden={view !== "flow"}
+        className="min-h-0 flex-1 overflow-hidden [&>[data-slot=sidebar-inset]]:h-full!"
+      >
+        {view === "flow" ? flow : null}
+      </div>
+      {view !== "flow" ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5.5 py-4">
+          <div className="grid shrink-0 grid-cols-2 overflow-hidden rounded-rail-item border border-border sm:grid-cols-4">
+            {metrics.map((metric) => (
+              <button
+                type="button"
+                key={metric.id}
+                aria-pressed={view === metric.id}
+                onClick={() => setView(view === metric.id ? "all" : metric.id)}
+                className="flex items-baseline justify-between gap-2 border-border px-3.5 py-2.5 text-start not-first:border-l hover:bg-accent focus-visible:outline-ring"
+              >
+                <span className="text-xs text-muted-foreground">{metric.label}</span>
+                <strong
+                  className={cn(
+                    "text-lg font-semibold tabular-nums",
+                    "color" in metric && metric.color,
+                  )}
+                >
+                  {metric.count}
+                </strong>
+              </button>
+            ))}
+          </div>
+          {sections
+            .filter(
+              (section) =>
+                view === "all" ||
+                view === section.id ||
+                (view === "error" && section.id === "needs_you"),
+            )
+            .map((section) => {
+              const rows = view === "error" ? groups.error : section.rows;
+              return (
+                <WorkspaceList
+                  key={section.id}
+                  title={view === "error" ? text("Needs a fix") : section.title}
+                  count={rows.length}
+                >
+                  {rows.length ? (
+                    rows.map(({ thread, status }) => (
+                      <OverviewTaskRow
+                        key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                        thread={thread}
+                        project={projectNames.get(projectKey(thread))}
+                        provider={providerFor(thread)}
+                        status={status}
+                      />
+                    ))
+                  ) : (
+                    <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
+                      {text("No tasks in this group")}
+                    </p>
+                  )}
+                </WorkspaceList>
+              );
+            })}
+        </div>
+      ) : null}
+    </SidebarInset>
+  );
+}

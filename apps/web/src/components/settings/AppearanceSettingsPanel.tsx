@@ -1,3 +1,4 @@
+import { WorkspaceThemeCards } from "./WorkspaceThemeCards";
 import { uiText } from "~/i18n";
 import type { CSSProperties } from "react";
 import { useState } from "react";
@@ -170,6 +171,7 @@ export function AppearanceSettingsPanel() {
   } as CSSProperties;
   return (
     <SettingsPageContainer>
+      <WorkspaceThemeCards />
       <SettingsSection id="appearance" title={gt("Colors & themes")} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
