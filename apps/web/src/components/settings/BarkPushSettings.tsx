@@ -246,7 +246,7 @@ export function BarkPushSettings() {
           />
         }
       >
-        <div className="mt-3 flex flex-col gap-2 pb-2 sm:flex-row sm:items-center">
+        <div className="mt-3 flex flex-col gap-2 pb-2">
           <Input
             size="sm"
             font="mono"
@@ -272,9 +272,9 @@ export function BarkPushSettings() {
                 void handleSave();
               }
             }}
-            className="min-w-0 flex-1"
+            className="w-full"
           />
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
