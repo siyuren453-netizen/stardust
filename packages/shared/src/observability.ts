@@ -603,7 +603,20 @@ export const withoutRoutineSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return rest;
   });
 
-const SLOW_ROUTINE_SPAN_NANOS = 10_000_000n;
+const SLOW_ROUTINE_SPAN_MS = 10;
+
+// Keyed per span: background fibers share the boot trace, and recurring ticks reuse one parent span.
+export const isRoutineSpanSample = (spanId: string): boolean => spanId.endsWith("00");
+
+export const shouldDropFastRoutineSpan = (
+  spanId: string,
+  durationMs: number,
+  eventCount: number,
+): boolean =>
+  eventCount === 0 &&
+  durationMs >= 0 &&
+  durationMs < SLOW_ROUTINE_SPAN_MS &&
+  !isRoutineSpanSample(spanId);
 
 class LocalFileSpan implements Tracer.Span {
   readonly _tag = "Span";
@@ -673,15 +686,16 @@ class LocalFileSpan implements Tracer.Span {
     }
   }
 
-  // Keyed per span: background fibers share the boot trace, and recurring ticks reuse one parent span.
   private isDroppableRoutine(endTime: bigint, exit: Exit.Exit<unknown, unknown>): boolean {
     return (
       (this.attributes.get("db.system.name") === "sqlite" ||
         this.attributes.get(ROUTINE_ATTRIBUTE) === true) &&
       ExitRuntime.isSuccess(exit) &&
-      this.events.length === 0 &&
-      endTime - this.status.startTime < SLOW_ROUTINE_SPAN_NANOS &&
-      !this.spanId.endsWith("00")
+      shouldDropFastRoutineSpan(
+        this.spanId,
+        Number(endTime - this.status.startTime) / 1_000_000,
+        this.events.length,
+      )
     );
   }
 
