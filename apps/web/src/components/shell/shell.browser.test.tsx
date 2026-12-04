@@ -10,7 +10,8 @@ import "~/index.css";
 const claude = ProviderDriverKind.make("claudeAgent");
 
 describe("AgentStatusMark", () => {
-  it("draws a still ring for every state except idle", async () => {
+  it("spins a green ring only when running and keeps other non-idle states still", async () => {
+    document.documentElement.setAttribute("data-theme-id", "stardust");
     await using screen = await render(
       <>
         {(["running", "waiting", "error", "unread", "idle"] as const).map((status) => (
@@ -28,9 +29,23 @@ describe("AgentStatusMark", () => {
       ["unread", true],
       ["idle", false],
     ]);
-    for (const circle of screen.container.querySelectorAll("circle")) {
-      expect(circle.getAnimations()).toHaveLength(0);
+    const runningMark = screen.container.querySelector('[data-agent-status="running"]')!;
+    const runningSvg =
+      runningMark.querySelector("svg.visible-animate-spin") ??
+      runningMark.querySelector("svg[class*='visible-animate-spin']")!;
+    expect(runningSvg).not.toBeNull();
+    const runningStroke = getComputedStyle(runningMark.querySelectorAll("circle")[1]!).stroke;
+    expect(runningStroke).not.toBe("rgb(128, 132, 141)");
+    for (const status of ["waiting", "error", "unread"] as const) {
+      const mark = screen.container.querySelector(`[data-agent-status="${status}"]`)!;
+      for (const circle of mark.querySelectorAll("circle")) {
+        expect(circle.getAnimations()).toHaveLength(0);
+      }
+      for (const svg of mark.querySelectorAll("svg")) {
+        expect(svg.className.baseVal).not.toContain("visible-animate-spin");
+      }
     }
+    document.documentElement.removeAttribute("data-theme-id");
   });
 });
 

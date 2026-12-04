@@ -456,6 +456,9 @@ html:root:is(
 [data-shell-thread]:is(:hover, :focus-within) .shell-thread-detail > div {
   display: flex;
 }
+[data-shell-thread="running"] .shell-thread-status {
+  color: var(--glimmer-ok);
+}
 [data-shell-thread="waiting"] .shell-thread-status {
   color: var(--warning-foreground);
 }
