@@ -412,7 +412,7 @@ html:root:is(
   --row-background: var(--glimmer-bg);
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) auto;
-  column-gap: 10px;
+  column-gap: 8px;
   row-gap: 0;
   align-content: center;
   align-items: baseline;
@@ -423,6 +423,9 @@ html:root:is(
   font-size: 14px;
   color: var(--glimmer-t1);
   line-height: 21px;
+}
+[data-app-sidebar] [data-shell-thread]:has(.shell-thread-mark-stack) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 [data-shell-thread]:hover {
   --row-background: var(--glimmer-hover);
@@ -448,6 +451,32 @@ html:root:is(
   background: var(--row-background);
   box-shadow: 0 0 0 3px var(--row-background);
 }
+.shell-thread-mark-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.shell-thread-mark-previous {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  opacity: 0.72;
+}
+.shell-thread-subagents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--glimmer-t3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.shell-thread-subagents[data-running="true"] {
+  color: var(--glimmer-ok);
+}
 .shell-thread-title-line {
   display: flex;
   align-items: baseline;
@@ -463,22 +492,19 @@ html:root:is(
   font-weight: 400;
   white-space: nowrap;
 }
-.shell-thread-status,
-.shell-thread-detail {
-  grid-column: 2/-1;
+.shell-thread-status {
+  min-width: 0;
+  flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .shell-thread-detail {
+  grid-column: 2/-1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-.shell-thread-detail > div {
-  display: none;
-}
-[data-shell-thread]:is(:hover, :focus-within) .shell-thread-detail > div {
-  display: flex;
+  gap: 6px;
+  overflow: hidden;
 }
 [data-shell-thread="running"] .shell-thread-status {
   color: var(--glimmer-ok);

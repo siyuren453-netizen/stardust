@@ -243,6 +243,7 @@ import {
 } from "./Sidebar.snooze";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+import { summarizeThreadSubagents } from "./shell/threadSubagentCounts";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
@@ -1204,6 +1205,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { activeOnlyFilter } = usePersonalPreferences();
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const rawThreads = useQuietThreadShells();
+  const subagentSummaryByKey = summarizeThreadSubagents(rawThreads);
   const threads = rawThreads.filter(
     (thread) =>
       !isAssistantHubOnlyThread(thread) ||
@@ -3780,6 +3782,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }
                               wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                               isActive={routeRowThreadKey === threadKey}
+                              subagentSummary={subagentSummaryByKey.get(threadKey) ?? null}
                               revealRef={
                                 routeRowThreadKey === threadKey ? revealActiveRow : undefined
                               }

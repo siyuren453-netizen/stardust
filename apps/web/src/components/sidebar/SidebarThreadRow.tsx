@@ -2,9 +2,12 @@ import {
   ThreadListMark,
   ThreadListTime,
   ThreadStatusLine,
+  ThreadSubagentBadge,
   threadMarkStatus,
   threadListStatus,
 } from "../shell/ThreadListPresentation";
+import type { ThreadSubagentSummary } from "../shell/threadSubagentCounts";
+import { TaskBoardDot } from "../TaskBoardPanel";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { displayThreadTitle } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
@@ -665,6 +668,7 @@ type SidebarThreadRowProps = {
   snoozeWakeLabelText: string | null;
   wokeAt: string | null;
   isActive: boolean;
+  subagentSummary?: ThreadSubagentSummary | null | undefined;
   // Set on the active row only; scrolls it into view when a reveal is owed.
   revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
   // Unlike isActive, never true for the ancestor standing in for an open
@@ -1440,15 +1444,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         <ThreadListMark
           thread={thread}
           provider={providerEntry}
+          providerEntryByInstanceId={props.providerEntryByInstanceId}
           status={threadMarkStatus(displayStatus, isUnread)}
         />
         <div className="shell-thread-title-line">
           {draftIndicator}
           {title}
 
-          {pinIndicator}
-          {terminalStatusIcon}
-          {issueBadge}
           {isRegeneratingTitle ? (
             <span role="status" className="sr-only">
               <T>Regenerating title</T>
@@ -1578,6 +1580,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         </div>
         <div className="shell-thread-detail">
           <ThreadStatusLine thread={thread} status={displayStatus} unread={isUnread} />
+          {props.subagentSummary && props.subagentSummary.total > 0 ? (
+            <ThreadSubagentBadge
+              total={props.subagentSummary.total}
+              running={props.subagentSummary.running}
+            />
+          ) : null}
+          <TaskBoardDot
+            cwd={thread.worktreePath ?? props.project?.workspaceRoot ?? null}
+            threadId={thread.id}
+          />
+          {pinIndicator}
+          {terminalStatusIcon}
+          {issueBadge}
           {prBadge}
         </div>
       </ThreadHoverCardTrigger>
