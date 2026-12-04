@@ -1177,7 +1177,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
             (assistantOnly || showDelegated) && "hidden",
           )}
         >
-          <Link to="/rooms" className={ASSISTANT_SHORTCUT_CLASS}>
+          <Link to="/rooms" aria-label={t("Group chat rooms")} className={ASSISTANT_SHORTCUT_CLASS}>
             <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
             {t("Group chat rooms")}
             <span className="tabular-nums text-muted-foreground">{rooms.length}</span>
