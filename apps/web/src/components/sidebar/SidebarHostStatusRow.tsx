@@ -4,10 +4,11 @@ import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { fetchSystemMetrics, type SystemMetricsSnapshot } from "../../custom/systemMetricsClient";
-import { cn } from "../../lib/utils";
+import { CpuIcon } from "lucide-react";
+import { useUiText } from "../../i18n/useUiText";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { useSidebar, useSidebarVisibility } from "../ui/sidebar";
+import { useSidebar } from "../ui/sidebar";
 
 const HOST_STATUS_POLL_INTERVAL_MS = 15_000;
 
@@ -16,33 +17,21 @@ interface HostMetricsReading {
   readonly snapshot: SystemMetricsSnapshot;
 }
 
-function formatHostMetricsSummary(snapshot: SystemMetricsSnapshot): string {
-  const cpuPercent = Math.max(0, Math.min(100, Math.round(snapshot.cpu.usagePercent)));
-  if (snapshot.gpu !== null) {
-    if (snapshot.gpu.temperatureC !== null && Number.isFinite(snapshot.gpu.temperatureC)) {
-      return `CPU ${cpuPercent}% · GPU ${Math.round(snapshot.gpu.temperatureC)}°C`;
-    }
-    const gpuPercent = Math.max(0, Math.min(100, Math.round(snapshot.gpu.utilizationPercent)));
-    return `CPU ${cpuPercent}% · GPU ${gpuPercent}%`;
-  }
-  const memoryPercent = Math.max(0, Math.min(100, Math.round(snapshot.memory.usagePercent)));
-  return `CPU ${cpuPercent}% · RAM ${memoryPercent}%`;
-}
-
 export function SidebarHostStatusRow() {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
-  const isSidebarVisible = useSidebarVisibility();
+  const text = useUiText();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const targetEnvironmentId = primaryEnvironmentId ?? connectedEnvironmentIds[0] ?? null;
-  const isOnline = connectedEnvironmentIds.length > 0 && targetEnvironmentId !== null;
+  const isOnline =
+    targetEnvironmentId !== null && connectedEnvironmentIds.includes(targetEnvironmentId);
   const canReadMetrics = useEnvironmentScope(targetEnvironmentId, AuthOrchestrationReadScope);
   const [reading, setReading] = useState<HostMetricsReading | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to host telemetry via fetchSystemMetrics while connected and visible, tearing down timers and abort controllers on hide/unmount
   useEffect(() => {
-    if (!isSidebarVisible || !isOnline || !canReadMetrics || targetEnvironmentId === null) {
+    if (!isOnline || !canReadMetrics || targetEnvironmentId === null) {
       return;
     }
 
@@ -95,6 +84,7 @@ export function SidebarHostStatusRow() {
         scheduleNext();
         return;
       }
+      setReading(null);
       if (result.status === 401 || result.status === 403) {
         authBlocked = true;
         return;
@@ -130,48 +120,26 @@ export function SidebarHostStatusRow() {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [canReadMetrics, isOnline, isSidebarVisible, targetEnvironmentId]);
+  }, [canReadMetrics, isOnline, targetEnvironmentId]);
 
   const activeSnapshot =
-    isOnline && reading !== null && reading.environmentId === targetEnvironmentId
+    isOnline && canReadMetrics && reading !== null && reading.environmentId === targetEnvironmentId
       ? reading.snapshot
       : null;
-  const metricsSummary = activeSnapshot !== null ? formatHostMetricsSummary(activeSnapshot) : null;
-  const statusLabel = isOnline ? gt("Host online") : gt("Host offline");
-
+  const percent = activeSnapshot
+    ? Math.round(activeSnapshot.cpu.usagePercent) + "%"
+    : text("Unavailable");
   return (
     <Link
       to="/metrics"
       onClick={() => {
         if (isMobile) setOpenMobile(false);
       }}
-      aria-label={
-        metricsSummary
-          ? gt("Open host performance ({summary})", { summary: metricsSummary })
-          : gt("Open host performance")
-      }
-      data-slot="sidebar-host-status-row"
-      data-host-online={isOnline ? "true" : "false"}
-      className="flex h-6 w-full min-w-0 items-center justify-between gap-2 rounded-md px-1 text-2xs leading-none text-(--glimmer-t3) outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="shell-host-cpu"
+      aria-label={gt("Open host performance ({summary})", { summary: percent })}
     >
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            isOnline ? "bg-(--glimmer-ok)" : "bg-(--glimmer-t4)",
-          )}
-        />
-        <span className="truncate">{statusLabel}</span>
-      </span>
-      {metricsSummary ? (
-        <span
-          data-slot="sidebar-host-metrics"
-          className="glimmer-num min-w-0 truncate text-right tabular-nums"
-        >
-          {metricsSummary}
-        </span>
-      ) : null}
+      <CpuIcon size={12} />
+      {text("Host CPU")} {percent}
     </Link>
   );
 }

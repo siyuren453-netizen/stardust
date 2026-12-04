@@ -1,5 +1,15 @@
 // Adapted from ZhiweiXiao98/t3code b604575 (MIT). Application UI copy only.
 export const zhCN: Readonly<Record<string, string>> = {
+  Overview: "总览",
+  "File exchange": "互传",
+  "Scheduled runs": "定时",
+  "Host CPU": "本机",
+  "Waiting for reply": "等你回复",
+  "Running · {minutes} min elapsed": "运行中 · 已跑 {minutes} 分钟",
+  "Error · {reason}": "出错 · {reason}",
+  "Thread list options": "会话列表选项",
+  "New result": "有新结果",
+  "Awaiting your approval": "等你批准",
   Glimmer: "微光",
   "New thread title": "新会话",
   "Quick navigation": "快捷导航",

@@ -104,7 +104,6 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { isElectron } from "../env";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -267,7 +266,7 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
-import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -301,7 +300,7 @@ import {
 import { filterPersonalActiveThreads } from "../custom/activeThreadStatus";
 import { useCustomText } from "../custom/i18n/customText";
 import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
-import { AssistantSidebarEntry } from "../custom/AssistantSidebarEntry";
+
 import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
 import { isChatSpaceActive, useWorkspaceSpaces } from "../custom/workspaceSpaces";
 import {
@@ -509,8 +508,8 @@ function useSidebarThreads(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
-  // Set in boring mode: the project groups to fold active threads into, in order.
-  readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
+  readonly projectFirstOrdering: boolean;
+  readonly folderGroups: readonly SidebarProjectSnapshot[];
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly activeOnlyFilter: boolean;
@@ -526,13 +525,14 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
+    projectFirstOrdering,
     keepEmptyFolders: keepEmpty,
     activeOnlyFilter,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && !projectFirstOrdering;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -576,7 +576,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
+    sortActiveBySend: projectFirstOrdering,
     activeOnlyFilter,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -615,31 +615,26 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
-  const projectFolders =
-    folderGroups === null
-      ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          return {
-            group: folder.group,
-            collapsed,
-            // A closed folder still shows the open thread, and hints at the rest.
-            threads: collapsed
-              ? routeThreadOnly(folder.threads, routeRowThreadKey)
-              : folder.threads,
-            hiddenThreads: collapsed
-              ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-              : EMPTY_THREADS,
-          };
-        });
+  const projectFolders = groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map(
+    (folder) => {
+      const collapsed = !resolveProjectExpanded(
+        projectExpandedById,
+        sidebarFolderExpansionKeys(folder.group),
+      );
+      return {
+        group: folder.group,
+        collapsed,
+        // A closed folder still shows the open thread, and hints at the rest.
+        threads: collapsed ? routeThreadOnly(folder.threads, routeRowThreadKey) : folder.threads,
+        hiddenThreads: collapsed
+          ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+          : EMPTY_THREADS,
+      };
+    },
+  );
   const orderedThreads = [
     ...pinnedThreads,
-    ...(projectFolders === null
-      ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+    ...projectFolders.flatMap((folder) => folder.threads),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -1467,12 +1462,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
-      : null,
+    projectFirstOrdering: boringSidebarEnabled,
+    folderGroups:
+      scopedProjectGroups.length === 0
+        ? [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+        : scopedProjectGroups,
     keepEmptyFolders: (group) =>
       !activeOnlyFilter && (scopedProjectGroups.length > 0 || !group.archived),
     activeOnlyFilter,
@@ -1893,9 +1887,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
-  // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
+  // Chronological folders don't accept reordering. Their rows can still drag into a composer.
   const isContextDrag =
-    projectFolders !== null ||
+    boringSidebarEnabled ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
@@ -2159,7 +2153,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const hasProjectFolders = projectFolders.length > 0;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -2185,7 +2179,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
+    const activeRows = rowsOf(
+      projectFolders.flatMap((folder) => folder.threads),
+      "active",
+    );
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
     if (workingThreads.length > 0) {
@@ -2230,8 +2227,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionLayoutKey = [
     sidebarListItemsKey,
     projectFolders
-      ?.map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
-      .join("\n") ?? "",
+      .map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
+      .join("\n"),
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -2321,7 +2318,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const handleThreadDragEnd = (event: DragEndEvent) => {
-    if (projectFolders !== null) return;
+    if (boringSidebarEnabled) return;
     const activeKey = String(event.active.id);
     const activeSection = sectionByThreadKey.get(activeKey);
     const target =
@@ -3268,17 +3265,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
-            <AssistantSidebarEntry />
             <WorkspaceSpaceSegmentedBar />
             {!chatSpaceActive ? (
               <>
                 <SidebarThreadHeader
+                  threadCount={filteredListedThreads.length}
                   hasProjects={projectGroups.length > 0}
                   projectScope={
                     <Combobox
@@ -3853,16 +3849,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         for (const item of sidebarListItems) {
                           if (item.kind === "thread") {
                             // Folders draw active rows in their own place below.
-                            if (projectFolders !== null && item.section === "active") continue;
+                            if (item.section === "active") continue;
                             items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                             continue;
                           }
-                          if (projectFolders !== null && item.marker === "active-placeholder") {
+                          if (item.marker === "active-placeholder") {
+                            if (!boringSidebarEnabled) {
+                              items.push(
+                                <SidebarSectionPlaceholder
+                                  key="active-placeholder"
+                                  marker="active-placeholder"
+                                  label={gt("Active", { $context: "sidebar section" })}
+                                  showHint={
+                                    from !== null &&
+                                    (activeThreads.length === 0 ||
+                                      (from === "active" &&
+                                        activeThreads.length === 1 &&
+                                        dragTargetSection !== null &&
+                                        dragTargetSection !== "active"))
+                                  }
+                                  isDropTarget={dragTargetSection === "active"}
+                                />,
+                              );
+                            }
                             for (const folder of projectFolders) {
                               items.push(
                                 <SidebarProjectFolderHeader
                                   key={`project-folder:${folder.group.projectKey}`}
                                   group={folder.group}
+                                  count={folder.threads.length + folder.hiddenThreads.length}
                                   collapsed={folder.collapsed}
                                   hiddenThreads={folder.hiddenThreads}
                                   onToggle={toggleProjectFolder}
@@ -3901,24 +3916,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   marker="pinned-divider"
                                   label={gt("Active", { $context: "sidebar section" })}
                                   visible={from !== null}
-                                  isDropTarget={dragTargetSection === "active"}
-                                />,
-                              );
-                              break;
-                            case "active-placeholder":
-                              items.push(
-                                <SidebarSectionPlaceholder
-                                  key="active-placeholder"
-                                  marker="active-placeholder"
-                                  label={gt("Active", { $context: "sidebar section" })}
-                                  showHint={
-                                    from !== null &&
-                                    (activeThreads.length === 0 ||
-                                      (from === "active" &&
-                                        activeThreads.length === 1 &&
-                                        dragTargetSection !== null &&
-                                        dragTargetSection !== "active"))
-                                  }
                                   isDropTarget={dragTargetSection === "active"}
                                 />,
                               );

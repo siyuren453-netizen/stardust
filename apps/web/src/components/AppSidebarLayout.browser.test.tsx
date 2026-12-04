@@ -103,39 +103,23 @@ describe("native fullscreen layout", () => {
         </AppSidebarLayout>,
       );
       const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-      const rail = wrapper.querySelector("[data-primary-activity-rail]")!;
-      const topElements = [
-        screen.getByText("Workspace").element(),
-        wrapper.querySelector('[data-slot="sidebar-container"]')!,
-        wrapper.querySelector("[data-sidebar-control]")!,
-        wrapper.querySelector("[data-workspace-titlebar-controls]")!,
-        rail,
-      ];
-      const positions = () => topElements.map((element) => element.getBoundingClientRect().top);
-      const sheetInset =
-        document.documentElement.getAttribute("data-theme-id") === "stardust" ? 6 : 0;
+      const brand = wrapper.querySelector<HTMLElement>(".shell-brand")!;
+      const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
+      const container = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
       const assertLayout = (top: number) => {
-        expect(positions()).toEqual([top + sheetInset, top, top, top, top]);
-        expect(wrapper.querySelector("main")!.getBoundingClientRect().bottom).toBe(
-          800 - sheetInset,
-        );
-        expect(topElements[1]!.getBoundingClientRect().bottom).toBe(800);
-        expect(rail.getBoundingClientRect().bottom).toBe(800);
+        expect(brand.getBoundingClientRect().top).toBe(top);
+        expect(container.getBoundingClientRect().top).toBe(top);
+        expect(container.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
+        expect(footer.getBoundingClientRect().bottom).toBe(800);
+        expect(footer.getBoundingClientRect().height).toBe(30);
+        expect(
+          wrapper.querySelector("[data-workspace-titlebar-controls]")!.getBoundingClientRect().top,
+        ).toBe(top);
       };
-
       assertLayout(0);
-      if (platform === "MacIntel") {
-        expect(rail.querySelector("[data-activity-rail-macos-spacer]")).not.toBeNull();
-        expect(rail.querySelector("[data-activity-rail-brand]")).toBeNull();
-      } else {
-        expect(rail.querySelector("[data-activity-rail-brand]")).not.toBeNull();
-      }
       expect(notifyFullscreen !== undefined).toBe(platform === "MacIntel");
       await act(() => notifyFullscreen?.(true));
       assertLayout(fullscreenTop);
-      if (platform === "MacIntel") {
-        expect(rail.querySelector("[data-activity-rail-brand]")).not.toBeNull();
-      }
       expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
         controlsLeft,
       );
@@ -145,180 +129,56 @@ describe("native fullscreen layout", () => {
   );
 });
 
-describe("permanent primary activity rail & utility sidebar hiding", () => {
-  it("renders the 48px primary activity rail flush left, offsets the project sidebar by 48px, and toggles cleanly on desktop", async () => {
+describe("shared desktop shell", () => {
+  it("retains one project-width navigation column and a full-width status bar across routes", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
-    await page.viewport(1280, 800);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await page.viewport(906, 812);
     await using screen = await render(
       <AppSidebarLayout>
-        <SidebarInset className="h-dvh">
-          <WorkspacePageHeader electron data-testid="chat-header">
-            <span>Workspace</span>
-          </WorkspacePageHeader>
-          <button type="button">Focus target</button>
-        </SidebarInset>
+        <SidebarInset />
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const rail = screen.container.querySelector<HTMLElement>("[data-primary-activity-rail]")!;
-    const sidebarContainer = screen.container.querySelector<HTMLElement>(
-      '[data-slot="sidebar-container"]',
-    )!;
-    const fixedTrigger = screen.container.querySelector<HTMLButtonElement>(
-      '[data-sidebar-control] [data-sidebar="trigger"]',
-    )!;
-
-    expect(wrapper.getAttribute("data-has-activity-rail")).toBe("true");
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-    expect(rail).not.toBeNull();
-    expect(rail.getBoundingClientRect().left).toBe(0);
-    expect(rail.getBoundingClientRect().width).toBe(48);
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
-    // Desktop hides the floating SidebarControl button because the 48px rail hosts sidebar controls.
-    expect(fixedTrigger.getBoundingClientRect().width).toBe(0);
-    expect(rail.querySelector('[data-activity-rail-item="expand-sidebar"]')).toBeNull();
-
-    // Collapse via Mod+B: sidebar slides completely offscreen without overlapping the 48px rail,
-    // and the rail's expand button appears.
-    await userEvent.click(screen.getByRole("button", { name: "Focus target" }));
-    await userEvent.keyboard("{Control>}b{/Control}");
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    expect(sidebarContainer.getBoundingClientRect().right).toBe(0);
-    expect(getComputedStyle(sidebarContainer).visibility).toBe("hidden");
-    expect(fixedTrigger.getBoundingClientRect().width).toBe(0);
-
-    const expandButton = rail.querySelector<HTMLButtonElement>(
-      '[data-activity-rail-item="expand-sidebar"]',
-    )!;
-    expect(expandButton).not.toBeNull();
-    expect(expandButton.getBoundingClientRect().width).toBeGreaterThan(0);
-
-    await userEvent.click(expandButton);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
-
-    // Clicking the active Chat icon on the rail toggles the project sidebar cleanly.
-    const chatButton = rail.querySelector<HTMLButtonElement>('[data-activity-rail-item="chat"]')!;
-    await userEvent.click(chatButton);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    await userEvent.click(chatButton);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-  });
-
-  it("hides the project sidebar instantly on utility pages, remembers modal origin, preserves chat sidebar state, and keeps mobile drawer accessible", async () => {
-    window.localStorage.removeItem("chat_thread_sidebar_open");
-    await page.viewport(1280, 800);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    await using screen = await render(
-      <AppSidebarLayout>
-        <SidebarInset className="h-dvh">
-          <WorkspacePageHeader electron data-testid="page-header">
-            <span>Workspace</span>
-          </WorkspacePageHeader>
-          <button type="button">Focus target</button>
-        </SidebarInset>
-      </AppSidebarLayout>,
-    );
-    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const rail = screen.container.querySelector<HTMLElement>("[data-primary-activity-rail]")!;
-    const sidebarGap = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
-    const sidebarContainer = screen.container.querySelector<HTMLElement>(
-      '[data-slot="sidebar-container"]',
-    )!;
-    const pageHeader = screen.getByTestId("page-header").element() as HTMLElement;
+    const sidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+    const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
     const router = screen.router!;
-
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-    const expandedDesktopHeaderPaddingLeft = getComputedStyle(pageHeader).paddingLeft;
-
-    // Modal pages opened from chat keep the project sidebar visible behind the modal.
-    for (const modalPath of ["/settings"]) {
-      await act(async () => {
-        await router.navigate({ to: modalPath as never });
-      });
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(modalPath));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    }
-
-    // All non-chat utility pages hide the 250px project sidebar without mutating chat preference.
-    for (const utilityPath of [
+    for (const path of [
+      "/",
       "/overview",
       "/bots",
       "/transfer",
+      "/settings/scheduled-tasks",
       "/metrics",
       "/pull-requests",
       "/issues",
       "/usage",
+      "/settings",
     ]) {
-      await act(async () => {
-        await router.navigate({ to: utilityPath as never });
-      });
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(utilityPath));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-      expect(sidebarGap.getBoundingClientRect().width).toBe(0);
-      expect(getComputedStyle(sidebarGap).transitionProperty).toBe("none");
-      expect(getComputedStyle(sidebarContainer).visibility).toBe("hidden");
-      expect(rail.querySelector('[data-activity-rail-item="expand-sidebar"]')).toBeNull();
-      // Desktop utility headers sit beside the 48px rail with no extra floating-trigger inset.
-      expect(getComputedStyle(pageHeader).paddingLeft).toBe(expandedDesktopHeaderPaddingLeft);
+      await act(() => router.navigate({ to: path as never }));
+      expect(sidebar.getBoundingClientRect().left).toBe(0);
+      expect(sidebar.getBoundingClientRect().width).toBe(236);
+      expect(sidebar.querySelectorAll(".shell-primary-nav a")).toHaveLength(4);
+      expect(footer.getBoundingClientRect().width).toBe(906);
+      expect(footer.getBoundingClientRect().top).toBe(782);
     }
-
-    // Mod+B on a desktop utility page does not alter the persisted chat sidebar open state.
-    await userEvent.click(screen.getByRole("button", { name: "Focus target" }));
-    await userEvent.keyboard("{Control>}b{/Control}");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-
-    // Modal pages opened from a utility page keep the project sidebar hidden.
-    for (const modalPath of ["/settings"]) {
-      await act(async () => {
-        await router.navigate({ to: modalPath as never });
-      });
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(modalPath));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-    }
-
-    // Returning to chat via the rail restores the expanded chat sidebar immediately.
     await userEvent.click(
-      rail.querySelector<HTMLButtonElement>('[data-activity-rail-item="chat"]')!,
+      sidebar.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
     );
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-
-    // Manual collapse in chat stays collapsed after visiting a utility page and returning.
-    await userEvent.click(screen.getByRole("button", { name: "Focus target" }));
-    await userEvent.keyboard("{Control>}b{/Control}");
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    await act(async () => {
-      await router.navigate({ to: "/overview" as never });
-    });
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-    await act(async () => {
-      await router.navigate({ to: "/" });
-    });
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
+    await act(() => router.navigate({ to: "/" }));
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-
-    // On mobile (< 768px) utility pages, the rail hides and SidebarControl opens the mobile drawer.
-    await act(async () => {
-      await router.navigate({ to: "/overview" as never });
-    });
-    await page.viewport(390, 844);
-    await vi.waitFor(() => expect(getComputedStyle(rail).display).toBe("none"));
-    const mobileTrigger = screen.container.querySelector<HTMLButtonElement>(
-      '[data-sidebar-control] [data-sidebar="trigger"]',
-    )!;
-    expect(mobileTrigger.getBoundingClientRect().width).toBeGreaterThan(0);
-    // Mobile still reserves left header inset for the floating SidebarControl trigger.
-    expect(Number.parseFloat(getComputedStyle(pageHeader).paddingLeft)).toBeGreaterThanOrEqual(48);
-    await userEvent.click(mobileTrigger);
+    await userEvent.click(
+      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+    );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    await page.viewport(905, 812);
+    await vi.waitFor(() =>
+      expect(wrapper.querySelector('[data-slot="sidebar-container"]')).toBeNull(),
+    );
+    await userEvent.click(
+      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+    );
+    await expect.element(page.getByRole("link", { name: /File transfer/i })).toBeVisible();
   });
 
   it("auto-collapses the sidebar once when the right panel opens on narrow desktop viewports in chat", async () => {
@@ -354,7 +214,6 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
 
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const rail = screen.container.querySelector<HTMLElement>("[data-primary-activity-rail]")!;
     expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
 
@@ -363,10 +222,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     });
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
 
-    // User can still manually reopen the sidebar via the rail expand button while the right panel stays open.
-    const expandButton = rail.querySelector<HTMLButtonElement>(
-      '[data-activity-rail-item="expand-sidebar"]',
-    )!;
+    const expandButton = wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!;
     await userEvent.click(expandButton);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
@@ -375,7 +231,7 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     });
   });
 
-  it("never unmounts children when switching across utility pages and modals, preserves stardust rounded sheet, and keeps single-layer drag headers", async () => {
+  it("never unmounts children when switching across utility pages and modals, preserves the shared layout, and keeps single-layer drag headers", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     const previousThemeId = document.documentElement.getAttribute("data-theme-id");
     document.documentElement.setAttribute("data-theme-id", "stardust");
@@ -422,17 +278,15 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     const main = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("12px");
+    expect(getComputedStyle(main).borderRadius).toBe("0px");
 
-    // Enter /bots: children must NOT unmount/remount, project sidebar hides, stardust sheet stays rounded, and header keeps drag-region.
     await act(async () => {
       await router.navigate({ to: "/bots" as never });
     });
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
-    expect(getComputedStyle(main).borderRadius).toBe("12px");
+    expect(getComputedStyle(main).borderRadius).toBe("0px");
 
     const pageHeader = screen.getByTestId("utility-header").element();
     expect(pageHeader.getAttribute("data-utility-page-header")).toBeNull();
@@ -446,15 +300,13 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.getBoundingClientRect().width).toBeGreaterThanOrEqual(812);
+    expect(usagePage.getBoundingClientRect().width).toBe(670);
     expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
     });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
 
@@ -467,6 +319,6 @@ describe("permanent primary activity rail & utility sidebar hiding", () => {
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
     const returnedMain = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
-    expect(getComputedStyle(returnedMain).borderRadius).toBe("12px");
+    expect(getComputedStyle(returnedMain).borderRadius).toBe("0px");
   });
 });

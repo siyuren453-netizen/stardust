@@ -70,30 +70,6 @@ export function useInboxCountBounce(count: number) {
   return ref;
 }
 
-/**
- * A mark that swaps (a status dot changing meaning) settles in instead of jumping. The
- * first render stays still, so a sidebar full of rows never animates on load.
- */
-export function useSwapIn<T extends HTMLElement = HTMLSpanElement>(value: string | null) {
-  const ref = useRef<T>(null);
-  const previous = useRef(value);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Animate the DOM mark once when the committed value changes.
-  useLayoutEffect(() => {
-    const changed = previous.current !== value;
-    previous.current = value;
-    if (!changed || value === null || !ref.current) return;
-    return animateWorkbenchOnce(
-      ref.current,
-      [
-        { opacity: 0, transform: "scale(0.78)" },
-        { opacity: 1, transform: "scale(1)" },
-      ],
-      { duration: MOTION.swap, easing: MOTION.ease.standard },
-    );
-  }, [value]);
-  return ref;
-}
-
 /** A leaving snapshot remembers the row it sat under when it left (null: it was first). */
 export type ExitAnchor = { exitAfter: string | null };
 

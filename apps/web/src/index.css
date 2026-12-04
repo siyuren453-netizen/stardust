@@ -3560,20 +3560,6 @@ html:root[data-theme-id="stardust"] [data-liquid-workspace-header] {
   background-color: var(--glimmer-desk);
 }
 
-html:root[data-theme-id="stardust"] [data-primary-activity-rail] {
-  background-color: var(--glimmer-bg);
-  border-inline-end-color: var(--glimmer-hair);
-}
-
-html:root[data-theme-id="stardust"]
-  [data-slot="sidebar-wrapper"]:is(
-    [data-sidebar-state="collapsed"],
-    [data-utility-sidebar-hidden="true"]
-  )
-  [data-primary-activity-rail] {
-  border-inline-end-color: transparent;
-}
-
 @media (min-width: 768px) {
   html:root[data-theme-id="stardust"] [data-slot="sidebar-container"][data-app-sidebar] {
     padding: 0;
@@ -3661,7 +3647,6 @@ html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   [data-slot="sidebar-wrapper"][data-slot="sidebar-wrapper"] {
   background-color: transparent;
 }
-html[data-stardust-wallpaper="on"] [data-primary-activity-rail],
 html[data-stardust-wallpaper="on"]
   [data-slot="sidebar-container"][data-app-sidebar]
   > [data-slot="sidebar-inner"] {
@@ -3866,7 +3851,6 @@ html[data-stardust-perf="quiet"]
     .dropdown-glass,
     .dialog-backdrop,
     .usage-slot-compass,
-    [data-primary-activity-rail],
     [data-slot="sidebar-inner"],
     [data-slot="sheet-popup"][data-sidebar="sidebar"],
     [data-panel-layout-controls],
@@ -3894,7 +3878,6 @@ html[data-window-blurred="true"]
     .plan-card,
     .scroll-end-button,
     .usage-slot-compass,
-    [data-primary-activity-rail],
     [data-slot="sidebar-inner"],
     [data-slot="sheet-popup"][data-sidebar="sidebar"],
     [data-liquid-quota-popup],
