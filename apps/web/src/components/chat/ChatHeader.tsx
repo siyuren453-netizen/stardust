@@ -288,7 +288,7 @@ export const ChatHeader = memo(function ChatHeader({
                           title: stardustDisplayText(parentThreadLink.title),
                         })}
                         onClick={() => onOpenThread(parentThreadLink.threadId)}
-                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex min-h-6 min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
                     label={stardustDisplayText(parentThreadLink.title)}
@@ -342,7 +342,7 @@ export const ChatHeader = memo(function ChatHeader({
                       aria-haspopup="menu"
                       onClick={openMenuFromTitle}
                       onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                      className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="group/thread-title inline-flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={localizedThreadTitle}
@@ -430,7 +430,12 @@ export const ChatHeader = memo(function ChatHeader({
                         !activeProject.projectIcon && "text-primary",
                       )}
                     />
-                    <span className={cn("min-w-0 truncate", isServerThread && "max-sm:hidden")}>
+                    <span
+                      className={cn(
+                        "min-w-0 truncate",
+                        isServerThread && "max-sm:hidden @max-[40rem]/quota-header:hidden",
+                      )}
+                    >
                       {activeProjectName}
                     </span>
                   </SharedTooltipTrigger>
@@ -441,7 +446,7 @@ export const ChatHeader = memo(function ChatHeader({
               <SharedTooltipTrigger
                 label={branch}
                 render={
-                  <span className="hidden h-5.5 min-w-0 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground sm:inline-flex" />
+                  <span className="hidden h-5.5 min-w-0 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground @min-[44rem]/quota-header:inline-flex" />
                 }
               >
                 <GitBranchIcon aria-hidden className="size-3 shrink-0" />
@@ -463,7 +468,12 @@ export const ChatHeader = memo(function ChatHeader({
         actions={
           <>
             {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-            <QuotaTopbar />
+            <div
+              data-chat-header-quota=""
+              className="hidden shrink-0 items-center @min-[52rem]/quota-header:flex"
+            >
+              <QuotaTopbar />
+            </div>
             {swarmBoardControl}
             {actions}
           </>

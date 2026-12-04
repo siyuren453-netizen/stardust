@@ -2,6 +2,8 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -104,4 +106,48 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await expect.element(input).not.toBeInTheDocument();
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
+});
+
+it("yields header quota and secondary chips at narrow widths so the title stays readable", async () => {
+  const longTitle = "常驻总控排查跨项目定时任务调度异常与顶栏布局";
+  await using screen = await render(
+    <div style={{ width: 580 }}>
+      <ChatHeader
+        activeThreadEnvironmentId={EnvironmentId.make("environment")}
+        activeThreadId={ThreadId.make("thread")}
+        activeThreadTitle={longTitle}
+        isServerThread
+        activeProject={null}
+        branch="t3/glimmer-desktop-hig-polish-1"
+        parentThreadLink={null}
+        onOpenThread={() => {}}
+        rightPanelOpen={false}
+        onNewThreadInProject={() => {}}
+        actions={
+          <div className="flex items-center gap-1">
+            <button type="button" className="size-7">
+              1
+            </button>
+            <button type="button" className="size-7">
+              2
+            </button>
+            <button type="button" className="size-7">
+              3
+            </button>
+            <button type="button" className="size-7">
+              4
+            </button>
+          </div>
+        }
+      />
+    </div>,
+  );
+
+  const quotaSlot = screen.container.querySelector<HTMLElement>("[data-chat-header-quota]")!;
+  expect(getComputedStyle(quotaSlot).display).toBe("none");
+  const titleButton = screen
+    .getByRole("button", { name: `Thread actions for ${longTitle}` })
+    .element();
+  expect(titleButton.getBoundingClientRect().width).toBeGreaterThanOrEqual(200);
+  expect(titleButton.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
 });

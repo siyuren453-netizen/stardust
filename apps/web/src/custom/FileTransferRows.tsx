@@ -64,11 +64,13 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
         <button
           type="button"
           onClick={() => onOpenDirectory(entry.path)}
-          className="min-w-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap @max-[528px]/host-files:col-span-2 @max-[528px]/host-files:whitespace-normal @max-[528px]/host-files:break-words text-left font-medium outline-none focus-visible:underline"
+          className="inline-flex min-h-6 min-w-0 cursor-pointer items-center overflow-hidden rounded-sm text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @max-[528px]/host-files:col-span-2"
         >
-          <span>{entry.name}</span>
+          <span className="min-w-0 truncate @max-[528px]/host-files:whitespace-normal @max-[528px]/host-files:break-words">
+            {entry.name}
+          </span>
           {relativeHint ? (
-            <span className="ml-1.5 text-2xs font-normal text-muted-foreground">
+            <span className="ml-1.5 shrink-0 text-2xs font-normal text-muted-foreground">
               {relativeHint}
             </span>
           ) : null}

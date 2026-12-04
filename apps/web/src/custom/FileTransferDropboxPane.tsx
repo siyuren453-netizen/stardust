@@ -123,7 +123,7 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-5.5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
+        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-4.5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
         !dropboxPaneVisible && "hidden",
       )}
     >
@@ -199,10 +199,10 @@ export function FileTransferDropboxPane({
               disabled={sendingText || textDraft.trim().length === 0}
               onClick={() => void handleSendText()}
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
                 textDraft.trim().length > 0
                   ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
-                  : "bg-(--glimmer-seg-on) text-muted-foreground",
+                  : "border border-border/70 bg-secondary text-secondary-foreground",
               )}
             >
               {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}

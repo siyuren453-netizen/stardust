@@ -506,5 +506,9 @@ describe("ScheduledTasksSettings", () => {
 
     const pausedBadge = screen.getByText("Last run: Succeeded").element();
     expect(pausedBadge.className).not.toContain("text-success-foreground");
+    expect(pausedBadge.getAttribute("data-slot")).not.toBe("badge");
+
+    const threadLink = screen.getByRole("link", { name: "Open thread" }).first().element();
+    expect(threadLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(20);
   });
 });
