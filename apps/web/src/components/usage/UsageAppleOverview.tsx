@@ -1258,9 +1258,9 @@ export function V9CostDashboard({
                       }}
                     >
                       <rect
-                        x={cx - Math.max(slotW, 20) / 2}
+                        x={cx - Math.max(slotW, 22) / 2}
                         y={T}
-                        width={Math.max(slotW, 20)}
+                        width={Math.max(slotW, 22)}
                         height={CH}
                         fill="transparent"
                       />
@@ -1341,9 +1341,9 @@ export function V9CostDashboard({
                     >
                       <circle cx={pt[0]} cy={pt[1]} r={sel ? 5 : 2.8} fill="var(--ac)" />
                       <rect
-                        x={pt[0] - Math.max(slotW, 20) / 2}
+                        x={pt[0] - Math.max(slotW, 22) / 2}
                         y={T}
-                        width={Math.max(slotW, 20)}
+                        width={Math.max(slotW, 22)}
                         height={CH}
                         fill="transparent"
                       />
@@ -1948,9 +1948,9 @@ export function V9TokensDashboard({
                     }}
                   >
                     <rect
-                      x={cx - Math.max(slotW, 20) / 2}
+                      x={cx - Math.max(slotW, 22) / 2}
                       y={T}
-                      width={Math.max(slotW, 20)}
+                      width={Math.max(slotW, 22)}
                       height={CH}
                       fill="transparent"
                     />

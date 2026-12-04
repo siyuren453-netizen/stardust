@@ -37,7 +37,10 @@ export function providerAuthLabel(
   if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
   const raw = auth.label ?? auth.type;
   if (!raw) return raw;
-  return quotaPlanLabel(raw, (source) => resolve(source));
+  return quotaPlanLabel(raw, (source) => {
+    const resolved = resolve(source);
+    return resolved !== source ? resolved : uiText(source);
+  });
 }
 
 // Antigravity's local health check verifies installation, not Google sign-in.

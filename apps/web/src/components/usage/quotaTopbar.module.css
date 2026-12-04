@@ -139,6 +139,7 @@
 .quota-strip-btn:hover,
 .quota-strip-btn[aria-expanded="true"],
 .quota-strip-btn[data-popup-open] {
+  --q-ink-3: var(--q-ink-2);
   border-color: var(--q-cobalt-ring);
   background: var(--q-cobalt-soft);
   color: var(--q-ink-1);
