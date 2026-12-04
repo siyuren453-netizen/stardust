@@ -30,6 +30,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -553,19 +554,19 @@ function UnifiedQuotaCard(props: {
               gap: 6,
               marginLeft: "auto",
               flexShrink: 0,
-              backgroundColor: tokens.statusAccentBg,
+              backgroundColor: tokens.statusLiveBg,
               paddingHorizontal: 8,
               paddingVertical: 3,
               borderRadius: 999,
             }}
           >
-            <GlimmerLampDot appearance={themeAppearance} size="sm" />
+            <RunningStatusRing appearance={themeAppearance} size={11} strokeWidth={1.6} />
             <Text
               style={{
                 fontSize: 12,
                 lineHeight: 16,
                 fontWeight: "600",
-                color: tokens.lampText,
+                color: tokens.statusLiveColor,
               }}
             >
               {formatRainyUsingLabel(zh)}
@@ -1378,7 +1379,7 @@ export function UsageLimitsSection({
       {rainyTokens && onRefresh ? (
         <View
           style={{
-            marginHorizontal: 20,
+            marginHorizontal: 16,
             marginTop: 18,
             flexDirection: "row",
             alignItems: "center",
@@ -1493,7 +1494,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View
               className="gap-1.5"
-              style={rainyTokens ? { paddingHorizontal: 20, paddingBottom: 14 } : undefined}
+              style={rainyTokens ? { paddingHorizontal: 16, paddingBottom: 14 } : undefined}
             >
               <View className="flex-row items-center gap-2.5">
                 <ProviderIcon provider={account.driver} size={22} />
@@ -1693,9 +1694,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 style={
                   rainyTokens
                     ? {
-                        borderTopWidth: 1,
-                        borderTopColor: rainyTokens.line,
-                        paddingHorizontal: 20,
+                        ...rainyGlimmerCardSurface(rainyTokens),
+                        marginTop: 12,
+                        paddingHorizontal: 16,
                         paddingVertical: 16,
                         gap: 10,
                       }

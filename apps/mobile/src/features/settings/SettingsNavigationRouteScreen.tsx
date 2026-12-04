@@ -1,9 +1,9 @@
-import { visibleNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
   moveNavigationTab,
@@ -22,6 +22,7 @@ import {
   WORKSPACE_TAB_LABELS,
   useNavigationTabOrder,
   useHiddenNavigationTabs,
+  useEnabledNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -31,9 +32,11 @@ export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const order = useNavigationTabOrder().filter((tab) => !visibleNavigationTabs().includes(tab));
-
+  const order = useNavigationTabOrder();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
   const hidden = useHiddenNavigationTabs();
+  const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const customizable = navigationCustomizationAvailable();
   const ready = customizable && AsyncResult.isSuccess(preferences) && !preferences.waiting;
@@ -47,7 +50,9 @@ export function SettingsNavigationRouteScreen() {
       >
         <Text className="px-2 text-sm text-foreground-muted">
           {customizable
-            ? gt("Choose the tools shown in More and change their order.")
+            ? gt(
+                "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
+              )
             : gt(
                 "Tab customization becomes available when there are six sections, including Settings.",
               )}
@@ -65,7 +70,9 @@ export function SettingsNavigationRouteScreen() {
                 <Text className="text-xs text-foreground-muted">
                   {hidden.includes(tab)
                     ? gt("Hidden", { $context: "navigation tab visibility status" })
-                    : gt("More")}
+                    : enabled.indexOf(tab) < capacity
+                      ? gt("Tab {position}", { position: enabled.indexOf(tab) + 1 })
+                      : gt("In Settings")}
                 </Text>
               </View>
               <IconButton
@@ -97,9 +104,7 @@ export function SettingsNavigationRouteScreen() {
                       navigationTabOrder: moveNavigationTab(
                         resolveWorkspaceTabOrder(current.navigationTabOrder),
                         tab,
-                        resolveWorkspaceTabOrder(current.navigationTabOrder).indexOf(
-                          order[index - 1]!,
-                        ),
+                        index - 1,
                       ),
                     }),
                   });
@@ -115,9 +120,7 @@ export function SettingsNavigationRouteScreen() {
                       navigationTabOrder: moveNavigationTab(
                         resolveWorkspaceTabOrder(current.navigationTabOrder),
                         tab,
-                        resolveWorkspaceTabOrder(current.navigationTabOrder).indexOf(
-                          order[index + 1]!,
-                        ),
+                        index + 1,
                       ),
                     }),
                   });

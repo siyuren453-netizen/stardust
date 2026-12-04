@@ -88,7 +88,7 @@ import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -125,6 +125,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -246,6 +247,8 @@ import { RainyWindowBackground } from "./RainyWindowBackground";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
 import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
@@ -272,7 +275,7 @@ import {
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -584,6 +587,11 @@ function ThreadDetailBody(
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
+  const allSubagents = useThreadAllSubagents(
+    props.draftMode
+      ? null
+      : { environmentId: props.environmentId, threadId: props.selectedThread.id },
+  );
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
@@ -1138,6 +1146,11 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const stepsButtonAnimatedStyle = useAnimatedStyle(() => ({
+    position: "absolute",
+    right: 16,
+    bottom: contentInsetEndAdjustment.value + 8,
+  }));
   const onComposerLayout = useCallback(
     (event: LayoutChangeEvent) => {
       // The composer already animates its measured height on each layout.
@@ -1774,8 +1787,10 @@ function ThreadDetailBody(
       (candidate) => candidate.slug === props.selectedThread.modelSelection.model,
     ) ?? null;
   const activeThreadModelLabel =
-    activeThreadCatalogModel?.name ??
-    formatModelSlugName(props.selectedThread.modelSelection.model);
+    formatMobileModelDisplayName(
+      props.selectedThread.modelSelection.model,
+      activeThreadCatalogModel,
+    ) ?? props.selectedThread.modelSelection.model;
   const activeThreadEffortLabel = formatModelSelectionEffort(
     props.selectedThread.modelSelection,
     activeThreadProvider?.models,
@@ -1794,7 +1809,10 @@ function ThreadDetailBody(
           return [
             run.id,
             {
-              label: [model?.name ?? formatModelSlugName(selection.model), effort]
+              label: [
+                formatMobileModelDisplayName(selection.model, model) ?? selection.model,
+                effort,
+              ]
                 .filter(Boolean)
                 .join(" · "),
               provider: provider?.driver ?? selection.instanceId,
@@ -1957,17 +1975,20 @@ function ThreadDetailBody(
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
           {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setStepsOpen(true)}
-              style={{ position: "absolute", right: 16, bottom: estimatedOverlayHeight + 6 }}
-              className="flex-row items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1"
-            >
-              <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
-              <AppText className="text-xs text-foreground-muted">
-                {gt("{count} steps", { count: stepCount })}
-              </AppText>
-            </Pressable>
+            <Animated.View style={stepsButtonAnimatedStyle}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("{count} steps", { count: stepCount })}
+                hitSlop={6}
+                onPress={() => setStepsOpen(true)}
+                className="min-h-9 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 active:opacity-75"
+              >
+                <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
+                <AppText className="text-xs text-foreground-muted">
+                  {gt("{count} steps", { count: stepCount })}
+                </AppText>
+              </Pressable>
+            </Animated.View>
           ) : null}
         </View>
       ) : (
@@ -1983,10 +2004,49 @@ function ThreadDetailBody(
             left: 0,
             right: 0,
             zIndex: 25,
-            paddingHorizontal: 12,
+            paddingHorizontal: 16,
             gap: 6,
           }}
         >
+          {!props.draftMode && allSubagents.totalCount > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                allSubagents.liveCount > 0
+                  ? gt("Subagents {total} · {running} running", {
+                      total: allSubagents.totalCount,
+                      running: allSubagents.liveCount,
+                    })
+                  : gt("Subagents {total}", { total: allSubagents.totalCount })
+              }
+              onPress={() => {
+                Keyboard.dismiss();
+                navigation.navigate("ThreadAgents", {
+                  environmentId: props.environmentId,
+                  threadId: props.selectedThread.id,
+                });
+              }}
+              className="min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 active:opacity-80"
+            >
+              {allSubagents.liveCount > 0 ? (
+                <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
+              ) : (
+                <SymbolView name="robot" size={13} tintColorClassName="accent-icon-muted" />
+              )}
+              <AppText
+                numberOfLines={1}
+                className="min-w-0 flex-1 font-t3-medium text-xs text-foreground"
+              >
+                {allSubagents.liveCount > 0
+                  ? gt("Subagents {total} · {running} running", {
+                      total: allSubagents.totalCount,
+                      running: allSubagents.liveCount,
+                    })
+                  : gt("Subagents {total}", { total: allSubagents.totalCount })}
+              </AppText>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ) : null}
           {!props.draftMode ? (
             <BuildProgressBanner
               variant="strip"
@@ -2359,8 +2419,10 @@ function ThreadDetailBody(
                       <ProviderSubagentBar
                         provider={providerSubagentProvider ?? null}
                         modelLabel={
-                          providerSubagentCatalogModel?.name ??
-                          formatModelSlugName(props.selectedThread.modelSelection.model)
+                          formatMobileModelDisplayName(
+                            props.selectedThread.modelSelection.model,
+                            providerSubagentCatalogModel,
+                          ) ?? props.selectedThread.modelSelection.model
                         }
                         effortLabel={formatModelSelectionEffort(
                           props.selectedThread.modelSelection,
@@ -2391,59 +2453,41 @@ function ThreadDetailBody(
                     <>
                       {!props.draftMode ? (
                         <View
-                          className="w-full flex-row items-center gap-2 self-center px-3.5 pb-1"
+                          className="w-full flex-row items-center gap-1.5 self-center px-3.5 pb-1"
                           style={{
                             maxWidth: contentMaxWidth,
                             display: isKeyboardVisible || composerSlotHidden ? "none" : "flex",
                           }}
                         >
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={gt("Quick switch model: {model}", {
-                              model: activeThreadModelLabel,
-                            })}
-                            disabled={!props.canOperateThread}
-                            onPress={() => handleOpenQuickModelPicker()}
-                            hitSlop={4}
-                            className="h-[30px] max-w-[55%] min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                            style={toolPillStyle}
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            keyboardShouldPersistTaps="handled"
+                            className="min-w-0 flex-1"
+                            contentContainerClassName="flex-row items-center gap-2 pr-1"
                           >
-                            <ProviderIcon
-                              iconUrl={activeThreadProvider?.iconUrl}
-                              provider={activeThreadProvider?.driver}
-                              size={12}
-                            />
-                            <AppText
-                              textRole="micro"
-                              numberOfLines={1}
-                              className="shrink font-t3-semibold text-foreground"
-                            >
-                              {activeThreadModelLabel}
-                            </AppText>
-                            <SymbolView
-                              name="chevron.down"
-                              size={9}
-                              tintColorClassName="accent-icon-muted"
-                            />
-                          </Pressable>
-                          {effortTrait ? (
                             <Pressable
                               accessibilityRole="button"
+                              accessibilityLabel={gt("Quick switch model: {model}", {
+                                model: activeThreadModelLabel,
+                              })}
                               disabled={!props.canOperateThread}
-                              onPress={() =>
-                                handleOpenQuickModelPicker({
-                                  id: effortTrait.id,
-                                  title: effortTrait.label,
-                                })
-                              }
-                              hitSlop={5}
-                              className="max-w-[24%] shrink flex-row items-center gap-1 border-l border-border pl-2"
+                              onPress={() => handleOpenQuickModelPicker()}
+                              hitSlop={4}
+                              className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
+                              style={toolPillStyle}
                             >
+                              <ProviderIcon
+                                iconUrl={activeThreadProvider?.iconUrl}
+                                provider={activeThreadProvider?.driver}
+                                size={12}
+                              />
                               <AppText
+                                textRole="micro"
                                 numberOfLines={1}
-                                className="shrink text-xs text-foreground-secondary"
+                                className="font-t3-semibold text-foreground"
                               >
-                                {activeThreadEffortLabel ?? effortTrait.label}
+                                {activeThreadModelLabel}
                               </AppText>
                               <SymbolView
                                 name="chevron.down"
@@ -2451,34 +2495,59 @@ function ThreadDetailBody(
                                 tintColorClassName="accent-icon-muted"
                               />
                             </Pressable>
-                          ) : null}
-                          <ThreadQuotaPill
-                            environmentId={props.environmentId}
-                            serverConfig={props.serverConfig}
-                            activeSelection={props.selectedThread.modelSelection}
-                            activeModelLabel={activeThreadModelLabel}
-                            connected={props.connectionStateLabel === "connected"}
-                            appearance={themeAppearance}
-                            onOpenModelPicker={
-                              props.canOperateThread
-                                ? () => handleOpenQuickModelPicker()
-                                : undefined
-                            }
-                          />
-                          <View className="flex-1" />
-                          <ContextUsagePill
-                            state={contextLiquidState}
-                            appearance={themeAppearance}
-                            canCompact={
-                              props.canOperateThread &&
-                              hasCompactableConversation &&
-                              !props.isCompacting &&
-                              !props.activeThreadBusy
-                            }
-                            isCompacting={props.isCompacting}
-                            onCompact={() => props.onSendCommand("/compact")}
-                          />
-                          <View className="ml-auto">
+                            {effortTrait ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={!props.canOperateThread}
+                                onPress={() =>
+                                  handleOpenQuickModelPicker({
+                                    id: effortTrait.id,
+                                    title: effortTrait.label,
+                                  })
+                                }
+                                hitSlop={5}
+                                className="shrink-0 flex-row items-center gap-1 border-l border-border pl-2"
+                              >
+                                <AppText
+                                  numberOfLines={1}
+                                  className="text-xs text-foreground-secondary"
+                                >
+                                  {activeThreadEffortLabel ?? effortTrait.label}
+                                </AppText>
+                                <SymbolView
+                                  name="chevron.down"
+                                  size={9}
+                                  tintColorClassName="accent-icon-muted"
+                                />
+                              </Pressable>
+                            ) : null}
+                            <ThreadQuotaPill
+                              environmentId={props.environmentId}
+                              serverConfig={props.serverConfig}
+                              activeSelection={props.selectedThread.modelSelection}
+                              activeModelLabel={activeThreadModelLabel}
+                              connected={props.connectionStateLabel === "connected"}
+                              appearance={themeAppearance}
+                              onOpenModelPicker={
+                                props.canOperateThread
+                                  ? () => handleOpenQuickModelPicker()
+                                  : undefined
+                              }
+                            />
+                            <ContextUsagePill
+                              state={contextLiquidState}
+                              appearance={themeAppearance}
+                              canCompact={
+                                props.canOperateThread &&
+                                hasCompactableConversation &&
+                                !props.isCompacting &&
+                                !props.activeThreadBusy
+                              }
+                              isCompacting={props.isCompacting}
+                              onCompact={() => props.onSendCommand("/compact")}
+                            />
+                          </ScrollView>
+                          <View className="shrink-0">
                             <ThreadSwarmPill
                               environmentId={props.environmentId}
                               threadId={props.selectedThread.id}

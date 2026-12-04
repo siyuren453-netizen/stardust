@@ -544,7 +544,7 @@ describe("panoramic board", () => {
     expect(parsed.map((board) => board.swarmId)).toEqual(["swarm-live", "swarm-idle"]);
     expect(parsed[0]?.status).toBe("active");
     expect(parsed[0]?.members.map((member) => member.name)).toEqual(["board-dev", "verifier"]);
-    expect(parsed[0]?.members[0]?.model).toBe("gemini-neon");
+    expect(parsed[0]?.members[0]?.model).toBe("Gemini Neon");
     expect(parsed[0]?.latestMessage?.text).toBe("看板逻辑已完成");
     expect(formatSwarmMemberSummary(parsed[0]!)).toBe("运行中 1 · 待命 1");
 

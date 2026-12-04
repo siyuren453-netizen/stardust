@@ -12,7 +12,7 @@ import { Pressable, StyleSheet, Text as RNText, View, type TextStyle } from "rea
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Menu } from "../../components/ui/Menu";
 import {
   formatBoardRelativeTime,
@@ -373,8 +373,8 @@ function BoardChildRow(props: {
                     style={[
                       TABULAR_NUM_TEXT_STYLE,
                       {
-                        fontSize: 10,
-                        lineHeight: 13,
+                        fontSize: 11,
+                        lineHeight: 14,
                         fontWeight: "600",
                         color: tokens.t2,
                       },
@@ -429,7 +429,7 @@ function BoardChildRow(props: {
               }}
             >
               {props.isHostOnline ? (
-                <GlimmerLampDot appearance={surface.appearance} size="sm" />
+                <RunningStatusRing appearance={surface.appearance} size={12} strokeWidth={1.7} />
               ) : (
                 <View
                   style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tokens.t3 }}
@@ -771,7 +771,11 @@ export const BoardTaskCard = memo(function BoardTaskCard(props: BoardTaskCardPro
                     }}
                   >
                     {props.isHostOnline ? (
-                      <GlimmerLampDot appearance={surface.appearance} size="sm" />
+                      <RunningStatusRing
+                        appearance={surface.appearance}
+                        size={12}
+                        strokeWidth={1.7}
+                      />
                     ) : (
                       <View
                         style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tokens.t3 }}

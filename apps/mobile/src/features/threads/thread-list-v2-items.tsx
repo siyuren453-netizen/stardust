@@ -47,7 +47,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -57,7 +57,8 @@ import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { ThreadSubagentSummary } from "./threadSubagentSummary";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -173,7 +174,7 @@ const WorkingStatusLamp = memo(function WorkingStatusLamp(props: {
         justifyContent: "center",
       }}
     >
-      <GlimmerLampDot appearance={props.appearance} size="sm" />
+      <RunningStatusRing appearance={props.appearance} size={11} strokeWidth={1.7} />
     </View>
   );
 });
@@ -462,89 +463,9 @@ function ThreadListV2Section(props: {
     readonly accessibilityHint: string;
   };
 }) {
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const sidebarPane = props.pane === "sidebar";
-  const isRainyWindow = !sidebarPane && themeId === "rainy-window";
   const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
-
-  if (isRainyWindow) {
-    const glimmerContent = (
-      <>
-        <RNText
-          style={{
-            fontSize: 13,
-            lineHeight: 18,
-            fontWeight: "600",
-            letterSpacing: 0.2,
-            color: glimmerTokens.t2,
-            includeFontPadding: false,
-          }}
-        >
-          {props.label}
-        </RNText>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          {props.count !== undefined ? (
-            <RNText
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: "500",
-                  color: glimmerTokens.t3,
-                },
-              ]}
-            >
-              {props.count}
-            </RNText>
-          ) : null}
-          {props.disclosure ? (
-            <SymbolView
-              name="chevron.down"
-              size={11}
-              tintColor={glimmerTokens.t3}
-              type="monochrome"
-              weight="semibold"
-              style={{
-                transform: [{ rotate: props.disclosure.expanded ? "0deg" : "-90deg" }],
-              }}
-            />
-          ) : null}
-        </View>
-      </>
-    );
-
-    const rowStyle = {
-      height: 34,
-      marginTop: 24,
-      paddingHorizontal: 20,
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      justifyContent: "space-between" as const,
-    };
-
-    return props.disclosure ? (
-      <Pressable
-        accessibilityHint={props.disclosure.accessibilityHint}
-        accessibilityLabel={props.disclosure.accessibilityLabel}
-        accessibilityRole="button"
-        accessibilityState={{
-          disabled: props.disclosure.disabled,
-          expanded: props.disclosure.expanded,
-        }}
-        disabled={props.disclosure.disabled}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          props.disclosure?.onToggle();
-        }}
-        style={({ pressed }) => ({ ...rowStyle, opacity: pressed ? 0.6 : 1 })}
-      >
-        {glimmerContent}
-      </Pressable>
-    ) : (
-      <View style={rowStyle}>{glimmerContent}</View>
-    );
-  }
 
   const working = props.tone === "working";
   const snoozed = props.tone === "snoozed";
@@ -560,14 +481,7 @@ function ThreadListV2Section(props: {
     <>
       <View className="flex-row items-center gap-1.5">
         {working ? (
-          <View
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              backgroundColor: glimmerTokens.statusLiveColor,
-            }}
-          />
+          <RunningStatusRing appearance={themeAppearance} size={11} strokeWidth={1.6} />
         ) : null}
         <Text
           className={cn(
@@ -719,9 +633,6 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = props.pane !== "sidebar" && themeId === "rainy-window";
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const label =
     props.state === "loading"
       ? gt("Loading", { $context: "older threads are loading" })
@@ -731,43 +642,6 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
             "{count, plural, one {Show more ({count} settled hidden)} other {Show more ({count} settled hidden)}}",
             { count: props.hiddenCount },
           );
-  if (isRainyWindow) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          props.state === undefined
-            ? gt(
-                "{count, plural, one {Show {count} more settled threads} other {Show {count} more settled threads}}",
-                {
-                  count: Math.min(props.hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT),
-                },
-              )
-            : label
-        }
-        disabled={props.state === "loading"}
-        onPress={props.onPress}
-        style={({ pressed }) => ({
-          paddingVertical: 12,
-          paddingHorizontal: 20,
-          alignItems: "center",
-          opacity: pressed ? 0.6 : 1,
-        })}
-      >
-        <RNText
-          style={{
-            fontSize: 13,
-            lineHeight: 18,
-            fontWeight: "500",
-            color: glimmerTokens.t3,
-            includeFontPadding: false,
-          }}
-        >
-          {label}
-        </RNText>
-      </Pressable>
-    );
-  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -907,74 +781,10 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 
   const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
-  const isRainyWindow = !sidebarPane && themeId === "rainy-window";
   const hasRealProject = !isScratchOrNoProject(props.project);
   const projectLabel =
     hasRealProject && props.project !== null ? props.project.title : gt("No project");
-  const pendingMetaText = [projectLabel, branch, props.environmentLabel]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
-  const rowContent = isRainyWindow ? (
-    <View style={{ paddingVertical: 13, paddingHorizontal: 20, position: "relative" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <RNText
-          numberOfLines={1}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 17,
-            lineHeight: 22,
-            fontWeight: "500",
-            color: selected ? theme["--color-thread-selected-foreground"] : glimmerTokens.t1,
-            includeFontPadding: false,
-          }}
-        >
-          {pendingTask.title}
-        </RNText>
-        <RNText
-          numberOfLines={1}
-          style={{
-            flexShrink: 0,
-            fontSize: 13,
-            lineHeight: 22,
-            fontWeight: "500",
-            color: selected
-              ? theme["--color-thread-selected-foreground-muted"]
-              : glimmerTokens.lampText,
-            includeFontPadding: false,
-          }}
-        >
-          {isDraft ? gt("Draft") : gt("Sends on reconnect")}
-        </RNText>
-      </View>
-      <RNText
-        numberOfLines={1}
-        style={{
-          marginTop: 2,
-          fontSize: 13,
-          lineHeight: 18,
-          fontWeight: "400",
-          color: selected ? theme["--color-thread-selected-foreground-muted"] : glimmerTokens.t2,
-          includeFontPadding: false,
-        }}
-      >
-        {pendingMetaText}
-      </RNText>
-      {props.showTrailingDivider === true ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 20,
-            right: 0,
-            bottom: 0,
-            height: 1,
-            backgroundColor: glimmerTokens.line,
-          }}
-        />
-      ) : null}
-    </View>
-  ) : (
+  const rowContent = (
     <View className="flex-row items-center gap-3">
       <View
         style={{
@@ -1137,7 +947,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
-        fullSwipeWidth={props.fullSwipeWidth ?? (isRainyWindow ? windowWidth : windowWidth - 32)}
+        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
         listAnimatesLayout
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}
@@ -1177,7 +987,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               onPress={() => onSelectPendingTask(pendingTask)}
               style={rowAppearance.cardStyle}
             >
-              {sidebarPane || isRainyWindow ? (
+              {sidebarPane ? (
                 rowContent
               ) : (
                 <View>
@@ -1198,6 +1008,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
+  readonly subagentSummary?: ThreadSubagentSummary | undefined;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -1307,7 +1118,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const { themeId, themeAppearance } = useAppearancePreferences();
   const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const sidebarPane = props.pane === "sidebar";
-  const isRainyWindow = !sidebarPane && themeId === "rainy-window";
   const selected = props.selected === true;
 
   const rawStatus = resolveThreadListV2Status(thread);
@@ -1880,260 +1690,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     .filter((part): part is string => Boolean(part))
     .join(" · ");
 
-  const glimmerCardSubtitle = isAssistantRow
-    ? [assistantTagLabel, assistantRoleLabel, props.environmentLabel]
-        .filter((part): part is string => Boolean(part))
-        .join(" · ")
-    : [projectLabel, props.environmentLabel]
-        .filter((part): part is string => Boolean(part))
-        .join(" · ");
-
-  const glimmerCardContent = (
-    <View style={{ paddingVertical: 13, paddingHorizontal: 20, position: "relative" }}>
-      {isUnread && !selected ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 7,
-            top: 21,
-            width: 7,
-            height: 7,
-            borderRadius: 3.5,
-            backgroundColor: glimmerTokens.t1,
-          }}
-        />
-      ) : null}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <RNText
-          numberOfLines={1}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 17,
-            lineHeight: 22,
-            fontWeight: isUnread ? "600" : "500",
-            color: selected ? theme["--color-thread-selected-foreground"] : glimmerTokens.t1,
-            opacity: isRegeneratingTitle ? 0.55 : 1,
-            includeFontPadding: false,
-          }}
-        >
-          {thread.title}
-        </RNText>
-        <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {pinnedRow ? (
-            <SymbolView
-              name="pin"
-              size={11}
-              tintColor={selected ? undefined : glimmerTokens.t3}
-              tintColorClassName={selected ? selectedThreadRowColors.iconTintClassName : undefined}
-              type="monochrome"
-            />
-          ) : null}
-          {showsWoke ? (
-            <Pressable
-              className="-m-2 flex-row items-center gap-1 p-2"
-              accessibilityRole="button"
-              accessibilityLabel={gt("Dismiss Woke notification")}
-              onPress={handleAcknowledgeWoke}
-              onLongPress={() => undefined}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            >
-              <RNText
-                style={{
-                  fontSize: 13,
-                  lineHeight: 22,
-                  fontWeight: "600",
-                  color: selected
-                    ? theme["--color-thread-selected-foreground"]
-                    : glimmerTokens.lampText,
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("Woke", { $context: "thread came back from snooze" })}
-              </RNText>
-            </Pressable>
-          ) : isWorking ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <GlimmerLampDot appearance={themeAppearance} size="sm" />
-              <RNText
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  {
-                    fontSize: 13,
-                    lineHeight: 22,
-                    fontWeight: "500",
-                    color: selected
-                      ? theme["--color-thread-selected-foreground"]
-                      : glimmerTokens.lampText,
-                  },
-                ]}
-              >
-                {workingStartedAt !== null ? (
-                  <ThreadListV2Duration
-                    environmentId={thread.environmentId}
-                    startedAt={workingStartedAt}
-                    leadingSpace={false}
-                  />
-                ) : (
-                  workingStatusText
-                )}
-              </RNText>
-            </View>
-          ) : status === "waiting" ? (
-            <RNText
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  fontSize: 13,
-                  lineHeight: 22,
-                  fontWeight: "400",
-                  color: selected
-                    ? theme["--color-thread-selected-foreground-muted"]
-                    : glimmerTokens.t3,
-                },
-              ]}
-            >
-              <ThreadListV2Duration
-                environmentId={thread.environmentId}
-                startedAt={thread.latestRun?.completedAt ?? null}
-                leadingSpace={false}
-              />
-            </RNText>
-          ) : isAttentionStatus && statusLabel ? (
-            <RNText
-              style={{
-                fontSize: 13,
-                lineHeight: 22,
-                fontWeight: "600",
-                color: selected
-                  ? theme["--color-thread-selected-foreground"]
-                  : status === "failed"
-                    ? glimmerTokens.bad
-                    : glimmerTokens.t1,
-                includeFontPadding: false,
-              }}
-            >
-              {statusLabel.label}
-            </RNText>
-          ) : (
-            <RNText
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  fontSize: 13,
-                  lineHeight: 22,
-                  fontWeight: "400",
-                  color: selected
-                    ? theme["--color-thread-selected-foreground-muted"]
-                    : glimmerTokens.t3,
-                },
-              ]}
-            >
-              {timeLabel}
-            </RNText>
-          )}
-        </View>
-      </View>
-      {props.searchMatch ? (
-        <View style={{ marginTop: 4 }}>
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
-        </View>
-      ) : null}
-      <View style={{ marginTop: 2, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
-            <RNText
-              numberOfLines={1}
-              style={{
-                fontSize: 13,
-                lineHeight: 18,
-                fontWeight: "400",
-                color: selected
-                  ? theme["--color-thread-selected-foreground-muted"]
-                  : status === "limited"
-                    ? glimmerTokens.t2
-                    : glimmerTokens.bad,
-                includeFontPadding: false,
-              }}
-            >
-              {thread.runtime.lastError}
-            </RNText>
-          ) : (
-            <RNText
-              numberOfLines={1}
-              style={{
-                fontSize: 13,
-                lineHeight: 18,
-                fontWeight: "400",
-                color: selected
-                  ? theme["--color-thread-selected-foreground-muted"]
-                  : glimmerTokens.t2,
-                includeFontPadding: false,
-              }}
-            >
-              {glimmerCardSubtitle}
-            </RNText>
-          )}
-        </View>
-        {pr ? (
-          <Pressable
-            className="-m-2 shrink-0 flex-row items-center gap-1 p-2"
-            accessibilityRole="button"
-            accessibilityLabel={prBadgeLabel ?? undefined}
-            onPress={handleOpenPullRequests}
-            onLongPress={() => undefined}
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-          >
-            <SymbolView
-              name={
-                pr.kind === "stack"
-                  ? PullRequestGlyph.stack
-                  : pr.state === null
-                    ? PullRequestGlyph.pullRequest
-                    : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
-              }
-              size={11}
-              tintColor={glimmerTokens.t3}
-              type="monochrome"
-            />
-            <RNText
-              accessibilityLabel={pr.accessibilityLabel}
-              style={{
-                fontFamily: MONO_FONT,
-                fontSize: 12,
-                lineHeight: 18,
-                color: glimmerTokens.t3,
-                includeFontPadding: false,
-              }}
-            >
-              {pr.label}
-            </RNText>
-          </Pressable>
-        ) : null}
-      </View>
-      {props.showTrailingDivider === true ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 20,
-            right: 0,
-            bottom: 0,
-            height: 1,
-            backgroundColor: glimmerTokens.line,
-          }}
-        />
-      ) : null}
-    </View>
-  );
-
   const cardContent = (
     <View className="flex-row items-center gap-3">
       <ThreadRowAvatar
@@ -2201,26 +1757,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 </Text>
               </Pressable>
             ) : isWorking ? (
-              <Text
-                className={cn(
-                  "text-xs tabular-nums",
-                  selected && selectedThreadRowColors.foregroundClassName,
-                )}
-                style={selected ? undefined : { color: glimmerTokens.statusLiveColor }}
-              >
-                {workingStartedAt !== null ? (
-                  <>
-                    {statusLabel?.label ? `${statusLabel.label} · ` : null}
-                    <ThreadListV2Duration
-                      environmentId={thread.environmentId}
-                      startedAt={workingStartedAt}
-                      leadingSpace={false}
-                    />
-                  </>
-                ) : (
-                  workingStatusText
-                )}
-              </Text>
+              <View className="flex-row items-center gap-1">
+                <RunningStatusRing
+                  appearance={themeAppearance}
+                  size={11}
+                  strokeWidth={1.7}
+                  color={selected ? "#FFFFFF" : undefined}
+                />
+                <Text
+                  className={cn(
+                    "text-xs tabular-nums",
+                    selected && selectedThreadRowColors.foregroundClassName,
+                  )}
+                  style={selected ? undefined : { color: glimmerTokens.statusLiveColor }}
+                >
+                  {workingStartedAt !== null ? (
+                    <>
+                      {statusLabel?.label ? `${statusLabel.label} · ` : null}
+                      <ThreadListV2Duration
+                        environmentId={thread.environmentId}
+                        startedAt={workingStartedAt}
+                        leadingSpace={false}
+                      />
+                    </>
+                  ) : (
+                    workingStatusText
+                  )}
+                </Text>
+              </View>
             ) : status === "waiting" ? (
               <Text
                 className={cn(
@@ -2330,6 +1894,38 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               </Text>
             )}
           </View>
+          {props.subagentSummary && props.subagentSummary.total > 0 ? (
+            <View className="shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
+              {props.subagentSummary.running > 0 ? (
+                <RunningStatusRing
+                  appearance={themeAppearance}
+                  size={10}
+                  strokeWidth={1.6}
+                  color={selected ? "#FFFFFF" : undefined}
+                />
+              ) : null}
+              <Text
+                className={cn(
+                  "text-2xs tabular-nums",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.mutedForegroundClassName,
+                )}
+                style={
+                  !selected && props.subagentSummary.running > 0
+                    ? { color: glimmerTokens.statusLiveColor }
+                    : undefined
+                }
+              >
+                {props.subagentSummary.running > 0
+                  ? gt("Subagents {total} · {running} running", {
+                      total: props.subagentSummary.total,
+                      running: props.subagentSummary.running,
+                    })
+                  : gt("Subagents {total}", { total: props.subagentSummary.total })}
+              </Text>
+            </View>
+          ) : null}
           {pr ? (
             <Pressable
               // Padding cancelled by negative margin grows the touch target into
@@ -2397,9 +1993,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         style={rowAppearance.cardStyle}
       >
-        {isRainyWindow ? (
-          glimmerCardContent
-        ) : sidebarPane ? (
+        {sidebarPane ? (
           cardContent
         ) : (
           <View>
@@ -2409,90 +2003,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : null}
           </View>
         )}
-      </RowPressable>
-    ) : isRainyWindow ? (
-      <RowPressable
-        key={`${thread.environmentId}:${thread.id}`}
-        interactionClassName={rowAppearance.interactionClassName}
-        interactionOpacity={rowAppearance.interactionOpacity}
-        accessibilityHint={swipeAccessibilityHint}
-        accessibilityLabel={rowAccessibilityLabel}
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        className={rowAppearance.className}
-        onPress={() => {
-          close();
-          selectThread();
-        }}
-        style={rowAppearance.style}
-      >
-        <View style={{ paddingVertical: 10, paddingHorizontal: 20 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <RNText
-              numberOfLines={1}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: 15,
-                lineHeight: 20,
-                fontWeight: "400",
-                color: selected ? theme["--color-thread-selected-foreground"] : glimmerTokens.t2,
-                opacity: isRegeneratingTitle ? 0.55 : 1,
-                includeFontPadding: false,
-              }}
-            >
-              {thread.title}
-            </RNText>
-            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-            <RNText
-              numberOfLines={1}
-              style={{
-                flexShrink: 0,
-                maxWidth: 92,
-                fontSize: 13,
-                lineHeight: 20,
-                fontWeight: "400",
-                color: selected
-                  ? theme["--color-thread-selected-foreground-muted"]
-                  : glimmerTokens.t3,
-                includeFontPadding: false,
-              }}
-            >
-              {isAssistantRow ? assistantTagLabel : projectLabel}
-            </RNText>
-            <RNText
-              numberOfLines={1}
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  flexShrink: 0,
-                  minWidth: 50,
-                  textAlign: "right",
-                  fontSize: 13,
-                  lineHeight: 20,
-                  fontWeight: "400",
-                  color: selected
-                    ? theme["--color-thread-selected-foreground-muted"]
-                    : glimmerTokens.t3,
-                },
-              ]}
-            >
-              {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-                ? snoozeWakeLabelText
-                : timeLabel}
-            </RNText>
-          </View>
-          {props.searchMatch ? (
-            <View style={{ marginTop: 4 }}>
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            </View>
-          ) : null}
-        </View>
       </RowPressable>
     ) : (
       <RowPressable
@@ -2604,7 +2114,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
-        fullSwipeWidth={props.fullSwipeWidth ?? (isRainyWindow ? windowWidth : windowWidth - 32)}
+        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
         listAnimatesLayout
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}

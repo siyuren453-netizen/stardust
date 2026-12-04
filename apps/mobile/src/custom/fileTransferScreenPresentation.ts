@@ -1,11 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { type ViewStyle } from "react-native";
 import { type AppSymbolName } from "../components/ui/AppSymbol";
-import {
-  type GlimmerDepthTokens,
-  getGlimmerDepthTokens,
-  getGlimmerDepthCardStyle,
-} from "../lib/glimmerDepthSurface";
+import { type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import type { CustomServerConnection } from "./customHttp";
 import { type DownloadedMobileFile } from "./downloadedFiles";
@@ -99,36 +95,16 @@ export interface SurfacePalette {
 }
 
 export function resolveSurfacePalette(
-  isRainyWindow: boolean,
-  appearance: MobileThemeAppearance,
+  _isRainyWindow: boolean,
+  _appearance: MobileThemeAppearance,
 ): SurfacePalette {
-  if (!isRainyWindow) {
-    return {
-      tokens: null,
-      panelStyle: undefined,
-      pillStyle: undefined,
-      inputStyle: undefined,
-      invertedButtonStyle: undefined,
-      trackBg: undefined,
-    };
-  }
-  const tokens = getGlimmerDepthTokens(appearance);
   return {
-    tokens,
-    panelStyle: getGlimmerDepthCardStyle(appearance, "group", 20),
-    pillStyle: {
-      backgroundColor: tokens.seg,
-    },
-    inputStyle: {
-      backgroundColor: tokens.raise,
-      borderRadius: 14,
-      borderWidth: 0.5,
-      borderColor: tokens.isDark ? tokens.activeCardSubtleBorder : "rgba(14, 20, 32, 0.08)",
-    },
-    invertedButtonStyle: {
-      backgroundColor: tokens.accent,
-    },
-    trackBg: tokens.line,
+    tokens: null,
+    panelStyle: undefined,
+    pillStyle: undefined,
+    inputStyle: undefined,
+    invertedButtonStyle: undefined,
+    trackBg: undefined,
   };
 }
 

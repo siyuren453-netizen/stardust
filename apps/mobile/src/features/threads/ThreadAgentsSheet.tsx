@@ -17,19 +17,24 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
-import { environmentThreadDetails } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, threadFamilies } from "../../state/threads";
+import { useThreadShells } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
+import { mergeThreadAllSubagents, type MergedThreadSubagents } from "./threadSubagentSummary";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -49,6 +54,46 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
   );
 }
 
+const EMPTY_MERGED_SUBAGENTS: MergedThreadSubagents = {
+  subagents: [],
+  totalCount: 0,
+  liveCount: 0,
+};
+
+/** Returns all non-rolled-back subagents across turns plus delegated/subagent child threads. */
+export function useThreadAllSubagents(target: AgentsTarget | null): MergedThreadSubagents {
+  const targetEnvironmentId = target?.environmentId ?? null;
+  const targetThreadId = target?.threadId ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the active thread family so idle subagent children omitted from the mobile shell snapshot load on demand
+  useEffect(() => {
+    if (targetEnvironmentId === null || targetThreadId === null) return;
+    return threadFamilies.mount(appAtomRegistry, targetEnvironmentId, targetThreadId);
+  }, [targetEnvironmentId, targetThreadId]);
+
+  const structure = useQuietThreadStructure(target);
+  const shells = useThreadShells();
+  const presentationById = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  return useMemo(() => {
+    if (target === null) return EMPTY_MERGED_SUBAGENTS;
+    const providersByEnvironment = new Map(
+      [...presentationById.entries()].map(([envId, entry]) => [
+        envId,
+        entry.serverConfig?.providers ?? [],
+      ]),
+    );
+    const environmentLabels = new Map(
+      [...presentationById.entries()].map(([envId, entry]) => [envId, entry.entry.target.label]),
+    );
+    return mergeThreadAllSubagents({
+      target,
+      projection: structure?.projection,
+      threads: shells,
+      providersByEnvironment,
+      environmentLabels,
+    });
+  }, [presentationById, shells, structure, target]);
+}
+
 export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const target = route.params;
   const navigation = useNavigation();
@@ -57,9 +102,9 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
-  const turn = useThreadTurnSubagents(target);
-  const subagents = turn?.subagents ?? [];
-  const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
+  const merged = useThreadAllSubagents(target);
+  const subagents = merged.subagents;
+  const hasLiveAgent = merged.liveCount > 0;
   const workflowGroups = useMemo(
     () =>
       new Map(
@@ -105,7 +150,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
     >
       {subagents.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents in this turn.</T>
+          <T>No subagents in this thread yet.</T>
         </Text>
       ) : (
         subagents.map((subagent) => {

@@ -32,7 +32,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
@@ -246,7 +246,7 @@ function BoardKpiGrid(props: {
             const accentColor = isWarn
               ? tokens.warn
               : isLive
-                ? tokens.lampText
+                ? tokens.statusLiveColor
                 : isError
                   ? tile.count > 0 || selected
                     ? tokens.bad
@@ -255,14 +255,14 @@ function BoardKpiGrid(props: {
             const selectedBorderColor = isWarn
               ? surface.warnBorderColor
               : isLive
-                ? surface.accentBorderColor
+                ? tokens.statusLiveColor
                 : isError
                   ? surface.errorBorderColor
                   : surface.accentBorderColor;
             const selectedBgColor = isWarn
               ? tokens.statusWarnBg
               : isLive
-                ? tokens.statusAccentBg
+                ? tokens.statusLiveBg
                 : isError
                   ? tokens.statusErrorBg
                   : tokens.statusAccentBg;
@@ -325,7 +325,11 @@ function BoardKpiGrid(props: {
                     }}
                   >
                     {isLive && tile.count > 0 ? (
-                      <GlimmerLampDot appearance={surface.appearance} size="sm" />
+                      <RunningStatusRing
+                        appearance={surface.appearance}
+                        size={11}
+                        strokeWidth={1.7}
+                      />
                     ) : (
                       <View
                         style={{
@@ -961,7 +965,7 @@ function SwarmMemberBadge(props: {
       }}
     >
       {member.state === "running" ? (
-        <GlimmerLampDot appearance={surface.appearance} size="sm" />
+        <RunningStatusRing appearance={surface.appearance} size={11} strokeWidth={1.6} />
       ) : (
         <View
           style={{
@@ -1068,7 +1072,9 @@ function SwarmBoardCard(props: {
         className="active:opacity-75"
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {hasRunning ? <GlimmerLampDot appearance={surface.appearance} size="sm" /> : null}
+          {hasRunning ? (
+            <RunningStatusRing appearance={surface.appearance} size={12} strokeWidth={1.7} />
+          ) : null}
           <AppText
             numberOfLines={1}
             style={{

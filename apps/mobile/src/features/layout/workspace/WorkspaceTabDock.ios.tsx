@@ -39,25 +39,10 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const hidden = useHiddenNavigationTabs();
   const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
   const selectTab = useSelectWorkspaceTab();
-  const { colors, colorScheme, themeId } = useControlTheme();
-  const isRainyDock = themeId === "rainy-window";
-  const darkRainyDock = colorScheme === "dark" && isRainyDock;
-  const selectedColor = isRainyDock
-    ? colorScheme === "dark"
-      ? "#3B9EFF"
-      : "#0071E3"
-    : colors["--color-primary"];
-  const unselectedColor =
-    colorScheme === "dark"
-      ? darkRainyDock
-        ? "rgba(160, 167, 180, 0.72)"
-        : colors["--color-icon-muted"]
-      : undefined;
-  const selectionBackgroundColor = darkRainyDock
-    ? "rgba(59, 158, 255, 0.18)"
-    : isRainyDock
-      ? "rgba(0, 113, 227, 0.1)"
-      : undefined;
+  const { colors, colorScheme } = useControlTheme();
+  const selectedColor = colors["--color-primary"];
+  const unselectedColor = colorScheme === "dark" ? colors["--color-icon-muted"] : undefined;
+  const selectionBackgroundColor = undefined;
   const compose = useWorkspaceCompose();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
   const compact = useFloatingWorkspaceTabs();

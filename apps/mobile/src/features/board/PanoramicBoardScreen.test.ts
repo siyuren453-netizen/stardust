@@ -61,6 +61,9 @@ vi.mock("../../components/ui/GlimmerHeaderTitle", () => ({
 vi.mock("../../components/ui/GlimmerLampDot", () => ({
   GlimmerLampDot: () => null,
 }));
+vi.mock("../../components/ui/RunningStatusRing", () => ({
+  RunningStatusRing: () => null,
+}));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({ children }: { readonly children?: unknown }) => children ?? null,
 }));
@@ -348,19 +351,19 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(BOARD_HORIZONTAL_INSET).toBe(16);
     expect(MIN_TOUCH_TARGET_HEIGHT).toBeGreaterThanOrEqual(44);
 
-    // WCAG 2.1 AA exact palette verification.
+    // WCAG 2.1 AA exact palette verification (graphite Night Voyage / Glimmer tokens).
     const light = getGlimmerDepthTokens("light");
     const dark = getGlimmerDepthTokens("dark");
-    expect(light.warn).toBe("#9A4306");
-    expect(dark.warn).toBe("#FBBF24");
-    expect(light.bad).toBe("#B91C1C");
-    expect(dark.bad).toBe("#F97066");
-    expect(light.lampText).toBe("#0066CC");
-    expect(dark.lampText).toBe("#3B9EFF");
-    expect(light.t3).toBe("#5E6674");
-    expect(dark.t3).toBe("#858E9E");
-    expect(light.t4).toBe("#8891A0");
-    expect(dark.t4).toBe("#555E6E");
+    expect(light.warn).toBe("#92400E");
+    expect(dark.warn).toBe("#F0B44C");
+    expect(light.bad).toBe("#C81E1E");
+    expect(dark.bad).toBe("#F26B60");
+    expect(light.lampText).toBe("#2563EB");
+    expect(dark.lampText).toBe("#6EA2FF");
+    expect(light.t3).toBe("#65676E");
+    expect(dark.t3).toBe("#8E9199");
+    expect(light.t4).toBe("#90939B");
+    expect(dark.t4).toBe("#696C74");
 
     // Android WorkspaceAppBar fixes rainy-window transparency and action.selected highlight.
     expect(androidBarSource).toContain('isRainyWindow ? "bg-transparent" : "bg-header"');
@@ -377,11 +380,10 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       expect(glimmerSurface.tileStyle.borderRadius).toBe(16);
       expect(glimmerSurface.cardStyle.backgroundColor).toBe(glimmerTokens.sheet);
 
-      // Running Swarm badge must never pair green statusLiveBg with blue lampText.
+      // Running Swarm badge pairs green statusLiveBg with green statusLiveColor consistently.
       const runningTone = resolveSwarmMemberToneColors({ state: "running" }, glimmerSurface);
-      expect(runningTone.bg).toBe(glimmerTokens.statusAccentBg);
-      expect(runningTone.bg).not.toBe(glimmerTokens.statusLiveBg);
-      expect(runningTone.fg).toBe(glimmerTokens.lampText);
+      expect(runningTone.bg).toBe(glimmerTokens.statusLiveBg);
+      expect(runningTone.fg).toBe(glimmerTokens.statusLiveColor);
     }
 
     const t3CodeVars = getMobileThemeVariables("t3-code", "light");
@@ -665,7 +667,7 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     const soloItem = board.items.find((entry) => entry.thread.id === soloId)!;
 
     expect(formatBoardMetaLine({ item: rootItem, hostLabel: "MacBook", showHost: true })).toBe(
-      "Surge Verge · claude-opus-4 · feat/cobalt · MacBook",
+      "Surge Verge · Claude Opus 4 · feat/cobalt · MacBook",
     );
     expect(formatBoardMetaLine({ item: soloItem })).not.toContain("没有子任务");
 

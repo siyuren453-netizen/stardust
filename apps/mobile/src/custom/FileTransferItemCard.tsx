@@ -16,6 +16,11 @@ import {
   formatFileTransferSize,
   formatFileTransferExpiry,
 } from "./fileTransfer";
+import {
+  isSensitiveTransferText,
+  maskTransferPreviewSnippet,
+  summarizeTransferTextTitle,
+} from "./fileTransferSensitiveText";
 import { type SurfacePalette } from "./fileTransferScreenPresentation";
 
 function TransferImageThumbnail(props: {
@@ -104,7 +109,22 @@ export function TransferItemCard(props: {
   const gt = useGT();
   const { item } = props;
   const text = item.kind === "text";
-  const preview = item.textContent ?? item.textPreview ?? item.name;
+  const rawText = item.textContent ?? item.textPreview ?? item.name;
+  const sensitive = text && isSensitiveTransferText(rawText);
+  const titleText = text
+    ? sensitive
+      ? summarizeTransferTextTitle(rawText, item.name)
+      : rawText
+    : item.name;
+  const maskedSnippet = sensitive ? maskTransferPreviewSnippet(rawText) : null;
+  const metaLine = [
+    formatFileTransferSourceLabel(item),
+    formatFileTransferSize(item.sizeBytes),
+    formatFileTransferTime(item.createdAt, props.nowMs),
+    formatFileTransferExpiry(item.expiresAt, props.nowMs),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const action = text
     ? props.copied
       ? gt("Copied")
@@ -130,35 +150,65 @@ export function TransferItemCard(props: {
           tintColorClassName="accent-icon-muted"
         />
       )}
-      <Pressable
-        className="min-w-0 flex-1"
-        accessibilityRole="button"
-        disabled={props.deleting || busy}
-        onPress={() => (text ? props.onPreviewText(item) : props.onDownloadFile(item))}
-      >
-        <AppText numberOfLines={text ? 2 : 1} className="text-base text-foreground">
-          {text ? preview : item.name}
-        </AppText>
-        <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-          {[
-            formatFileTransferSourceLabel(item),
-            formatFileTransferSize(item.sizeBytes),
-            formatFileTransferTime(item.createdAt, props.nowMs),
-            formatFileTransferExpiry(item.expiresAt, props.nowMs),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </AppText>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        disabled={props.deleting || busy}
-        onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
-        hitSlop={6}
-        className="rounded-full bg-inline-skill-background px-2.5 py-1.5 disabled:opacity-50"
-      >
-        <AppText className="text-sm text-primary-text">{action}</AppText>
-      </Pressable>
+      {text ? (
+        <View className="min-w-0 flex-1 gap-0.5">
+          {sensitive ? (
+            <>
+              <AppText numberOfLines={1} className="font-t3-medium text-base text-foreground">
+                {titleText}
+              </AppText>
+              <AppText numberOfLines={2} className="font-mono text-xs text-foreground-muted">
+                {maskedSnippet}
+              </AppText>
+            </>
+          ) : (
+            <AppText selectable numberOfLines={3} className="text-base text-foreground">
+              {rawText}
+            </AppText>
+          )}
+          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
+            {metaLine}
+          </AppText>
+        </View>
+      ) : (
+        <Pressable
+          className="min-w-0 flex-1"
+          accessibilityRole="button"
+          disabled={props.deleting || busy}
+          onPress={() => props.onDownloadFile(item)}
+        >
+          <AppText numberOfLines={1} className="text-base text-foreground">
+            {item.name}
+          </AppText>
+          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
+            {metaLine}
+          </AppText>
+        </Pressable>
+      )}
+      <View className="shrink-0 flex-row items-center gap-1.5">
+        {text ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={props.deleting || busy}
+            onPress={() => props.onPreviewText(item)}
+            hitSlop={6}
+            className="min-h-9 items-center justify-center rounded-full bg-subtle-strong px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
+          >
+            <AppText className="text-xs font-t3-medium text-foreground-secondary">
+              {gt("Full text")}
+            </AppText>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={props.deleting || busy}
+          onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
+          hitSlop={6}
+          className="min-h-9 items-center justify-center rounded-full bg-inline-skill-background px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
+        >
+          <AppText className="text-sm text-primary-text">{action}</AppText>
+        </Pressable>
+      </View>
       <Menu
         actions={[{ id: "delete", title: gt("Delete"), attributes: { destructive: true } }]}
         onPressAction={({ nativeEvent }) => {
@@ -169,9 +219,10 @@ export function TransferItemCard(props: {
           accessibilityRole="button"
           accessibilityLabel={gt("More actions")}
           disabled={props.deleting}
-          hitSlop={5}
+          hitSlop={6}
+          className="min-h-11 min-w-9 items-center justify-center rounded-full active:opacity-65"
         >
-          <SymbolView name="ellipsis" size={15} tintColorClassName="accent-icon-muted" />
+          <SymbolView name="ellipsis" size={16} tintColorClassName="accent-icon-muted" />
         </Pressable>
       </Menu>
     </View>

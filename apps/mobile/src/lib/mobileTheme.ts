@@ -1,4 +1,4 @@
-import { glimmerPalettes, isGlimmerPalette, type GlimmerPaletteId } from "./glimmerPalettes";
+import { glimmerPalettes, isGlimmerPalette, type GlimmerPaletteId } from "./glimmerPalettes.ts";
 import {
   BUILT_IN_THEMES,
   DESKTOP_THEMES,
@@ -498,12 +498,22 @@ export function createMobileThemeVariables(
   };
 }
 
+function resolveGlimmerPaletteId(themeId: string): GlimmerPaletteId | null {
+  if (isGlimmerPalette(themeId)) return themeId;
+  // Upgrade legacy default rainy-window ("微光") onto the modern graphite Night Voyage palette.
+  if (themeId === DEFAULT_MOBILE_THEME_ID) return "stardust";
+  return null;
+}
+
 export function getMobileThemeColors(
   themeId: SharedMobileThemeId | GlimmerPaletteId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
-  if (isGlimmerPalette(themeId)) {
-    const p = glimmerPalettes[themeId][appearance];
+  const glimmerId = resolveGlimmerPaletteId(themeId);
+  if (glimmerId) {
+    const p = glimmerPalettes[glimmerId][appearance];
+    const fillHex = flattenThemeColor(p["fill"], p["bg"]);
+    const fill2Hex = flattenThemeColor(p["fill-2"], p["bg"]);
     return {
       ...(appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS),
       canvas: p["bg"],
@@ -530,14 +540,14 @@ export function getMobileThemeColors(
       mutedForeground: p["text-3"],
       secondaryLabel: p["text-3"],
       placeholder: p["text-3"],
-      muted: p["fill"],
-      codeBackground: p["fill"],
-      sidebarRowHover: p["fill"],
-      toolbarControl: p["fill"],
-      sidebarControlSurface: p["fill"],
-      messageSurface: p["fill-2"],
-      toolbarControlHover: p["fill-2"],
-      secondary: p["fill-2"],
+      muted: fillHex,
+      codeBackground: fillHex,
+      sidebarRowHover: fillHex,
+      toolbarControl: fillHex,
+      sidebarControlSurface: fillHex,
+      messageSurface: fill2Hex,
+      toolbarControlHover: fill2Hex,
+      secondary: fill2Hex,
       border: p["border"],
       toolbarBorder: p["border"],
       sidebarBorder: p["border"],
@@ -577,21 +587,18 @@ export function getMobileThemeVariables(
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
-  const groupedCard = isGlimmerPalette(themeId)
+  const isGlimmerTheme = resolveGlimmerPaletteId(themeId) !== null;
+  const groupedCard = isGlimmerTheme
     ? colors.surface
-    : themeId === DEFAULT_MOBILE_THEME_ID
+    : themeId === "t3-code"
       ? appearance === "light"
-        ? colors.surface
+        ? colors.toolbarControlHover
         : colors.sidebarRowActive
-      : themeId === "t3-code"
+      : themeId === "t3-chat"
         ? appearance === "light"
-          ? colors.toolbarControlHover
-          : colors.sidebarRowActive
-        : themeId === "t3-chat"
-          ? appearance === "light"
-            ? colors.toolbarControl
-            : colors.surface
-          : colors.muted;
+          ? colors.toolbarControl
+          : colors.surface
+        : colors.muted;
   const mobileColors =
     themeId === "t3-code"
       ? {
@@ -611,29 +618,21 @@ export function getMobileThemeVariables(
     groupedCard,
     themeId === "t3-chat" && appearance === "dark"
       ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== "t3-code" && themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"
+      : themeId !== "t3-code" && !isGlimmerTheme && themeId !== "t3-chat"
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
-  const resolvedBaseVariables: MobileThemeVariables =
-    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "light"
-      ? {
-          ...baseVariables,
-          "--color-composer-border": "rgba(15, 23, 36, 0.11)",
-        }
-      : baseVariables;
 
-  return overrides
-    ? ({ ...resolvedBaseVariables, ...overrides } as MobileThemeVariables)
-    : resolvedBaseVariables;
+  return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
 }
 
 export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
-  if (isGlimmerPalette(themeId)) {
-    const { bg: canvas, accent } = glimmerPalettes[themeId][appearance];
+  const glimmerId = resolveGlimmerPaletteId(themeId);
+  if (glimmerId) {
+    const { bg: canvas, accent } = glimmerPalettes[glimmerId][appearance];
     return { canvas, accent, messageAction: accent };
   }
   if (themeId === "t3-code" || themeId === "material-you")

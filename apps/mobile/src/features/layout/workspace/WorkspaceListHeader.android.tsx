@@ -7,7 +7,6 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
 import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
 import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
-import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -68,7 +67,6 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
 
   const hasUnreadTransfers = useFileTransferBadge(listFocused);
   const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
   const fileTransferLabel =
     activeFileTransfer === null
       ? hasUnreadTransfers
@@ -83,7 +81,6 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         {
           icon: "arrow.left.arrow.right" as const,
           accessibilityLabel: fileTransferLabel,
-          tintColor: rainyTokens?.accent,
           badgeDot: activeFileTransfer !== null || hasUnreadTransfers,
           selected: activeFileTransfer !== null,
           onPress: props.onOpenFileTransfer,

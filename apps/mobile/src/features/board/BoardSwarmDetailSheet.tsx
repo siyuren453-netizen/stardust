@@ -9,7 +9,7 @@ import { Pressable, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Sheet } from "../../components/ui/Sheet";
 import {
   formatBoardRelativeTime,
@@ -84,9 +84,9 @@ export function resolveSwarmMemberToneColors(
   const { tokens } = surface;
   if (member.state === "running") {
     return {
-      bg: tokens.statusAccentBg,
-      fg: tokens.lampText,
-      dot: tokens.accent,
+      bg: tokens.statusLiveBg,
+      fg: tokens.statusLiveColor,
+      dot: tokens.statusLiveColor,
     };
   }
   if (member.state === "waiting") {
@@ -284,7 +284,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                 style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1, minWidth: 0 }}
               >
                 {swarm.runningMembers > 0 ? (
-                  <GlimmerLampDot appearance={surface.appearance} size="sm" />
+                  <RunningStatusRing appearance={surface.appearance} size={12} strokeWidth={1.7} />
                 ) : null}
                 <AppText
                   numberOfLines={1}

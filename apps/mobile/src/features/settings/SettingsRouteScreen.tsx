@@ -21,7 +21,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
-import { Platform, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -86,17 +87,15 @@ export function SettingsListScreen(props: {
 }) {
   const gt = useGT();
   const workspace = useWorkspaceTabs();
-  const { themeId } = useAppearancePreferences();
-  const isRainyWindow = !props.sidebar && themeId === "rainy-window";
   const { availableTargets, selectedIds, selectedProjectKey } = useSettingsEnvironmentFilter();
   const showEnvironmentFilter =
     availableTargets.length > 1 || selectedIds !== null || selectedProjectKey !== null;
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
-      <View className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
+      <View className="flex-1 bg-screen">
         <SettingsScreen
-          title={workspace && !props.sidebar ? "" : gt("Settings")}
+          title={workspace && !props.sidebar ? gt("More") : gt("Settings")}
           workspaceRoot={props.sidebar}
           menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={
@@ -245,12 +244,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const gt = useGT();
   const m = useMessages();
   const isSidebar = use(SettingsSidebarContext) !== null;
-  const { themeId } = useAppearancePreferences();
-  const isRainyWindow = !isSidebar && themeId === "rainy-window";
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
-  const listSurface = isSidebar ? "bg-drawer" : isRainyWindow ? "bg-transparent" : "bg-screen";
+  const listSurface = isSidebar ? "bg-drawer" : "bg-screen";
   const insets = useSafeAreaInsets();
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
@@ -289,24 +286,20 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName={isRainyWindow ? undefined : "gap-5 px-4 pt-4"}
+        contentContainerClassName="gap-5 px-4 pt-4"
         contentContainerStyle={{
-          ...(isRainyWindow ? { paddingTop: 6 } : null),
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom:
             Platform.OS === "ios"
               ? Math.max(
-                  Math.max(bottomSafeArea, 18) + 56,
-                  (workspace?.bottomClearance ?? 0) + 48,
+                  Math.max(bottomSafeArea, 18) + 104,
+                  (workspace?.bottomClearance ?? 0) + 96,
                 ) - bottomSafeArea
-              : Math.max(Math.max(insets.bottom, 18) + 48, (workspace?.bottomClearance ?? 0) + 48),
+              : Math.max(insets.bottom + 104, (workspace?.bottomClearance ?? 0) + 96),
         }}
       >
         {!query && (
           <>
-            <Text accessibilityRole="header" className="font-t3-bold text-[30px] text-foreground">
-              {gt("More")}
-            </Text>
             <SettingsSection>
               {props.connections
                 .filter((row) => row.id === "SettingsEnvironments")
@@ -315,15 +308,28 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 ))}
             </SettingsSection>
             <View className="gap-1.5">
-              <Text className="px-1.5 font-t3-semibold text-sm text-foreground-secondary">
-                {gt("Accounts and quota")}
-              </Text>
+              <View className="flex-row items-center justify-between px-1.5">
+                <Text className="font-t3-semibold text-sm text-foreground-secondary">
+                  {gt("Accounts and quota")}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  onPress={() => openSettings(navigation, "SettingsUsage")}
+                  className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
+                >
+                  <Text className="text-sm text-primary-text">
+                    {gt("Usage", { $context: "screen title" })}
+                  </Text>
+                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+                </Pressable>
+              </View>
               <HomeGlimmerQuotaSummary
                 accounts
                 visible={focused}
                 appearance={themeAppearance}
                 selectedEnvironmentId={null}
-                onOpenUsage={() => openSettings(navigation, "SettingsProviderAccounts")}
+                onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
               />
             </View>
           </>
@@ -333,9 +339,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             <SettingsSection
               key={section.title ?? `untitled-${index}`}
               title={section.title}
-              edgeToEdge={isRainyWindow}
+              edgeToEdge={false}
               showDividers
-              dividerInsetLeft={isRainyWindow ? 53 : 62}
+              dividerInsetLeft={62}
             >
               {section.rows.map(({ id, ...row }) => (
                 <SettingsRow key={id} {...row} />
@@ -343,7 +349,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             </SettingsSection>
           ))
         ) : (
-          <View style={isRainyWindow ? { paddingHorizontal: 16, paddingTop: 24 } : undefined}>
+          <View style={{ paddingHorizontal: 16, paddingTop: 24 }}>
             <EmptyState
               variant="plain"
               title={gt("No results")}
@@ -461,9 +467,7 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const tabs = overflowNavigationTabs(order, hidden).filter(
-    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
-  );
+  const tabs = overflowNavigationTabs(order, hidden).filter((tab) => tab !== "fileTransfer");
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

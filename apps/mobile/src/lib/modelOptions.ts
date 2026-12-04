@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  formatModelSlugName,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -64,6 +65,54 @@ export type ModelOption = {
 
 export function normalizeModelDisplayName(name: string): string {
   return name.replace(/\b(GPT-\d+(?:\.\d+)?)-([A-Za-z][A-Za-z0-9]*)\b/gu, "$1 $2");
+}
+
+const UPPERCASE_MODEL_SLUG_TOKENS = new Set(["ai", "gpt", "oss", "swe"]);
+
+function capitalizeModelSlugToken(token: string): string {
+  const lower = token.toLowerCase();
+  if (UPPERCASE_MODEL_SLUG_TOKENS.has(lower)) return lower.toUpperCase();
+  if (/^\d/u.test(token)) return token;
+  return token.charAt(0).toUpperCase() + token.slice(1);
+}
+
+/** Resolves a full human-readable model display name from catalog metadata or a raw slug. */
+export function formatMobileModelDisplayName(
+  modelSlug: string | null | undefined,
+  model?: { readonly name?: string | null; readonly label?: string | null } | null,
+): string | null {
+  const rawSlug = modelSlug?.trim() ?? "";
+  const leaf = rawSlug ? (rawSlug.split("/").at(-1)?.trim() ?? rawSlug) : "";
+  const catalogName = model?.name?.trim() || model?.label?.trim();
+  if (catalogName && catalogName !== rawSlug && catalogName !== leaf) {
+    return normalizeModelDisplayName(catalogName);
+  }
+  const source = leaf || catalogName;
+  if (!source) return null;
+  if (/\s/u.test(source)) return normalizeModelDisplayName(source);
+
+  const gptMatch = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/iu.exec(source);
+  if (gptMatch) {
+    const version = gptMatch[1];
+    const suffix = gptMatch[2];
+    if (!suffix) return `GPT-${version}`;
+    const suffixWords = suffix
+      .split(/[-_]+/u)
+      .filter(Boolean)
+      .map(capitalizeModelSlugToken)
+      .join(" ");
+    return suffixWords ? `GPT-${version} ${suffixWords}` : `GPT-${version}`;
+  }
+
+  const shared = formatModelSlugName(source);
+  if (shared !== source) return normalizeModelDisplayName(shared);
+
+  return source
+    .replace(/^(claude-[a-z]+-\d+)-(\d{1,2})(?=-|\[|$)/iu, "$1.$2")
+    .split(/[-_]+/u)
+    .filter(Boolean)
+    .map(capitalizeModelSlugToken)
+    .join(" ");
 }
 
 type ProviderUpdateRequired = Pick<

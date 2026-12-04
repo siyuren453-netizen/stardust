@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
-import { useOptionalAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -30,9 +29,6 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
-  const appearancePrefs = useOptionalAppearancePreferences();
-  const darkRainyPanel =
-    appearancePrefs?.themeId === "rainy-window" && appearancePrefs.themeAppearance === "dark";
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
@@ -54,13 +50,6 @@ export function ScreenContent({
           flexGrow: fitToContents ? 0 : 1,
           flexBasis: fitToContents ? "auto" : 0,
           marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
-          ...(darkRainyPanel
-            ? {
-                ...(surface === "canvas" ? { backgroundColor: "#0A1322" } : null),
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: "rgba(165, 205, 250, 0.12)",
-              }
-            : null),
         }}
       >
         {children}

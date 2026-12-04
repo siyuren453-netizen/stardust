@@ -114,7 +114,8 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} hosted />;
+  if (content === null) return null;
+  return <WorkspaceAppBarView {...content} hosted />;
 }
 
 export function useHasWorkspaceAppBar() {
@@ -239,19 +240,6 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
         ...(isRainyWindow ? { backgroundColor: "transparent" } : undefined),
       }}
     >
-      {rainyTokens && props.hosted ? (
-        // Matches the top edge of RainyWindowBackground so the hosted bar blends into the sky glow.
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              backgroundColor: rainyTokens.bg,
-              experimental_backgroundImage: `linear-gradient(180deg, ${rainyTokens.skyStops[0]} 0%, ${rainyTokens.skyStops[1]} 100%)`,
-            },
-          ]}
-        />
-      ) : null}
       {searching ? (
         <View
           className="flex-row items-center gap-1"
@@ -355,8 +343,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
                         borderWidth: StyleSheet.hairlineWidth,
                         borderColor: highlighted
                           ? rainyTokens.isDark
-                            ? "rgba(59, 158, 255, 0.34)"
-                            : "rgba(0, 102, 204, 0.28)"
+                            ? "rgba(110, 162, 255, 0.34)"
+                            : "rgba(37, 99, 235, 0.28)"
                           : rainyTokens.line,
                       }}
                     >

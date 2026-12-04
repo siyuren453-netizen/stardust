@@ -6,7 +6,7 @@ import {
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
 import { useCodexQuotaPoolText } from "../custom/codexQuotaPool";
-import type { ModelOption } from "../lib/modelOptions";
+import { formatMobileModelDisplayName, type ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText as Text } from "./ui/AppText";
@@ -56,7 +56,8 @@ export function ComposerModelControl(props: {
     props.codexQuotaPool.accountCount >= 2 &&
     (props.provider === "codex" || props.modelOption?.providerDriver === "codex");
   const badge = isPooledCodex ? undefined : props.modelOption?.providerBadge;
-  const label = props.modelOption?.label ?? props.selection?.model ?? gt("Choose model");
+  const fullLabel =
+    formatMobileModelDisplayName(props.selection?.model, props.modelOption) ?? gt("Choose model");
   const providerNameLabel = badge
     ? providerInstanceNameLabel({
         provider: props.modelOption?.providerDriver,
@@ -72,7 +73,7 @@ export function ComposerModelControl(props: {
     <ComposerInlineControl
       accessibilityLabel={[
         gt("Model and reasoning settings"),
-        label,
+        fullLabel,
         isPooledCodex
           ? tPool("Codex Smart Quota Pool")
           : badge?.showBadge
@@ -104,14 +105,14 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={providerNameLabel ?? label}
+      label={providerNameLabel ?? fullLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (
           <Text className={textClassName} numberOfLines={1}>
-            {label}
+            {fullLabel}
             {summary ? ` · ${summary}` : ""}
           </Text>
         ) : isPooledCodex ? (

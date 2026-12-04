@@ -3,7 +3,7 @@ import { useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -74,7 +74,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Sheet } from "../../components/ui/Sheet";
 import {
   AssistantAvatarSvg,
@@ -165,8 +165,10 @@ import {
   sameAssistantDraftContent,
   type AssistantTurnAttempt,
 } from "./assistant-turn";
+import { panoramicBoardSegmentAtom } from "../board/boardHelpers";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
@@ -907,13 +909,7 @@ function ConversationStatusDot(props: {
   readonly isRainyWindow: boolean;
 }) {
   if (props.status === "running") {
-    return (
-      <GlimmerLampDot
-        appearance={props.appearance}
-        size="sm"
-        style={!props.isRainyWindow ? { backgroundColor: props.accentColor } : undefined}
-      />
-    );
+    return <RunningStatusRing appearance={props.appearance} size={12} strokeWidth={1.7} />;
   }
   if (props.status === "waiting") {
     return (
@@ -1182,7 +1178,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                         {showRootBadge ? (
                           <View
                             style={{
-                              height: 19,
+                              height: 20,
                               paddingHorizontal: 6,
                               borderRadius: 6,
                               borderWidth: 1,
@@ -1194,8 +1190,8 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                           >
                             <AppText
                               style={{
-                                fontSize: 10.5,
-                                lineHeight: 13,
+                                fontSize: 11,
+                                lineHeight: 14,
                                 fontWeight: "500",
                                 color: secondaryText,
                                 includeFontPadding: false,
@@ -2275,12 +2271,12 @@ export function MobileAssistantConversationView(props: {
                     pointerEvents="none"
                     style={{
                       position: "absolute",
-                      top: 1,
-                      right: 0,
-                      minWidth: 16,
-                      height: 16,
+                      top: 0,
+                      right: -1,
+                      minWidth: 18,
+                      height: 18,
                       paddingHorizontal: 4,
-                      borderRadius: 8,
+                      borderRadius: 9,
                       backgroundColor: headerBadgeBg,
                       alignItems: "center",
                       justifyContent: "center",
@@ -2290,8 +2286,8 @@ export function MobileAssistantConversationView(props: {
                       style={[
                         GLIMMER_TABULAR_NUM_STYLE,
                         {
-                          fontSize: 10,
-                          lineHeight: 12,
+                          fontSize: 11,
+                          lineHeight: 13,
                           fontWeight: "700",
                           color: headerBadgeInk,
                         },
@@ -3541,6 +3537,14 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     setPresetPickerOpen(false);
   };
 
+  const selectWorkspaceTab = useSelectWorkspaceTab();
+  const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
+  const boardCounts = { needs_you: 0, running: 0, error: 0, done: 0 };
+  for (const thread of threads) {
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined) continue;
+    boardCounts[classifyBoardStatus(thread).status] += 1;
+  }
+
   const rooms = useDiscussionRooms(activeEnvironmentId);
   const hasTransfer = useUnreadFileTransferCount(viewVisible);
   return (
@@ -3619,6 +3623,60 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 </ScrollView>
               </View>
             ) : undefined
+          }
+          header={
+            <View className="mx-4 mb-2 mt-1 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-2.5">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <View className="flex-row items-center gap-1.5">
+                  {boardCounts.running > 0 ? (
+                    <RunningStatusRing appearance={themeAppearance} size={12} strokeWidth={1.8} />
+                  ) : boardCounts.error > 0 ? (
+                    <SymbolView
+                      name="exclamationmark.triangle"
+                      size={12}
+                      tintColorClassName="accent-danger-foreground"
+                    />
+                  ) : boardCounts.needs_you > 0 ? (
+                    <SymbolView
+                      name="exclamationmark.circle"
+                      size={12}
+                      tintColorClassName="accent-warning-foreground"
+                    />
+                  ) : (
+                    <SymbolView
+                      name="checkmark.circle.fill"
+                      size={12}
+                      tintColorClassName="accent-adaptive-emerald-600-400"
+                    />
+                  )}
+                  <AppText className="font-t3-semibold text-xs text-foreground-secondary">
+                    {gt("Cross-project status")}
+                  </AppText>
+                </View>
+                <AppText className="text-sm text-foreground" numberOfLines={1}>
+                  {gt("{running} running · {waiting} needs you · {errors} errors", {
+                    running: boardCounts.running,
+                    waiting: boardCounts.needs_you,
+                    errors: boardCounts.error,
+                  })}
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={4}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  selectBoardSegment("collaboration");
+                  selectWorkspaceTab("board");
+                }}
+                className="min-h-10 shrink-0 flex-row items-center gap-1 rounded-full bg-inline-skill-background px-3 active:opacity-75"
+              >
+                <SymbolView name="square.grid.2x2" size={13} tintColorClassName="accent-primary" />
+                <AppText className="font-t3-semibold text-xs text-primary-text">
+                  {gt("Collaboration board")}
+                </AppText>
+              </Pressable>
+            </View>
           }
           onRooms={
             activeEnvironmentId

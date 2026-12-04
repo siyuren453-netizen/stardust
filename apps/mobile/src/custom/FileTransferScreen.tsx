@@ -173,42 +173,49 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         title=""
         onBack={props.onBack}
         hideBottomBorder
-        refresh={
-          canRefreshCurrentTab
-            ? {
-                accessibilityLabel:
-                  activeTab === "downloads"
-                    ? "刷新已下载列表"
-                    : activeTab === "host-fs"
-                      ? "刷新当前目录"
-                      : "刷新互传列表",
-                disabled: manualRefreshing || (activeTab === "downloads" && downloadsLoading),
-                onPress: () => void refreshNow(),
-              }
-            : undefined
-        }
         menus={
-          isConnected && activeTab === "dropbox"
+          canRefreshCurrentTab || (isConnected && activeTab === "dropbox")
             ? [
                 {
-                  title: "清理记录",
+                  title: "更多操作",
                   icon: "ellipsis.circle",
                   items: [
-                    {
-                      id: "clear-expired",
-                      title: "清理过期记录",
-                      icon: "clock",
-                      disabled: clearing,
-                      onPress: () => handleClear("expired"),
-                    },
-                    {
-                      id: "clear-all",
-                      title: "清空全部互传",
-                      icon: "trash",
-                      destructive: true,
-                      disabled: clearing || items.length === 0,
-                      onPress: () => handleClear("all"),
-                    },
+                    ...(canRefreshCurrentTab
+                      ? [
+                          {
+                            id: "refresh-list",
+                            title:
+                              activeTab === "downloads"
+                                ? "刷新已下载列表"
+                                : activeTab === "host-fs"
+                                  ? "刷新当前目录"
+                                  : "刷新互传列表",
+                            icon: "arrow.clockwise" as const,
+                            disabled:
+                              manualRefreshing || (activeTab === "downloads" && downloadsLoading),
+                            onPress: () => void refreshNow(),
+                          },
+                        ]
+                      : []),
+                    ...(isConnected && activeTab === "dropbox"
+                      ? [
+                          {
+                            id: "clear-expired",
+                            title: "清理过期记录",
+                            icon: "clock" as const,
+                            disabled: clearing,
+                            onPress: () => handleClear("expired"),
+                          },
+                          {
+                            id: "clear-all",
+                            title: "清空全部互传",
+                            icon: "trash" as const,
+                            destructive: true,
+                            disabled: clearing || items.length === 0,
+                            onPress: () => handleClear("all"),
+                          },
+                        ]
+                      : []),
                   ],
                 },
               ]
@@ -265,7 +272,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           onEndReached={loadMoreDownloadedFiles}
           onEndReachedThreshold={0.4}
           renderItem={({ item: file, index }) => (
-            <View className={cn(!isRainyWindow && "mb-2.5")}>
+            <View className="mb-2.5">
               <DownloadedFileCard
                 file={file}
                 isLast={index === visibleDownloadedFiles.length - 1}
@@ -295,8 +302,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
           refreshControl={listRefreshControl}
           contentContainerStyle={{
-            paddingHorizontal: isRainyWindow ? 0 : 16,
-            paddingTop: isRainyWindow ? 2 : 10,
+            paddingHorizontal: 16,
+            paddingTop: 10,
             paddingBottom: Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36),
             gap: 12,
           }}
@@ -509,12 +516,21 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               accessibilityLabel={gt("Text to send")}
               className="min-h-24 rounded-xl bg-input px-3 py-2 text-foreground"
             />
-            <View className="flex-row justify-between">
-              <Button
-                label={gt("Paste")}
-                onPress={() => void actions.handlePasteText()}
-                tone="secondary"
-              />
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-row items-center gap-2">
+                <Button
+                  label={gt("Paste")}
+                  onPress={() => void actions.handlePasteText()}
+                  tone="secondary"
+                />
+                {data.textDraft.length > 0 ? (
+                  <Button
+                    label={gt("Clear")}
+                    onPress={() => data.setTextDraft("")}
+                    tone="secondary"
+                  />
+                ) : null}
+              </View>
               <Button
                 label={gt("Send")}
                 disabled={!data.textDraft.trim() || data.sendingText || !data.isConnected}

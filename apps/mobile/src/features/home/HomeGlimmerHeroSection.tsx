@@ -5,7 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -39,11 +39,24 @@ export function HomeGlimmerHeroSection(props: {
           className="min-h-[44px] flex-row items-center gap-2.5 px-3 active:opacity-70"
           style={index > 0 ? { borderTopWidth: 1, borderTopColor: tokens.line } : undefined}
         >
-          <GlimmerLampDot appearance={props.appearance} size="sm" tone={waiting ? "warn" : "ok"} />
+          {waiting ? (
+            <SymbolView
+              name="exclamationmark.circle"
+              size={14}
+              tintColor={tokens.warn}
+              type="monochrome"
+            />
+          ) : (
+            <RunningStatusRing appearance={props.appearance} size={13} strokeWidth={1.8} />
+          )}
           <AppText numberOfLines={1} className="flex-1 font-t3-medium text-foreground">
             {thread.title}
           </AppText>
-          <AppText textRole="micro" className="text-foreground-muted">
+          <AppText
+            textRole="micro"
+            className="text-foreground-muted"
+            style={{ color: waiting ? tokens.warn : tokens.statusLiveColor }}
+          >
             {waiting ? gt("Needs your input") : gt("Running")}
           </AppText>
           <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />

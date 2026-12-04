@@ -129,7 +129,6 @@ export function createFileTransferScreenActions({
   screenBottomInset,
   workspace,
   insets,
-  isRainyWindow,
   manualRefreshing,
   surface,
 }: ReturnType<typeof useFileTransferScreenData>) {
@@ -872,8 +871,8 @@ export function createFileTransferScreenActions({
   const effectiveBottomPadding = Math.max(insets.bottom + 28, effectiveBottomClearance + 24, 36);
 
   const listContentContainerStyle: ViewStyle = {
-    paddingHorizontal: isRainyWindow ? 0 : 16,
-    paddingTop: isRainyWindow ? 2 : 10,
+    paddingHorizontal: 16,
+    paddingTop: 10,
     paddingBottom: effectiveBottomPadding,
     ...(Platform.OS === "android"
       ? {

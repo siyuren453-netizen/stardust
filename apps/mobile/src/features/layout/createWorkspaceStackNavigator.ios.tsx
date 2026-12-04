@@ -38,7 +38,7 @@ import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTa
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
 import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
-import { hasJsOnlyPrimaryNavigationTab } from "./workspace/navigation-tabs";
+import { useHasJsOnlyPrimaryNavigationTab } from "./workspace/navigation-tabs";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
@@ -228,7 +228,7 @@ function WorkspaceColumns(
   } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
-  const jsOnlyPrimaryTab = hasJsOnlyPrimaryNavigationTab();
+  const jsOnlyPrimaryTab = useHasJsOnlyPrimaryNavigationTab();
   const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
@@ -499,7 +499,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const { themeAppearance } = useAppearancePreferences();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
-  const jsOnlyPrimaryTab = hasJsOnlyPrimaryNavigationTab();
+  const jsOnlyPrimaryTab = useHasJsOnlyPrimaryNavigationTab();
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);

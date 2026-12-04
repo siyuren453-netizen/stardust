@@ -19,6 +19,7 @@ import { Pressable, View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { buildThreadFeed } from "../../lib/threadActivity";
 import {
@@ -28,9 +29,11 @@ import {
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { useNowMinuteMs } from "../../lib/clock";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -249,6 +252,9 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const insets = useSafeAreaInsets();
   const badge = useUnreadFileTransferCount(focused);
   const { environments, isReady } = useEnvironments();
+  const presentationsWithProviders = useAtomValue(
+    environmentPresentations.presentationsWithProvidersAtom,
+  );
   const workspace = useWorkspaceTabs();
   const now = useNowMinuteMs(focused);
   const shells = useThreadShells();
@@ -304,10 +310,14 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Open task board")}
-            hitSlop={8}
+            hitSlop={4}
             onPress={onBoard}
+            className="min-h-10 flex-row items-center gap-1 px-1.5 active:opacity-70"
           >
-            <SymbolView name="list.number" size={15} tintColorClassName="accent-icon-muted" />
+            <Text className="text-sm text-primary-text">
+              {gt("Board", { $context: "navigation tab, panoramic task board" })}
+            </Text>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
           </Pressable>
         }
       >
@@ -315,6 +325,20 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           ? running.map((thread) => {
               const project = projects.find(
                 (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
+              );
+              const providers =
+                presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
+              const matchedProvider = providers.find(
+                (candidate) => candidate.instanceId === thread.modelSelection?.instanceId,
+              );
+              const matchedModel = matchedProvider?.models.find(
+                (candidate) =>
+                  candidate.slug === thread.modelSelection?.model ||
+                  candidate.aliases?.includes(thread.modelSelection?.model ?? ""),
+              );
+              const modelDisplayName = formatMobileModelDisplayName(
+                thread.modelSelection?.model,
+                matchedModel,
               );
               const since = resolveThreadWorkingStartedAt(thread);
               return (
@@ -324,15 +348,16 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                   onPress={() => open(thread)}
                   className="flex-row items-center gap-3 border-b border-border px-3.5 py-3"
                 >
-                  <View className="size-7 items-center justify-center rounded-full border-2 border-transparent border-r-foreground-muted border-t-foreground-muted">
-                    <ProviderIcon provider={thread.providerInstanceId} size={16} />
+                  <View className="size-7 items-center justify-center">
+                    <ProviderIcon provider={thread.providerInstanceId} size={18} />
                   </View>
+                  <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
                   <View className="min-w-0 flex-1">
                     <Text numberOfLines={1} className="text-base text-foreground">
                       {thread.title}
                     </Text>
                     <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                      {[project?.title, thread.modelSelection?.model].filter(Boolean).join(" · ")}
+                      {[project?.title, modelDisplayName].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
                   {since ? (
@@ -357,7 +382,9 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
         action={
           <Pressable
             accessibilityRole="button"
+            hitSlop={4}
             onPress={() => openSettings(navigation, "SettingsProviderAccounts")}
+            className="min-h-10 justify-center px-1 active:opacity-70"
           >
             <Text className="text-sm text-primary-text">{gt("Switch account")}</Text>
           </Pressable>
@@ -368,6 +395,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           visible={focused}
           appearance={themeAppearance}
           selectedEnvironmentId={null}
+          onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
         />
       </Group>
     </ScreenScrollView>
