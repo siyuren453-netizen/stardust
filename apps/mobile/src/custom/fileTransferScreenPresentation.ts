@@ -165,3 +165,32 @@ export function downloadedFileIconName(file: DownloadedMobileFile): AppSymbolNam
   if (file.category === "document") return "doc.text";
   return "doc";
 }
+
+export function buildFileTransferStatusHeader(input: {
+  readonly environmentLabel?: string | null | undefined;
+  readonly isConnected: boolean;
+  readonly activeTab: ActiveTab;
+  readonly onlineLabel: string;
+  readonly offlineLabel: string;
+  readonly maxSizeLabel: string;
+  readonly retentionLabel: string;
+  readonly liveSyncLabel: string;
+}): {
+  readonly connectionLine: string;
+  readonly policyLine: string;
+  readonly liveSyncBadge: string | null;
+} {
+  const statusLabel = (input.isConnected ? input.onlineLabel : input.offlineLabel).trim();
+  const envLabel = input.environmentLabel?.trim();
+  const connectionLine = [envLabel, statusLabel].filter(Boolean).join(" · ");
+  const policyLine = [input.maxSizeLabel.trim(), input.retentionLabel.trim()]
+    .filter(Boolean)
+    .join(" · ");
+  const liveSyncBadge =
+    input.isConnected && input.activeTab === "dropbox" ? input.liveSyncLabel.trim() || null : null;
+  return {
+    connectionLine,
+    policyLine,
+    liveSyncBadge,
+  };
+}
