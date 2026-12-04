@@ -1,3 +1,6 @@
+import { Sheet } from "../../components/ui/Sheet";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useMemo } from "react";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -41,7 +44,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
-import type { LegendListRef } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
   deriveBottomControlInsets,
@@ -1546,6 +1549,7 @@ function ThreadDetailBody(
   const isRainyWindow = themeId === "rainy-window";
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
   const [dismissedFailureKey, setDismissedFailureKey] = useState<string | null>(null);
@@ -1740,6 +1744,14 @@ function ThreadDetailBody(
     Keyboard.dismiss();
     setQuickPromptsOpen(true);
   };
+  const steps = useMemo(
+    () =>
+      selectedThreadFeed.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      ),
+    [selectedThreadFeed],
+  );
+  const stepCount = steps.length;
   const handleJumpToOutlineMessage = (messageId: MessageId) => {
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
@@ -1766,6 +1778,30 @@ function ThreadDetailBody(
     props.selectedThread.modelSelection,
     activeThreadProvider?.models,
     reportedModelSelection,
+  );
+  const historicalRuns = mobileProjection?.runs;
+  const historicalProviders = props.serverConfig?.providers;
+  const runLabels = useMemo(
+    () =>
+      new Map(
+        (historicalRuns ?? []).map((run) => {
+          const selection = run.modelSelection;
+          const provider = historicalProviders?.find((p) => p.instanceId === selection.instanceId);
+          const model = provider?.models.find((m) => m.slug === selection.model);
+          const effort = formatModelSelectionEffort(selection, provider?.models);
+          return [
+            run.id,
+            {
+              label: [model?.name ?? formatModelSlugName(selection.model), effort]
+                .filter(Boolean)
+                .join(" · "),
+              provider: provider?.driver ?? selection.instanceId,
+              account: provider?.displayName ?? undefined,
+            },
+          ] as const;
+        }),
+      ),
+    [historicalRuns, historicalProviders],
   );
   const activeModelCompactPillLabel = activeThreadEffortLabel
     ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
@@ -1856,6 +1892,7 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
+                  runLabels={runLabels}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
@@ -1915,6 +1952,19 @@ function ThreadDetailBody(
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
+          {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setStepsOpen(true)}
+              style={{ position: "absolute", right: 16, bottom: estimatedOverlayHeight + 6 }}
+              className="flex-row items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1"
+            >
+              <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
+              <AppText className="text-xs text-foreground-muted">
+                {gt("{count} steps", { count: stepCount })}
+              </AppText>
+            </Pressable>
+          ) : null}
         </View>
       ) : (
         <View className="flex-1" />
@@ -2564,6 +2614,30 @@ function ThreadDetailBody(
           onClose={() => setQuickPromptsOpen(false)}
           onSelectPrompt={handleSelectQuickPrompt}
         />
+      ) : null}
+      {stepsOpen ? (
+        <Sheet
+          title={gt("{count} steps", { count: stepCount })}
+          onClose={() => setStepsOpen(false)}
+        >
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            estimatedItemSize={46}
+            data={steps}
+            keyExtractor={(item) => item.id}
+            contentContainerClassName="px-4 pb-8"
+            renderItem={({ item, index }) => (
+              <View className="flex-row gap-3 border-b border-border px-1 py-3">
+                <AppText className="text-sm tabular-nums text-foreground-muted">
+                  {index + 1}
+                </AppText>
+                <AppText selectable className="flex-1 text-sm text-foreground">
+                  {item.summary}
+                </AppText>
+              </View>
+            )}
+          />
+        </Sheet>
       ) : null}
       {outlineOpen && !props.draftMode ? (
         <ConversationOutlineSheet

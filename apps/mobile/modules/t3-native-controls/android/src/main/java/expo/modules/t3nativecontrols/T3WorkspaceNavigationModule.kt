@@ -69,6 +69,7 @@ class T3WorkspaceNavigationModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3WorkspaceNavigation")
     View(T3WorkspaceNavigationView::class) {
+      Prop("attentionCount") { view: T3WorkspaceNavigationView, value: Int -> view.attentionCount = value }
       Prop("tabs") { view: T3WorkspaceNavigationView, value: List<String> -> view.tabs = value }
       Prop("tabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
         view.tabTitles = value
@@ -143,6 +144,7 @@ class T3WorkspaceNavigationView(
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
+  var attentionCount by mutableStateOf(0)
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -206,7 +208,7 @@ class T3WorkspaceNavigationView(
                   NavigationBarItem(
                     selected = selectedTab == tab,
                     onClick = { onTabSelected(mapOf("tab" to tab)) },
-                    icon = { Icon(tabIconPainter(tab), contentDescription = null) },
+                    icon = { destinationIcon(tab) },
                     label = { Text(tabTitle(tab), fontSize = (12 * textScale).sp) },
                     colors = NavigationBarItemDefaults.colors(
                       selectedIconColor = Color(selectedColor),
@@ -256,12 +258,10 @@ class T3WorkspaceNavigationView(
               .background(if (selected) Color(indicatorColor) else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
           ) {
-            Icon(
-              tabIconPainter(tab),
-              contentDescription = null,
-              modifier = Modifier.size((24 * textScale).dp),
-              tint = tint,
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              destinationIcon(tab, tint, Modifier.size((19 * textScale).dp))
+              Text(tabTitle(tab), fontSize = (10 * textScale).sp, lineHeight = (12 * textScale).sp, color = tint, maxLines = 1)
+            }
           }
         }
       }
@@ -416,7 +416,7 @@ class T3WorkspaceNavigationView(
         Modifier.fillMaxHeight().padding(start = (ITEM_HEIGHT - ICON_SIZE) / 2).clipToBounds(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(tabIconPainter(tab), contentDescription = null, tint = tint)
+        destinationIcon(tab, tint)
         Text(
           title,
           Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
@@ -443,6 +443,15 @@ class T3WorkspaceNavigationView(
 
   private fun expandedTabTitle(tab: String) =
     expandedTabTitles[tab] ?: if (tab == "pullRequests") "Pull requests" else tabTitle(tab)
+
+  @Composable
+  private fun destinationIcon(tab: String, tint: Color = androidx.compose.material3.LocalContentColor.current, modifier: Modifier = Modifier) {
+    androidx.compose.material3.BadgedBox(badge = {
+      if (tab == "board" && attentionCount > 0) {
+        androidx.compose.material3.Badge { Text(attentionCount.toString()) }
+      }
+    }) { Icon(tabIconPainter(tab), contentDescription = null, modifier = modifier, tint = tint) }
+  }
 
   @Composable
   private fun tabIconPainter(tab: String) = painterResource(

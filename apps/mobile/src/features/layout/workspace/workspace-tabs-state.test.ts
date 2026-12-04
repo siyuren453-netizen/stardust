@@ -72,9 +72,9 @@ describe("workspace root navigation", () => {
 
   it("resolves registered defaults and preserves saved order when customization is available", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
+      "board",
       "threads",
       "assistants",
-      "board",
       "usage",
       "pullRequests",
       "issues",
@@ -85,8 +85,8 @@ describe("workspace root navigation", () => {
       "usage",
       "issues",
       "threads",
-      "assistants",
       "board",
+      "assistants",
       "pullRequests",
       "fileTransfer",
       "systemMetrics",

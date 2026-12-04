@@ -1,3 +1,7 @@
+import { AppText as Text } from "../../components/ui/AppText";
+import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
+import { openSettings } from "./settings-navigation";
+import { useIsFocused } from "@react-navigation/native";
 import {
   navigationCustomizationAvailable,
   overflowNavigationTabs,
@@ -24,7 +28,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -93,7 +96,7 @@ export function SettingsListScreen(props: {
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
         <SettingsScreen
-          title={gt("Settings")}
+          title={workspace && !props.sidebar ? "" : gt("Settings")}
           workspaceRoot={props.sidebar}
           menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={
@@ -141,9 +144,6 @@ function useEnvironmentsRow(): SettingsListRow {
   const gt = useGT();
   const locale = useLocale();
   const zh = isChineseLocale(locale);
-  const isSidebar = use(SettingsSidebarContext) !== null;
-  const { themeId } = useAppearancePreferences();
-  const isRainyWindow = !isSidebar && themeId === "rainy-window";
   const { savedConnectionsById } = useSavedRemoteConnections();
   const workspaceEnvironments = useWorkspaceEnvironments();
   const savedCount = Object.keys(savedConnectionsById).length;
@@ -155,12 +155,12 @@ function useEnvironmentsRow(): SettingsListRow {
   return {
     id: "SettingsEnvironments",
     icon: "desktopcomputer",
-    label: gt("Environments"),
-    value: isRainyWindow
-      ? formatRainyOnlineStatus(connectedCount, totalCount, zh, gt("Offline"))
-      : `${savedCount}`,
+    label:
+      workspaceEnvironments.find((environment) => environment.connectionState === "connected")
+        ?.environmentLabel ?? gt("Environments"),
+    value: formatRainyOnlineStatus(connectedCount, totalCount, zh, gt("Offline")),
     valuePosition: "trailing",
-    showOnlineDot: isRainyWindow && connectedCount > 0,
+    showOnlineDot: connectedCount > 0,
     target: "SettingsEnvironments",
   };
 }
@@ -258,16 +258,30 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = workspace?.state.tabs.settings.query ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
+  const navigation = useNavigation();
+  const { themeAppearance } = useAppearancePreferences();
+  const focused = useIsFocused();
+  const toolIds = ["FileTransfer", "SettingsScheduledTasks", "SettingsAppearance"];
+  const rows = [...props.connections, ...indexSections.flatMap((section) => section.rows)];
+  const tools = toolIds.flatMap((id) => rows.filter((row) => row.id === id));
   const sections = filterSettingsSections(
     [
-      { title: gt("Connections"), rows: props.connections },
-      ...(overflowRows.length > 0 ? [{ title: gt("Workspace"), rows: overflowRows }] : []),
-      ...indexSections,
-    ],
+      { title: gt("Tools and settings"), rows: tools },
+      ...(overflowRows.length ? [{ title: gt("Workspace"), rows: overflowRows }] : []),
+      {
+        title: gt("Connections"),
+        rows: props.connections.filter(
+          (row) => !toolIds.includes(row.id) && row.id !== "SettingsEnvironments",
+        ),
+      },
+      ...indexSections.map((section) => ({
+        ...section,
+        rows: section.rows.filter((row) => !toolIds.includes(row.id)),
+      })),
+    ].filter((section) => section.rows.length),
     query,
     m,
   );
-
   return (
     <View collapsable={false} className="flex-1">
       <ScrollView
@@ -288,6 +302,32 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 48, (workspace?.bottomClearance ?? 0) + 48),
         }}
       >
+        {!query && (
+          <>
+            <Text accessibilityRole="header" className="font-t3-bold text-[30px] text-foreground">
+              {gt("More")}
+            </Text>
+            <SettingsSection>
+              {props.connections
+                .filter((row) => row.id === "SettingsEnvironments")
+                .map(({ id, ...row }) => (
+                  <SettingsRow key={id} {...row} />
+                ))}
+            </SettingsSection>
+            <View className="gap-1.5">
+              <Text className="px-1.5 font-t3-semibold text-sm text-foreground-secondary">
+                {gt("Accounts and quota")}
+              </Text>
+              <HomeGlimmerQuotaSummary
+                accounts
+                visible={focused}
+                appearance={themeAppearance}
+                selectedEnvironmentId={null}
+                onOpenUsage={() => openSettings(navigation, "SettingsProviderAccounts")}
+              />
+            </View>
+          </>
+        )}
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection
@@ -421,9 +461,9 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const { layout } = useAdaptiveWorkspaceLayout();
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView ? [] : overflowNavigationTabs(order, hidden);
+  const tabs = overflowNavigationTabs(order, hidden).filter(
+    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
+  );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { LegendList } from "@legendapp/list/react-native";
@@ -37,6 +38,7 @@ export type {
 } from "./fileTransferScreenPresentation";
 
 export function FileTransferScreen(props: FileTransferScreenProps) {
+  const gt = useGT();
   const data = useFileTransferScreenData(props);
   const actions = createFileTransferScreenActions(data);
   const { sharedTopHeader } = fileTransferScreenHeaderContent({ ...data, ...actions });
@@ -147,6 +149,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     count: visibleDownloadedFiles.length,
   };
 
+  const groupOf = (item: (typeof visibleDropboxItems)[number]) =>
+    item.kind === "text" ? 2 : /\.(apk|ipa|exe|msi|dmg)$/i.test(item.name) ? 0 : 1;
+  const groupedItems = [...visibleDropboxItems].sort(
+    (a, b) => groupOf(a) - groupOf(b) || b.createdAt.localeCompare(a.createdAt),
+  );
+  const groupNames = [gt("Latest installers"), gt("Files and images"), gt("Clipboard text")];
   const rainyHeaderTitleNode =
     isRainyWindow && props.onBack === undefined ? (
       <GlimmerHeaderTitle title="文件互传" appearance={props.appearance} fit />
@@ -424,7 +432,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           showsVerticalScrollIndicator={false}
           drawDistance={450}
           estimatedItemSize={146}
-          data={initialLoading ? [] : visibleDropboxItems}
+          data={initialLoading ? [] : groupedItems}
           extraData={dropboxListExtraData}
           keyExtractor={(item) => item.id}
           refreshControl={listRefreshControl}
@@ -445,25 +453,41 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           onEndReached={loadMoreDropboxItems}
           onEndReachedThreshold={0.4}
           renderItem={({ item, index }) => (
-            <View className={cn(!isRainyWindow && "mb-2.5")}>
-              <TransferItemCard
-                item={item}
-                isLast={index === visibleDropboxItems.length - 1}
-                connection={connection}
-                connectionKey={connectionKey}
-                copied={copiedId === item.id}
-                loadingText={loadingTextId === item.id}
-                downloading={activeDownloadItemId === item.id}
-                deleting={deletingId === item.id}
-                transferBusy={transferBusy}
-                nowMs={nowMs}
-                isRainyWindow={isRainyWindow}
-                surface={surface}
-                onCopyText={(entry) => void handleCopyText(entry)}
-                onPreviewText={(entry) => void handlePreviewText(entry)}
-                onDownloadFile={(entry) => handleDownloadAndShare(entry)}
-                onDelete={handleDeleteItem}
-              />
+            <View>
+              {index === 0 || groupOf(groupedItems[index - 1]!) !== groupOf(item) ? (
+                <AppText className="px-1 pb-1.5 pt-3 font-t3-semibold text-sm text-foreground-secondary">
+                  {groupNames[groupOf(item)]}
+                </AppText>
+              ) : null}
+              <View
+                className={cn(
+                  "overflow-hidden",
+                  (index === 0 || groupOf(groupedItems[index - 1]!) !== groupOf(item)) &&
+                    "rounded-t-2xl",
+                  (index + 1 === groupedItems.length ||
+                    groupOf(groupedItems[index + 1]!) !== groupOf(item)) &&
+                    "rounded-b-2xl",
+                )}
+              >
+                <TransferItemCard
+                  item={item}
+                  isLast={index === visibleDropboxItems.length - 1}
+                  connection={connection}
+                  connectionKey={connectionKey}
+                  copied={copiedId === item.id}
+                  loadingText={loadingTextId === item.id}
+                  downloading={activeDownloadItemId === item.id}
+                  deleting={deletingId === item.id}
+                  transferBusy={transferBusy}
+                  nowMs={nowMs}
+                  isRainyWindow={isRainyWindow}
+                  surface={surface}
+                  onCopyText={(entry) => void handleCopyText(entry)}
+                  onPreviewText={(entry) => void handlePreviewText(entry)}
+                  onDownloadFile={(entry) => handleDownloadAndShare(entry)}
+                  onDelete={handleDeleteItem}
+                />
+              </View>
             </View>
           )}
         />

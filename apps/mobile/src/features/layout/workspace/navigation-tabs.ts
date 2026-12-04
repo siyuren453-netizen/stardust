@@ -4,17 +4,15 @@ import { AsyncResult } from "effect/reactivity";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
-  navigationCustomizationAvailable,
-  resolveStoredHiddenNavigationTabs,
+  visibleNavigationTabs,
+  resolveHiddenNavigationTabs,
   enabledNavigationTabs,
-  sharedSlotAbsentee,
   usesJsOnlyNativeDockTab,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
 
 export const WORKSPACE_TAB_LABELS = {
@@ -47,16 +45,14 @@ export function useNavigationTabOrder() {
   return resolveWorkspaceTabOrder(saved);
 }
 
-export function useHiddenNavigationTabs() {
+export function useHiddenNavigationTabs(): NavigationTab[] {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = useWorkspaceTabs()?.state.selectedTab ?? "threads";
-  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return [
-    ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
-  ];
+  const hidden = AsyncResult.isSuccess(preferences)
+    ? preferences.value.hiddenNavigationTabs
+    : undefined;
+  return resolveHiddenNavigationTabs(hidden).filter(
+    (tab) => !visibleNavigationTabs().includes(tab),
+  );
 }
 
 export function useEnabledNavigationTabs() {
@@ -65,7 +61,6 @@ export function useEnabledNavigationTabs() {
   return enabledNavigationTabs(order, hidden);
 }
 
-export function useHasJsOnlyPrimaryNavigationTab() {
-  const enabled = useEnabledNavigationTabs();
-  return usesJsOnlyNativeDockTab(enabled.slice(0, 4));
+export function hasJsOnlyPrimaryNavigationTab() {
+  return usesJsOnlyNativeDockTab(visibleNavigationTabs());
 }

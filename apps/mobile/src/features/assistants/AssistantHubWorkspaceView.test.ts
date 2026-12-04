@@ -1,3 +1,6 @@
+vi.mock("../../custom/localAssistantProfile", () => ({ useLocalAssistantAvatar: () => undefined }));
+vi.mock("./room-store", () => ({ useDiscussionRooms: () => [] }));
+vi.mock("../../custom/useFileTransferBadge", () => ({ useFileTransferBadge: () => false }));
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";

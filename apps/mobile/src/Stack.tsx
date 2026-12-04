@@ -1,3 +1,5 @@
+import { DiscussionRoomScreen } from "./features/assistants/DiscussionRoomScreen";
+import { AssistantSettingsScreen } from "./features/assistants/AssistantSettingsScreen";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -50,6 +52,7 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { AssistantChatRouteScreen } from "./features/assistants/AssistantChatRouteScreen";
+import { PanoramicBoardScreen } from "./features/board/PanoramicBoardScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
 import { SystemMetricsRouteScreen } from "./features/metrics/SystemMetricsRouteScreen";
@@ -212,6 +215,9 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsOpenSourceLicense: msg("License notice"),
   SettingsUsage: msg("Usage"),
   ComponentCatalog: msg("UI components"),
+  AssistantSettings: msg("Bot settings"),
+  DiscussionRoom: msg("Group chat"),
+  TaskBoard: msg("Board"),
   AssistantHub: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   AssistantChat: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   FileTransfer: msg("File Transfer"),
@@ -677,6 +683,21 @@ const RootStackConfig = createWorkspaceStackNavigator({
         alias: ["new/draft", "thread/:environmentId?/:threadId?"],
       },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
+    }),
+    DiscussionRoom: createNativeStackScreen({
+      screen: DiscussionRoomScreen,
+      linking: "assistants/rooms/:environmentId/:roomId?",
+      options: pageRoute(),
+    }),
+    AssistantSettings: createNativeStackScreen({
+      screen: AssistantSettingsScreen,
+      linking: "assistants/settings/:environmentId/:threadId",
+      options: pageRoute(),
+    }),
+    TaskBoard: createNativeStackScreen({
+      screen: PanoramicBoardScreen,
+      linking: "overview/board",
+      options: pageRoute(),
     }),
     AssistantHub: createNativeStackScreen({
       screen: AssistantHubRouteScreen,

@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import { overviewActivity } from "../../home/overviewActivity";
+import { useThreadShells } from "../../../state/entities";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -41,6 +44,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly rail: boolean;
   readonly floating: boolean;
   readonly tabs: readonly string[];
+  readonly attentionCount: number;
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
@@ -68,7 +72,7 @@ interface NativeNavigationProps extends ViewProps {
 const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
   threads: msg("Chats", { $context: "navigation tab, list of chat threads" }),
-  settings: msg("Settings"),
+  settings: msg("More"),
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
@@ -105,6 +109,8 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
+  const shells = useThreadShells();
+  const attentionCount = useMemo(() => overviewActivity(shells).waiting.length, [shells]);
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
@@ -146,6 +152,7 @@ export function AndroidWorkspaceNavigation(props: {
         rail={rail}
         floating={floating}
         tabs={tabs}
+        attentionCount={attentionCount}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}
         newThreadTitle={gt("New thread")}
