@@ -10,6 +10,7 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import {
   startMainAppLocationTracking,
+  useCloseSettings,
   useCloseUsage,
   useNavigateToMainApp,
 } from "./mainAppLocation";
@@ -29,10 +30,14 @@ const citation: AssistantCitation = {
 };
 
 function ReturnControls() {
+  const closeSettings = useCloseSettings();
   const closeUsage = useCloseUsage();
   const navigateToMainApp = useNavigateToMainApp();
   return (
     <>
+      <button type="button" onClick={() => void closeSettings()}>
+        Close settings
+      </button>
       <button type="button" onClick={() => void closeUsage()}>
         Close usage
       </button>
@@ -97,5 +102,28 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close usage" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/accounts"));
+  });
+
+  it("returns from Settings across subpages and Usage to the prior thread", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    await settled(router, router.navigate({ href: "/settings/appearance" }));
+    await settled(router, router.navigate({ href: "/usage" }));
+    await settled(router, router.navigate({ href: "/settings/accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+  });
+
+  it("falls back to root when Settings opened directly", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/settings/general" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 });

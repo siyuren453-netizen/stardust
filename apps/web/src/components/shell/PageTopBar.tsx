@@ -3,6 +3,7 @@ import { type ReactNode, use } from "react";
 
 import { cn } from "~/lib/utils";
 import { KeepAliveHiddenContext } from "../chat/backgroundThread";
+import { SettingsTopBarContext } from "../settings/SettingsTopBarContext";
 
 /**
  * The 46px bar every workspace page starts with: title and small tags on the left, the page's own
@@ -17,6 +18,7 @@ export function PageTopBar(props: {
 }) {
   const Heading = props.titleLevel === 2 ? "h2" : "h1";
   const keepAliveHidden = use(KeepAliveHiddenContext);
+  const settingsTopBar = use(SettingsTopBarContext);
   return (
     <header
       data-page-top-bar=""
@@ -27,19 +29,24 @@ export function PageTopBar(props: {
         props.className,
       )}
     >
-      <Heading className="min-w-0 truncate text-sm font-semibold text-foreground">
-        {props.title}
-      </Heading>
+      {settingsTopBar?.title ? (
+        <div className="min-w-0">{settingsTopBar.title}</div>
+      ) : (
+        <Heading className="min-w-0 truncate text-sm font-semibold text-foreground">
+          {props.title}
+        </Heading>
+      )}
       {props.tags ? (
         <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">{props.tags}</div>
       ) : null}
       <div className="flex-1" />
-      {props.actions ? (
+      {props.actions || settingsTopBar?.trailingAction ? (
         <div
           data-page-top-bar-actions=""
           className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
         >
           {props.actions}
+          {settingsTopBar?.trailingAction}
         </div>
       ) : null}
       <div aria-hidden className="w-(--workspace-native-controls-inset) shrink-0" />

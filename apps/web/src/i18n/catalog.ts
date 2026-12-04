@@ -57,6 +57,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Warm ivory paper": "暖米纸面",
   Celadon: "青瓷",
   "Quiet green-gray": "静谧青灰",
+  "Three themes, switch anytime": "三套配色随时切换",
+  "Close settings": "关闭设置",
+  "Close settings (Esc)": "关闭设置 (Esc)",
   "Summarize the status across projects and highlight what needs my attention.":
     "汇总各项目的进展，并标出需要我处理的事情。",
   "Overview workspace": "总览",

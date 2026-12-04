@@ -19,7 +19,7 @@ export function useSettingsSectionPrefetch() {
   const scope = useOptionalSettingsScope();
   const environment = scope?.environment ?? null;
   const peerLinkHosts = usePeerLinkHosts();
-  return (to: SettingsPath | "/settings/accounts") => {
+  return (to: SettingsPath) => {
     void router.preloadRoute({ to });
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };

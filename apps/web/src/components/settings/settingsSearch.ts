@@ -19,6 +19,7 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 export type SettingsPath =
   | "/settings/projects"
+  | "/settings/accounts"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -99,6 +100,7 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
+  "/settings/accounts": msg("Accounts and limits"),
   get "/settings/memory"() {
     return uiText("Memory settings");
   },
@@ -137,17 +139,16 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
 
 type SettingsNavGroup = {
   readonly heading: string;
-  readonly headingHidden?: true;
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
-/** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
+/** Sidebar order. Every group displays its heading and entries directly without folding. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("Preferences"),
-    headingHidden: true,
     paths: [
       "/settings/general",
+      "/settings/accounts",
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
@@ -176,14 +177,14 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
   },
   {
-    heading: msg("More"),
-    headingHidden: true,
+    heading: msg("System", { $context: "settings navigation group" }),
     paths: [
+      "/settings/diagnostics",
       "/settings/maintenance",
       "/settings/storage",
       "/settings/labs",
-      "/settings/about",
       "/settings/archived",
+      "/settings/about",
     ],
   },
 ];
@@ -268,6 +269,12 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "accounts-and-limits",
+    title: msg("Accounts and limits"),
+    to: "/settings/accounts",
+    searchTerms: [msg("accounts limits usage quota pool switch claude codex gemini")],
+  },
   {
     id: "sidebar-categories",
     title: "Sidebar categories",
@@ -1602,6 +1609,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
+  "/settings/accounts": null,
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,

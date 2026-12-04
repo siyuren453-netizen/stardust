@@ -134,8 +134,8 @@ export function StorageTidyView(props: StorageTidyViewProps) {
       data-testid="storage-tidy"
       data-mode={mode}
     >
-      <SettingsPageContainer width="wide">
-        <div className="mx-auto w-full max-w-[920px] space-y-6 pb-4">
+      <SettingsPageContainer>
+        <div className="mx-auto w-full space-y-6 pb-4">
           <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
             <div className="min-w-0 max-w-md">
               <h1 className="text-2xl font-semibold tracking-tight">{t("Storage & cleanup")}</h1>

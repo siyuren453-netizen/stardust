@@ -38,12 +38,16 @@ type ReturnLocation = {
 };
 
 let mainAppHref: string | null = null;
+let settingsReturnLocation: ReturnLocation | null = null;
 let usageReturnLocation: ReturnLocation | null = null;
 let initialHistoryIndex = 0;
 
-/** Remembers where Usage details and the utility pages lead back to. */
+/** Remembers where Settings, Usage details, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
+  mainAppHref = null;
+  settingsReturnLocation = null;
+  usageReturnLocation = null;
   const record = () => {
     const { pathname } = router.state.location;
     if (SHELL_LESS_PATHS.has(pathname)) return;
@@ -55,6 +59,9 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
         href === router.state.location.href ? router.state.location.state.__TSR_index : null,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
     };
+    if (!isSettingsPage(pathname) && pathname !== "/usage") {
+      settingsReturnLocation = returnLocation;
+    }
     if (pathname !== "/usage") usageReturnLocation = returnLocation;
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
@@ -75,12 +82,13 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Leaves Usage details for the page that opened it. */
-export function useCloseUsage() {
-  const navigate = useNavigate();
-  const router = useRouter();
+function createReturnHandler(
+  navigate: ReturnType<typeof useNavigate>,
+  router: AnyRouter,
+  getReturnLocation: () => ReturnLocation | null,
+) {
   return () => {
-    const returnLocation = usageReturnLocation;
+    const returnLocation = getReturnLocation();
     const href = returnLocation?.href ?? mainAppHref ?? "/";
     const returnIndex = returnLocation?.historyIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
@@ -88,11 +96,25 @@ export function useCloseUsage() {
     // comparison so a missing (NaN) history index also falls back to client navigation.
     if (!(returnIndex > initialHistoryIndex && steps > 0)) return navigate({ href, replace: true });
     // Go back to the entry before the return page and push it again: only a push drops
-    // Usage's entries from forward history, and reusing the old entry avoids a duplicate stop.
+    // the overlay's entries from forward history, and reusing the old entry avoids a duplicate stop.
     const unsubscribe = router.history.subscribe(() => {
       unsubscribe();
       void navigate({ href });
     });
     router.history.go(-(steps + 1));
   };
+}
+
+/** Leaves Settings for the page that opened it. */
+export function useCloseSettings() {
+  const navigate = useNavigate();
+  const router = useRouter();
+  return createReturnHandler(navigate, router, () => settingsReturnLocation);
+}
+
+/** Leaves Usage details for the page that opened it. */
+export function useCloseUsage() {
+  const navigate = useNavigate();
+  const router = useRouter();
+  return createReturnHandler(navigate, router, () => usageReturnLocation);
 }
