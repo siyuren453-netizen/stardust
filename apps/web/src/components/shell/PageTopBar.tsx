@@ -8,10 +8,12 @@ import { cn } from "~/lib/utils";
  */
 export function PageTopBar(props: {
   readonly title: ReactNode;
+  readonly titleLevel?: 1 | 2;
   readonly tags?: ReactNode;
   readonly actions?: ReactNode;
   readonly className?: string;
 }) {
+  const Heading = props.titleLevel === 2 ? "h2" : "h1";
   return (
     <header
       data-page-top-bar=""
@@ -20,7 +22,9 @@ export function PageTopBar(props: {
         props.className,
       )}
     >
-      <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{props.title}</h1>
+      <Heading className="min-w-0 truncate text-sm font-semibold text-foreground">
+        {props.title}
+      </Heading>
       {props.tags ? (
         <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">{props.tags}</div>
       ) : null}

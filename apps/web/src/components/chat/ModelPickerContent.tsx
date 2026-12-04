@@ -563,7 +563,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
-  startWithSelectedAgent?: boolean | undefined;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
   docked?: boolean;
   /** Right at the end of the search text moves into the popup's effort column. */
@@ -651,9 +650,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeAgentId =
     codexTabId && codexEntryIds.has(props.activeInstanceId) ? codexTabId : props.activeInstanceId;
-  const [page, setPage] = useState<string | null>(
-    props.startWithSelectedAgent ? activeAgentId : null,
-  );
+  const [page, setPage] = useState<string | null>(null);
   const savedFavorites = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
@@ -975,7 +972,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const onlyAgent = availableAgents.length === 1 ? availableAgents[0] : undefined;
   const selectedAgent =
     page && page !== "favorites"
-      ? (agents.find((agent) => agent.key === page) ?? agents.find((agent) => agent.selected))
+      ? agents.find((agent) => agent.key === page)
       : page === null
         ? onlyAgent
         : undefined;

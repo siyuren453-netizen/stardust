@@ -4124,7 +4124,7 @@ export default function ChatView(props: ChatViewProps) {
         <div
           className={cn(
             "hidden",
-            diffUsesPaneToolbar ? "lg:flex" : "@min-[40rem]/quota-header:flex",
+            diffUsesPaneToolbar ? "lg:flex" : "@min-[48rem]/quota-header:flex",
           )}
         >
           <TopbarDiffPill
@@ -4134,7 +4134,7 @@ export default function ChatView(props: ChatViewProps) {
             onToggleDiff={onToggleDiffStable}
           />
         </div>
-        <div className={diffUsesPaneToolbar ? "lg:hidden" : "@min-[40rem]/quota-header:hidden"}>
+        <div className={diffUsesPaneToolbar ? "lg:hidden" : "@min-[48rem]/quota-header:hidden"}>
           <SharedTooltipTrigger
             label={gt("Toggle code changes panel")}
             side="bottom"

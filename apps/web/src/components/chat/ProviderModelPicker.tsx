@@ -142,7 +142,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
-  const [pickerStart, setPickerStart] = useState<"agents" | "model">("agents");
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -332,8 +331,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
-      key={pickerStart}
-      startWithSelectedAgent={props.splitComposerTrigger && pickerStart === "model"}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -397,7 +394,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               size="xs"
               disabled={props.disabled}
               aria-label={uiText("Choose agent")}
-              onClick={() => setPickerStart("agents")}
               className="order-first h-7 min-w-0 gap-1.5 rounded-md px-1.5 text-stardust-body"
             />
           }
@@ -432,7 +428,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             }
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
-              if (props.splitComposerTrigger) setPickerStart("model");
               if (!isMenuOpen || !docked) return;
               const target = takeOpenTarget(triggerRef.current);
               if (!target) return;

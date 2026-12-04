@@ -154,7 +154,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("keeps the active tab and branch readable in a 906px workspace with quota and large changes", async () => {
+it("keeps the conversation title and branch readable in a 906px workspace with quota and large changes", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -186,7 +186,7 @@ it("keeps the active tab and branch readable in a 906px workspace with quota and
     router: false,
   });
 
-  const title = page.getByRole("tab", { name: /^Review build results .* render$/ });
+  const title = page.getByRole("button", { name: "Thread actions for Review build results" });
   await expect.element(title).toBeVisible();
   const label = title.element().querySelector(".truncate")!;
   expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
@@ -204,7 +204,7 @@ it("keeps the active tab and branch readable in a 906px workspace with quota and
     }),
   );
   await expect.element(page.getByRole("combobox", { name: "Branch: main" }).first()).toBeVisible();
-  const toolbar = title.element().closest('[data-slot="split-pane-tabbar"]')!;
+  const toolbar = title.element().closest("[data-page-top-bar]")!;
   expect(toolbar.querySelector("[data-quota-capsule-trigger]")).toBeNull();
   await expect
     .element(page.getByRole("button", { name: "Toggle code changes panel", exact: true }))

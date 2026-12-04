@@ -267,6 +267,7 @@ export const ChatHeader = memo(function ChatHeader({
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
+        titleLevel={isServerThread ? 1 : 2}
         title={
           <WorkspaceBreadcrumb
             ariaLabel={gt("Thread breadcrumb")}
