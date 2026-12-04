@@ -33,6 +33,7 @@ import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -250,7 +251,10 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const badge = useUnreadFileTransferCount(focused);
-  const { environments, isReady, presentationById } = useEnvironments();
+  const { environments, isReady } = useEnvironments();
+  const presentationsWithProviders = useAtomValue(
+    environmentPresentations.presentationsWithProvidersAtom,
+  );
   const workspace = useWorkspaceTabs();
   const now = useNowMinuteMs(focused);
   const shells = useThreadShells();
@@ -319,7 +323,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                 (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
               );
               const providers =
-                presentationById.get(thread.environmentId)?.serverConfig?.providers ?? [];
+                presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
               const matchedProvider = providers.find(
                 (candidate) => candidate.instanceId === thread.modelSelection?.instanceId,
               );
@@ -385,6 +389,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           visible={focused}
           appearance={themeAppearance}
           selectedEnvironmentId={null}
+          onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
         />
       </Group>
     </ScreenScrollView>

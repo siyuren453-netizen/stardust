@@ -178,7 +178,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
     activeEntry?.environmentId ?? null,
     serverConfig?.providers ?? [],
     {
-      enabled: props.visible && appActive && connected && summaryRings.length === 0,
+      enabled:
+        props.visible &&
+        appActive &&
+        connected &&
+        Boolean(props.accounts || props.expanded || summaryRings.length === 0),
       providerInstances: serverConfig?.settings?.providerInstances,
       locale: balanceLocale,
     },
@@ -195,21 +199,33 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
     [props.accounts, connected, serverConfig, preferred],
   );
   const label = gt("Remaining quota");
+  const primaryDrivers = ["claudeAgent", "codex", "antigravity"] as const;
+  const primaryDisplayNames = ["Claude", "Codex", "Gemini"] as const;
+  const primaryCardByDriver = primaryDrivers.map((driver) => {
+    const providers = (serverConfig?.providers ?? []).filter((p) => p.driver === driver);
+    const selected = providers.find((p) => p.instanceId === preferred?.instanceId) ?? providers[0];
+    const card =
+      overview.cards.find((item) => selected && item.instanceIds?.includes(selected.instanceId)) ??
+      overview.cards.find((item) => !item.id.startsWith("http:") && item.driver === driver) ??
+      overview.cards.find((item) => item.driver === driver);
+    return { driver, providers, selected, card };
+  });
+  const shownCardIds = new Set(primaryCardByDriver.flatMap(({ card }) => (card ? [card.id] : [])));
+  const extraHttpCards = overview.cards.filter(
+    (card) => card.id.startsWith("http:") && !shownCardIds.has(card.id),
+  );
+  const customApiSites = balanceSummary.sites;
+
   if (props.accounts) {
+    const extraCount = extraHttpCards.length + customApiSites.length;
     return (
       <View className="overflow-hidden rounded-2xl border border-border bg-card">
-        {(["claudeAgent", "codex", "antigravity"] as const).map((driver, index) => {
-          const providers = (serverConfig?.providers ?? []).filter((p) => p.driver === driver);
-          const selected =
-            providers.find((p) => p.instanceId === preferred?.instanceId) ?? providers[0];
-          const card =
-            overview.cards.find(
-              (item) => selected && item.instanceIds?.includes(selected.instanceId),
-            ) ?? overview.cards.find((item) => item.driver === driver);
+        {primaryCardByDriver.map(({ driver, providers, selected, card }, index) => {
           const pool = card?.codexPoolSummary;
           const account = pool?.accounts.find((a) => a.instanceId === selected?.instanceId);
           const percent = account?.bottleneckRemainingPercent ?? card?.headlinePercent;
           const low = percent != null && percent <= 25;
+          const lowColor = percent != null && percent <= 15 ? tokens.bad : tokens.warn;
           const choices = providers.flatMap((p) => {
             const poolAccount = pool?.accounts.find((a) => a.instanceId === p.instanceId);
             if (poolAccount && !poolAccount.usable) return [];
@@ -246,6 +262,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             )
             .sort((a, b) => (b.remaining ?? 0) - (a.remaining ?? 0))[0];
           const quick = low && backup;
+          const hasNextRow = index < primaryCardByDriver.length - 1 || extraCount > 0;
           const row = (
             <Pressable
               onPress={
@@ -256,12 +273,12 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                     : undefined
               }
               accessibilityRole="button"
-              className={`min-h-[54px] flex-row items-center gap-3 border-b border-border px-3.5 py-2 ${low ? "bg-warning" : ""}`}
+              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
             >
               <ProviderIcon provider={driver} size={19} />
               <View className="min-w-0 flex-1">
                 <RNText className="font-t3-semibold text-base text-foreground">
-                  {["Claude", "Codex", "Gemini"][index]}
+                  {primaryDisplayNames[index]}
                 </RNText>
                 <RNText numberOfLines={1} className="text-xs text-foreground-muted">
                   {account?.identity.name ??
@@ -269,9 +286,21 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                     card?.statusText ??
                     gt("Unavailable")}
                 </RNText>
+                {low ? (
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: lowColor }}
+                    className="font-t3-medium text-xs"
+                  >
+                    {gt("Consider switching to backup")}
+                  </RNText>
+                ) : null}
               </View>
               <RNText
-                className={low ? "text-sm text-warning-foreground" : "text-sm text-foreground"}
+                style={
+                  low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
+                }
+                className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
               >
                 {percent == null ? gt("Unavailable") : `${percent}%`}
               </RNText>
@@ -300,51 +329,221 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             </Menu>
           );
         })}
+        {extraHttpCards.map((card, index) => {
+          const percent = card.headlinePercent;
+          const low = percent != null && percent <= 25;
+          const lowColor = percent != null && percent <= 15 ? tokens.bad : tokens.warn;
+          const hasNextRow = index < extraHttpCards.length - 1 || customApiSites.length > 0;
+          const subtitle =
+            card.accountCount > 1
+              ? gt("{count} accounts", { count: card.accountCount })
+              : (card.primaryWindows[0]?.label ?? card.statusText ?? gt("Pool"));
+          return (
+            <Pressable
+              key={card.id}
+              accessibilityRole="button"
+              onPress={props.onOpenUsage}
+              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
+            >
+              {card.driver ? (
+                <ProviderIcon provider={card.driver} size={19} />
+              ) : (
+                <View className="size-[19px] items-center justify-center">
+                  <SymbolView name="server.rack" size={16} tintColorClassName="accent-icon-muted" />
+                </View>
+              )}
+              <View className="min-w-0 flex-1">
+                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
+                  {card.title}
+                </RNText>
+                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                  {subtitle}
+                </RNText>
+                {low ? (
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: lowColor }}
+                    className="font-t3-medium text-xs"
+                  >
+                    {gt("Consider switching to backup")}
+                  </RNText>
+                ) : null}
+              </View>
+              <RNText
+                style={
+                  low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
+                }
+                className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
+              >
+                {percent == null ? (card.statusText ?? gt("Unavailable")) : `${percent}%`}
+              </RNText>
+              <RNText className="text-sm text-primary-text">{gt("Details")}</RNText>
+            </Pressable>
+          );
+        })}
+        {customApiSites.map((site, index) => {
+          const hasNextRow = index < customApiSites.length - 1;
+          const valueLabel =
+            site.formattedAmount ??
+            (site.unlimited
+              ? gt("Unlimited")
+              : site.error
+                ? gt("Error")
+                : site.checking
+                  ? gt("Checking…")
+                  : gt("Unavailable"));
+          return (
+            <Pressable
+              key={site.key}
+              accessibilityRole="button"
+              onPress={props.onOpenUsage}
+              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
+            >
+              <View className="size-[19px] items-center justify-center">
+                <SymbolView name="cloud" size={16} tintColorClassName="accent-icon-muted" />
+              </View>
+              <View className="min-w-0 flex-1">
+                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
+                  {site.siteName}
+                </RNText>
+                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                  {site.planName ??
+                    (site.unlimited ? gt("Unlimited") : (site.host ?? gt("Custom API")))}
+                </RNText>
+              </View>
+              <RNText style={GLIMMER_TABULAR_NUM_STYLE} className="text-sm text-foreground">
+                {valueLabel}
+              </RNText>
+              <RNText className="text-sm text-primary-text">{gt("Manage")}</RNText>
+            </Pressable>
+          );
+        })}
       </View>
     );
   }
   if (props.expanded) {
     return (
-      <View className="flex-row gap-2.5 px-3.5 py-3">
-        {(["claudeAgent", "codex", "antigravity"] as const).map((driver, index) => {
-          const card = overview.cards.find((entry) => entry.driver === driver);
-          const amount = card?.headlinePercent;
-          const window = card?.primaryWindows.find((entry) => entry.percent === amount);
-          const low = amount != null && amount <= 25;
-          return (
-            <View key={driver} className="min-w-0 flex-1 gap-1.5">
-              <View className="flex-row items-center gap-1">
-                <ProviderIcon provider={driver} size={12} />
-                <RNText className="text-sm text-foreground-secondary">
-                  {["Claude", "Codex", "Gemini"][index]}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={props.onOpenUsage === undefined}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onOpenUsage?.();
+        }}
+        className="active:opacity-80"
+      >
+        <View className="flex-row gap-2.5 px-3.5 py-3">
+          {primaryCardByDriver.map(({ driver, card }, index) => {
+            const amount = card?.headlinePercent;
+            const window = card?.primaryWindows.find((entry) => entry.percent === amount);
+            const low = amount != null && amount <= 25;
+            const lowColor = amount != null && amount <= 15 ? tokens.bad : tokens.warn;
+            return (
+              <View key={driver} className="min-w-0 flex-1 gap-1.5">
+                <View className="flex-row items-center gap-1">
+                  <ProviderIcon provider={driver} size={12} />
+                  <RNText className="text-sm text-foreground-secondary">
+                    {primaryDisplayNames[index]}
+                  </RNText>
+                </View>
+                <RNText
+                  style={low ? { color: lowColor } : undefined}
+                  className={
+                    low ? "font-t3-semibold text-lg" : "font-t3-semibold text-lg text-foreground"
+                  }
+                >
+                  {amount == null ? gt("Unavailable") : `${amount}%`}{" "}
+                  <RNText className="font-sans text-xs text-foreground-muted">
+                    {window?.label}
+                  </RNText>
                 </RNText>
+                <View className="h-1 rounded-full bg-subtle-strong">
+                  {amount != null ? (
+                    <View
+                      style={{
+                        width: `${Math.min(100, Math.max(0, amount))}%`,
+                        ...(low ? { backgroundColor: lowColor } : null),
+                      }}
+                      className={low ? "h-1 rounded-full" : "h-1 rounded-full bg-foreground-muted"}
+                    />
+                  ) : null}
+                </View>
               </View>
-              <RNText
-                className={
-                  low
-                    ? "font-t3-semibold text-lg text-warning-foreground"
-                    : "font-t3-semibold text-lg text-foreground"
-                }
-              >
-                {amount == null ? gt("Unavailable") : `${amount}%`}{" "}
-                <RNText className="font-sans text-xs text-foreground-muted">{window?.label}</RNText>
-              </RNText>
-              <View className="h-1 rounded-full bg-subtle-strong">
-                {amount != null ? (
-                  <View
+            );
+          })}
+        </View>
+        {extraHttpCards.length > 0 || customApiSites.length > 0 ? (
+          <View className="gap-2 border-t border-border px-3.5 py-2.5">
+            {extraHttpCards.map((card) => {
+              const percent = card.headlinePercent;
+              const low = percent != null && percent <= 25;
+              const lowColor = percent != null && percent <= 15 ? tokens.bad : tokens.warn;
+              return (
+                <View key={card.id} className="flex-row items-center gap-2">
+                  <SymbolView name="server.rack" size={13} tintColorClassName="accent-icon-muted" />
+                  <RNText
+                    numberOfLines={1}
+                    className="min-w-0 shrink font-t3-medium text-xs text-foreground"
+                  >
+                    {card.title}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    className="min-w-0 flex-1 text-xs text-foreground-muted"
+                  >
+                    {card.accountCount > 1
+                      ? gt("{count} accounts", { count: card.accountCount })
+                      : (card.primaryWindows[0]?.label ?? "")}
+                  </RNText>
+                  <RNText
+                    style={[GLIMMER_TABULAR_NUM_STYLE, ...(low ? [{ color: lowColor }] : [])]}
                     className={
-                      low
-                        ? "h-1 rounded-full bg-warning-foreground"
-                        : "h-1 rounded-full bg-foreground-muted"
+                      low ? "font-t3-semibold text-xs" : "font-t3-medium text-xs text-foreground"
                     }
-                    style={{ width: `${Math.min(100, Math.max(0, amount))}%` }}
-                  />
-                ) : null}
-              </View>
-            </View>
-          );
-        })}
-      </View>
+                  >
+                    {percent == null ? (card.statusText ?? gt("Unavailable")) : `${percent}%`}
+                  </RNText>
+                </View>
+              );
+            })}
+            {customApiSites.map((site) => {
+              const valueLabel =
+                site.formattedAmount ??
+                (site.unlimited
+                  ? gt("Unlimited")
+                  : site.error
+                    ? gt("Error")
+                    : site.checking
+                      ? gt("Checking…")
+                      : gt("Unavailable"));
+              return (
+                <View key={site.key} className="flex-row items-center gap-2">
+                  <SymbolView name="cloud" size={13} tintColorClassName="accent-icon-muted" />
+                  <RNText
+                    numberOfLines={1}
+                    className="min-w-0 shrink font-t3-medium text-xs text-foreground"
+                  >
+                    {site.siteName}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    className="min-w-0 flex-1 text-xs text-foreground-muted"
+                  >
+                    {site.planName ?? site.host ?? gt("Custom API")}
+                  </RNText>
+                  <RNText
+                    style={GLIMMER_TABULAR_NUM_STYLE}
+                    className="font-t3-medium text-xs text-foreground"
+                  >
+                    {valueLabel}
+                  </RNText>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </Pressable>
     );
   }
   return (

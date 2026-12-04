@@ -94,6 +94,7 @@ export function mergeThreadAllSubagents(input: {
     EnvironmentId,
     ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>
   >;
+  readonly environmentLabels?: ReadonlyMap<EnvironmentId, string>;
 }): MergedThreadSubagents {
   const targetKey = scopedThreadKey(input.target.environmentId, input.target.threadId);
   const rolledBackRunIds = new Set(
@@ -132,7 +133,8 @@ export function mergeThreadAllSubagents(input: {
     const isRemote = shell.environmentId !== input.target.environmentId;
     const startedAt =
       parseDateTimeOrNull(shell.runtime?.activityStartedAt) ?? parseDateTimeOrNull(shell.createdAt);
-    const updatedAt = parseDateTimeOrNull(shell.updatedAt) ?? startedAt ?? DateTime.unsafeNow();
+    const updatedAt =
+      parseDateTimeOrNull(shell.updatedAt) ?? startedAt ?? DateTime.makeUnsafe(Date.now());
     const completedAt = isOrchestrationV2WorkActive(status)
       ? null
       : (parseDateTimeOrNull(shell.latestRun?.completedAt) ?? updatedAt);
@@ -149,7 +151,17 @@ export function mergeThreadAllSubagents(input: {
       providerThreadId: shell.activeProviderThreadId,
       childThreadId: shell.id,
       ...(isRemote
-        ? { remoteChild: { environmentId: shell.environmentId, threadId: shell.id } }
+        ? {
+            remoteChild: {
+              environmentId: shell.environmentId,
+              threadId: shell.id,
+              label:
+                input.environmentLabels?.get(shell.environmentId) ??
+                shell.linkOrigin?.label ??
+                String(shell.environmentId),
+              title: shell.title,
+            },
+          }
         : {}),
       nativeTaskRef: null,
       prompt: "",
@@ -161,8 +173,6 @@ export function mergeThreadAllSubagents(input: {
       startedAt,
       completedAt,
       updatedAt,
-      promptOmitted: false,
-      resultOmitted: false,
     });
   }
 

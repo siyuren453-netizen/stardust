@@ -25,7 +25,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { environmentThreadDetails } from "../../state/threads";
 import { useThreadShells } from "../../state/entities";
-import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -63,7 +63,7 @@ const EMPTY_MERGED_SUBAGENTS: MergedThreadSubagents = {
 export function useThreadAllSubagents(target: AgentsTarget | null): MergedThreadSubagents {
   const structure = useQuietThreadStructure(target);
   const shells = useThreadShells();
-  const { presentationById } = useEnvironments();
+  const presentationById = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   return useMemo(() => {
     if (target === null) return EMPTY_MERGED_SUBAGENTS;
     const providersByEnvironment = new Map(
@@ -72,11 +72,15 @@ export function useThreadAllSubagents(target: AgentsTarget | null): MergedThread
         entry.serverConfig?.providers ?? [],
       ]),
     );
+    const environmentLabels = new Map(
+      [...presentationById.entries()].map(([envId, entry]) => [envId, entry.entry.target.label]),
+    );
     return mergeThreadAllSubagents({
       target,
       projection: structure?.projection,
       threads: shells,
       providersByEnvironment,
+      environmentLabels,
     });
   }, [presentationById, shells, structure, target]);
 }

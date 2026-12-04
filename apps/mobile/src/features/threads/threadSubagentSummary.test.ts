@@ -19,14 +19,14 @@ import {
 } from "./threadSubagentSummary";
 
 function makeShell(
-  overrides: Partial<EnvironmentThreadShell> & { id: string },
+  overrides: Omit<Partial<EnvironmentThreadShell>, "id"> & { readonly id: string },
 ): EnvironmentThreadShell {
+  const threadId = ThreadId.make(overrides.id);
   return {
     environmentId: EnvironmentId.make("env-1"),
-    id: ThreadId.make(overrides.id),
     projectId: ProjectId.make("proj-1"),
     title: overrides.id,
-    modelSelection: { provider: "codex", instanceId: "codex-1" as never, model: "gpt-5" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex-1"), model: "gpt-5" },
     interactionMode: "default",
     runtimeMode: "full-access",
     branch: null,
@@ -34,9 +34,8 @@ function makeShell(
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
     archivedAt: null,
-    latestTurn: null,
     latestRun: null,
-    runtime: undefined,
+    runtime: null,
     hasPendingApprovals: false,
     hasPendingUserInput: false,
     hasActionableProposedPlan: false,
@@ -47,11 +46,10 @@ function makeShell(
       relationshipToParent: null,
       sideChat: false,
       workflowStep: false,
-      rootThreadId: ThreadId.make(overrides.id),
-      depth: 0,
+      rootThreadId: threadId,
     },
-    queuedMessages: [],
     ...overrides,
+    id: threadId,
   } as EnvironmentThreadShell;
 }
 
@@ -66,9 +64,15 @@ describe("threadSubagentSummary", () => {
         sideChat: false,
         workflowStep: false,
         rootThreadId: ThreadId.make("parent-1"),
-        depth: 1,
       },
-      runtime: { status: "running", activeRunId: "run-1" as never },
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-1"),
+        providerInstanceId: ProviderInstanceId.make("codex-1"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
     });
     const delegatedDone = makeShell({
       id: "sub-2",
@@ -82,11 +86,10 @@ describe("threadSubagentSummary", () => {
       id: "side-1",
       lineage: {
         parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "side_chat",
+        relationshipToParent: "fork",
         sideChat: true,
         workflowStep: false,
         rootThreadId: ThreadId.make("parent-1"),
-        depth: 1,
       },
     });
 
@@ -126,8 +129,6 @@ describe("threadSubagentSummary", () => {
       startedAt: DateTime.makeUnsafe("2026-01-01T00:01:00Z"),
       completedAt: DateTime.makeUnsafe("2026-01-01T00:02:00Z"),
       updatedAt: DateTime.makeUnsafe("2026-01-01T00:02:00Z"),
-      promptOmitted: false,
-      resultOmitted: false,
     };
     const rolledBackSub: OrchestrationV2Subagent = {
       ...oldSub,
@@ -145,7 +146,6 @@ describe("threadSubagentSummary", () => {
         sideChat: false,
         workflowStep: false,
         rootThreadId: parentId,
-        depth: 1,
       },
       updatedAt: "2026-01-01T00:02:00Z",
     });
@@ -200,7 +200,7 @@ describe("threadSubagentSummary", () => {
     expect(merged.totalCount).toBe(2);
     expect(merged.liveCount).toBe(1);
     expect(merged.subagents[0]?.title).toBe("远程委派任务");
-    expect(merged.subagents[0]?.remoteChild).toEqual({
+    expect(merged.subagents[0]?.remoteChild).toMatchObject({
       environmentId: remoteEnvId,
       threadId: ThreadId.make("remote-child-1"),
     });
