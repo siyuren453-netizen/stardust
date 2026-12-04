@@ -190,6 +190,16 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+export const getWindowMaximizedState = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_WINDOW_MAXIMIZED_STATE_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.getWindowMaximizedState")(function* () {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.currentMainOrFirst;
+    return Option.isSome(window) && window.value.isMaximized();
+  }),
+});
+
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
@@ -670,10 +680,7 @@ export const installLocalBootstrapForwarding = Effect.fn(
   const initialTokenWindow = tokenWindow(yield* Clock.currentTimeMillis);
   const nextTokenWindow = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const delayMs = Math.max(
-      1,
-      (tokenWindow(now) + 1) * DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - now,
-    );
+    const delayMs = Math.max(1, (tokenWindow(now) + 1) * DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - now);
     yield* Effect.sleep(delayMs);
     return yield* Clock.currentTimeMillis;
   });

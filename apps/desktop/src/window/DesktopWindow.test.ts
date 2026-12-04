@@ -41,6 +41,10 @@ vi.mock("electron", async (importOriginal) => ({
 }));
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
+import {
+  WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_MAXIMIZED_STATE_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
@@ -2217,6 +2221,56 @@ describe("DesktopWindow", () => {
             }),
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "broadcasts window maximized and fullscreen state changes across platforms and on load",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        fakeWindow.isMaximized.mockReturnValue(true);
+        fakeWindow.isFullScreen.mockReturnValue(false);
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const didFinishLoad = fakeWindow.webContentsListeners.get("did-finish-load");
+          assert.isDefined(didFinishLoad);
+          didFinishLoad?.();
+
+          const maximize = fakeWindow.windowListeners.get("maximize");
+          const unmaximize = fakeWindow.windowListeners.get("unmaximize");
+          const enterFullscreen = fakeWindow.windowListeners.get("enter-full-screen");
+          const leaveFullscreen = fakeWindow.windowListeners.get("leave-full-screen");
+          assert.isDefined(maximize);
+          assert.isDefined(unmaximize);
+          assert.isDefined(enterFullscreen);
+          assert.isDefined(leaveFullscreen);
+
+          maximize?.();
+          unmaximize?.();
+          enterFullscreen?.();
+          leaveFullscreen?.();
+
+          assert.deepEqual(fakeWindow.send.mock.calls, [
+            [WINDOW_MAXIMIZED_STATE_CHANNEL, true],
+            [WINDOW_FULLSCREEN_STATE_CHANNEL, false],
+            [WINDOW_MAXIMIZED_STATE_CHANNEL, true],
+            [WINDOW_MAXIMIZED_STATE_CHANNEL, false],
+            [WINDOW_FULLSCREEN_STATE_CHANNEL, true],
+            [WINDOW_FULLSCREEN_STATE_CHANNEL, false],
+          ]);
+        }).pipe(Effect.provide(layer));
       }),
   );
 });

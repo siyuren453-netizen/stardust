@@ -111,16 +111,17 @@ function readViewportWidth(): number {
   return window.innerWidth;
 }
 
-// Cache the synchronous fullscreen IPC read until subscription.
+// Cache synchronous window frame IPC reads until subscription.
 let windowFullscreenSnapshot: boolean | null = null;
+let windowMaximizedSnapshot: boolean | null = null;
 
-function macosDesktopBridge() {
-  if (!isElectron || !isMacPlatform(platformProfile.platform)) return null;
+function desktopWindowBridge() {
+  if (!isElectron) return null;
   return window.desktopBridge ?? null;
 }
 
 function subscribeToWindowFullscreen(onChange: () => void): () => void {
-  const bridge = macosDesktopBridge();
+  const bridge = desktopWindowBridge();
   if (
     typeof bridge?.getWindowFullscreenState !== "function" ||
     typeof bridge.onWindowFullscreenStateChange !== "function"
@@ -141,11 +142,40 @@ function subscribeToWindowFullscreen(onChange: () => void): () => void {
 
 function readWindowFullscreen(): boolean {
   if (windowFullscreenSnapshot === null) {
-    const getWindowFullscreenState = macosDesktopBridge()?.getWindowFullscreenState;
+    const getWindowFullscreenState = desktopWindowBridge()?.getWindowFullscreenState;
     windowFullscreenSnapshot =
       typeof getWindowFullscreenState === "function" ? getWindowFullscreenState() : false;
   }
   return windowFullscreenSnapshot;
+}
+
+function subscribeToWindowMaximized(onChange: () => void): () => void {
+  const bridge = desktopWindowBridge();
+  if (
+    typeof bridge?.getWindowMaximizedState !== "function" ||
+    typeof bridge.onWindowMaximizedStateChange !== "function"
+  ) {
+    return () => {};
+  }
+  const unsubscribe = bridge.onWindowMaximizedStateChange((maximized) => {
+    windowMaximizedSnapshot = maximized;
+    onChange();
+  });
+  // Sync state in case maximize/unmaximize completed before subscription mounted.
+  windowMaximizedSnapshot = bridge.getWindowMaximizedState();
+  return () => {
+    unsubscribe();
+    windowMaximizedSnapshot = null;
+  };
+}
+
+function readWindowMaximized(): boolean {
+  if (windowMaximizedSnapshot === null) {
+    const getWindowMaximizedState = desktopWindowBridge()?.getWindowMaximizedState;
+    windowMaximizedSnapshot =
+      typeof getWindowMaximizedState === "function" ? getWindowMaximizedState() : false;
+  }
+  return windowMaximizedSnapshot;
 }
 
 function readInitialThreadSidebarWidth(): number {
@@ -582,6 +612,8 @@ export function AppSidebarLayout({
     subscribeToWindowFullscreen,
     readWindowFullscreen,
   );
+  const isWindowMaximized = useSyncExternalStore(subscribeToWindowMaximized, readWindowMaximized);
+  const isWindowFrameRounded = isElectron && !isWindowFullscreen && !isWindowMaximized;
   const showMacosTrafficLightsInset = isMacosDesktop && !isWindowFullscreen;
   const windowControlsInsetStyle = (
     isMacosDesktop ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET } : {}
@@ -614,6 +646,7 @@ export function AppSidebarLayout({
         }}
         className="relative h-dvh! min-h-0!"
         data-glimmer-shell={showSidebar || undefined}
+        data-window-frame={isElectron ? (isWindowFrameRounded ? "rounded" : "flat") : undefined}
         data-has-activity-rail={showSidebar && !isMobileViewport ? "true" : undefined}
         data-utility-sidebar-hidden={isUtilitySidebarHidden ? "true" : undefined}
         data-macos-window-controls-inset={showMacosTrafficLightsInset ? "" : undefined}

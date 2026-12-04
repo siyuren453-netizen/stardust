@@ -117,7 +117,7 @@ describe("native fullscreen layout", () => {
         ).toBe(top);
       };
       assertLayout(0);
-      expect(notifyFullscreen !== undefined).toBe(platform === "MacIntel");
+      expect(notifyFullscreen !== undefined).toBe(true);
       await act(() => notifyFullscreen?.(true));
       assertLayout(fullscreenTop);
       expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
@@ -127,6 +127,54 @@ describe("native fullscreen layout", () => {
       assertLayout(0);
     },
   );
+
+  it("applies rounded window frame corners when unmaximized and clears them when maximized or fullscreen", async () => {
+    await page.viewport(1280, 800);
+    let notifyMaximized: ((maximized: boolean) => void) | undefined;
+    let notifyFullscreen: ((fullscreen: boolean) => void) | undefined;
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowFullscreenState: () => false,
+      getWindowMaximizedState: () => false,
+      onMenuAction: () => () => {},
+      onTrackpadScrollBegin: () => () => {},
+      onTrackpadScrollEnd: () => () => {},
+      onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => {
+        notifyFullscreen = listener;
+        return () => {
+          notifyFullscreen = undefined;
+        };
+      },
+      onWindowMaximizedStateChange: (listener: (maximized: boolean) => void) => {
+        notifyMaximized = listener;
+        return () => {
+          notifyMaximized = undefined;
+        };
+      },
+    });
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SidebarInset className="h-dvh" />
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    const main = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+
+    expect(wrapper.getAttribute("data-window-frame")).toBe("rounded");
+    expect(getComputedStyle(wrapper).borderRadius).toBe("10px");
+    expect(getComputedStyle(main).borderRadius).toBe("0px");
+
+    await act(() => notifyMaximized?.(true));
+    expect(wrapper.getAttribute("data-window-frame")).toBe("flat");
+    expect(getComputedStyle(wrapper).borderRadius).toBe("0px");
+
+    await act(() => notifyMaximized?.(false));
+    expect(wrapper.getAttribute("data-window-frame")).toBe("rounded");
+    expect(getComputedStyle(wrapper).borderRadius).toBe("10px");
+
+    await act(() => notifyFullscreen?.(true));
+    expect(wrapper.getAttribute("data-window-frame")).toBe("flat");
+    expect(getComputedStyle(wrapper).borderRadius).toBe("0px");
+  });
 });
 
 describe("shared desktop shell", () => {

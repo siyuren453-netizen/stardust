@@ -58,6 +58,25 @@ html:root:is(
   padding-bottom: var(--shell-footer-height);
   background: var(--glimmer-bg);
 }
+[data-glimmer-shell][data-window-frame="rounded"] {
+  border-radius: 10px;
+  overflow: hidden;
+}
+[data-glimmer-shell][data-window-frame="rounded"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border-radius: 10px;
+  border: 1px solid var(--glimmer-line-strong);
+  pointer-events: none;
+  z-index: 60;
+}
+[data-glimmer-shell][data-window-frame="flat"] {
+  border-radius: 0;
+}
+[data-glimmer-shell] [data-slot="sidebar-inset"] {
+  border-radius: 0;
+}
 [data-glimmer-shell] [data-slot="sidebar-container"] {
   height: auto;
   bottom: var(--shell-footer-height);
