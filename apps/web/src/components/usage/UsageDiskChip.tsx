@@ -6,14 +6,29 @@ import * as Option from "effect/Option";
 import { HardDriveIcon } from "lucide-react";
 
 import { useUiText } from "~/i18n/useUiText";
-import { platformProfile } from "~/lib/PlatformProfile";
 import { cn } from "~/lib/utils";
 import { formatBytes } from "../../lib/formatBytes";
 import { serverEnvironment } from "../../state/server";
 
-/** The one disk entry on the usage page: free space, linking to Settings → Storage & cleanup. */
-export function UsageDiskChip({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  return platformProfile.id === "mac" ? <MacUsageDiskChip environmentId={environmentId} /> : null;
+export function UsageDiskChip({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId | undefined;
+}) {
+  const t = useUiText();
+  return environmentId ? (
+    <MacUsageDiskChip environmentId={environmentId} />
+  ) : (
+    <Link
+      to="/metrics"
+      aria-label={t("Disk usage")}
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground"
+      data-testid="usage-disk-chip"
+    >
+      <HardDriveIcon className="size-3" />
+      {t("Disk usage")}
+    </Link>
+  );
 }
 
 function MacUsageDiskChip({ environmentId }: { readonly environmentId: EnvironmentId }) {

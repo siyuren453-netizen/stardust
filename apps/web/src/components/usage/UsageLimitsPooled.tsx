@@ -1,4 +1,4 @@
-import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
+import { formatProviderPlanName, formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { useMessages } from "gt-react";
 import "./limitsV9.css";
 import {
@@ -58,6 +58,7 @@ import {
   pooledQuotaForecastState,
   quotaReadingStale,
   quotaReadingLabel,
+  quotaPlanLabel,
   quotaWindowLabel,
   quotaForecast,
 } from "./usageQuotaPresentation";
@@ -269,7 +270,9 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {formatProviderPlanName(account.plan) ? (
-          <Row label={uiText("Subscription plan")}>{formatProviderPlanName(account.plan)}</Row>
+          <Row label={uiText("Subscription plan")}>
+            {quotaPlanLabel(formatProviderPlanName(account.plan) ?? "", uiText)}
+          </Row>
         ) : null}
         {where ? (
           <Row label={account.environments.length > 0 ? uiText("Signed in") : uiText("Via")}>
@@ -1068,7 +1071,10 @@ function PoolResetTray({
     ? resetPreviewOutcome(selectedMeta.scope, health?.gapMs ?? null)
     : null;
   const totalCount = credits?.availableCount ?? 0;
-  const plan = health?.plans.join(" / ") || formatProviderPlanName(account.plan) || "";
+  const plan = quotaPlanLabel(
+    health?.plans.join(" / ") || formatProviderPlanName(account.plan) || "",
+    uiText,
+  );
 
   const previewSummary = (() => {
     if (!preview || !selectedMeta) return null;
@@ -1759,7 +1765,7 @@ function qtSourceLabel(t: QuotaPanelTranslator): string {
   return t("Quota");
 }
 
-function HttpQuotaSourceCard({
+export function HttpQuotaSourceCard({
   source,
   now,
 }: {
@@ -1767,6 +1773,7 @@ function HttpQuotaSourceCard({
   readonly now: number;
 }) {
   const uiText = useUiText();
+  const messages = useMessages();
   const { locale, t } = useQuotaPanelText();
   const [expanded, setExpanded] = useState(false);
   const quotaAccounts = source.quotaAccounts ?? [];
@@ -1886,6 +1893,10 @@ function HttpQuotaSourceCard({
             );
           })}
         </div>
+      ) : source.error ? (
+        <p className="text-xs text-muted-foreground">
+          {uiText("Quota read failed")} · {formatUsageErrorForClient(source.error, messages)}
+        </p>
       ) : null}
 
       {multiAccount ? (
@@ -1979,7 +1990,7 @@ function HttpQuotaSourceCard({
   );
 }
 
-function HttpQuotaSourceCards({
+export function HttpQuotaSourceCards({
   sources,
   now,
 }: {

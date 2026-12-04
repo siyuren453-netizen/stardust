@@ -7,6 +7,7 @@ import {
   pooledQuotaForecastState,
   quotaForecast,
   quotaForecastState,
+  quotaPlanLabel,
   quotaWindowLabel,
   quotaReadingStale,
   quotaReadingLabel,
@@ -37,6 +38,12 @@ it("translates compound quota windows without losing the model name", () => {
   expect(quotaWindowLabel("Weekly · Fable", true)).toBe("本周 · Fable");
   expect(quotaWindowLabel("Gemini · 5-hour", true)).toBe("Gemini · 5 小时");
   expect(quotaWindowLabel("Claude & GPT (shared) · Weekly", true)).toBe("Claude/GPT 共用 · 本周");
+});
+
+it("localizes provider subscription names without changing the brand", () => {
+  using _locale = testUiLocale("zh-CN");
+  expect(quotaPlanLabel("ChatGPT Business Subscription")).toBe("ChatGPT 商业版订阅");
+  expect(quotaPlanLabel("Claude Pro Subscription")).toBe("Claude 专业版订阅");
 });
 
 it("rejects stale, missing and failed readings before forecasting", () => {

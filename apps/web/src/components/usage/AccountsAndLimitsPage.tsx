@@ -1,33 +1,50 @@
-import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+﻿import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  isProviderAvailable,
+  PROVIDER_DISPLAY_NAMES,
+  type EnvironmentId,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
+  collectHttpQuotaSources,
   remainingPercent,
   type LimitAccount,
 } from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
 import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { useMessages } from "gt-react";
+import { formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
+import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/CustomApiBalanceCard";
+import { CodexAutoSwitchSettingsCard } from "../../custom/CodexAutoSwitchControls";
+import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import {
+  buildSidebarHttpQuotaCards,
+  codexQuotaPool,
+  collectCustomApiBalanceProviders,
+  orderAccountQuotaWindows,
+} from "./quotaTopbarModel";
+import { resolveAccountUnavailableReason } from "./quotaPanelPresentation";
+import { quotaPlanLabel, summaryQuotaWindowLabel } from "./usageQuotaPresentation";
+import { HttpQuotaSourceCards } from "./UsageLimitsPooled";
+import { useQuotaRefresh } from "./useQuotaRefresh";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useUiText } from "../../i18n/useUiText";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
-import { WorkspaceThemeCards } from "../settings/WorkspaceThemeCards";
 import { PageTopBar } from "../shell/PageTopBar";
-import { WorkspaceTag } from "../shell/WorkspaceList";
 import { getUsageReturnThreadTarget } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import {
@@ -35,15 +52,63 @@ import {
   resolveProviderSelectionForEnvironment,
 } from "./UsageLimitsCompass";
 
+type AccountRow = Pick<
+  LimitAccount,
+  "key" | "driver" | "instances" | "displayName" | "email" | "plan" | "sourceLabel"
+> & {
+  readonly limits?: ServerProviderUsageLimits | undefined;
+  readonly provider?: ServerProvider;
+};
+
+function collectAccountRows(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+): AccountRow[] {
+  const accounts = collectLimitAccounts(presentations);
+  const providers = new Map<string, { environmentId: EnvironmentId; provider: ServerProvider }>(
+    [...presentations].flatMap(([environmentId, presentation]) =>
+      (presentation.serverConfig?.providers ?? []).map(
+        (provider) =>
+          [`${environmentId}:${provider.instanceId}`, { environmentId, provider }] as const,
+      ),
+    ),
+  );
+  const represented = new Set<string>();
+  const rows: AccountRow[] = accounts.map((account) => {
+    for (const instance of account.instances ?? []) {
+      represented.add(`${instance.environmentId}:${instance.instanceId}`);
+    }
+    const provider = providers.get(account.key)?.provider;
+    return provider ? { ...account, provider } : account;
+  });
+  for (const [key, { environmentId, provider }] of providers) {
+    if (represented.has(key) || !provider.enabled || !provider.installed) continue;
+    if (
+      !provider.usageLimits &&
+      !["codex", "claudeAgent", "antigravity", "cursor", "grok"].includes(provider.driver)
+    )
+      continue;
+    rows.push({
+      key,
+      driver: provider.driver,
+      instances: [{ environmentId, instanceId: provider.instanceId }],
+      displayName: provider.displayName ?? null,
+      email: provider.auth.email,
+      plan: provider.auth.label,
+      sourceLabel:
+        presentations.size > 1
+          ? (presentations.get(environmentId)?.entry.target.label ?? null)
+          : null,
+      limits: provider.usageLimits,
+      provider,
+    });
+  }
+  return rows;
+}
+
 function AccountMeter({ window }: { readonly window: ServerProviderUsageWindow }) {
-  const text = useUiText();
+  const { t } = useQuotaPanelText();
   const value = remainingPercent(window);
-  const label =
-    window.kind === "session"
-      ? text("5 hours")
-      : window.kind === "weekly"
-        ? text("This week")
-        : window.label;
+  const label = summaryQuotaWindowLabel(window, t);
   return (
     <div className="grid min-w-0 flex-1 gap-1 text-xs tabular-nums text-muted-foreground">
       <div className="flex justify-between gap-1">
@@ -73,17 +138,19 @@ function AccountMeter({ window }: { readonly window: ServerProviderUsageWindow }
 
 export function AccountsAndLimitsPage() {
   const text = useUiText();
+  const messages = useMessages();
+  const { t: quotaText } = useQuotaPanelText();
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const primary = usePrimaryEnvironment();
   const canAdd = useEnvironmentScope(primary?.environmentId ?? null, AuthProvidersManageScope);
   const canSetDefault = useEnvironmentScope(primary?.environmentId ?? null, AuthSettingsWriteScope);
   const updateSettings = useUpdateEnvironmentSettings(primary?.environmentId ?? null);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
-  const [refreshing, setRefreshing] = useState(false);
+  const { refresh, refreshing, failed } = useQuotaRefresh();
   const [adding, setAdding] = useState(false);
   const [switchFeedback, setSwitchFeedback] = useState<string | null>(null);
-  const accounts = collectLimitAccounts(presentations);
-  const groups = new Map<LimitAccount["driver"], LimitAccount[]>();
+  const accounts = collectAccountRows(presentations);
+  const groups = new Map<AccountRow["driver"], AccountRow[]>();
   for (const account of accounts) {
     const group = groups.get(account.driver);
     if (group) group.push(account);
@@ -101,41 +168,40 @@ export function AccountsAndLimitsPage() {
     explicitAccount ??
     threadAccount ??
     primary?.serverConfig?.settings.defaultModelSelection?.instanceId;
-  const autoSwitchEnabled = [...presentations.values()].some(
-    (presentation) => presentation.serverConfig?.settings.codexQuotaPoolEnabled,
+  const environmentId =
+    target?.kind === "server" ? target.threadRef.environmentId : (primary?.environmentId ?? null);
+  const codexPool = codexQuotaPool(presentations, environmentId, currentAccount, now);
+  const codexEnvironmentId = codexPool?.account.instances[0]?.environmentId ?? null;
+  const canSetCodexPool = useEnvironmentScope(codexEnvironmentId, AuthSettingsWriteScope);
+  const updateCodexPool = useUpdateEnvironmentSettings(codexEnvironmentId);
+  const httpSources = collectHttpQuotaSources(presentations);
+  const balances = collectCustomApiBalanceProviders(presentations, environmentId);
+  const balanceSummary = useAutoCustomApiBalances(balances);
+  const canRefresh = [...presentations].some(
+    ([id, presentation]) =>
+      presentation.connection.phase === "connected" &&
+      readEnvironmentScope(id, AuthProvidersManageScope),
   );
-  async function refresh() {
-    setRefreshing(true);
-    await Promise.allSettled(
-      [...presentations].flatMap(([environmentId, presentation]) =>
-        presentation.connection.phase === "connected"
-          ? [
-              refreshUsageLimits(environmentId, () =>
-                refreshProviders({ environmentId, input: {} }),
-              ),
-            ]
-          : [],
-      ),
-    );
-    setRefreshing(false);
-  }
+  const httpFailures = buildSidebarHttpQuotaCards(presentations, now).filter(
+    (card) => card.error && !httpSources.some((source) => `custom:${source.key}` === card.id),
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageTopBar
         title={text("Accounts and limits")}
-        tags={
-          autoSwitchEnabled ? (
-            <WorkspaceTag online>{text("Automatic quota switching is on")}</WorkspaceTag>
-          ) : undefined
-        }
         actions={
           <>
             <Button
               size="compact"
               variant="ghost-muted"
               aria-label={text("Refresh limits")}
-              disabled={refreshing}
-              onClick={() => void refresh()}
+              disabled={
+                (!canRefresh && balances.length === 0) || refreshing || balanceSummary.checking
+              }
+              onClick={() => {
+                void refresh();
+                balanceSummary.refresh();
+              }}
             >
               <RefreshCwIcon />
               <span className="max-sm:sr-only">{text("Refresh limits")}</span>
@@ -159,25 +225,27 @@ export function AccountsAndLimitsPage() {
           </h2>
           <Link
             to="/usage"
-            search={{ details: true }}
             className="text-xs text-muted-foreground underline-offset-4 hover:underline"
           >
             {text("Usage details")}
           </Link>
         </div>
+        {failed ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {text("Quota refresh failed; keeping previous data.")}
+          </p>
+        ) : null}
         <div className="grid gap-2.5">
           {[...groups].map(([driver, entries]) => {
             const service =
-              driver === "claudeAgent"
-                ? "Claude Code"
-                : driver === "codex"
-                  ? "Codex"
-                  : driver === "antigravity"
-                    ? "Antigravity"
-                    : driver;
-            const isSelected = (account: LimitAccount) =>
+              driver === "antigravity" ? "Gemini" : (PROVIDER_DISPLAY_NAMES[driver] ?? driver);
+            const isSelected = (account: AccountRow) =>
               currentAccount != null &&
-              account.instances?.some((instance) => instance.instanceId === currentAccount);
+              account.instances?.some(
+                (instance) =>
+                  instance.instanceId === currentAccount &&
+                  instance.environmentId === environmentId,
+              );
             // A service with one account always runs on it, so it is in use even when the
             // default selection points at another service.
             const currentKey =
@@ -202,7 +270,20 @@ export function AccountsAndLimitsPage() {
                 <div className="divide-y divide-border">
                   {entries.map((account) => {
                     const current = account.key === currentKey;
-                    const windows = account.limits.windows;
+                    const windows = orderAccountQuotaWindows(driver, account.limits?.windows ?? []);
+                    const unavailable = resolveAccountUnavailableReason({
+                      limits: account.limits,
+                      authStatus: account.provider?.auth.status,
+                      available: account.provider
+                        ? isProviderAvailable(account.provider)
+                        : undefined,
+                      message: account.provider?.message,
+                      unavailableReason: account.provider?.unavailableReason,
+                    });
+                    const quotaFailed = account.limits?.unavailable?.reason === "probeFailed";
+                    const reason = unavailable ? quotaText(unavailable.key) : text("No quota data");
+                    const rawReason =
+                      unavailable?.rawDetail ?? account.limits?.unavailable?.message;
                     const pool = { driver, accounts: [account] };
                     const selection =
                       primary &&
@@ -229,13 +310,10 @@ export function AccountsAndLimitsPage() {
                             <span className="truncate">
                               {account.displayName ?? account.email ?? service}
                             </span>
-                            {current ? (
-                              <WorkspaceTag>{text("Current account")}</WorkspaceTag>
-                            ) : null}
                           </div>
                           <p className="truncate text-xs text-muted-foreground">
                             {[
-                              account.plan,
+                              account.plan ? quotaPlanLabel(account.plan, text) : undefined,
                               account.email && account.email !== account.displayName
                                 ? account.email
                                 : undefined,
@@ -246,12 +324,21 @@ export function AccountsAndLimitsPage() {
                           </p>
                         </div>
                         <div className="flex gap-3">
-                          {windows.length ? (
+                          {windows.length && !unavailable && !quotaFailed ? (
                             windows
                               .slice(0, 2)
                               .map((window) => <AccountMeter key={window.id} window={window} />)
                           ) : (
-                            <p className="text-xs text-muted-foreground">{text("No quota data")}</p>
+                            <div className="min-w-0 text-xs text-muted-foreground">
+                              <p>{quotaFailed ? text("Quota read failed") : reason}</p>
+                              {rawReason ? (
+                                <p className="mt-1 break-words">
+                                  {formatUsageErrorForClient(rawReason, messages)}
+                                </p>
+                              ) : quotaFailed && unavailable ? (
+                                <p className="mt-1">{reason}</p>
+                              ) : null}
+                            </div>
                           )}
                         </div>
                         {current ? (
@@ -308,7 +395,25 @@ export function AccountsAndLimitsPage() {
             {switchFeedback}
           </p>
         ) : null}
-        <WorkspaceThemeCards />
+        {codexPool ? (
+          <CodexAutoSwitchSettingsCard
+            settings={codexPool.settings}
+            providers={codexPool.accounts.map(({ provider }) => provider)}
+            canWriteSettings={canSetCodexPool && codexPool.account.connected}
+            onUpdate={updateCodexPool}
+          />
+        ) : null}
+        <HttpQuotaSourceCards sources={httpSources} now={now} />
+        {httpFailures.map((source) => (
+          <section key={source.id} className="rounded-rail-item border border-border px-4 py-3">
+            <h2 className="text-sm font-semibold">{source.label}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {text("Quota read failed")} ·{" "}
+              {formatUsageErrorForClient(source.error ?? "", messages)}
+            </p>
+          </section>
+        ))}
+        {balances.length ? <CustomApiBalanceList providers={balances} /> : null}
       </div>
       {adding && primary ? (
         <AddProviderInstanceDialog

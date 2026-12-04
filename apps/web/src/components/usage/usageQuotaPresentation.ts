@@ -113,13 +113,14 @@ export function quotaReadingLabel(limits: ServerProviderUsageLimits | undefined)
   return copy("Last reading {time} · Forecast unavailable", { time: stamp });
 }
 
-export function quotaPlanLabel(plan: string) {
-  if (readUiLocale() !== "zh-CN") return plan;
+export function quotaPlanLabel(plan: string, text = copy) {
   return plan
-    .replace(/Subscription/gi, copy("Subscription"))
-    .replace(/Grok account/gi, copy("Grok account"))
-    .replace(/Google account/gi, copy("Google account."))
-    .replace(/ChatGPT Pro (\d+) Subscription/gi, copy("ChatGPT Pro $1 Subscription"));
+    .replace(/ChatGPT Business Subscription/gi, () => text("ChatGPT Business Subscription"))
+    .replace(/Claude Pro Subscription/gi, () => text("Claude Pro Subscription"))
+    .replace(/ChatGPT Pro (\d+) Subscription/gi, text("ChatGPT Pro $1 Subscription"))
+    .replace(/Subscription/gi, text("Subscription"))
+    .replace(/Grok account/gi, text("Grok account"))
+    .replace(/Google account/gi, text("Google account."));
 }
 
 /** Antigravity only exposes Gemini to T3. Keep the shared third-party bucket informational. */
