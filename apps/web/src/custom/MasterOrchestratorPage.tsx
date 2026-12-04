@@ -192,7 +192,7 @@ function rankBindableThreads(
   });
 }
 
-export function MasterOrchestratorPage() {
+export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t, locale } = useOrchestratorRoomsText();
   const { t: overviewText } = useOverviewText();
   const navigate = useNavigate();
@@ -654,40 +654,44 @@ export function MasterOrchestratorPage() {
   );
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      className={cn("min-h-0 overflow-hidden overscroll-y-none", embedded ? "flex-1" : "h-dvh")}
+    >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader
-          electron={isElectron}
-          showQuota={false}
-          className="relative z-20 gap-2 border-b sm:gap-3"
-        >
-          <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
-            <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-              <CompassIcon aria-hidden className="size-4 shrink-0 text-primary" />
-              <span className="truncate">{t("Master orchestrator")}</span>
-            </h1>
-            <span className="shrink-0">
-              <Badge size="sm" variant={pinnedBinding !== null ? "success" : "secondary"}>
-                {pinnedBinding !== null ? t("Bound status") : t("Unbound status")}
-              </Badge>
-            </span>
-          </div>
+        {!embedded ? (
+          <WorkspacePageHeader
+            electron={isElectron}
+            showQuota={false}
+            className="relative z-20 gap-2 border-b sm:gap-3"
+          >
+            <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+              <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+                <CompassIcon aria-hidden className="size-4 shrink-0 text-primary" />
+                <span className="truncate">{t("Master orchestrator")}</span>
+              </h1>
+              <span className="shrink-0">
+                <Badge size="sm" variant={pinnedBinding !== null ? "success" : "secondary"}>
+                  {pinnedBinding !== null ? t("Bound status") : t("Unbound status")}
+                </Badge>
+              </span>
+            </div>
 
-          <div className="flex h-full shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
-            <Button size="xs" variant="outline" onClick={() => void navigate({ href: "/rooms" })}>
-              <MessagesSquareIcon aria-hidden />
-              <span>{t("Group chat rooms")}</span>
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => void navigate({ href: "/overview" })}
-            >
-              <LayoutGridIcon aria-hidden />
-              <span className="hidden sm:inline">{overviewText("Panoramic board")}</span>
-            </Button>
-          </div>
-        </WorkspacePageHeader>
+            <div className="flex h-full shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
+              <Button size="xs" variant="outline" onClick={() => void navigate({ href: "/rooms" })}>
+                <MessagesSquareIcon aria-hidden />
+                <span>{t("Group chat rooms")}</span>
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => void navigate({ href: "/overview" })}
+              >
+                <LayoutGridIcon aria-hidden />
+                <span className="hidden sm:inline">{overviewText("Panoramic board")}</span>
+              </Button>
+            </div>
+          </WorkspacePageHeader>
+        ) : null}
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-4 sm:px-6 sm:py-5">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 pb-safe sm:gap-5">

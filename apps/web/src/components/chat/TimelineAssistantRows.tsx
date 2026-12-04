@@ -1,3 +1,4 @@
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { useUiText } from "~/i18n/useUiText";
 import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
@@ -28,6 +29,9 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CrossModelTurnFooter } from "../../custom/CrossModelTurnFooter";
+
+// The product name labels replies with no named assistant; brand names stay untranslated.
+const FALLBACK_AUTHOR = "Stardust";
 
 function AutomaticMessageDisclosure({
   enabled,
@@ -62,6 +66,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !keepAliveHidden && row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
+  const author =
+    (row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
+    ctx.assistantName ||
+    FALLBACK_AUTHOR;
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
@@ -69,11 +77,29 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 text-sm leading-relaxed [&_.chat-markdown]:text-sm [&_.chat-markdown]:leading-relaxed">
-        <MessageAuthorHeading>
-          {(row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
-            ctx.assistantName ||
-            "Stardust"}
-        </MessageAuthorHeading>
+        <MessageAuthorHeading>{author}</MessageAuthorHeading>
+        {ctx.assistantResponseAvatar ? (
+          <div aria-hidden className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+            {ctx.assistantResponseAvatar}
+            <span className="font-semibold text-foreground">{author}</span>
+            {ctx.assistantResponseModel ? (
+              <>
+                <span>
+                  {formatModelSlugName(ctx.assistantResponseModel.model)}
+                  {ctx.assistantResponseModel.options
+                    ?.filter((option) => option.id === "reasoningEffort")
+                    .map((option) => " \u00b7 " + String(option.value))}
+                </span>
+                <time dateTime={row.message.createdAt}>
+                  {new Intl.DateTimeFormat(undefined, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }).format(new Date(row.message.createdAt))}
+                </time>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}
@@ -139,7 +165,7 @@ export function SentMessageTimelineRow({
 
   return (
     <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>Stardust</MessageAuthorHeading>
+      <MessageAuthorHeading>{FALLBACK_AUTHOR}</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}

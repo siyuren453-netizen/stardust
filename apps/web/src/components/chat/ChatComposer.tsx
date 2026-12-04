@@ -1,5 +1,6 @@
 import type { ProviderApprovalDecision } from "@t3tools/contracts";
 import { ComposerApprovalDock } from "./ComposerApprovalDock";
+import { AssistantWorkspaceContext } from "../../custom/assistantWorkspaceContext";
 import { m } from "~/i18n/messages";
 import { useUiText } from "~/i18n/useUiText";
 import { DraftPersistenceNotice } from "./DraftPersistenceNotice";
@@ -2843,6 +2844,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const assistantWorkspace = use(AssistantWorkspaceContext);
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -4188,7 +4190,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
                               ? uiText("Enable a provider in Settings to send a message")
-                              : (offeredPromptSuggestion ??
+                              : (assistantWorkspace?.composerPlaceholder ??
+                                offeredPromptSuggestion ??
                                 (isMobileViewport
                                   ? gt("Tell Stardust your idea...")
                                   : uiText(DEFAULT_COMPOSER_PLACEHOLDER)))
@@ -4279,6 +4282,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <div data-composer-attach-slot="true" className="flex shrink-0 items-center">
                     {composerAttachButton}
                   </div>
+                ) : null}
+                {!dictationTakesFooter && assistantWorkspace?.liveToggle ? (
+                  <div className="flex shrink-0 items-center">{assistantWorkspace.liveToggle}</div>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"

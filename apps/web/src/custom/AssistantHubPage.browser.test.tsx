@@ -1,3 +1,5 @@
+import { use } from "react";
+import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -30,11 +32,29 @@ vi.mock("../components/ThreadRouteView", () => ({
   ThreadRouteView: ({
     assistantConversation,
   }: {
-    assistantConversation: { header: React.ReactNode };
-  }) => assistantConversation.header,
+    assistantConversation: { header: React.ReactNode; commands?: React.ReactNode };
+  }) => (
+    <>
+      {assistantConversation.header}
+      {assistantConversation.commands}
+      {use(AssistantWorkspaceContext)?.liveToggle}
+    </>
+  ),
   useOpenThreadFamily: (ref: unknown) => {
     mountSpy(ref);
   },
+}));
+
+vi.mock("../state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/entities")>()),
+  useProjects: () => [
+    {
+      id: ProjectId.make("release"),
+      environmentId: EnvironmentId.make("remote"),
+      title: "Release",
+    },
+    { id: ProjectId.make("build"), environmentId: EnvironmentId.make("env-local"), title: "Build" },
+  ],
 }));
 
 vi.mock("./ThreadSwarmBoardDrawer", () => ({ ThreadSwarmBoardDrawer: () => null }));
@@ -58,7 +78,8 @@ vi.mock("../state/threads", async (importOriginal) => {
   };
 });
 
-import { AssistantHubPage, TaskFamilyState } from "./AssistantHubPage";
+import { TaskFamilyState } from "./AssistantHubPage";
+import { AssistantSecondaryNav } from "../components/shell/secondary/AssistantSecondaryNav";
 import { AssistantConversation } from "./AssistantConversation";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { createAssistantPreset } from "./assistantHub.logic";
@@ -190,16 +211,16 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
   try {
     await using screen = await render(show([approval, failure]));
     const situation = screen.getByRole("group", { name: "Cross-project status" });
-    await expect.element(situation.getByText(/Waiting for you\s*1/)).toBeVisible();
-    await expect.element(situation.getByText(/In progress\s*0/)).toBeVisible();
-    await expect.element(situation.getByText(/Error\s*1/)).toBeVisible();
+    await expect.element(situation.getByText(/1 approvals/)).toBeVisible();
+    await expect.element(situation.getByText(/1 errors/)).toBeVisible();
     await expect
-      .element(situation.getByRole("link", { name: "Open overview" }))
+      .element(situation.getByRole("link", { name: "Overview" }))
       .toHaveAttribute("href", "/overview");
 
     await screen.rerender(show([approval]));
-    await expect.element(situation.getByText(/Error\s*0/)).toBeVisible();
-    await situation.getByRole("button", { name: "Quick instructions" }).click();
+    await expect.element(situation.getByText(/1 errors/)).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Include live situation" }).click();
+    await screen.getByRole("button", { name: "Templates" }).click();
     await page.getByRole("button", { name: "Summarize cross-project progress" }).click();
     expect(store.getComposerDraft(ref)?.prompt).toMatch(/^My existing draft[\s\S]*Release review/);
   } finally {
@@ -208,13 +229,13 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
 });
 
 it("exposes group chat rooms and delegated tasks directly in the assistant list", async () => {
-  await using screen = await render(<AssistantHubPage />, { router: "/bots" });
+  await using screen = await render(<AssistantSecondaryNav />, { router: "/bots" });
   await expect
     .element(screen.getByRole("link", { name: "Group chat rooms" }))
     .toHaveAttribute("href", "/rooms");
-  await screen.getByRole("button", { name: "Delegated tasks" }).click();
+  await screen.getByRole("button", { name: "Tasks filter" }).click();
   await expect
-    .element(screen.getByRole("button", { name: "Delegated tasks", pressed: true }))
+    .element(screen.getByRole("button", { name: "Tasks filter", pressed: true }))
     .toBeVisible();
 });
 

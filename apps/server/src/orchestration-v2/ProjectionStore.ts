@@ -2005,6 +2005,12 @@ export function threadShellFromProjection(
             ...(projection.thread.assistantProfile.preset === undefined
               ? {}
               : { preset: projection.thread.assistantProfile.preset }),
+            ...(projection.thread.assistantProfile.avatarPreset === undefined
+              ? {}
+              : { avatarPreset: projection.thread.assistantProfile.avatarPreset }),
+            ...(projection.thread.assistantProfile.allowDelegation === undefined
+              ? {}
+              : { allowDelegation: projection.thread.assistantProfile.allowDelegation }),
           },
         }),
     ...(projection.thread.assistantConversationOf === undefined
@@ -2344,6 +2350,12 @@ function shellFromState(input: {
             ...(input.state.thread.assistantProfile.preset === undefined
               ? {}
               : { preset: input.state.thread.assistantProfile.preset }),
+            ...(input.state.thread.assistantProfile.avatarPreset === undefined
+              ? {}
+              : { avatarPreset: input.state.thread.assistantProfile.avatarPreset }),
+            ...(input.state.thread.assistantProfile.allowDelegation === undefined
+              ? {}
+              : { allowDelegation: input.state.thread.assistantProfile.allowDelegation }),
           },
         }),
     ...(input.state.thread.assistantConversationOf === undefined

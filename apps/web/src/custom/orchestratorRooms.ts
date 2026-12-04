@@ -52,6 +52,7 @@ export interface GroupRoomParticipant {
   readonly model: string;
   readonly rolePrompt: string;
   readonly threadRef?: GroupRoomThreadBinding | undefined;
+  readonly assistantRef?: GroupRoomThreadBinding | undefined;
 }
 
 export interface GroupRoomMessage {
@@ -360,6 +361,7 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
   const rawHandle = typeof record.handle === "string" ? record.handle : "";
   const handle = normalizeParticipantHandle(rawHandle, name);
   const rolePrompt = typeof record.rolePrompt === "string" ? record.rolePrompt.trim() : "";
+  const assistantRef = sanitizeRoomThreadRef(record.assistantRef);
   const threadRef = sanitizeRoomThreadRef(record.threadRef);
 
   return Object.freeze({
@@ -369,6 +371,7 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     providerInstanceId,
     model,
     rolePrompt,
+    ...(assistantRef === undefined ? {} : { assistantRef }),
     ...(threadRef !== undefined ? { threadRef } : {}),
   });
 }
@@ -1156,6 +1159,7 @@ export function addGroupRoomParticipant(
     readonly handle?: string | undefined;
     readonly providerInstanceId: string;
     readonly model: string;
+    readonly assistantRef?: GroupRoomThreadBinding | undefined;
     readonly rolePrompt?: string | undefined;
   },
 ): GroupRoomParticipant | null {
@@ -1171,6 +1175,7 @@ export function addGroupRoomParticipant(
       handle: input.handle ?? "",
       providerInstanceId: input.providerInstanceId,
       model: input.model,
+      assistantRef: input.assistantRef,
       rolePrompt: input.rolePrompt ?? "",
     },
     room.participants.length,

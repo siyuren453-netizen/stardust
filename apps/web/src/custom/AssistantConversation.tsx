@@ -5,11 +5,14 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  Settings2Icon,
+  ZapIcon,
   BookOpenIcon,
   CheckIcon,
   EllipsisIcon,
@@ -27,7 +30,14 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover"
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { isElectron } from "../env";
+import { PageTopBar } from "../components/shell/PageTopBar";
+import {
+  Dialog,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../components/ui/dialog";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn, newThreadId } from "../lib/utils";
 import { useProjects } from "../state/entities";
@@ -36,8 +46,10 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
-import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
+import { AssistantMaterialsDialog } from "./AssistantSettingsDialog";
+import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
+import { MasterOrchestratorPage } from "./MasterOrchestratorPage";
 import { useAssistantText } from "./i18n/assistantText";
 import { appendComposerSnippet } from "./activeComposerRegistry";
 import { summarizePersonalActiveThreads } from "./activeThreadStatus";
@@ -48,116 +60,274 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 const idleFamilyAtom = Atom.make(AsyncResult.initial<never, never>());
 const HISTORY_PAGE_SIZE = 20;
 
-function ButlerSituation({
+type AssistantTask = { thread: EnvironmentThreadShell; assistant: EnvironmentThreadShell };
+
+function ButlerTaskList({ tasks }: { tasks: readonly AssistantTask[] }) {
+  const t = useAssistantText();
+  const complete = tasks.filter(
+    ({ thread }) => classifyPanoramicThreadStatus(thread)?.column === "done",
+  ).length;
+  const running = tasks.filter(
+    ({ thread }) => classifyPanoramicThreadStatus(thread)?.column === "running",
+  ).length;
+  if (!tasks.length) return null;
+  return (
+    <section className="my-2 rounded-lg border border-border text-stardust-body">
+      <div className="flex min-h-7.5 flex-wrap items-center justify-between gap-x-2 border-b border-border px-3">
+        <h2 className="font-medium">
+          {t("{count} tasks delegated", { count: String(tasks.length) })}
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {t("{count} complete", { count: String(complete) })} ·{" "}
+          {t("{count} running", { count: String(running) })}
+        </p>
+      </div>
+      {tasks.map(({ thread, assistant }) => {
+        const status = classifyPanoramicThreadStatus(thread)?.column;
+        const ring =
+          status === "running"
+            ? "running"
+            : status === "needs_you"
+              ? "waiting"
+              : status === "error"
+                ? "error"
+                : "idle";
+        return (
+          <div
+            key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+            className="grid grid-cols-[22px_auto_minmax(0,1fr)_auto] items-center gap-2.5 border-border px-3 py-1.75 not-last:border-b"
+          >
+            <AssistantAvatar
+              preset={
+                assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset
+              }
+              seed={assistant.id}
+              size="sm"
+              statusRing={ring}
+              className="size-5.5"
+            />
+            <strong className="max-w-28 truncate font-medium">{assistant.title}</strong>
+            <span className="truncate text-muted-foreground">{thread.title}</span>
+            <div className="flex flex-wrap justify-end gap-2 text-xs">
+              <span
+                className={cn(
+                  "whitespace-nowrap",
+                  ring === "error"
+                    ? "text-destructive"
+                    : ring === "waiting"
+                      ? "text-warning-foreground"
+                      : status === "done"
+                        ? "text-success-foreground"
+                        : "text-muted-foreground",
+                )}
+              >
+                {t(
+                  ring === "running"
+                    ? "Running"
+                    : ring === "waiting"
+                      ? "Waiting"
+                      : ring === "error"
+                        ? "Error"
+                        : "Completed",
+                )}
+              </span>
+              <Link
+                className="text-primary hover:underline"
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+              >
+                {t(status === "done" ? "Open task" : "View task")}
+              </Link>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function ButlerWorkspace({
   threads,
   threadRef,
   canOperate,
+  children,
 }: {
   threads: readonly EnvironmentThreadShell[];
   threadRef: ScopedThreadRef;
   canOperate: boolean;
+  children: (slots: { situation: React.ReactNode; commands: React.ReactNode }) => React.ReactNode;
 }) {
   const t = useAssistantText();
-  const { t: orchestratorText, locale } = useOrchestratorRoomsText();
-  const projects = useProjects();
+  const { t: roomText, locale } = useOrchestratorRoomsText();
+  const projects = useProjects().filter((project) => !project.archivedAt);
   const { templates } = useMasterOrchestratorState();
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const archivedProjectKeys = new Set(
-    projects
-      .filter((project) => project.archivedAt != null)
-      .map((project) => `${project.environmentId}:${project.id}`),
+  const [includeLive, setIncludeLive] = useState(true);
+  const projectsByKey = new Map(
+    projects.map((project) => [scopeProjectKey(project.environmentId, project.id), project]),
   );
   const active = summarizePersonalActiveThreads(
-    threads.filter(
-      (thread) => !archivedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+    threads.filter((thread) =>
+      projectsByKey.has(scopeProjectKey(thread.environmentId, thread.projectId)),
     ),
   );
-  const counts = [
-    {
-      label: t("Waiting for you"),
-      count: active.attention.length,
-      tone: "text-warning-foreground",
-    },
-    { label: t("In progress"), count: active.running.length, tone: "text-(--glimmer-lamp-text)" },
-    { label: t("Error"), count: active.error.length, tone: "text-destructive" },
-  ];
-
-  return (
+  const situation = {
+    runningCount: active.running.length,
+    attentionCount: active.attention.length,
+    errorCount: active.error.length,
+    items: active.ordered.map(({ thread, status }) => ({
+      kind: status.kind,
+      projectTitle:
+        projectsByKey.get(scopeProjectKey(thread.environmentId, thread.projectId))?.title ??
+        roomText("No project"),
+      threadTitle: thread.title || roomText("Untitled thread"),
+    })),
+  };
+  const insert = (text: string) => {
+    const store = useComposerDraftStore.getState();
+    const existing = store.getComposerDraft(threadRef)?.prompt ?? "";
+    store.setPrompt(threadRef, appendComposerSnippet(existing, text));
+  };
+  const situationBar = (
     <div
       role="group"
       aria-label={t("Cross-project status")}
-      className="flex min-h-9 w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-y border-(--glimmer-line) py-1 text-2xs [-webkit-app-region:no-drag] sm:gap-x-4"
+      className="flex h-9 shrink-0 items-center gap-3.5 border-b border-border px-4.5 text-xs text-muted-foreground"
     >
-      <div className="flex items-center gap-2 sm:gap-3">
-        {counts.map(({ label, count, tone }) => (
-          <span
-            key={label}
-            className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground"
-          >
-            {label}
-            <span className={cn("font-semibold tabular-nums", count > 0 && tone)}>{count}</span>
-          </span>
-        ))}
+      <span className="shrink-0">{t("Cross-project status")}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-3.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+        {projects.map((project) => {
+          const belongs = ({ thread }: (typeof active.ordered)[number]) =>
+            thread.projectId === project.id && thread.environmentId === project.environmentId;
+          const attention = active.attention.filter(belongs).length;
+          const errors = active.error.filter(belongs).length;
+          const running = active.running.filter(belongs).length;
+          if (attention + errors + running === 0) return null;
+          return (
+            <span
+              key={scopeProjectKey(project.environmentId, project.id)}
+              className="inline-flex shrink-0 items-center gap-1.5"
+            >
+              <FolderIcon className="size-3.5" aria-hidden />
+              {project.title}
+              {attention > 0 ? (
+                <span className="text-warning-foreground">
+                  {t("{count} approvals", { count: String(attention) })}
+                </span>
+              ) : null}
+              {errors > 0 ? (
+                <span className="text-destructive">
+                  {t("{count} errors", { count: String(errors) })}
+                </span>
+              ) : null}
+              {running > 0 ? <span>{t("{count} running", { count: String(running) })}</span> : null}
+            </span>
+          );
+        })}
       </div>
-      <div className="flex items-center gap-2 border-s border-(--glimmer-line) ps-2">
-        <Link
-          to="/overview"
-          className="whitespace-nowrap font-medium text-primary hover:underline focus-visible:underline"
-        >
-          {t("Open overview")}
-        </Link>
-        {canOperate && templates.length > 0 ? (
-          <Popover open={templatesOpen} onOpenChange={setTemplatesOpen}>
-            <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
-              {t("Quick instructions")}
-              <ChevronDownIcon aria-hidden />
-            </PopoverTrigger>
-            <PopoverPopup align="end" width="sm" padding="compact">
-              <div className="grid gap-1">
-                {templates.map((template) => (
-                  <Button
-                    key={template.id}
-                    variant="ghost"
-                    onClick={() => {
-                      const projectTitles = new Map(
-                        projects.map((project) => [
-                          `${project.environmentId}:${project.id}`,
-                          project.title,
-                        ]),
-                      );
-                      const prompt = buildOrchestratorDispatchPrompt({
-                        templateContent: template.content,
-                        includeSituationContext: template.includeSituationContext,
-                        locale,
-                        situation: {
-                          runningCount: active.running.length,
-                          attentionCount: active.attention.length,
-                          errorCount: active.error.length,
-                          items: active.ordered.map(({ thread, status }) => ({
-                            kind: status.kind,
-                            projectTitle:
-                              projectTitles.get(`${thread.environmentId}:${thread.projectId}`) ??
-                              orchestratorText("No project"),
-                            threadTitle: thread.title.trim() || orchestratorText("Untitled thread"),
-                          })),
-                        },
-                      });
-                      const store = useComposerDraftStore.getState();
-                      const existing = store.getComposerDraft(threadRef)?.prompt ?? "";
-                      store.setPrompt(threadRef, appendComposerSnippet(existing, prompt));
-                      setTemplatesOpen(false);
-                    }}
-                  >
-                    {template.title}
-                  </Button>
-                ))}
-              </div>
-            </PopoverPopup>
-          </Popover>
-        ) : null}
-      </div>
+      <Link
+        to="/overview"
+        className="inline-flex shrink-0 items-center gap-0.5 hover:text-foreground"
+      >
+        {t("Overview")}
+        <ChevronRightIcon className="size-3" />
+      </Link>
     </div>
   );
+  const commands = (
+    <div className="mb-2 flex gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+      {(
+        [
+          "Split up and delegate in parallel",
+          "Check project blockers",
+          "Start a group discussion",
+        ] as const
+      ).map((key) => (
+        <Button
+          key={key}
+          size="xs-pill"
+          variant="outline"
+          disabled={!canOperate}
+          onClick={() => insert(t(key))}
+        >
+          {t(key)}
+        </Button>
+      ))}
+      <Popover>
+        <PopoverTrigger render={<Button size="xs-pill" variant="outline" />}>
+          <PlusIcon />
+          {t("Templates")}
+        </PopoverTrigger>
+        <PopoverPopup align="start" width="sm" padding="compact">
+          <div className="grid gap-1">
+            {templates.map((template) => (
+              <Button
+                key={template.id}
+                variant="ghost"
+                disabled={!canOperate}
+                onClick={() =>
+                  insert(
+                    buildOrchestratorDispatchPrompt({
+                      templateContent: template.content,
+                      includeSituationContext: template.includeSituationContext && !includeLive,
+                      locale,
+                      situation,
+                    }),
+                  )
+                }
+              >
+                {template.title}
+              </Button>
+            ))}
+            <Dialog>
+              <DialogTrigger render={<Button variant="outline" />}>
+                <Settings2Icon />
+                {t("Orchestrator binding")}
+              </DialogTrigger>
+              <DialogPopup className="h-[min(85dvh,48rem)] sm:max-w-3xl">
+                <DialogHeader>
+                  <DialogTitle>{t("Orchestrator binding")}</DialogTitle>
+                </DialogHeader>
+                <MasterOrchestratorPage embedded />
+              </DialogPopup>
+            </Dialog>
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </div>
+  );
+  return (
+    <AssistantWorkspaceContext
+      value={{
+        composerPlaceholder: t("Ask the butler directly, Enter to send"),
+        liveContext: includeLive
+          ? buildOrchestratorDispatchPrompt({
+              templateContent: "",
+              includeSituationContext: true,
+              locale,
+              situation,
+            })
+          : undefined,
+        liveToggle: (
+          <Button
+            size="xs"
+            variant={includeLive ? "secondary" : "ghost-muted"}
+            aria-pressed={includeLive}
+            disabled={!canOperate}
+            onClick={() => setIncludeLive(!includeLive)}
+          >
+            <ZapIcon />
+            {t("Include live situation")}
+          </Button>
+        ),
+      }}
+    >
+      {children({ situation: situationBar, commands })}
+    </AssistantWorkspaceContext>
+  );
+}
+
+function scopeProjectKey(environmentId: string, projectId: string) {
+  return environmentId + ":" + projectId;
 }
 
 export function AssistantConversation({
@@ -167,6 +337,7 @@ export function AssistantConversation({
   isDefault,
   supported,
   situationThreads,
+  delegatedTasks = [],
   canOperate,
   onBack,
   onSelect,
@@ -177,6 +348,7 @@ export function AssistantConversation({
   isDefault: boolean;
   supported: boolean;
   situationThreads?: readonly EnvironmentThreadShell[] | undefined;
+  delegatedTasks?: readonly AssistantTask[];
   canOperate: boolean;
   onBack?: (() => void) | undefined;
   onSelect: (id: ThreadId) => void;
@@ -188,13 +360,14 @@ export function AssistantConversation({
     (settings) => settings.timestampFormat,
   );
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
-  const [dialog, setDialog] = useState<"materials" | "settings" | null>(null);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const profile = assistant.assistantProfile;
-  const preset = profile?.kind === "butler" ? "butler" : profile?.preset;
+  const preset = profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
   const showMenu = menuOpen && !keepAliveHidden;
   const loadFamily = showMenu || selectedId !== undefined;
   useOpenThreadFamily(
@@ -254,261 +427,278 @@ export function AssistantConversation({
           : "idle";
 
   const header = (
-    <header
-      data-assistant-conversation-header=""
-      className={cn(
-        "relative z-20 flex shrink-0 flex-col items-center px-3 sm:px-5",
-        isElectron && !keepAliveHidden && "drag-region",
-        isElectron && "wco:pr-(--workspace-native-controls-inset)",
-      )}
-    >
-      <div
-        data-assistant-conversation-header-row=""
-        className="relative flex min-h-[var(--workspace-topbar-height)] w-full items-stretch justify-center"
-      >
-        {onBack ? (
-          <div className="absolute inset-y-0 start-0 flex h-full items-center [-webkit-app-region:no-drag]">
+    <PageTopBar
+      title={
+        <span data-assistant-conversation-header="" className="flex min-w-0 items-center gap-2">
+          {onBack ? (
             <Button
-              size="icon-sm-pill"
+              size="icon-xs"
               variant="ghost-muted"
               aria-label={t("Back to assistants")}
               onClick={onBack}
             >
               <ArrowLeftIcon />
             </Button>
-          </div>
-        ) : null}
-
-        <div className="flex max-w-[min(22rem,calc(100%-5.5rem))] items-center py-1 [-webkit-app-region:no-drag]">
-          <div className="inline-flex max-w-full items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) py-1 ps-1.5 pe-1.5 shadow-2xs">
-            <AssistantAvatar
-              preset={preset}
-              seed={assistant.id}
-              size="sm"
-              mood={activeMood}
-              pokeable
-            />
-            <Popover
-              open={showMenu}
-              onOpenChange={(open) => {
-                if (open) setHistoryLimit(HISTORY_PAGE_SIZE);
-                setMenuOpen(open);
-              }}
+          ) : null}
+          <AssistantAvatar
+            preset={preset}
+            seed={assistant.id}
+            size="sm"
+            mood={activeMood}
+            statusRing={activeMood === "working" ? "running" : activeMood}
+          />
+          <Popover
+            open={showMenu}
+            onOpenChange={(open) => {
+              if (open) setHistoryLimit(HISTORY_PAGE_SIZE);
+              setMenuOpen(open);
+            }}
+          >
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={t("Assistant options")}
+                  className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+                />
+              }
             >
-              <PopoverTrigger
-                render={
+              <span className="truncate">{assistant.title}</span>
+              <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+            </PopoverTrigger>
+            <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
+                  <AssistantAvatar
+                    preset={preset}
+                    seed={assistant.id}
+                    size="sm"
+                    mood={activeMood}
+                    hideStatusDot
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
+                        {assistant.title}
+                      </span>
+                      {isDefault ? (
+                        <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
+                          {t("Primary")}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="truncate text-2xs text-(--glimmer-t3)">
+                      {formatModelSlugName(active.modelSelection.model)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
                   <button
                     type="button"
-                    aria-label={t("Assistant options")}
-                    className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-sm font-medium tracking-tight text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-              >
-                <span className="truncate">{assistant.title}</span>
-                <EllipsisIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-              </PopoverTrigger>
-              <PopoverPopup
-                align="center"
-                side="bottom"
-                width="sm"
-                padding="compact"
-                sideOffset={8}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
-                    <AssistantAvatar
-                      preset={preset}
-                      seed={assistant.id}
-                      size="sm"
-                      mood={activeMood}
-                      hideStatusDot
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMaterialsOpen(true);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                    <span>{t("Materials and rules")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canOperate || !supported}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void navigate({
+                        to: "/bots/$assistantId/settings",
+                        params: { assistantId: assistant.id },
+                        search: { host: assistant.environmentId },
+                      });
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                    <span>{t("Edit settings")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creating || !canOperate || !supported}
+                    onClick={() => void openNew()}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                    <span>{t("New conversation")}</span>
+                  </button>
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(threadRef)}
+                    onClick={() => setMenuOpen(false)}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <ExternalLinkIcon
+                      className="size-3.5 shrink-0 text-(--glimmer-t3)"
+                      aria-hidden
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
-                          {assistant.title}
-                        </span>
-                        {isDefault ? (
-                          <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
-                            {t("Primary")}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="truncate text-2xs text-(--glimmer-t3)">
-                        {formatModelSlugName(active.modelSelection.model)}
-                      </p>
+                    <span>{t("Open full thread view")}</span>
+                  </Link>
+                </div>
+
+                <ThreadSwarmBoardDrawer
+                  environmentId={active.environmentId}
+                  watchActive={activeMood === "working"}
+                  candidateIds={[
+                    active.id,
+                    active.lineage?.rootThreadId,
+                    active.lineage?.parentThreadId,
+                    active.activeProviderThreadId,
+                  ]}
+                />
+                {showMenu &&
+                (history.length > 1 || familyStatus === "pending" || familyStatus === "failed") ? (
+                  <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
+                    <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
+                      <HistoryIcon className="size-3 shrink-0" aria-hidden />
+                      <span>{t("Conversation history")}</span>
                     </div>
-                  </div>
-
-                  <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setDialog("materials");
+                    <div
+                      className="max-h-44 space-y-0.5 overflow-y-auto"
+                      onScroll={(event) => {
+                        const list = event.currentTarget;
+                        if (
+                          historyLimit < history.length &&
+                          list.scrollHeight - list.scrollTop - list.clientHeight < 24
+                        ) {
+                          setHistoryLimit(historyLimit + HISTORY_PAGE_SIZE);
+                        }
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
-                      <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                      <span>{t("Materials and rules")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canOperate || !supported}
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setDialog("settings");
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                      <span>{t("Edit settings")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={creating || !canOperate || !supported}
-                      onClick={() => void openNew()}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                      <span>{t("New conversation")}</span>
-                    </button>
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={buildThreadRouteParams(threadRef)}
-                      onClick={() => setMenuOpen(false)}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <ExternalLinkIcon
-                        className="size-3.5 shrink-0 text-(--glimmer-t3)"
-                        aria-hidden
-                      />
-                      <span>{t("Open full thread view")}</span>
-                    </Link>
-                  </div>
-
-                  {showMenu &&
-                  (history.length > 1 ||
-                    familyStatus === "pending" ||
-                    familyStatus === "failed") ? (
-                    <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
-                      <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
-                        <HistoryIcon className="size-3 shrink-0" aria-hidden />
-                        <span>{t("Conversation history")}</span>
-                      </div>
-                      <div
-                        className="max-h-44 space-y-0.5 overflow-y-auto"
-                        onScroll={(event) => {
-                          const list = event.currentTarget;
-                          if (
-                            historyLimit < history.length &&
-                            list.scrollHeight - list.scrollTop - list.clientHeight < 24
-                          ) {
-                            setHistoryLimit(historyLimit + HISTORY_PAGE_SIZE);
-                          }
-                        }}
-                      >
-                        {familyStatus !== "settled" ? (
-                          <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
-                            {t(
-                              familyStatus === "failed"
-                                ? "Could not load conversation history"
-                                : "Loading conversations…",
-                            )}
-                          </p>
-                        ) : null}
-                        {history.length > 1
-                          ? history.slice(0, historyLimit).map((item) => {
-                              const isCurrent = item.id === active.id;
-                              const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
-                              const title =
-                                item.id === assistant.id ? t("First conversation") : item.title;
-                              return (
-                                <div
-                                  key={item.id}
+                      {familyStatus !== "settled" ? (
+                        <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
+                          {t(
+                            familyStatus === "failed"
+                              ? "Could not load conversation history"
+                              : "Loading conversations…",
+                          )}
+                        </p>
+                      ) : null}
+                      {history.length > 1
+                        ? history.slice(0, historyLimit).map((item) => {
+                            const isCurrent = item.id === active.id;
+                            const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
+                            const title =
+                              item.id === assistant.id ? t("First conversation") : item.title;
+                            return (
+                              <div
+                                key={item.id}
+                                className={cn(
+                                  "flex w-full items-center gap-1 rounded-lg transition-colors",
+                                  isCurrent
+                                    ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                    : "hover:bg-(--glimmer-hover)",
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMenuOpen(false);
+                                    onSelect(item.id);
+                                  }}
                                   className={cn(
-                                    "flex w-full items-center gap-1 rounded-lg transition-colors",
-                                    isCurrent
-                                      ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
-                                      : "hover:bg-(--glimmer-hover)",
+                                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                    isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
                                   )}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setMenuOpen(false);
-                                      onSelect(item.id);
-                                    }}
-                                    className={cn(
-                                      "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                      isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
-                                    )}
-                                  >
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-xs font-medium leading-tight">
-                                        {title}
-                                      </span>
-                                      <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
-                                        {formatDateTimeTimestamp(item.createdAt, timestampFormat)}
-                                      </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-xs font-medium leading-tight">
+                                      {title}
                                     </span>
-                                    {isCurrent ? (
-                                      <CheckIcon
-                                        className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
-                                        aria-hidden
-                                      />
-                                    ) : null}
-                                  </button>
-                                  <Link
-                                    to="/$environmentId/$threadId"
-                                    params={buildThreadRouteParams(itemThreadRef)}
-                                    onClick={() => setMenuOpen(false)}
-                                    title={t("Open full thread view")}
-                                    aria-label={`${t("Open full thread view")} · ${title}`}
-                                    className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                  >
-                                    <ExternalLinkIcon className="size-3" aria-hidden />
-                                  </Link>
-                                </div>
-                              );
-                            })
-                          : null}
-                      </div>
+                                    <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
+                                      {formatDateTimeTimestamp(item.createdAt, timestampFormat)}
+                                    </span>
+                                  </span>
+                                  {isCurrent ? (
+                                    <CheckIcon
+                                      className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
+                                      aria-hidden
+                                    />
+                                  ) : null}
+                                </button>
+                                <Link
+                                  to="/$environmentId/$threadId"
+                                  params={buildThreadRouteParams(itemThreadRef)}
+                                  onClick={() => setMenuOpen(false)}
+                                  title={t("Open full thread view")}
+                                  aria-label={`${t("Open full thread view")} · ${title}`}
+                                  className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                >
+                                  <ExternalLinkIcon className="size-3" aria-hidden />
+                                </Link>
+                              </div>
+                            );
+                          })
+                        : null}
                     </div>
-                  ) : null}
-                </div>
-              </PopoverPopup>
-            </Popover>
-          </div>
-        </div>
-
-        <div className="absolute inset-y-0 end-0 flex h-full items-center gap-1.5 [-webkit-app-region:no-drag]">
-          <Link
-            to="/$environmentId/$threadId"
-            params={buildThreadRouteParams(threadRef)}
-            data-assistant-open-full-thread=""
-            title={t("Open full thread view")}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-raise) px-2.5 text-xs font-medium text-(--glimmer-t2) shadow-2xs outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  </div>
+                ) : null}
+              </div>
+            </PopoverPopup>
+          </Popover>
+        </span>
+      }
+      tags={
+        <span
+          className={cn(
+            "whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs",
+            profile.kind === "butler"
+              ? "bg-primary/10 text-primary"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          {t(profile.kind === "butler" ? "Coordinator" : "Specialist")}
+        </span>
+      }
+      actions={
+        <>
+          <Button size="xs" variant="ghost-muted" onClick={() => setMaterialsOpen(true)}>
+            <BookOpenIcon />
+            <span className="max-[480px]:sr-only">{t("Materials")}</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={!supported}
+            onClick={() =>
+              void navigate({
+                to: "/bots/$assistantId/settings",
+                params: { assistantId: assistant.id },
+                search: { host: assistant.environmentId },
+              })
+            }
           >
-            <ExternalLinkIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-            <span className="hidden sm:inline">{t("Open full thread")}</span>
-          </Link>
-          <ThreadSwarmBoardDrawer
-            environmentId={active.environmentId}
-            watchActive={activeMood === "working"}
-            candidateIds={[
-              active.id,
-              active.lineage?.rootThreadId,
-              active.lineage?.parentThreadId,
-              active.activeProviderThreadId,
-            ]}
-          />
-        </div>
-      </div>
-
+            <Settings2Icon />
+            <span className="max-[480px]:sr-only">{t("Settings")}</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={creating || !canOperate || !supported}
+            onClick={() => void openNew()}
+          >
+            <PlusIcon />
+            <span className="max-[480px]:sr-only">{t("New chat")}</span>
+          </Button>
+        </>
+      }
+    />
+  );
+  const workspaceHeader = (situation?: React.ReactNode) => (
+    <>
+      {header}
+      {situation}
       {(!supported ||
         (!showMenu && selectedId !== undefined && !requested && familyStatus === "failed")) && (
-        <p className="mt-1 pb-1.5 text-center text-xs text-muted-foreground" role="status">
+        <p className="p-1.5 text-center text-xs text-muted-foreground" role="status">
           {t(
             !supported
               ? "Update the environment to enable assistant settings and new conversations."
@@ -516,14 +706,7 @@ export function AssistantConversation({
           )}
         </p>
       )}
-      {profile.kind === "butler" && situationThreads ? (
-        <ButlerSituation
-          threads={situationThreads}
-          threadRef={threadRef}
-          canOperate={canOperate && supported}
-        />
-      ) : null}
-    </header>
+    </>
   );
 
   const greeting = (
@@ -543,33 +726,63 @@ export function AssistantConversation({
     </div>
   );
 
+  const conversation = (slots?: { situation: React.ReactNode; commands: React.ReactNode }) =>
+    selectedId !== undefined && !requested && familyStatus === "pending" ? (
+      <>
+        {workspaceHeader(slots?.situation)}
+        <p className="p-6 text-center text-sm text-muted-foreground" role="status">
+          {t("Loading conversations…")}
+        </p>
+      </>
+    ) : (
+      <ThreadRouteView
+        key={scopedThreadKey(threadRef)}
+        target={{ kind: "server", threadRef }}
+        assistantConversation={{
+          name: assistant.title,
+          header: workspaceHeader(slots?.situation),
+          greeting,
+          commands: slots?.commands,
+          responseAvatar: (
+            <AssistantAvatar preset={preset} seed={assistant.id} size="sm" className="size-4.5" />
+          ),
+          responseFooter:
+            profile.kind === "butler" ? (
+              <ButlerTaskList
+                tasks={delegatedTasks.filter(
+                  ({ thread }) =>
+                    thread.environmentId === active.environmentId &&
+                    (thread.lineage?.parentThreadId === active.id ||
+                      thread.lineage?.rootThreadId === active.id),
+                )}
+              />
+            ) : undefined,
+        }}
+      />
+    );
   return (
     <div
-      data-grok-bot-stage="true"
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background [--chat-content-max-width:44rem]"
+      data-assistant-workspace=""
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [--chat-content-max-width:100%] [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
     >
-      {selectedId !== undefined && !requested && familyStatus === "pending" ? (
-        <>
-          {header}
-          <p className="p-6 text-center text-sm text-muted-foreground" role="status">
-            {t("Loading conversations…")}
-          </p>
-        </>
+      {profile.kind === "butler" && situationThreads ? (
+        <ButlerWorkspace
+          threads={situationThreads}
+          threadRef={threadRef}
+          canOperate={canOperate && supported}
+        >
+          {conversation}
+        </ButlerWorkspace>
       ) : (
-        <ThreadRouteView
-          key={scopedThreadKey(threadRef)}
-          target={{ kind: "server", threadRef }}
-          assistantConversation={{ name: assistant.title, header, greeting }}
-        />
+        conversation()
       )}
-      {!keepAliveHidden && dialog && (
-        <AssistantSettingsDialog
+      {!keepAliveHidden && materialsOpen ? (
+        <AssistantMaterialsDialog
           assistant={assistant}
-          mode={dialog}
           canSave={canOperate && supported}
-          onClose={() => setDialog(null)}
+          onClose={() => setMaterialsOpen(false)}
         />
-      )}
+      ) : null}
     </div>
   );
 }

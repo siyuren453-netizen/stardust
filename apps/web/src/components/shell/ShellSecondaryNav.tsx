@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useUiText } from "../../i18n/useUiText";
+import { AssistantSecondaryNav } from "./secondary/AssistantSecondaryNav";
 import { ScheduleSecondaryNav } from "./secondary/ScheduleSecondaryNav";
 import { SettingsSecondaryNav } from "./secondary/SettingsSecondaryNav";
 import { TransferSecondaryNav } from "./secondary/TransferSecondaryNav";
@@ -22,6 +23,9 @@ export function ShellSecondaryNav({
   children: ReactNode;
 }) {
   const text = useUiText();
+  if (pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms") {
+    return <AssistantSecondaryNav />;
+  }
   if (pathname === "/schedule") {
     return (
       <SecondarySection title={text("Schedule groups")}>

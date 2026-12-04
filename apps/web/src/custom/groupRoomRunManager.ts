@@ -1,3 +1,4 @@
+import type { UploadChatImageAttachment } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
@@ -81,6 +82,8 @@ export interface StartGroupRoomRunInput {
   readonly room: GroupChatRoom;
   readonly project: EnvironmentProject;
   readonly userMessage: string;
+  readonly maxRounds?: number | undefined;
+  readonly attachments?: readonly UploadChatImageAttachment[] | undefined;
   readonly targetParticipants: readonly GroupRoomParticipant[];
   readonly locale: UiLocale;
 }
@@ -99,7 +102,7 @@ export interface StartParticipantTurnInput {
       readonly messageId: MessageId;
       readonly role: "user";
       readonly text: string;
-      readonly attachments: readonly [];
+      readonly attachments: readonly UploadChatImageAttachment[];
     };
     readonly modelSelection: ModelSelection;
     readonly titleSeed: string;
@@ -798,6 +801,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     readonly project: EnvironmentProject;
     readonly participant: GroupRoomParticipant;
     readonly userMessage: string;
+    readonly attachments?: readonly UploadChatImageAttachment[] | undefined;
     readonly roundNumber: number;
     readonly recentTranscript: readonly GroupRoomMessage[];
     readonly locale: UiLocale;
@@ -810,6 +814,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       project,
       participant,
       userMessage,
+      attachments,
       roundNumber,
       recentTranscript,
       locale,
@@ -890,7 +895,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
           messageId: userMessageId,
           role: "user",
           text: prompt,
-          attachments: [],
+          attachments: roundNumber === 1 ? (attachments ?? []) : [],
         },
         modelSelection,
         titleSeed: `[${roomSnapshot.name}] ${participant.name}`,
@@ -1037,7 +1042,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
   };
 
   const startRoomRun = (input: StartGroupRoomRunInput): Promise<void> => {
-    const { room, project, userMessage, targetParticipants, locale } = input;
+    const { room, project, userMessage, attachments, targetParticipants, locale } = input;
     const entry = getOrCreateEntry(room.id);
     if (entry.session !== null || entry.stopping) {
       return Promise.resolve();
@@ -1053,7 +1058,9 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       status: "done",
     });
 
-    const effectiveMaxRounds = clampGroupRoomMaxRounds(latestInitialRoom.maxRounds);
+    const effectiveMaxRounds = clampGroupRoomMaxRounds(
+      input.maxRounds ?? latestInitialRoom.maxRounds,
+    );
     const session: ActiveRoomRunSession = {
       roomId: room.id,
       aborted: false,
@@ -1115,6 +1122,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
                 project,
                 participant,
                 userMessage,
+                attachments,
                 roundNumber,
                 recentTranscript: roundBaselineTranscript,
                 locale,
@@ -1144,6 +1152,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
               project,
               participant,
               userMessage,
+              attachments,
               roundNumber,
               recentTranscript: [...transcript],
               locale,

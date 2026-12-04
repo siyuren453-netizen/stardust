@@ -1,7 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-
-import { MasterOrchestratorPage } from "../custom/MasterOrchestratorPage";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/orchestrator")({
-  component: MasterOrchestratorPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/bots" });
+  },
 });

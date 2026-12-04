@@ -1,3 +1,4 @@
+import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
@@ -21,6 +22,10 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type UploadChatImageAttachment,
   type ProviderApprovalDecision,
   type ProviderInstanceId,
   type RuntimeRequestId,
@@ -28,31 +33,35 @@ import {
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
   CheckIcon,
   Columns2Icon,
-  CompassIcon,
+  Settings2Icon,
+  StarIcon,
+  ArrowUpIcon,
+  FolderIcon,
+  AtSignIcon,
+  PaperclipIcon,
   EraserIcon,
   ListTodoIcon,
-  MessagesSquareIcon,
   OctagonXIcon,
   PencilIcon,
   PlusIcon,
-  SendIcon,
   ShieldAlertIcon,
   Trash2Icon,
   UnlinkIcon,
   UserPlusIcon,
-  UsersIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import ChatMarkdown from "../components/ChatMarkdown";
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { PageTopBar } from "../components/shell/PageTopBar";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { useAssistantText } from "./i18n/assistantText";
 import { ApprovalText } from "../components/chat/ApprovalText";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
@@ -81,8 +90,8 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { isElectron } from "../env";
-import { cn } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
+import { readFileAsDataUrl } from "../lib/imageCompression";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShells } from "../state/entities";
@@ -501,6 +510,11 @@ function GroupRoomInlinePendingRequests({
 }
 
 export function GroupChatRoomsPage() {
+  return <GroupChatRoomsContent />;
+}
+
+export function GroupChatRoomsContent({ secondary = false }: { secondary?: boolean } = {}) {
+  const assistantText = useAssistantText();
   const { t, locale } = useOrchestratorRoomsText();
   const navigate = useNavigate();
   const { handleNewThread } = useHandleNewThread();
@@ -513,6 +527,7 @@ export function GroupChatRoomsPage() {
   const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
 
   const [showParticipantsPanel, setShowParticipantsPanel] = useState(false);
+  const [roomOptionsOpen, setRoomOptionsOpen] = useState(false);
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [roomPendingDelete, setRoomPendingDelete] = useState<GroupChatRoom | null>(null);
@@ -526,7 +541,23 @@ export function GroupChatRoomsPage() {
   const [memberRolePrompt, setMemberRolePrompt] = useState("");
 
   // Discussion composer state
-  const [composerText, setComposerText] = useState("");
+  const [composerDraft, setComposerDraft] = useState({
+    roomId: roomsState.activeRoomId,
+    text: "",
+    files: [] as File[],
+  });
+  if (composerDraft.roomId !== roomsState.activeRoomId)
+    setComposerDraft({ roomId: roomsState.activeRoomId, text: "", files: [] });
+  const composerText = composerDraft.text;
+  const files = composerDraft.files;
+  const setComposerText = (next: string | ((previous: string) => string)) =>
+    setComposerDraft((draft) => ({
+      ...draft,
+      text: typeof next === "function" ? next(draft.text) : next,
+    }));
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+
   const composerContainerRef = useRef<HTMLDivElement | null>(null);
 
   const connectedSet = new Set<EnvironmentId>(connectedEnvironmentIds);
@@ -590,26 +621,29 @@ export function GroupChatRoomsPage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles stale persisted streaming messages against server thread projections after a page reload
   useEffect(() => {
-    if (activeRoomId === null || !activeRoomHasStaleInProgress) return;
+    if (secondary || activeRoomId === null || !activeRoomHasStaleInProgress) return;
     reconcileGroupRoomAfterReload(activeRoomId, locale);
-  }, [activeRoomHasStaleInProgress, activeRoomId, locale]);
+  }, [activeRoomHasStaleInProgress, activeRoomId, locale, secondary]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the room composer in the unified focused composer registry so quick prompts and references land here
   useEffect(() => {
-    if (activeRoomId === null) return;
+    if (secondary || activeRoomId === null) return;
     const targetId = `rooms:${activeRoomId}`;
     return registerActiveComposerTarget({
       id: targetId,
       kind: "rooms",
       insertText: (snippet) => {
-        setComposerText((prev) => appendComposerSnippet(prev, snippet));
+        setComposerDraft((draft) => ({
+          ...draft,
+          text: appendComposerSnippet(draft.text, snippet),
+        }));
         return true;
       },
       focus: () => {
         composerContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
       },
     });
-  }, [activeRoomId]);
+  }, [activeRoomId, secondary]);
   const anyMemberThreadRunning =
     activeRoom !== null &&
     collectRunningGroupRoomThreads(activeRoom, (ref) =>
@@ -827,9 +861,9 @@ export function GroupChatRoomsPage() {
     });
   };
 
-  const handleSendRoomMessage = () => {
-    if (!activeRoom || isActiveRoomRunning) return;
-    const trimmed = composerText.trim();
+  const handleSendRoomMessage = async (repeat?: string) => {
+    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
+    const trimmed = (repeat ?? composerText).trim();
     if (trimmed.length === 0) return;
 
     if (activeRoom.participants.length === 0) {
@@ -864,14 +898,55 @@ export function GroupChatRoomsPage() {
       return;
     }
 
-    const targetParticipants = resolveMentionedParticipants(trimmed, activeRoom.participants);
-    if (targetParticipants.length === 0) return;
+    const eligibleParticipants = activeRoom.participants.filter((member) => {
+      if (!member.assistantRef) return true;
+      const assistant = threadShellByKey.get(
+        member.assistantRef.environmentId + ":" + member.assistantRef.threadId,
+      );
+      return (
+        assistant?.assistantProfile &&
+        assistant.assistantProfile.allowDelegation !== false &&
+        !assistant.archivedAt
+      );
+    });
+    const targetParticipants = resolveMentionedParticipants(
+      trimmed,
+      activeRoom.participants,
+    ).filter((member) => eligibleParticipants.includes(member));
+    if (targetParticipants.length === 0) {
+      toastManager.add({ type: "warning", title: t("No available room members") });
+      return;
+    }
 
-    setComposerText("");
+    let attachments: UploadChatImageAttachment[] = [];
+    if (!repeat && files.length > 0) {
+      setPreparingFiles(true);
+      try {
+        attachments = await Promise.all(
+          files.map(async (file) => ({
+            type: "image",
+            id: ChatAttachmentId.make(randomUUID()),
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            dataUrl: await readFileAsDataUrl(file),
+          })),
+        );
+      } catch {
+        toastManager.add({ type: "error", title: t("Could not attach images") });
+        setPreparingFiles(false);
+        return;
+      }
+      setPreparingFiles(false);
+      if (getGroupRoomsSnapshot().activeRoomId !== activeRoom.id) return;
+    }
+    if (!repeat) setComposerDraft({ roomId: roomsState.activeRoomId, text: "", files: [] });
     void startGroupRoomRun({
-      room: activeRoom,
+      room: repeat ? { ...activeRoom, maxRounds: 1 } : activeRoom,
       project,
+      ...(repeat ? { maxRounds: 1 } : {}),
       userMessage: trimmed,
+      attachments,
       targetParticipants,
       locale,
     });
@@ -881,387 +956,495 @@ export function GroupChatRoomsPage() {
     ? clampGroupRoomMaxRounds(activeRoom.maxRounds)
     : GROUP_ROOM_DEFAULT_ROUNDS;
 
-  return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {/* Page header */}
-        <WorkspacePageHeader
-          electron={isElectron}
-          showQuota={false}
-          className="relative z-20 gap-2 border-b sm:gap-3"
+  const roomAssistants =
+    activeRoom && showParticipantsPanel
+      ? threads.filter(
+          (thread) =>
+            thread.environmentId === activeEnvironmentId &&
+            thread.assistantProfile !== undefined &&
+            thread.assistantProfile.allowDelegation !== false &&
+            !thread.deletedAt &&
+            !thread.archivedAt &&
+            !activeRoom.participants.some(
+              ({ assistantRef }) => assistantRef?.threadId === thread.id,
+            ),
+        )
+      : [];
+  const assistantForMember = (member: GroupRoomParticipant | undefined) => {
+    const ref = member?.assistantRef;
+    return ref ? threadShellByKey.get(ref.environmentId + ":" + ref.threadId) : undefined;
+  };
+  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
+    const profile = assistantForMember(member)?.assistantProfile;
+    return profile?.avatarPreset ?? profile?.preset;
+  };
+  const roomHost = activeRoom?.participants.find(
+    (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
+  );
+  const isRoomHost = (id: string | undefined) => roomHost !== undefined && roomHost.id === id;
+
+  const latestDiscussion = activeRoom?.messages.findLast((message) => message.role === "user");
+  const lastCompletion = activeRoom?.messages.findLast((message) =>
+    discussionCompletions.has(message.id),
+  );
+  const summarized =
+    !isActiveRoomRunning &&
+    lastCompletion !== undefined &&
+    lastCompletion.createdAt >= (latestDiscussion?.createdAt ?? "");
+  const roundsRun = isActiveRoomRunning ? currentRound : (lastCompletion?.round ?? 0);
+  const roomsList = (
+    <aside
+      aria-label={t("Rooms sidebar title")}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
+        <span className="text-xs font-semibold text-foreground">
+          {t("Rooms sidebar title")}{" "}
+          <span className="font-normal text-muted-foreground">{roomsState.rooms.length}</span>
+        </span>
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={t("New room")}
+          onClick={handleCreateRoom}
         >
-          <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
-            <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-              <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-primary" />
-              <span className="truncate">{t("Group chat rooms")}</span>
-            </h1>
-            {activeRoom ? (
-              <span className="hidden shrink-0 sm:inline-flex">
-                <Badge size="sm" variant={isActiveRoomRunning ? "info" : "secondary"}>
-                  {t("Round counter", {
-                    current: isActiveRoomRunning
-                      ? Math.max(1, currentRound)
-                      : Math.min(effectiveMaxRounds, currentRound),
-                    max: effectiveMaxRounds,
-                  })}
-                </Badge>
-              </span>
-            ) : null}
-          </div>
+          <PlusIcon />
+        </Button>
+      </div>
 
-          <div className="flex h-full shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-            {activeRoom ? (
-              <Button
-                size="xs"
-                variant={isActiveRoomRunning || anyMemberThreadRunning ? "destructive" : "outline"}
-                disabled={stoppingAll || (!isActiveRoomRunning && !anyMemberThreadRunning)}
-                onClick={() => void handleStopAll()}
+      {roomsState.rooms.length > 0 ? (
+        <ul className="grid gap-0.5 px-2">
+          {roomsState.rooms.map((room) => {
+            const selected = activeRoom?.id === room.id;
+            const isRenaming = renamingRoomId === room.id;
+            const roomProject = projectByKey.get(room.projectKey);
+            const completed = room.messages.at(-1)?.discussionCompleted === true;
+            const running = room.messages.some((message) => message.status === "streaming");
+            return (
+              <li
+                key={room.id}
+                className={cn(
+                  "group flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1.25 transition-colors",
+                  selected
+                    ? "border-border bg-accent/70 text-foreground"
+                    : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                )}
               >
-                <OctagonXIcon aria-hidden />
-                <span>{stoppingAll ? t("Stopping all") : t("Stop all")}</span>
-              </Button>
-            ) : null}
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => void navigate({ href: "/orchestrator" })}
-            >
-              <CompassIcon aria-hidden />
-              <span className="hidden sm:inline">{t("Master orchestrator")}</span>
-            </Button>
-          </div>
-        </WorkspacePageHeader>
-
-        {/* Main 2-column body */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
-          {/* Left rooms list */}
-          <aside
-            aria-label={t("Rooms sidebar title")}
-            className="flex min-w-0 shrink-0 flex-col border-b border-border/70 bg-card/45 md:w-64 md:border-r md:border-b-0"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
-              <span className="text-xs font-semibold text-foreground">
-                {t("Rooms sidebar title")}
-              </span>
-              {roomsState.rooms.length > 0 ? (
-                <Button size="xs" variant="outline" onClick={handleCreateRoom}>
-                  <PlusIcon aria-hidden />
-                  <span>{t("New room")}</span>
-                </Button>
-              ) : null}
-            </div>
-
-            {roomsState.rooms.length > 0 ? (
-              <ul className="flex flex-row gap-1.5 overflow-x-auto p-2 [-webkit-overflow-scrolling:touch] md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
-                {roomsState.rooms.map((room) => {
-                  const selected = activeRoom?.id === room.id;
-                  const isRenaming = renamingRoomId === room.id;
-                  const roomProject = projectByKey.get(room.projectKey);
-                  return (
-                    <li
-                      key={room.id}
-                      className={cn(
-                        "group flex min-w-48 max-w-60 shrink-0 items-start gap-1 rounded-lg border px-2 py-2 transition-colors md:w-full md:min-w-0 md:max-w-none",
-                        selected
-                          ? "border-border bg-accent/70 text-foreground"
-                          : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
-                      )}
+                {isRenaming ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <Input
+                      size="compact"
+                      value={renameDraft}
+                      onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") handleCommitRename();
+                        if (event.key === "Escape") setRenamingRoomId(null);
+                      }}
+                      aria-label={t("Room name")}
+                    />
+                    <Button
+                      size="icon-micro"
+                      variant="ghost"
+                      aria-label={t("Save")}
+                      onClick={handleCommitRename}
                     >
-                      {isRenaming ? (
-                        <div className="flex min-w-0 flex-1 items-center gap-1">
-                          <Input
-                            size="compact"
-                            value={renameDraft}
-                            onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") handleCommitRename();
-                              if (event.key === "Escape") setRenamingRoomId(null);
-                            }}
-                            aria-label={t("Room name")}
-                          />
-                          <Button
-                            size="icon-micro"
-                            variant="ghost"
-                            aria-label={t("Save")}
-                            onClick={handleCommitRename}
-                          >
-                            <CheckIcon aria-hidden />
-                          </Button>
+                      <CheckIcon aria-hidden />
+                    </Button>
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={t("Cancel")}
+                      onClick={() => setRenamingRoomId(null)}
+                    >
+                      <XIcon aria-hidden />
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="relative grid size-5.5 shrink-0 place-items-center rounded-full">
+                      <StarIcon className="size-3.5 text-warning-foreground" aria-hidden />
+                      <AgentStatusRing status={running ? "running" : "idle"} />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveGroupRoom(room.id);
+                        resetMemberForm();
+                      }}
+                      className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
+                    >
+                      <span className="block truncate text-xs font-semibold text-foreground">
+                        {room.name}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        {t("Participants count", { count: room.participants.length })} ·{" "}
+                        {completed
+                          ? assistantText("Summarized")
+                          : (roomProject?.title ?? t("Select project"))}
+                      </span>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <SharedTooltipTrigger
+                        label={t("Rename room")}
+                        render={
                           <Button
                             size="icon-micro"
                             variant="ghost-muted"
-                            aria-label={t("Cancel")}
-                            onClick={() => setRenamingRoomId(null)}
+                            aria-label={t("Rename room")}
+                            onClick={() => handleStartRename(room)}
                           >
-                            <XIcon aria-hidden />
+                            <PencilIcon aria-hidden />
                           </Button>
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveGroupRoom(room.id);
-                              resetMemberForm();
-                            }}
-                            className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
+                        }
+                      />
+                      <SharedTooltipTrigger
+                        label={t("Delete room")}
+                        render={
+                          <Button
+                            size="icon-micro"
+                            variant="ghost-destructive"
+                            aria-label={t("Delete room")}
+                            onClick={() => setRoomPendingDelete(room)}
                           >
-                            <span className="block truncate text-xs font-semibold text-foreground">
-                              {room.name}
-                            </span>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                              <span>
-                                {room.mode === "parallel"
-                                  ? t("Mode parallel")
-                                  : t("Mode turn-based")}
-                              </span>
-                              <span>·</span>
-                              <span>
-                                {t("Participants count", { count: room.participants.length })}
-                              </span>
-                              {roomProject ? (
-                                <>
-                                  <span>·</span>
-                                  <span className="truncate">{roomProject.title}</span>
-                                </>
-                              ) : null}
-                            </span>
-                          </button>
-
-                          <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                            <SharedTooltipTrigger
-                              label={t("Rename room")}
-                              render={
-                                <Button
-                                  size="icon-micro"
-                                  variant="ghost-muted"
-                                  aria-label={t("Rename room")}
-                                  onClick={() => handleStartRename(room)}
-                                >
-                                  <PencilIcon aria-hidden />
-                                </Button>
-                              }
-                            />
-                            <SharedTooltipTrigger
-                              label={t("Delete room")}
-                              render={
-                                <Button
-                                  size="icon-micro"
-                                  variant="ghost-destructive"
-                                  aria-label={t("Delete room")}
-                                  onClick={() => setRoomPendingDelete(room)}
-                                >
-                                  <Trash2Icon aria-hidden />
-                                </Button>
-                              }
-                            />
-                          </div>
-                        </>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </aside>
-
-          {/* Right active room workspace */}
-          {activeRoom === null ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-              <div className="flex size-11 items-center justify-center rounded-xl border border-border/70 bg-card/70 text-primary">
-                <MessagesSquareIcon aria-hidden className="size-5" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-foreground">{t("No rooms yet")}</h2>
-                <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-                  {t("No rooms hint")}
+                            <Trash2Icon aria-hidden />
+                          </Button>
+                        }
+                      />
+                    </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {activeRoom ? (
+        <div className="px-2 pt-2">
+          <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+            {t("Room members count", { count: activeRoom.participants.length })}
+          </h2>
+          {activeRoom.participants.map((member) => (
+            <div key={member.id} className="flex items-center gap-2.5 px-2 py-1.25">
+              <AssistantAvatar
+                preset={roomMemberAvatar(member)}
+                seed={member.id}
+                size="sm"
+                statusRing={speakingParticipants.has(member.id) ? "running" : "idle"}
+                className="size-5.5"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex justify-between gap-1">
+                  <span className="truncate text-stardust-body font-medium">{member.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {t(
+                      speakingParticipants.has(member.id)
+                        ? "Member speaking"
+                        : isRoomHost(member.id)
+                          ? "Room host"
+                          : "Member idle",
+                    )}
+                  </span>
+                </div>
+                <p className="truncate text-xs text-muted-foreground">
+                  {shortModelName(member.model)}
+                  {member.rolePrompt ? " · " + member.rolePrompt : ""}
                 </p>
               </div>
-              <Button size="sm" variant="default" onClick={handleCreateRoom}>
-                <PlusIcon aria-hidden />
-                <span>{t("Create first room")}</span>
-              </Button>
             </div>
-          ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {/* Room toolbar */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-3 py-2 sm:px-4 sm:py-2.5">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="max-w-44 truncate text-sm font-semibold text-foreground sm:max-w-48">
-                      {activeRoom.name}
-                    </span>
-                    <span className="inline-flex shrink-0 sm:hidden">
-                      <Badge size="sm" variant={isActiveRoomRunning ? "info" : "secondary"}>
-                        {t("Round counter", {
-                          current: isActiveRoomRunning
-                            ? Math.max(1, currentRound)
-                            : Math.min(effectiveMaxRounds, currentRound),
-                          max: effectiveMaxRounds,
-                        })}
-                      </Badge>
-                    </span>
-                  </div>
+          ))}
+        </div>
+      ) : null}
+    </aside>
+  );
+  const roundPicker = activeRoom ? (
+    <Select
+      value={String(effectiveMaxRounds)}
+      disabled={isActiveRoomRunning}
+      onValueChange={(value) => {
+        const parsed = Number(value);
+        if (parsed >= GROUP_ROOM_MIN_ROUNDS && parsed <= GROUP_ROOM_MAX_ROUNDS)
+          updateGroupRoom(activeRoom.id, { maxRounds: parsed });
+      }}
+    >
+      <SelectTrigger size="compact" variant="ghost" aria-label={t("Round budget")}>
+        <SelectValue>{t("Round limit", { count: effectiveMaxRounds })}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup>
+        {ROUND_BUDGET_OPTIONS.map((rounds) => (
+          <SelectItem key={rounds} value={String(rounds)}>
+            {t("{count} rounds", { count: rounds })}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  ) : null;
+  const confirmations = (
+    <>
+      {/* Delete room confirmation dialog */}
+      <AlertDialog
+        open={roomPendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setRoomPendingDelete(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Delete room confirm title", { name: roomPendingDelete?.name ?? "" })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t("Delete room confirm description")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
+            <Button variant="destructive" onClick={handleConfirmDeleteRoom}>
+              {t("Confirm delete")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
 
-                  {/* Project selector */}
-                  <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
-                    <Select
-                      value={activeRoom.projectKey}
-                      onValueChange={(value) => {
-                        if (typeof value === "string") {
-                          updateGroupRoom(activeRoom.id, { projectKey: value });
-                          resetMemberForm();
-                        }
-                      }}
-                      disabled={isActiveRoomRunning || liveProjects.length === 0}
-                    >
-                      <SelectTrigger
-                        size="compact"
-                        className="w-full min-w-0"
-                        aria-label={t("Room project")}
-                      >
-                        <SelectValue>
-                          {activeProject ? activeProject.title : t("Select project")}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {liveProjects.map((project) => {
-                          const key = `${project.environmentId}:${project.id}`;
-                          return (
-                            <SelectItem key={key} value={key}>
-                              {project.title}
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectPopup>
-                    </Select>
-                  </div>
+      {/* Clear timeline confirmation dialog */}
+      <AlertDialog open={confirmClearMessages} onOpenChange={setConfirmClearMessages}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Clear timeline confirm title")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Clear timeline confirm description")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (activeRoom) {
+                  clearGroupRoomMessages(activeRoom.id);
+                  resetIdleGroupRoomRun(activeRoom.id);
+                }
+                setConfirmClearMessages(false);
+              }}
+            >
+              {t("Clear timeline")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+  if (secondary)
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
+          <Link to="/bots" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
+            {assistantText("All")}
+          </Link>
+          <Link
+            to="/bots"
+            search={{ assistantOnly: true }}
+            className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+          >
+            {assistantText("Assistant")}
+          </Link>
+          <span aria-current="page" className="rounded-full bg-muted px-2 py-1 font-medium">
+            {assistantText("Rooms filter")}
+          </span>
+          <Link
+            to="/bots"
+            search={{ delegated: true }}
+            className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+          >
+            {assistantText("Tasks filter")}
+          </Link>
+        </div>
+        {roomsList}
+        {confirmations}
+      </div>
+    );
 
-                  {/* Mode switch */}
-                  <div
-                    role="group"
-                    aria-label={t("Mode parallel")}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
+  return (
+    <SidebarInset className="h-full min-h-0 overflow-hidden overscroll-y-none">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+        <PageTopBar
+          title={
+            <span className="flex min-w-0 items-center gap-2">
+              <StarIcon aria-hidden className="size-[19px] shrink-0 text-warning-foreground" />
+              <span className="truncate">{activeRoom?.name ?? t("Group chat rooms")}</span>
+            </span>
+          }
+          tags={
+            activeRoom ? (
+              <>
+                {summarized ? (
+                  <Badge size="sm" variant="success">
+                    {assistantText("Summarized")}
+                  </Badge>
+                ) : null}
+                {activeProject ? (
+                  <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                    <FolderIcon className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">{activeProject.title}</span>
+                  </span>
+                ) : null}
+              </>
+            ) : null
+          }
+          actions={
+            activeRoom ? (
+              <>
+                {isActiveRoomRunning || anyMemberThreadRunning ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={stoppingAll}
+                    onClick={() => void handleStopAll()}
                   >
-                    {(["parallel", "turn-based"] as readonly GroupRoomMode[]).map((mode) => {
-                      const active = activeRoom.mode === mode;
-                      return (
-                        <SharedTooltipTrigger
-                          key={mode}
-                          label={
-                            mode === "parallel"
-                              ? t("Mode parallel hint")
-                              : t("Mode turn-based hint")
-                          }
-                          render={
-                            <button
-                              type="button"
-                              disabled={isActiveRoomRunning}
-                              onClick={() => updateGroupRoom(activeRoom.id, { mode })}
-                              className={cn(
-                                "min-h-7 min-w-0 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
-                                active
-                                  ? "bg-accent text-foreground"
-                                  : "text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              {mode === "parallel" ? t("Mode parallel") : t("Mode turn-based")}
-                            </button>
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-
-                  {/* Round budget selector (1-6, default 2) */}
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="text-2xs whitespace-nowrap text-muted-foreground">
-                      {t("Round budget")}
-                    </span>
-                    <div className="w-24 shrink-0">
+                    <OctagonXIcon />
+                    {t(stoppingAll ? "Stopping all" : "Stop all")}
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    onClick={() => {
+                      if (latestDiscussion?.text) void handleSendRoomMessage(latestDiscussion.text);
+                      else composerContainerRef.current?.querySelector("textarea")?.focus();
+                    }}
+                  >
+                    {t("Continue discussion")}
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-expanded={showParticipantsPanel}
+                  onClick={() => setShowParticipantsPanel(!showParticipantsPanel)}
+                >
+                  {t(showParticipantsPanel ? "Hide participants" : "Add participant")}
+                </Button>
+                <Popover open={roomOptionsOpen} onOpenChange={setRoomOptionsOpen}>
+                  <PopoverTrigger
+                    render={
+                      <Button size="icon-xs" variant="ghost-muted" aria-label={t("Room options")} />
+                    }
+                  >
+                    <Settings2Icon />
+                  </PopoverTrigger>
+                  <PopoverPopup align="end" width="sm" padding="compact">
+                    {/* Project selector */}
+                    <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
                       <Select
-                        value={String(effectiveMaxRounds)}
+                        value={activeRoom.projectKey}
                         onValueChange={(value) => {
-                          const parsed = Number(value);
-                          if (
-                            Number.isFinite(parsed) &&
-                            parsed >= GROUP_ROOM_MIN_ROUNDS &&
-                            parsed <= GROUP_ROOM_MAX_ROUNDS
-                          ) {
-                            updateGroupRoom(activeRoom.id, { maxRounds: parsed });
+                          if (typeof value === "string") {
+                            updateGroupRoom(activeRoom.id, { projectKey: value });
+                            resetMemberForm();
                           }
                         }}
-                        disabled={isActiveRoomRunning}
+                        disabled={isActiveRoomRunning || liveProjects.length === 0}
                       >
                         <SelectTrigger
                           size="compact"
                           className="w-full min-w-0"
-                          aria-label={t("Round budget")}
+                          aria-label={t("Room project")}
                         >
                           <SelectValue>
-                            {t("{count} rounds", { count: effectiveMaxRounds })}
+                            {activeProject ? activeProject.title : t("Select project")}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
-                          {ROUND_BUDGET_OPTIONS.map((rounds) => (
-                            <SelectItem key={rounds} value={String(rounds)}>
-                              {t("{count} rounds", { count: rounds })}
-                            </SelectItem>
-                          ))}
+                          {liveProjects.map((project) => {
+                            const key = `${project.environmentId}:${project.id}`;
+                            return (
+                              <SelectItem key={key} value={key}>
+                                {project.title}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectPopup>
                       </Select>
                     </div>
-                  </div>
-                </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant={showParticipantsPanel ? "secondary" : "outline"}
-                    onClick={() => setShowParticipantsPanel((open) => !open)}
-                  >
-                    <UsersIcon aria-hidden />
-                    <span>
-                      {showParticipantsPanel
-                        ? t("Hide participants")
-                        : t("Participants count", { count: activeRoom.participants.length })}
-                    </span>
-                  </Button>
-                  <SharedTooltipTrigger
-                    label={t("Clear timeline")}
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={t("Clear timeline")}
-                        disabled={activeRoom.messages.length === 0 || isActiveRoomRunning}
-                        onClick={() => setConfirmClearMessages(true)}
-                      >
-                        <EraserIcon aria-hidden />
+                    {/* Mode switch */}
+                    <div
+                      role="group"
+                      aria-label={t("Mode parallel")}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
+                    >
+                      {(["parallel", "turn-based"] as readonly GroupRoomMode[]).map((mode) => {
+                        const active = activeRoom.mode === mode;
+                        return (
+                          <SharedTooltipTrigger
+                            key={mode}
+                            label={
+                              mode === "parallel"
+                                ? t("Mode parallel hint")
+                                : t("Mode turn-based hint")
+                            }
+                            render={
+                              <button
+                                type="button"
+                                disabled={isActiveRoomRunning}
+                                onClick={() => updateGroupRoom(activeRoom.id, { mode })}
+                                className={cn(
+                                  "min-h-7 min-w-0 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
+                                  active
+                                    ? "bg-accent text-foreground"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {mode === "parallel" ? t("Mode parallel") : t("Mode turn-based")}
+                              </button>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      <Button size="xs" variant="ghost-muted" onClick={handleCreateRoom}>
+                        <PlusIcon />
+                        {t("New room")}
                       </Button>
-                    }
-                  />
-                </div>
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={!activeRoom.messages.length || isActiveRoomRunning}
+                        onClick={() => {
+                          setRoomOptionsOpen(false);
+                          setConfirmClearMessages(true);
+                        }}
+                      >
+                        <EraserIcon />
+                        {t("Clear timeline")}
+                      </Button>
+                    </div>
+                  </PopoverPopup>
+                </Popover>
+              </>
+            ) : undefined
+          }
+        />
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {!activeRoom ? (
+            <div className="m-auto grid gap-2 p-4 text-center">
+              <h2 className="text-sm font-medium">{t("No rooms yet")}</h2>
+              <p className="text-xs text-muted-foreground">{t("Timeline empty hint")}</p>
+              <div>
+                <Button size="sm" onClick={handleCreateRoom}>
+                  <PlusIcon />
+                  {t("New room")}
+                </Button>
               </div>
-
+            </div>
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {activeRoom.participants.length > 0 ? (
                 <div
                   role="group"
                   aria-label={t("Participants panel")}
-                  className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 py-1.5 sm:px-4"
+                  className="flex min-h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border px-4.5 py-1.5 [scrollbar-width:none]"
                 >
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">{t("You label")}</span>
-                    {t("Room host")}
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    disabled={isActiveRoomRunning}
-                    onClick={() => handleInsertMention("all")}
-                  >
-                    {t("Mention all")}
-                  </Button>
                   {activeRoom.participants.map((member) => {
                     const speaking = speakingParticipants.has(member.id);
                     return (
@@ -1271,27 +1454,36 @@ export function GroupChatRoomsPage() {
                         disabled={isActiveRoomRunning}
                         aria-label={t("Mention member", { name: member.name })}
                         onClick={() => handleInsertMention(member.handle)}
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-2xs text-muted-foreground outline-none enabled:cursor-pointer enabled:hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-2xs text-muted-foreground outline-none enabled:cursor-pointer enabled:hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <AssistantAvatar
+                          preset={roomMemberAvatar(member)}
                           seed={member.id}
                           size="sm"
-                          mood={speaking ? "working" : "idle"}
+                          statusRing={speaking ? "running" : "idle"}
                           className="size-5"
                         />
                         <span className="max-w-28 truncate text-xs font-medium text-foreground">
                           {member.name}
                         </span>
-                        <span>{t("Room member")}</span>
                         <span className={cn(speaking && "text-primary")}>
-                          {t(speaking ? "Member speaking" : "Member idle")}
+                          {t(
+                            speaking
+                              ? "Member speaking"
+                              : isRoomHost(member.id)
+                                ? "Room host"
+                                : "Member idle",
+                          )}
                         </span>
                         <span aria-hidden className="max-w-24 truncate">
-                          @{member.handle}
+                          @
                         </span>
                       </button>
                     );
                   })}
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+                    {t("Round progress", { max: effectiveMaxRounds, current: roundsRun })}
+                  </span>
                 </div>
               ) : null}
 
@@ -1359,11 +1551,11 @@ export function GroupChatRoomsPage() {
                                 </span>
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
-                                    <span className="truncate text-xs font-semibold text-foreground">
+                                    <span className="truncate text-stardust-body font-semibold text-foreground">
                                       {member.name}
                                     </span>
                                     <span className="truncate font-mono text-2xs text-muted-foreground">
-                                      @{member.handle}
+                                      @
                                     </span>
                                   </div>
                                   <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1485,6 +1677,34 @@ export function GroupChatRoomsPage() {
                   {editingParticipantId !== null ||
                   activeRoom.participants.length < GROUP_ROOM_MAX_PARTICIPANTS ? (
                     <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/75 p-2.5">
+                      {roomAssistants.length > 0 && editingParticipantId === null ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {roomAssistants.map((assistant) => (
+                            <Button
+                              key={assistant.id}
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                const profile = assistant.assistantProfile;
+                                if (!profile) return;
+                                addGroupRoomParticipant(activeRoom.id, {
+                                  name: assistant.title,
+                                  providerInstanceId: assistant.modelSelection.instanceId,
+                                  model: assistant.modelSelection.model,
+                                  assistantRef: {
+                                    environmentId: assistant.environmentId,
+                                    threadId: assistant.id,
+                                  },
+                                  rolePrompt: profile.role,
+                                });
+                              }}
+                            >
+                              <PlusIcon />
+                              {assistant.title}
+                            </Button>
+                          ))}
+                        </div>
+                      ) : null}
                       {modelCatalog.length === 0 ? (
                         <p className="text-2xs text-muted-foreground">
                           {t("No models available in environment")}
@@ -1584,7 +1804,7 @@ export function GroupChatRoomsPage() {
               ) : null}
 
               {/* Unified room message timeline */}
-              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-3 sm:px-4 sm:py-4">
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 py-4 scrollbar-gutter-both">
                 {activeRoom.messages.length === 0 ? (
                   <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-12 text-center">
                     <h3 className="text-sm font-semibold text-foreground">
@@ -1595,55 +1815,75 @@ export function GroupChatRoomsPage() {
                     </p>
                   </div>
                 ) : (
-                  <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+                  <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">
                     {activeRoom.messages.map((message) => {
                       if (message.role === "system") {
                         const completion = discussionCompletions.get(message.id);
                         if (completion) {
                           return (
-                            <article
-                              key={message.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5"
-                            >
-                              <div>
-                                <h3 className="text-xs font-semibold text-foreground">
-                                  {t("Discussion complete")}
-                                </h3>
-                                <p className="text-xs text-muted-foreground">{message.text}</p>
+                            <article key={message.id} className="ml-8 grid gap-2">
+                              <div className="mx-auto rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
+                                {t("Discussion complete")}
                               </div>
-                              {completion.replies.length > 0 ? (
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  disabled={
-                                    !activeProject ||
-                                    !activeEnvironmentOnline ||
-                                    !activeEnvironmentOperable
-                                  }
-                                  onClick={() => {
-                                    if (!activeProject) return;
-                                    void handleNewThread(
-                                      scopeProjectRef(
-                                        activeProject.environmentId,
-                                        activeProject.id,
-                                      ),
-                                      {
-                                        forceNew: true,
-                                        prompt: t("Room task prompt", {
-                                          room: activeRoom.name,
-                                          topic: completion.topic,
-                                          conclusions: completion.replies
-                                            .map((reply) => `${reply.authorName}\n${reply.text}`)
-                                            .join("\n\n"),
-                                        }),
-                                      },
-                                    );
-                                  }}
-                                >
-                                  <ListTodoIcon aria-hidden />
-                                  {t("Create task from conclusion")}
-                                </Button>
-                              ) : null}
+                              <section className="rounded-lg border border-border bg-background">
+                                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-stardust-body font-medium">
+                                  <h3>{t("Discussion summary")}</h3>
+                                  <span className="text-xs font-normal text-muted-foreground">
+                                    {t("{count} rounds", { count: message.round })}
+                                  </span>
+                                </header>
+                                <div className="grid gap-2 px-3 py-2.5 text-stardust-body">
+                                  {completion.replies.map((reply) => (
+                                    <ChatMarkdown
+                                      key={reply.id}
+                                      text={reply.text}
+                                      cwd={activeProject?.workspaceRoot}
+                                    />
+                                  ))}
+                                  {completion.replies.length === 0 ? message.text : null}
+                                </div>
+                                <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5">
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("Participants count", { count: completion.replies.length })}{" "}
+                                    · {t("{count} rounds", { count: message.round })}
+                                  </span>
+                                  {completion.replies.length > 0 ? (
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={
+                                        !activeProject ||
+                                        !activeEnvironmentOnline ||
+                                        !activeEnvironmentOperable
+                                      }
+                                      onClick={() => {
+                                        if (!activeProject) return;
+                                        void handleNewThread(
+                                          scopeProjectRef(
+                                            activeProject.environmentId,
+                                            activeProject.id,
+                                          ),
+                                          {
+                                            forceNew: true,
+                                            prompt: t("Room task prompt", {
+                                              room: activeRoom.name,
+                                              topic: completion.topic,
+                                              conclusions: completion.replies
+                                                .map(
+                                                  (reply) => `${reply.authorName}\n${reply.text}`,
+                                                )
+                                                .join("\n\n"),
+                                            }),
+                                          },
+                                        );
+                                      }}
+                                    >
+                                      <ListTodoIcon aria-hidden />
+                                      {t("Create task from conclusion")}
+                                    </Button>
+                                  ) : null}
+                                </footer>
+                              </section>
                             </article>
                           );
                         }
@@ -1661,7 +1901,7 @@ export function GroupChatRoomsPage() {
                       if (message.role === "user") {
                         return (
                           <div key={message.id} className="flex justify-end">
-                            <article className="max-w-[90%] min-w-0 rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-foreground sm:max-w-2xl">
+                            <article className="max-w-[90%] min-w-0 rounded-lg bg-muted px-3.5 py-2.5 text-foreground sm:max-w-2xl">
                               <div className="mb-1 flex items-center justify-between gap-3 text-2xs text-muted-foreground">
                                 <span className="font-semibold text-foreground">
                                   {message.authorName || t("You label")}
@@ -1679,13 +1919,15 @@ export function GroupChatRoomsPage() {
                       const displayedText = liveReplyByMessageId[message.id] ?? message.text;
                       const pendingRequests = pendingRequestsByMessageId[message.id];
                       return (
-                        <article
-                          key={message.id}
-                          className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/85 p-3 sm:p-3.5"
-                        >
+                        <article key={message.id} className="flex min-w-0 flex-col gap-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2">
                               <AssistantAvatar
+                                preset={roomMemberAvatar(
+                                  activeRoom.participants.find(
+                                    ({ id }) => id === message.participantId,
+                                  ),
+                                )}
                                 seed={message.participantId ?? message.authorName}
                                 size="sm"
                                 mood={
@@ -1697,27 +1939,26 @@ export function GroupChatRoomsPage() {
                                 }
                               />
                               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                <span className="truncate text-xs font-semibold text-foreground">
+                                <span className="truncate text-stardust-body font-semibold text-foreground">
                                   {message.authorName}
                                 </span>
-                                {message.handle ? (
-                                  <span className="font-mono text-2xs text-muted-foreground">
-                                    @{message.handle}
-                                  </span>
-                                ) : null}
-                                {message.model ? (
-                                  <span className="rounded-sm border border-border/60 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                                    {shortModelName(message.model)}
-                                  </span>
-                                ) : null}
-                                {message.round > 0 ? (
-                                  <Badge size="sm" variant="outline">
-                                    {t("Round badge", { round: message.round })}
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                                  {t(
+                                    isRoomHost(message.participantId) ? "Room host" : "Room reply",
+                                  )}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                  {message.model ? shortModelName(message.model) + " · " : ""}
+                                  {new Intl.DateTimeFormat(locale, {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  }).format(new Date(message.createdAt))}
+                                </span>
+                                {message.status !== "done" ? (
+                                  <Badge size="sm" variant={badge.variant}>
+                                    {t(badge.labelKey)}
                                   </Badge>
                                 ) : null}
-                                <Badge size="sm" variant={badge.variant}>
-                                  {t(badge.labelKey)}
-                                </Badge>
                               </div>
                             </div>
 
@@ -1770,7 +2011,7 @@ export function GroupChatRoomsPage() {
                               {...(activeProject?.environmentId
                                 ? { environmentId: activeProject.environmentId }
                                 : {})}
-                              className="text-xs leading-relaxed"
+                              className="ml-8 max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background px-3 py-2 text-sm leading-relaxed"
                             />
                           ) : message.status === "streaming" || message.status === "pending" ? (
                             <p className="text-2xs text-muted-foreground">{t(badge.labelKey)}…</p>
@@ -1794,54 +2035,139 @@ export function GroupChatRoomsPage() {
 
               <Separator />
 
-              {/* Room composer footer */}
-              <div className="shrink-0 bg-card/40 pb-safe sm:pb-0">
-                <div className="flex flex-col gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
-                  <div
-                    ref={composerContainerRef}
-                    onFocusCapture={() => {
-                      if (activeRoomId !== null) markActiveComposerTarget(`rooms:${activeRoomId}`);
-                    }}
-                    onPointerDownCapture={() => {
-                      if (activeRoomId !== null) markActiveComposerTarget(`rooms:${activeRoomId}`);
-                    }}
-                    className="flex items-end gap-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <Textarea
-                        size="sm"
-                        rows={2}
-                        value={composerText}
-                        disabled={isActiveRoomRunning}
-                        onChange={(event) => setComposerText(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                            event.preventDefault();
-                            handleSendRoomMessage();
-                          }
-                        }}
-                        placeholder={t("Room input placeholder")}
-                        aria-label={t("Room input placeholder")}
-                      />
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="default"
-                      disabled={
-                        isActiveRoomRunning ||
-                        composerText.trim().length === 0 ||
-                        activeRoom.participants.length === 0 ||
-                        !activeEnvironmentOnline ||
-                        !activeEnvironmentOperable
+              <div className="mx-5.5 mb-4 flex shrink-0 flex-col gap-1 rounded-lg border border-border bg-background/45 px-2 py-1.5">
+                <div
+                  ref={composerContainerRef}
+                  className="text-stardust-body [&_textarea]:resize-none"
+                  onFocusCapture={() => {
+                    if (activeRoomId !== null) markActiveComposerTarget("rooms:" + activeRoomId);
+                  }}
+                >
+                  <Textarea
+                    unstyled
+                    size="sm"
+                    rows={2}
+                    value={composerText}
+                    disabled={isActiveRoomRunning}
+                    onChange={(event) => setComposerText(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                        event.preventDefault();
+                        void handleSendRoomMessage();
                       }
-                      onClick={handleSendRoomMessage}
-                    >
-                      <SendIcon aria-hidden />
-                      <span>
-                        {isActiveRoomRunning ? t("Discussion running") : t("Send message")}
-                      </span>
-                    </Button>
+                    }}
+                    placeholder={t(
+                      summarized ? "Room follow-up placeholder" : "Room input placeholder",
+                    )}
+                    aria-label={t("Room input placeholder")}
+                  />
+                </div>
+                {files.length > 0 ? (
+                  <div className="flex flex-wrap gap-1 px-2">
+                    {files.map((file) => (
+                      <Button
+                        key={file.name}
+                        size="xs"
+                        variant="secondary"
+                        aria-label={t("Remove image", { name: file.name })}
+                        disabled={preparingFiles}
+                        onClick={() =>
+                          setComposerDraft((draft) => ({
+                            ...draft,
+                            files: draft.files.filter((item) => item !== file),
+                          }))
+                        }
+                      >
+                        {file.name}
+                        <XIcon />
+                      </Button>
+                    ))}
                   </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-1">
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const picked = Array.from(event.currentTarget.files ?? []).filter(
+                        (file) =>
+                          file.type.startsWith("image/") &&
+                          file.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+                      );
+                      if (picked.length !== (event.currentTarget.files?.length ?? 0))
+                        toastManager.add({ type: "error", title: t("Could not attach images") });
+                      event.currentTarget.value = "";
+                      setComposerDraft((draft) => ({
+                        ...draft,
+                        files: [
+                          ...new Map(
+                            [...draft.files, ...picked].map((file) => [file.name, file]),
+                          ).values(),
+                        ].slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+                      }));
+                    }}
+                  />
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={assistantText("Attach file")}
+                    disabled={isActiveRoomRunning || preparingFiles}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <PaperclipIcon />
+                  </Button>
+                  <Popover>
+                    <PopoverTrigger
+                      render={
+                        <Button size="xs" variant="ghost-muted" disabled={isActiveRoomRunning} />
+                      }
+                    >
+                      <AtSignIcon />
+                      {t("Mention participants")}
+                    </PopoverTrigger>
+                    <PopoverPopup align="start" width="sm" padding="compact">
+                      <div className="grid gap-1">
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          onClick={() => handleInsertMention("all")}
+                        >
+                          {t("Mention all")}
+                        </Button>
+                        {activeRoom.participants.map((member) => (
+                          <Button
+                            key={member.id}
+                            size="xs"
+                            variant="ghost-muted"
+                            onClick={() => handleInsertMention(member.handle)}
+                          >
+                            {member.name} · @{member.handle}
+                          </Button>
+                        ))}
+                      </div>
+                    </PopoverPopup>
+                  </Popover>
+                  {roundPicker}
+                  <span className="flex-1" />
+                  <Button
+                    size="icon-sm"
+                    variant="default"
+                    aria-label={t("Send message")}
+                    disabled={
+                      preparingFiles ||
+                      isActiveRoomRunning ||
+                      !composerText.trim() ||
+                      !activeRoom.participants.length ||
+                      !activeEnvironmentOnline ||
+                      !activeEnvironmentOperable
+                    }
+                    onClick={() => void handleSendRoomMessage()}
+                  >
+                    <ArrowUpIcon />
+                  </Button>
                 </div>
               </div>
             </div>
@@ -1849,55 +2175,7 @@ export function GroupChatRoomsPage() {
         </div>
       </div>
 
-      {/* Delete room confirmation dialog */}
-      <AlertDialog
-        open={roomPendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setRoomPendingDelete(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete room confirm title", { name: roomPendingDelete?.name ?? "" })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{t("Delete room confirm description")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
-            <Button variant="destructive" onClick={handleConfirmDeleteRoom}>
-              {t("Confirm delete")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-
-      {/* Clear timeline confirmation dialog */}
-      <AlertDialog open={confirmClearMessages} onOpenChange={setConfirmClearMessages}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Clear timeline confirm title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("Clear timeline confirm description")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
-            <Button
-              variant="destructive"
-              onClick={() => {
-                if (activeRoom) {
-                  clearGroupRoomMessages(activeRoom.id);
-                  resetIdleGroupRoomRun(activeRoom.id);
-                }
-                setConfirmClearMessages(false);
-              }}
-            >
-              {t("Clear timeline")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+      {confirmations}
     </SidebarInset>
   );
 }

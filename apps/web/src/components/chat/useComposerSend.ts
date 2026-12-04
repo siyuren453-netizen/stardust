@@ -1,3 +1,5 @@
+import { use } from "react";
+import { AssistantWorkspaceContext } from "../../custom/assistantWorkspaceContext";
 import type { SendFeedbackState } from "./SendFeedback";
 import { acknowledgeInboxMessage } from "../../inboxStrip";
 import * as Equal from "effect/Equal";
@@ -267,6 +269,7 @@ interface ComposerSendInput {
  * when it fails.
  */
 export function useComposerSend(input: ComposerSendInput) {
+  const assistantWorkspace = use(AssistantWorkspaceContext);
   const {
     environmentId,
     routeThreadKey,
@@ -1062,7 +1065,10 @@ export function useComposerSend(input: ComposerSendInput) {
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text:
+        assistantWorkspace?.liveContext && messageTextForSend
+          ? [messageTextForSend, assistantWorkspace.liveContext].join("\n\n")
+          : messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (
       isCurrentRouteThread() &&
@@ -1593,7 +1599,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ? {
                   ...current,
                   stage: "failed",
-                  error: error instanceof Error ? error.message : "Connection interrupted",
+                  error: error instanceof Error ? error.message : m(msg("Connection interrupted")),
                 }
               : current,
           );
@@ -1723,7 +1729,8 @@ export function useComposerSend(input: ComposerSendInput) {
           ? {
               ...current,
               stage: "failed",
-              error: sendError instanceof Error ? sendError.message : "Connection interrupted",
+              error:
+                sendError instanceof Error ? sendError.message : m(msg("Connection interrupted")),
             }
           : current,
       );

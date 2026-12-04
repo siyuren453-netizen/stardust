@@ -47,7 +47,6 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
-import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn, newThreadId } from "../lib/utils";
@@ -65,7 +64,8 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { Button } from "../components/ui/button";
+import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
@@ -307,50 +307,8 @@ function formatCompactContactDate(
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(parsed);
 }
 
-function StatusMicroIndicator({
-  statusSummary,
-  showUnreadCount = true,
-}: {
-  statusSummary: AssistantGroupStatusSummary;
-  showUnreadCount?: boolean;
-}) {
-  const t = useAssistantText();
-  if (statusSummary.waitingCount > 0) {
-    return <span className={GLIMMER_INV_DOT_CLASS} role="img" aria-label={t("Waiting")} />;
-  }
-  if (statusSummary.errorCount > 0) {
-    return (
-      <span
-        className="size-[7px] shrink-0 rounded-full bg-(--glimmer-bad)"
-        role="img"
-        aria-label={t("Error")}
-      />
-    );
-  }
-  if (statusSummary.runningCount > 0) {
-    return <span className="glimmer-lamp-sm" role="img" aria-label={t("Running")} />;
-  }
-  if (statusSummary.unreadCount > 0) {
-    if (!showUnreadCount) {
-      return (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-foreground"
-          role="img"
-          aria-label={t("{count} unread", { count: String(statusSummary.unreadCount) })}
-        />
-      );
-    }
-    const label = statusSummary.unreadCount > 99 ? "99+" : String(statusSummary.unreadCount);
-    return (
-      <span
-        className="glimmer-num inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-(--glimmer-inv) px-1 text-3xs leading-none font-semibold text-(--glimmer-inv-ink)"
-        aria-label={t("{count} unread", { count: String(statusSummary.unreadCount) })}
-      >
-        {label}
-      </span>
-    );
-  }
-  return null;
+function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
+  return mood === "working" ? "running" : mood;
 }
 
 function PinnedButlerRow({
@@ -365,9 +323,14 @@ function PinnedButlerRow({
   onOpen: () => void;
 }) {
   const rowRef = useRef<HTMLButtonElement | null>(null);
-  const { assistant, history } = group;
-  const latestReply = latestAssistantReplyPreview(history);
-  const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
+  const t = useAssistantText();
+  const locale = useAssistantLocale();
+  const { assistant, latestActivityAt } = group;
+  const format = useEnvironmentSettings(
+    assistant.environmentId,
+    (settings) => settings.timestampFormat,
+  );
+  const subtitle = t("Butler purpose");
 
   return (
     <button
@@ -380,19 +343,17 @@ function PinnedButlerRow({
       onPointerLeave={() => clearBotGaze(rowRef.current)}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "group/assistant-card relative mt-2 flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected
-          ? "bg-(--glimmer-pick) shadow-xs dark:shadow-none"
-          : "bg-transparent hover:bg-(--glimmer-hover)",
+        "group/assistant-card relative mb-1 flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.75 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected ? "bg-card" : "bg-transparent hover:bg-(--glimmer-hover)",
       )}
     >
       <AssistantAvatar
-        preset="butler"
+        preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
         seed={assistant.id}
-        size="md"
+        size="sm"
         mood={statusSummary.mood}
-        hideStatusDot
-        className="size-[38px] shrink-0"
+        statusRing={avatarStatus(statusSummary.mood)}
+        className="size-5.5"
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
@@ -400,7 +361,9 @@ function PinnedButlerRow({
             {assistant.title}
           </span>
           <span className="ml-auto flex shrink-0 items-center">
-            <StatusMicroIndicator statusSummary={statusSummary} showUnreadCount={false} />
+            <time className="text-xs text-muted-foreground">
+              {formatCompactContactDate(latestActivityAt, locale, format)}
+            </time>
           </span>
         </span>
         {subtitle ? (
@@ -448,43 +411,39 @@ function AssistantRow({
       onPointerLeave={() => clearBotGaze(rowRef.current)}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "group/assistant-card relative grid w-full cursor-pointer grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-lg px-2 py-1.5 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected
-          ? "bg-(--glimmer-pick) text-foreground shadow-xs dark:shadow-none"
-          : "bg-transparent hover:bg-(--glimmer-hover)",
+        "group/assistant-card relative grid w-full cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg px-2 py-1.25 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected ? "bg-card text-foreground" : "bg-transparent hover:bg-(--glimmer-hover)",
       )}
     >
       <AssistantAvatar
-        preset={butler ? "butler" : assistant.assistantProfile?.preset}
+        preset={
+          assistant.assistantProfile?.avatarPreset ??
+          (butler ? "butler" : assistant.assistantProfile?.preset)
+        }
         seed={assistant.id}
         size="sm"
         mood={statusSummary.mood}
-        hideStatusDot
-        className="size-[26px]"
+        statusRing={avatarStatus(statusSummary.mood)}
+        className="size-5.5"
       />
       <span className="min-w-0">
         <span className="flex items-center gap-1.5">
           <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
             {assistant.title}
           </span>
-          {butler ? (
-            <span className="shrink-0 text-xs text-muted-foreground">{t("Primary")}</span>
+          {dateLabel ? (
+            <time
+              dateTime={latestActivityAt}
+              className="ml-auto shrink-0 text-xs text-muted-foreground"
+            >
+              {dateLabel}
+            </time>
           ) : null}
         </span>
         <span className="block truncate text-xs leading-4 text-muted-foreground">
+          {statusSummary.mood === "working" ? t("Running") + " · " : ""}
           {subtitle ?? "\u00A0"}
         </span>
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-1 self-start">
-        {dateLabel ? (
-          <time
-            dateTime={latestActivityAt}
-            className="glimmer-num text-xs leading-snug whitespace-nowrap text-muted-foreground"
-          >
-            {dateLabel}
-          </time>
-        ) : null}
-        <StatusMicroIndicator statusSummary={statusSummary} />
       </span>
     </button>
   );
@@ -708,6 +667,8 @@ interface AssistantSearch {
   readonly host?: string | undefined;
   readonly assistant?: string | undefined;
   readonly conversation?: string | undefined;
+  readonly assistantOnly?: boolean | undefined;
+  readonly delegated?: boolean | undefined;
   readonly create?: boolean | undefined;
 }
 
@@ -718,11 +679,14 @@ function readAssistantSearch(raw: unknown): AssistantSearch {
     host: typeof record.host === "string" ? record.host : undefined,
     assistant: typeof record.assistant === "string" ? record.assistant : undefined,
     conversation: typeof record.conversation === "string" ? record.conversation : undefined,
+    assistantOnly: record.assistantOnly === true ? true : undefined,
+    delegated: record.delegated === true ? true : undefined,
     create: record.create === true ? true : undefined,
   };
 }
 
 interface AssistantHubContentProps {
+  readonly secondary?: boolean | undefined;
   readonly hidden: boolean;
   readonly search: AssistantSearch;
   readonly threads: ReturnType<typeof useThreadShells>;
@@ -735,17 +699,21 @@ function areAssistantHubContentPropsEqual(
 ): boolean {
   if (prev.hidden && next.hidden) return true;
   return (
+    prev.secondary === next.secondary &&
     prev.hidden === next.hidden &&
     prev.threads === next.threads &&
     prev.localVisitsByKey === next.localVisitsByKey &&
     prev.search.host === next.search.host &&
     prev.search.assistant === next.search.assistant &&
     prev.search.conversation === next.search.conversation &&
-    prev.search.create === next.search.create
+    prev.search.create === next.search.create &&
+    prev.search.delegated === next.search.delegated &&
+    prev.search.assistantOnly === next.search.assistantOnly
   );
 }
 
 const AssistantHubContent = memo(function AssistantHubContent({
+  secondary,
   hidden,
   search,
   threads,
@@ -753,7 +721,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
 }: AssistantHubContentProps) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
-  const singlePane = useMediaQuery("max-lg");
   const navigate = useNavigate();
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -791,9 +758,20 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const canCreate = createBlockedReason === null;
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const { rooms } = useGroupChatRoomsState();
-  const activeRoomCount = useActiveGroupRoomCount(rooms.map(({ id }) => id));
+  const activeRoomCount = useActiveGroupRoomCount(secondary ? rooms.map(({ id }) => id) : []);
   const [query, setQuery] = useState("");
-  const [showDelegated, setShowDelegated] = useState(false);
+  const showDelegated = search.delegated === true;
+  const assistantOnly = search.assistantOnly === true;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const selectFilter = (filter: "all" | "assistant" | "tasks") =>
+    void navigate({
+      to: "/bots",
+      search: {
+        ...search,
+        delegated: filter === "tasks" || undefined,
+        assistantOnly: filter === "assistant" || undefined,
+      },
+    });
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const quickAdding = useRef(false);
@@ -806,9 +784,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const butler = groups.find(({ assistant }) => assistant.assistantProfile?.kind === "butler");
   const selected = search.assistant
     ? groups.find(({ assistant }) => assistant.id === search.assistant)
-    : singlePane
-      ? undefined
-      : (butler ?? groups[0]);
+    : (butler ?? groups[0]);
   const selectedAssistant = selected?.assistant;
   const activeFilter = showDelegated && !query.trim() ? "Delegated tasks" : "All";
   const results = filterAssistantHub({ threads, groups, filter: activeFilter, query });
@@ -818,10 +794,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
     filter: "Delegated tasks",
     query: "",
   }).tasks;
-  const activeDelegatedTasks = allDelegatedTasks.filter(({ thread }) => {
-    const status = classifyPanoramicThreadStatus(thread);
-    return status?.column === "running" || status?.column === "needs_you";
-  });
   const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
   const availablePresetCount = SPECIALIST_PRESETS.filter((preset) => !installed.has(preset)).length;
   const taskRoots = collectAssistantFamilyRoots(groups);
@@ -880,7 +852,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
       (location.search.host ?? initialEnvironmentId) !== ref.environmentId
     )
       return;
-    setShowDelegated(false);
     void navigate({
       to: "/bots",
       search: { host: ref.environmentId, assistant: ref.threadId },
@@ -935,14 +906,17 @@ const AssistantHubContent = memo(function AssistantHubContent({
     });
   };
   const openGroup = (group: AssistantGroup) => {
-    setShowDelegated(false);
     const openedThread = group.history[0] ?? group.assistant;
     useUiStateStore
       .getState()
       .markThreadVisited(assistantThreadKey(openedThread), new Date().toISOString());
     void navigate({
       to: "/bots",
-      search: { host: group.assistant.environmentId, assistant: group.assistant.id },
+      search: {
+        host: group.assistant.environmentId,
+        assistant: group.assistant.id,
+        assistantOnly: search.assistantOnly,
+      },
     });
   };
 
@@ -952,24 +926,16 @@ const AssistantHubContent = memo(function AssistantHubContent({
       ? firstAssistant
       : undefined;
   const rows = pinned ? results.assistants.slice(1) : results.assistants;
-  const showDesktopDelegatedMain = showDelegated && !singlePane;
+  const showDesktopDelegatedMain = showDelegated;
 
-  return (
-    <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
-        {/* Left 264px frameless assistant sidebar */}
-        <aside
-          className={cn(
-            "flex min-h-0 w-full shrink-0 flex-col bg-transparent lg:flex lg:w-[264px] lg:border-r lg:border-(--glimmer-line)",
-            selectedAssistant !== undefined && !showDelegated && "hidden",
-          )}
-        >
+  if (secondary)
+    return (
+      <aside className={cn("flex min-h-0 w-full flex-1 flex-col")}>
+        {environments.length > 1 ? (
           <div
             data-assistant-sidebar-header=""
             className={cn(
-              "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 px-3",
-              isElectron && !hidden && "drag-region",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              "relative z-20 flex h-8 shrink-0 items-center justify-between gap-2 px-3",
             )}
           >
             <div className="flex h-full min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
@@ -993,287 +959,310 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     </SelectPopup>
                   </Select>
                 </div>
-              ) : (
-                <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
-                  {t("Assistant")}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Persistent search + quick new button row */}
-          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]">
-            <InputGroup className="min-w-0 flex-1">
-              <InputGroupAddon align="inline-start">
-                <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                size="compact"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setQuery("");
-                  }
-                }}
-                placeholder={t("Search assistants and tasks")}
-                aria-label={t("Search assistants and tasks")}
-              />
-              {query.length > 0 ? (
-                <InputGroupAddon align="inline-end">
-                  <button
-                    type="button"
-                    aria-label={t("Close search")}
-                    onClick={() => setQuery("")}
-                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                </InputGroupAddon>
               ) : null}
-            </InputGroup>
-
-            <SharedTooltipTrigger
-              label={createBlockedReason ?? t("New assistant")}
-              render={
-                <button
-                  type="button"
-                  disabled={!canCreate}
-                  aria-label={t("New assistant")}
-                  onClick={() =>
-                    void navigate({ to: "/bots", search: { ...search, create: true } })
-                  }
-                  className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-(--glimmer-seg) text-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <PlusIcon className="size-4" aria-hidden />
-                </button>
-              }
-            />
-          </div>
-
-          {createBlockedReason ? (
-            <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
-              {createBlockedReason}
-            </p>
-          ) : null}
-
-          {showDelegated && singlePane && !hasQuery ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-1">
-              <button
-                type="button"
-                onClick={() => setShowDelegated(false)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <ArrowLeftIcon className="size-3.5" aria-hidden />
-                <span>{t("Delegated tasks")}</span>
-              </button>
-              <span className="glimmer-num text-xs text-muted-foreground">
-                {results.tasks.length}
-              </span>
             </div>
-          ) : null}
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-            {pinned ? (
-              <PinnedButlerRow
-                group={pinned}
-                statusSummary={
-                  hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
-                  EMPTY_GROUP_STATUS
-                }
-                selected={
-                  !showDesktopDelegatedMain && pinned.assistant.id === selectedAssistant?.id
-                }
-                onOpen={() => openGroup(pinned)}
-              />
-            ) : null}
-
-            {/* Active delegated tasks inline section (when not searching / filtered) */}
-            {!hasQuery && !showDelegated && activeDelegatedTasks.length > 0 ? (
-              <div className="mt-3">
-                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
-                  <span>{t("Delegated tasks")}</span>
-                  <span className="glimmer-num">{activeDelegatedTasks.length}</span>
-                </div>
-                <div className="space-y-0.5">
-                  {activeDelegatedTasks.map(({ thread, assistant }) => (
-                    <SidebarDelegatedTaskRow
-                      key={assistantThreadKey(thread)}
-                      thread={thread}
-                      assistant={assistant}
-                      localVisit={localVisitsByKey[assistantThreadKey(thread)]}
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Specialist assistants section */}
-            {rows.length > 0 ? (
-              <div className="mt-3">
-                {!hasQuery && !showDelegated ? (
-                  <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
-                    <span>{t("Specialist presets")}</span>
-                    <span className="glimmer-num">{rows.length}</span>
-                  </div>
-                ) : null}
-                <div className="space-y-0.5">
-                  {rows.map((group) => (
-                    <AssistantRow
-                      key={group.assistant.id}
-                      group={group}
-                      statusSummary={
-                        hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
-                        EMPTY_GROUP_STATUS
-                      }
-                      selected={
-                        !showDesktopDelegatedMain && group.assistant.id === selectedAssistant?.id
-                      }
-                      onOpen={() => openGroup(group)}
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Delegated task rows when searching or on narrow mobile delegated view */}
-            {(hasQuery || (showDelegated && singlePane)) && results.tasks.length > 0 ? (
-              <div className="mt-3">
-                {hasQuery ? (
-                  <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
-                    <span>{t("Delegated tasks")}</span>
-                    <span className="glimmer-num">{results.tasks.length}</span>
-                  </div>
-                ) : null}
-                <div className="space-y-0.5">
-                  {results.tasks.map(({ thread, assistant }) => (
-                    <SidebarDelegatedTaskRow
-                      key={assistantThreadKey(thread)}
-                      thread={thread}
-                      assistant={assistant}
-                      localVisit={localVisitsByKey[assistantThreadKey(thread)]}
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            <TaskFamilyState
-              roots={taskRoots}
-              showStatus={!hidden && (showDelegated || hasQuery)}
-              empty={showDelegated && !hasQuery && results.tasks.length === 0}
-            />
-
-            {hasQuery && results.assistants.length === 0 && results.tasks.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                {t("No matching assistants or tasks")}
-              </p>
-            ) : !showDelegated && !hasQuery && groups.length === 0 ? (
-              <div className="flex flex-col gap-2 px-2 py-5">
-                <div className="px-1 text-center">
-                  <p className="text-sm font-medium text-foreground">{t("No assistants yet")}</p>
-                  {canCreate ? (
-                    <p className="mt-1 text-xs text-pretty text-muted-foreground">
-                      {t("Choose a preset assistant to get started.")}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  {presetRows(["butler", ...SPECIALIST_PRESETS])}
-                </div>
-              </div>
-            ) : null}
           </div>
+        ) : null}
 
-          <div
-            data-slot="assistant-shortcuts"
-            className="pb-safe flex shrink-0 flex-wrap items-center gap-x-1 border-t border-(--glimmer-line) px-2 py-1.5 lg:pb-1.5"
+        <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
+          <SecondaryFilter
+            selected={!assistantOnly && !showDelegated}
+            onClick={() => selectFilter("all")}
           >
-            <Link to="/rooms" className={ASSISTANT_SHORTCUT_CLASS}>
-              <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
-              {t("Group chat rooms")}
-              {activeRoomCount > 0 ? (
-                <span className="tabular-nums text-(--glimmer-lamp-text)">
-                  <span className="sr-only">{t("Active rooms")}</span>
-                  {activeRoomCount}
-                </span>
-              ) : null}
-            </Link>
-            {supported && groups.length > 0 ? (
-              <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
-                <PopoverTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={t("Add specialist")}
-                      className={cn(
-                        ASSISTANT_SHORTCUT_CLASS,
-                        "cursor-pointer",
-                        presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
-                      )}
-                    />
-                  }
-                >
-                  <PlusIcon className="size-3.5 shrink-0" aria-hidden />
-                  <span className="truncate">{t("Add specialist")}</span>
-                </PopoverTrigger>
-                <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
-                  <div className="space-y-1">
-                    <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                      {availablePresetCount > 0 ? t("Add specialist") : t("All specialists added")}
-                    </div>
-                    <div className="flex flex-col gap-0.5">{presetRows(SPECIALIST_PRESETS)}</div>
-                  </div>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => setShowDelegated((current) => !current)}
-              aria-pressed={showDelegated}
-              className={cn(
-                ASSISTANT_SHORTCUT_CLASS,
-                "cursor-pointer",
-                showDelegated
-                  ? "bg-(--glimmer-pick-desk) text-foreground"
-                  : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
-              )}
-            >
-              <ListTodoIcon className="size-3.5 shrink-0" aria-hidden />
-              <span>{t("Delegated tasks")}</span>
-              {hubStatus.delegatedCount > 0 ? (
-                <span className="glimmer-num text-xs text-muted-foreground">
-                  {hubStatus.delegatedCount}
-                </span>
-              ) : null}
-              {delegatedAlertTone ? (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "shrink-0",
-                    delegatedAlertTone === "warning"
-                      ? GLIMMER_INV_DOT_CLASS
-                      : delegatedAlertTone === "error"
-                        ? "size-1.5 rounded-full bg-(--glimmer-bad)"
-                        : delegatedAlertTone === "running"
-                          ? "glimmer-lamp-sm"
-                          : "size-1.5 rounded-full bg-foreground",
-                  )}
-                />
-              ) : null}
-            </button>
-          </div>
-        </aside>
-
-        {/* Right main workspace: frameless conversation or delegated task stream */}
+            {t("All")}
+          </SecondaryFilter>
+          <SecondaryFilter
+            selected={assistantOnly && !showDelegated}
+            onClick={() => selectFilter("assistant")}
+          >
+            {t("Assistant")}
+          </SecondaryFilter>
+          <Link to="/rooms" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
+            {t("Rooms filter")}
+          </Link>
+          <SecondaryFilter selected={showDelegated} onClick={() => selectFilter("tasks")}>
+            {t("Tasks filter")}
+          </SecondaryFilter>
+        </div>
         <div
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col bg-transparent",
-            selected || showDesktopDelegatedMain ? "flex" : "hidden lg:flex",
+            "flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]",
+            !searchOpen && "hidden",
           )}
         >
+          <InputGroup className="min-w-0 flex-1">
+            <InputGroupAddon align="inline-start">
+              <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              size="compact"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setQuery("");
+                }
+              }}
+              placeholder={t("Search assistants and tasks")}
+              aria-label={t("Search assistants and tasks")}
+            />
+            {query.length > 0 ? (
+              <InputGroupAddon align="inline-end">
+                <button
+                  type="button"
+                  aria-label={t("Close search")}
+                  onClick={() => setQuery("")}
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+
+          <SharedTooltipTrigger
+            label={createBlockedReason ?? t("New assistant")}
+            render={
+              <button
+                type="button"
+                disabled={!canCreate}
+                aria-label={t("New assistant")}
+                onClick={() => void navigate({ to: "/bots", search: { ...search, create: true } })}
+                className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-(--glimmer-seg) text-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
+              >
+                <PlusIcon className="size-4" aria-hidden />
+              </button>
+            }
+          />
+        </div>
+
+        {createBlockedReason && (searchOpen || groups.length === 0) ? (
+          <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
+            {createBlockedReason}
+          </p>
+        ) : null}
+
+        {showDelegated && !hasQuery ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-1">
+            <button
+              type="button"
+              onClick={() => selectFilter("all")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <ArrowLeftIcon className="size-3.5" aria-hidden />
+              <span>{t("Delegated tasks")}</span>
+            </button>
+            <span className="glimmer-num text-xs text-muted-foreground">
+              {results.tasks.length}
+            </span>
+          </div>
+        ) : null}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          {pinned && !assistantOnly ? (
+            <PinnedButlerRow
+              group={pinned}
+              statusSummary={
+                hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
+                EMPTY_GROUP_STATUS
+              }
+              selected={!showDesktopDelegatedMain && pinned.assistant.id === selectedAssistant?.id}
+              onOpen={() => openGroup(pinned)}
+            />
+          ) : null}
+
+          {/* Specialist assistants section */}
+          {!showDelegated ? (
+            <div className="mt-3">
+              {!hasQuery && !showDelegated ? (
+                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                  <span>{t("Specialist presets")}</span>
+                  <span className="glimmer-num">{rows.length}</span>
+                  <span className="flex-1" />
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={t("Search assistants and tasks")}
+                    onClick={() => {
+                      setSearchOpen(!searchOpen);
+                      if (searchOpen) setQuery("");
+                    }}
+                  >
+                    <SearchIcon />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={t("New assistant")}
+                    disabled={!canCreate}
+                    onClick={() =>
+                      void navigate({ to: "/bots", search: { ...search, create: true } })
+                    }
+                  >
+                    <PlusIcon />
+                  </Button>
+                </div>
+              ) : null}
+              <div className="space-y-0.5">
+                {rows.map((group) => (
+                  <AssistantRow
+                    key={group.assistant.id}
+                    group={group}
+                    statusSummary={
+                      hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
+                      EMPTY_GROUP_STATUS
+                    }
+                    selected={
+                      !showDesktopDelegatedMain && group.assistant.id === selectedAssistant?.id
+                    }
+                    onOpen={() => openGroup(group)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Delegated task rows when searching or on narrow mobile delegated view */}
+          {(hasQuery || showDelegated) && results.tasks.length > 0 ? (
+            <div className="mt-3">
+              {hasQuery ? (
+                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                  <span>{t("Delegated tasks")}</span>
+                  <span className="glimmer-num">{results.tasks.length}</span>
+                </div>
+              ) : null}
+              <div className="space-y-0.5">
+                {results.tasks.map(({ thread, assistant }) => (
+                  <SidebarDelegatedTaskRow
+                    key={assistantThreadKey(thread)}
+                    thread={thread}
+                    assistant={assistant}
+                    localVisit={localVisitsByKey[assistantThreadKey(thread)]}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <TaskFamilyState
+            roots={taskRoots}
+            showStatus={!hidden && (showDelegated || hasQuery)}
+            empty={showDelegated && !hasQuery && results.tasks.length === 0}
+          />
+
+          {hasQuery && results.assistants.length === 0 && results.tasks.length === 0 ? (
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+              {t("No matching assistants or tasks")}
+            </p>
+          ) : !showDelegated && !hasQuery && groups.length === 0 ? (
+            <div className="flex flex-col gap-2 px-2 py-5">
+              <div className="px-1 text-center">
+                <p className="text-sm font-medium text-foreground">{t("No assistants yet")}</p>
+                {canCreate ? (
+                  <p className="mt-1 text-xs text-pretty text-muted-foreground">
+                    {t("Choose a preset assistant to get started.")}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {presetRows(["butler", ...SPECIALIST_PRESETS])}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          data-slot="assistant-shortcuts"
+          className={cn(
+            "mt-auto grid shrink-0 gap-0.5 border-t border-border px-2 py-2",
+            (assistantOnly || showDelegated) && "hidden",
+          )}
+        >
+          <Link to="/rooms" aria-label={t("Group chat rooms")} className={ASSISTANT_SHORTCUT_CLASS}>
+            <MessagesSquareIcon className="size-3.5 shrink-0" aria-hidden />
+            {t("Group chat rooms")}
+            <span className="tabular-nums text-muted-foreground">{rooms.length}</span>
+            {activeRoomCount > 0 ? (
+              <span className="ml-auto text-muted-foreground">
+                {t("{count} running", { count: String(activeRoomCount) })} ›
+              </span>
+            ) : rooms.some((room) => room.messages.at(-1)?.discussionCompleted) ? (
+              <span className="ml-auto text-muted-foreground">{t("Summarized")} ›</span>
+            ) : null}
+          </Link>
+          {supported && groups.length > 0 ? (
+            <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={t("Add specialist")}
+                    className={cn(
+                      ASSISTANT_SHORTCUT_CLASS,
+                      "cursor-pointer",
+                      presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
+                    )}
+                  />
+                }
+              >
+                <PlusIcon className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">{t("Add specialist")}</span>
+              </PopoverTrigger>
+              <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
+                <div className="space-y-1">
+                  <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                    {availablePresetCount > 0 ? t("Add specialist") : t("All specialists added")}
+                  </div>
+                  <div className="flex flex-col gap-0.5">{presetRows(SPECIALIST_PRESETS)}</div>
+                </div>
+              </PopoverPopup>
+            </Popover>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => selectFilter("tasks")}
+            aria-pressed={showDelegated}
+            className={cn(
+              ASSISTANT_SHORTCUT_CLASS,
+              "cursor-pointer",
+              showDelegated
+                ? "bg-(--glimmer-pick-desk) text-foreground"
+                : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+            )}
+          >
+            <ListTodoIcon className="size-3.5 shrink-0" aria-hidden />
+            <span>{t("Delegated tasks")}</span>
+            {hubStatus.delegatedCount > 0 ? (
+              <span className="glimmer-num text-xs text-muted-foreground">
+                {hubStatus.delegatedCount}
+              </span>
+            ) : null}
+            {delegatedAlertTone ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "shrink-0",
+                  delegatedAlertTone === "warning"
+                    ? GLIMMER_INV_DOT_CLASS
+                    : delegatedAlertTone === "error"
+                      ? "size-1.5 rounded-full bg-(--glimmer-bad)"
+                      : delegatedAlertTone === "running"
+                        ? "glimmer-lamp-sm"
+                        : "size-1.5 rounded-full bg-foreground",
+                )}
+              />
+            ) : null}
+          </button>
+        </div>
+      </aside>
+    );
+
+  return (
+    <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card">
+        <div className={cn("min-h-0 min-w-0 flex-1 flex-col bg-transparent", "flex")}>
           {showDesktopDelegatedMain ? (
             <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
               <header
@@ -1327,16 +1316,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     )
                   : undefined
               }
+              delegatedTasks={allDelegatedTasks}
               canOperate={canEdit}
-              onBack={
-                singlePane
-                  ? () =>
-                      void navigate({
-                        to: "/bots",
-                        search: { host: environmentId ?? undefined },
-                      })
-                  : undefined
-              }
               onSelect={(id) => {
                 const location = router.state.location;
                 if (
@@ -1360,9 +1341,26 @@ const AssistantHubContent = memo(function AssistantHubContent({
               }}
             />
           ) : (
-            <p className="m-auto px-6 text-center text-sm text-muted-foreground">
-              {t("Choose an assistant to open its conversation")}
-            </p>
+            <div className="m-auto w-full max-w-sm space-y-3 px-6 text-center text-sm text-muted-foreground">
+              <p>{t("No assistants yet")}</p>
+              {createBlockedReason ? (
+                <p>{createBlockedReason}</p>
+              ) : (
+                <>
+                  <div className="grid gap-1 text-start">
+                    {presetRows(["butler", ...SPECIALIST_PRESETS])}
+                  </div>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      void navigate({ to: "/bots", search: { ...search, create: true } })
+                    }
+                  >
+                    {t("New assistant")}
+                  </Button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -1397,6 +1395,10 @@ const AssistantHubContent = memo(function AssistantHubContent({
 }, areAssistantHubContentPropsEqual);
 
 export function AssistantHubPage() {
+  return <AssistantHubRouteContent />;
+}
+
+export function AssistantHubRouteContent({ secondary }: { secondary?: boolean | undefined }) {
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const rawRouteSearch = useLocation({
     select: (location) => (location.pathname === "/bots" ? location.search : null),
@@ -1410,7 +1412,9 @@ export function AssistantHubPage() {
     (liveSearch.host !== rememberedSearch.host ||
       liveSearch.assistant !== rememberedSearch.assistant ||
       liveSearch.conversation !== rememberedSearch.conversation ||
-      liveSearch.create !== rememberedSearch.create)
+      liveSearch.create !== rememberedSearch.create ||
+      liveSearch.delegated !== rememberedSearch.delegated ||
+      liveSearch.assistantOnly !== rememberedSearch.assistantOnly)
   ) {
     setRememberedSearch(liveSearch);
   }
@@ -1420,6 +1424,7 @@ export function AssistantHubPage() {
 
   return (
     <AssistantHubContent
+      secondary={secondary}
       hidden={keepAliveHidden}
       search={search}
       threads={threads}

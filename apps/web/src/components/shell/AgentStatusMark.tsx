@@ -40,24 +40,29 @@ export function AgentStatusMark(props: {
         size="compact"
         iconClassName={large ? "size-4" : "size-3.5"}
       />
-      {props.status === "idle" ? null : (
-        <svg
-          aria-hidden
-          viewBox="0 0 22 22"
-          fill="none"
-          strokeWidth={1.5}
-          className="pointer-events-none absolute inset-0 size-full"
-        >
-          <circle
-            cx="11"
-            cy="11"
-            r="10.1"
-            pathLength={100}
-            transform="rotate(-90 11 11)"
-            className={RING_CLASS[props.status]}
-          />
-        </svg>
-      )}
+      <AgentStatusRing status={props.status} />
     </span>
+  );
+}
+
+export function AgentStatusRing({ status }: { status: AgentStatus }) {
+  if (status === "idle") return null;
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 22 22"
+      fill="none"
+      strokeWidth={1.5}
+      className="pointer-events-none absolute inset-0 size-full"
+    >
+      <circle
+        cx="11"
+        cy="11"
+        r="10.1"
+        pathLength={100}
+        transform="rotate(-90 11 11)"
+        className={RING_CLASS[status]}
+      />
+    </svg>
   );
 }
