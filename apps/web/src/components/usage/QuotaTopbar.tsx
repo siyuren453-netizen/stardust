@@ -321,7 +321,7 @@ function CodexPoolWindowBar({
         {percent}%
       </span>
       {resetsIn ? (
-        <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground">
+        <span className="min-w-[74px] shrink-0 text-right whitespace-nowrap text-muted-foreground">
           {resetsIn}
         </span>
       ) : null}
@@ -1683,7 +1683,7 @@ function SidebarQuotaWindowRow({
         {percent}%
       </span>
       {resetsIn ? (
-        <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground">
+        <span className="min-w-[74px] shrink-0 text-right whitespace-nowrap text-muted-foreground">
           {resetsIn}
         </span>
       ) : null}
