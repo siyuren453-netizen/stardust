@@ -74,7 +74,6 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
-import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Sheet } from "../../components/ui/Sheet";
 import {
@@ -910,13 +909,7 @@ function ConversationStatusDot(props: {
   readonly isRainyWindow: boolean;
 }) {
   if (props.status === "running") {
-    return (
-      <GlimmerLampDot
-        appearance={props.appearance}
-        size="sm"
-        style={!props.isRainyWindow ? { backgroundColor: props.accentColor } : undefined}
-      />
-    );
+    return <RunningStatusRing appearance={props.appearance} size={12} strokeWidth={1.7} />;
   }
   if (props.status === "waiting") {
     return (
@@ -1185,7 +1178,7 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                         {showRootBadge ? (
                           <View
                             style={{
-                              height: 19,
+                              height: 20,
                               paddingHorizontal: 6,
                               borderRadius: 6,
                               borderWidth: 1,
@@ -1197,8 +1190,8 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
                           >
                             <AppText
                               style={{
-                                fontSize: 10.5,
-                                lineHeight: 13,
+                                fontSize: 11,
+                                lineHeight: 14,
                                 fontWeight: "500",
                                 color: secondaryText,
                                 includeFontPadding: false,
@@ -2278,12 +2271,12 @@ export function MobileAssistantConversationView(props: {
                     pointerEvents="none"
                     style={{
                       position: "absolute",
-                      top: 1,
-                      right: 0,
-                      minWidth: 16,
-                      height: 16,
+                      top: 0,
+                      right: -1,
+                      minWidth: 18,
+                      height: 18,
                       paddingHorizontal: 4,
-                      borderRadius: 8,
+                      borderRadius: 9,
                       backgroundColor: headerBadgeBg,
                       alignItems: "center",
                       justifyContent: "center",
@@ -2293,8 +2286,8 @@ export function MobileAssistantConversationView(props: {
                       style={[
                         GLIMMER_TABULAR_NUM_STYLE,
                         {
-                          fontSize: 10,
-                          lineHeight: 12,
+                          fontSize: 11,
+                          lineHeight: 13,
                           fontWeight: "700",
                           color: headerBadgeInk,
                         },
@@ -3637,9 +3630,23 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 <View className="flex-row items-center gap-1.5">
                   {boardCounts.running > 0 ? (
                     <RunningStatusRing appearance={themeAppearance} size={12} strokeWidth={1.8} />
+                  ) : boardCounts.error > 0 ? (
+                    <SymbolView
+                      name="exclamationmark.triangle"
+                      size={12}
+                      tintColorClassName="accent-danger-foreground"
+                    />
+                  ) : boardCounts.needs_you > 0 ? (
+                    <SymbolView
+                      name="exclamationmark.circle"
+                      size={12}
+                      tintColorClassName="accent-warning-foreground"
+                    />
                   ) : (
-                    <View
-                      className={`size-2 rounded-full ${boardCounts.needs_you > 0 || boardCounts.error > 0 ? "bg-adaptive-amber-700-300" : "bg-adaptive-emerald-600-400"}`}
+                    <SymbolView
+                      name="checkmark.circle.fill"
+                      size={12}
+                      tintColorClassName="accent-adaptive-emerald-600-400"
                     />
                   )}
                   <AppText className="font-t3-semibold text-xs text-foreground-secondary">
@@ -3656,12 +3663,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               </View>
               <Pressable
                 accessibilityRole="button"
+                hitSlop={4}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   selectBoardSegment("collaboration");
                   selectWorkspaceTab("board");
                 }}
-                className="shrink-0 flex-row items-center gap-1 rounded-full bg-inline-skill-background px-3 py-1.5 active:opacity-75"
+                className="min-h-10 shrink-0 flex-row items-center gap-1 rounded-full bg-inline-skill-background px-3 active:opacity-75"
               >
                 <SymbolView name="square.grid.2x2" size={13} tintColorClassName="accent-primary" />
                 <AppText className="font-t3-semibold text-xs text-primary-text">

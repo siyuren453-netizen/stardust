@@ -1758,9 +1758,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               </Pressable>
             ) : isWorking ? (
               <View className="flex-row items-center gap-1">
-                {!selected ? (
-                  <RunningStatusRing appearance={themeAppearance} size={11} strokeWidth={1.7} />
-                ) : null}
+                <RunningStatusRing
+                  appearance={themeAppearance}
+                  size={11}
+                  strokeWidth={1.7}
+                  color={selected ? "#FFFFFF" : undefined}
+                />
                 <Text
                   className={cn(
                     "text-xs tabular-nums",
@@ -1893,8 +1896,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </View>
           {props.subagentSummary && props.subagentSummary.total > 0 ? (
             <View className="shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
-              {!selected && props.subagentSummary.running > 0 ? (
-                <RunningStatusRing appearance={themeAppearance} size={10} strokeWidth={1.6} />
+              {props.subagentSummary.running > 0 ? (
+                <RunningStatusRing
+                  appearance={themeAppearance}
+                  size={10}
+                  strokeWidth={1.6}
+                  color={selected ? "#FFFFFF" : undefined}
+                />
               ) : null}
               <Text
                 className={cn(

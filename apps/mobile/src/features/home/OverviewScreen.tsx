@@ -310,10 +310,14 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Open task board")}
-            hitSlop={8}
+            hitSlop={4}
             onPress={onBoard}
+            className="min-h-10 flex-row items-center gap-1 px-1.5 active:opacity-70"
           >
-            <SymbolView name="list.number" size={15} tintColorClassName="accent-icon-muted" />
+            <Text className="text-sm text-primary-text">
+              {gt("Board", { $context: "navigation tab, panoramic task board" })}
+            </Text>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
           </Pressable>
         }
       >
@@ -378,7 +382,9 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
         action={
           <Pressable
             accessibilityRole="button"
+            hitSlop={4}
             onPress={() => openSettings(navigation, "SettingsProviderAccounts")}
+            className="min-h-10 justify-center px-1 active:opacity-70"
           >
             <Text className="text-sm text-primary-text">{gt("Switch account")}</Text>
           </Pressable>

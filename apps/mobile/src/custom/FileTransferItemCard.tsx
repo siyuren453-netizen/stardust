@@ -191,8 +191,8 @@ export function TransferItemCard(props: {
             accessibilityRole="button"
             disabled={props.deleting || busy}
             onPress={() => props.onPreviewText(item)}
-            hitSlop={4}
-            className="rounded-full bg-subtle-strong px-2.5 py-1.5 disabled:opacity-50"
+            hitSlop={6}
+            className="min-h-9 items-center justify-center rounded-full bg-subtle-strong px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
           >
             <AppText className="text-xs font-t3-medium text-foreground-secondary">
               {gt("Full text")}
@@ -204,7 +204,7 @@ export function TransferItemCard(props: {
           disabled={props.deleting || busy}
           onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
           hitSlop={6}
-          className="rounded-full bg-inline-skill-background px-2.5 py-1.5 disabled:opacity-50"
+          className="min-h-9 items-center justify-center rounded-full bg-inline-skill-background px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
         >
           <AppText className="text-sm text-primary-text">{action}</AppText>
         </Pressable>
@@ -219,9 +219,10 @@ export function TransferItemCard(props: {
           accessibilityRole="button"
           accessibilityLabel={gt("More actions")}
           disabled={props.deleting}
-          hitSlop={5}
+          hitSlop={6}
+          className="min-h-11 min-w-9 items-center justify-center rounded-full active:opacity-65"
         >
-          <SymbolView name="ellipsis" size={15} tintColorClassName="accent-icon-muted" />
+          <SymbolView name="ellipsis" size={16} tintColorClassName="accent-icon-muted" />
         </Pressable>
       </Menu>
     </View>

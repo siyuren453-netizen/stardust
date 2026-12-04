@@ -246,7 +246,7 @@ function BoardKpiGrid(props: {
             const accentColor = isWarn
               ? tokens.warn
               : isLive
-                ? tokens.lampText
+                ? tokens.statusLiveColor
                 : isError
                   ? tile.count > 0 || selected
                     ? tokens.bad
@@ -255,14 +255,14 @@ function BoardKpiGrid(props: {
             const selectedBorderColor = isWarn
               ? surface.warnBorderColor
               : isLive
-                ? surface.accentBorderColor
+                ? tokens.statusLiveColor
                 : isError
                   ? surface.errorBorderColor
                   : surface.accentBorderColor;
             const selectedBgColor = isWarn
               ? tokens.statusWarnBg
               : isLive
-                ? tokens.statusAccentBg
+                ? tokens.statusLiveBg
                 : isError
                   ? tokens.statusErrorBg
                   : tokens.statusAccentBg;

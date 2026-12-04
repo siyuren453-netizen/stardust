@@ -1971,9 +1971,11 @@ function ThreadDetailBody(
           {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={gt("{count} steps", { count: stepCount })}
+              hitSlop={6}
               onPress={() => setStepsOpen(true)}
               style={{ position: "absolute", right: 16, bottom: estimatedOverlayHeight + 6 }}
-              className="flex-row items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1"
+              className="min-h-9 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 active:opacity-75"
             >
               <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
               <AppText className="text-xs text-foreground-muted">
@@ -1995,7 +1997,7 @@ function ThreadDetailBody(
             left: 0,
             right: 0,
             zIndex: 25,
-            paddingHorizontal: 12,
+            paddingHorizontal: 16,
             gap: 6,
           }}
         >
@@ -2017,7 +2019,7 @@ function ThreadDetailBody(
                   threadId: props.selectedThread.id,
                 });
               }}
-              className="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 active:opacity-80"
+              className="min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 active:opacity-80"
             >
               {allSubagents.liveCount > 0 ? (
                 <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />

@@ -77,9 +77,9 @@ export function fileTransferScreenHeaderContent({
           accessibilityLabel={m(msg("Send text"))}
           disabled={!isConnected}
           onPress={onText}
-          className="size-9 items-center justify-center rounded-full bg-subtle-strong disabled:opacity-50"
+          className="size-11 items-center justify-center rounded-full bg-subtle-strong active:opacity-75 disabled:opacity-50"
         >
-          <SymbolView name="doc.on.doc" size={16} tintColorClassName="accent-icon" />
+          <SymbolView name="doc.on.doc" size={17} tintColorClassName="accent-icon" />
         </Pressable>
         <Menu
           actions={[
@@ -98,11 +98,11 @@ export function fileTransferScreenHeaderContent({
             accessibilityRole="button"
             accessibilityLabel={m(msg("Upload"))}
             disabled={!isConnected || transferBusy}
-            className="size-9 items-center justify-center rounded-full bg-primary disabled:opacity-50"
+            className="size-11 items-center justify-center rounded-full bg-primary active:opacity-80 disabled:opacity-50"
           >
             <SymbolView
               name="square.and.arrow.up"
-              size={16}
+              size={17}
               tintColorClassName="accent-primary-foreground"
             />
           </Pressable>
@@ -110,11 +110,19 @@ export function fileTransferScreenHeaderContent({
       </View>
       <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
         <View className="flex-row items-center gap-1.5">
-          <View
-            className={`size-2 rounded-full ${isConnected ? "bg-adaptive-emerald-600-400" : "bg-foreground-muted"}`}
+          <SymbolView
+            name={isConnected ? "checkmark.circle.fill" : "wifi.slash"}
+            size={12}
+            tintColorClassName={
+              isConnected ? "accent-adaptive-emerald-600-400" : "accent-icon-muted"
+            }
           />
           <AppText className="text-xs text-foreground-secondary">
-            {props.environmentLabel ?? (isConnected ? m(msg("Online")) : m(msg("Offline")))}
+            {props.environmentLabel
+              ? `${props.environmentLabel} · ${isConnected ? m(msg("Online")) : m(msg("Offline"))}`
+              : isConnected
+                ? m(msg("Online"))
+                : m(msg("Offline"))}
           </AppText>
         </View>
         <AppText className="text-xs text-foreground-muted">
@@ -157,11 +165,12 @@ export function fileTransferScreenHeaderContent({
               key={tab}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === tab }}
+              hitSlop={{ top: 4, bottom: 4 }}
               onPress={() => {
                 setActiveTab(tab);
                 setFeedback(null);
               }}
-              className={`h-8 flex-1 items-center justify-center rounded-[7px] ${activeTab === tab ? "bg-card" : ""}`}
+              className={`min-h-9 flex-1 items-center justify-center rounded-[7px] ${activeTab === tab ? "bg-card" : ""}`}
             >
               <AppText
                 className={
@@ -177,12 +186,13 @@ export function fileTransferScreenHeaderContent({
         </View>
         <Pressable
           accessibilityRole="button"
+          hitSlop={4}
           onPress={() => {
             setActiveTab("downloads");
             setFeedback(null);
             void refreshDownloadedFilesNow();
           }}
-          className="self-end px-2 py-1.5"
+          className="min-h-10 justify-center self-end px-2.5 active:opacity-70"
         >
           <AppText className="text-xs text-primary-text">
             {m(msg("Downloads"))} · {downloadedFiles.length}

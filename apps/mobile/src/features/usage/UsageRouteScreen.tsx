@@ -421,14 +421,14 @@ function UsageScreen(props: {
                       />
                     </View>
                   )}
-                  <View style={isRainyWindow ? { paddingHorizontal: 20 } : undefined}>
+                  <View style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}>
                     <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   </View>
                   {merged.duplicateSources.length > 0 ? (
                     <Text
                       className="text-sm text-foreground-muted"
                       style={
-                        rainyTokens ? { paddingHorizontal: 20, color: rainyTokens.t3 } : undefined
+                        rainyTokens ? { paddingHorizontal: 16, color: rainyTokens.t3 } : undefined
                       }
                     >
                       <T>
@@ -476,7 +476,7 @@ function UsageScreen(props: {
                           className="text-sm text-foreground-muted"
                           style={
                             rainyTokens
-                              ? { paddingHorizontal: 20, color: rainyTokens.t3 }
+                              ? { paddingHorizontal: 16, color: rainyTokens.t3 }
                               : undefined
                           }
                         >
@@ -487,7 +487,7 @@ function UsageScreen(props: {
                         {wide ? (
                           <View
                             className="flex-row gap-6"
-                            style={isRainyWindow ? { paddingHorizontal: 20 } : undefined}
+                            style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}
                           >
                             <View className="w-72 gap-6">
                               <View
@@ -1402,7 +1402,7 @@ function ShareBar(props: {
   return (
     <View
       className={cn("gap-3", !tokens && "p-4")}
-      style={tokens ? { paddingHorizontal: 20, paddingVertical: 12 } : undefined}
+      style={tokens ? { paddingHorizontal: 16, paddingVertical: 12 } : undefined}
     >
       <View className="flex-row items-baseline justify-between gap-3">
         <Text
@@ -1543,7 +1543,7 @@ function ModelsSection(props: {
           )}
           style={[
             { width: `${100 / props.columns}%` },
-            tokens ? { paddingHorizontal: 20, paddingVertical: 12 } : undefined,
+            tokens ? { paddingHorizontal: 16, paddingVertical: 12 } : undefined,
             tokens && index >= props.columns
               ? { borderTopWidth: 1, borderTopColor: tokens.line }
               : undefined,

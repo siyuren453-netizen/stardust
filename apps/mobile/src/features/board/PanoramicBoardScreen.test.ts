@@ -380,11 +380,10 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       expect(glimmerSurface.tileStyle.borderRadius).toBe(16);
       expect(glimmerSurface.cardStyle.backgroundColor).toBe(glimmerTokens.sheet);
 
-      // Running Swarm badge must never pair green statusLiveBg with blue lampText.
+      // Running Swarm badge pairs green statusLiveBg with green statusLiveColor consistently.
       const runningTone = resolveSwarmMemberToneColors({ state: "running" }, glimmerSurface);
-      expect(runningTone.bg).toBe(glimmerTokens.statusAccentBg);
-      expect(runningTone.bg).not.toBe(glimmerTokens.statusLiveBg);
-      expect(runningTone.fg).toBe(glimmerTokens.lampText);
+      expect(runningTone.bg).toBe(glimmerTokens.statusLiveBg);
+      expect(runningTone.fg).toBe(glimmerTokens.statusLiveColor);
     }
 
     const t3CodeVars = getMobileThemeVariables("t3-code", "light");

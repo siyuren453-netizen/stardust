@@ -21,7 +21,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
-import { Platform, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -307,9 +308,22 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 ))}
             </SettingsSection>
             <View className="gap-1.5">
-              <Text className="px-1.5 font-t3-semibold text-sm text-foreground-secondary">
-                {gt("Accounts and quota")}
-              </Text>
+              <View className="flex-row items-center justify-between px-1.5">
+                <Text className="font-t3-semibold text-sm text-foreground-secondary">
+                  {gt("Accounts and quota")}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  onPress={() => openSettings(navigation, "SettingsUsage")}
+                  className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
+                >
+                  <Text className="text-sm text-primary-text">
+                    {gt("Usage", { $context: "screen title" })}
+                  </Text>
+                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+                </Pressable>
+              </View>
               <HomeGlimmerQuotaSummary
                 accounts
                 visible={focused}

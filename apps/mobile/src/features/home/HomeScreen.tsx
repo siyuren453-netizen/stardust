@@ -376,7 +376,7 @@ function HomeGlimmerThreadsSectionHeader(
       style={{
         marginTop: 6,
         marginBottom: 4,
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
         minHeight: 44,
         flexDirection: "row",
         alignItems: "center",

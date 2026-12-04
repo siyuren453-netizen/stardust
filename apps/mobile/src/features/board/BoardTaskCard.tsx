@@ -373,8 +373,8 @@ function BoardChildRow(props: {
                     style={[
                       TABULAR_NUM_TEXT_STYLE,
                       {
-                        fontSize: 10,
-                        lineHeight: 13,
+                        fontSize: 11,
+                        lineHeight: 14,
                         fontWeight: "600",
                         color: tokens.t2,
                       },
