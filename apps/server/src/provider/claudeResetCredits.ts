@@ -4,13 +4,21 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpClientError } from "effect/http";
+import {
+  CLAUDE_OAUTH_USAGE_URL,
+  ClaudeUsageRateLimited,
+  makeClaudeUsagePoll,
+} from "./claudeUsagePoll.ts";
+import { ClaudeOAuthUsage, claudeOAuthUsageToResponse } from "./claudeUsageLimits.ts";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -44,9 +52,6 @@ const CedarEmber = Schema.Struct({
   eligible: Schema.Boolean,
   grants: Schema.optional(Schema.Array(Schema.Unknown)),
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
-});
-const UsageResponse = Schema.Struct({
-  cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
 const ClaimResponse = Schema.Struct({
@@ -207,27 +212,89 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
-    const token = yield* readAccessToken(configDir);
-    if (!token) return undefined;
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-        urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
-    );
-    const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
+type UsageReadError = HttpClientError.HttpClientError | Schema.SchemaError;
+const usagePolls = new WeakMap<
+  HttpClient.HttpClient,
+  ReturnType<typeof makeClaudeUsagePoll<typeof ClaudeOAuthUsage.Type, UsageReadError>>
+>();
+
+const usagePoll = (client: HttpClient.HttpClient) => {
+  let poll = usagePolls.get(client);
+  if (!poll) {
+    poll = makeClaudeUsagePoll<typeof ClaudeOAuthUsage.Type, UsageReadError>();
+    usagePolls.set(client, poll);
+  }
+  return poll;
+};
+
+const usageAccountKey = Effect.fn("claudeResetCredits.usageAccountKey")(function* (
+  token: string,
+  account?: typeof Config.Type.oauthAccount,
+) {
+  const accountId = typeof account?.accountUuid === "string" && account.accountUuid.trim();
+  const organizationId = account?.organizationUuid?.trim();
+  return accountId && organizationId
+    ? `${accountId}\0${organizationId}`
+    : Hex.encode(
+        new Uint8Array(
+          yield* Effect.promise(() =>
+            crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+          ),
+        ),
+      );
+});
+
+export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(function* (
+  configDir: string,
+  version: string,
+  accountConfigPath?: string,
+) {
+  const token = yield* readAccessToken(configDir).pipe(Effect.orElseSucceed(() => undefined));
+  if (!token) return undefined;
+  const client = yield* HttpClient.HttpClient;
+  const account = accountConfigPath ? yield* readClaudeOauthAccount(accountConfigPath) : undefined;
+  const reading = yield* usagePoll(client)
+    .read(
+      yield* usageAccountKey(token, account),
+      Effect.gen(function* () {
+        const response = yield* client.execute(
+          HttpClientRequest.get(CLAUDE_OAUTH_USAGE_URL, {
+            urlParams: { cedar_ember: "1" },
+          }).pipe(withClaudeHeaders(token, version)),
+        );
+        if (response.status === 429) {
+          return yield* ClaudeUsageRateLimited.fromHeader(
+            response.headers["retry-after"],
+            yield* Clock.currentTimeMillis,
+          );
+        }
+        return yield* HttpClientResponse.schemaBodyJson(ClaudeOAuthUsage)(
+          yield* HttpClientResponse.filterStatusOk(response),
+        );
+      }),
+    )
+    .pipe(Effect.timeout("10 seconds"), Effect.result);
+  if (reading._tag === "Failure") {
+    const error = reading.failure;
+    // The CLI owns OAuth renewal and login scopes.
+    if (
+      HttpClientError.isHttpClientError(error) &&
+      error.reason._tag === "StatusCodeError" &&
+      (error.reason.response.status === 401 || error.reason.response.status === 403)
+    ) {
+      return undefined;
+    }
+    return {};
+  }
+  return {
+    usage: claudeOAuthUsageToResponse(reading.success.value),
+    usageCheckedAt: reading.success.checkedAt,
+    resetCredits: claudeResetCreditsToContract(
+      reading.success.value.cedar_ember,
       DateTime.toEpochMillis(yield* DateTime.now),
-    );
-  },
-  Effect.timeout("10 seconds"),
-  Effect.orElseSucceed(() => undefined),
-);
+    ),
+  };
+});
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
   readJson(Config, accountConfigPath).pipe(
@@ -315,6 +382,10 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   // Unknown outcomes retain the request ID so retries address the same claim.
   if (body.result === "unavailable") {
     return yield* new ClaudeResetCreditError({ reason: "unconfirmed" });
+  }
+  if (body.result === "reset" || body.result === "already_used") {
+    const poll = usagePolls.get(client);
+    if (poll) poll.invalidate(yield* usageAccountKey(token, config.oauthAccount));
   }
   return CLAIM_OUTCOMES[body.result];
 });

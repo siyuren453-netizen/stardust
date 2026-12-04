@@ -782,23 +782,27 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const client = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (request.url.endsWith("/api/oauth/usage")) {
+            const redeemed = yield* fs.exists(marker);
             return HttpClientResponse.fromWeb(
               request,
-              Response.json({
-                cedar_ember: {
-                  eligible: true,
-                  next_grant_id: "grant_a",
-                  grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
-                },
-              }),
+              redeemed && claim.usageFailsAfterClaim
+                ? Response.json({}, { status: 503 })
+                : Response.json({
+                    five_hour: { utilization: redeemed ? 0 : 100, resets_at: null },
+                    cedar_ember: {
+                      eligible: true,
+                      next_grant_id: "grant_a",
+                      grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
+                    },
+                  }),
             );
           }
           if (request.url.endsWith("/reset_rate_limits")) {
-            yield* fs.writeFileString(marker, "redeemed").pipe(Effect.orDie);
+            yield* fs.writeFileString(marker, "redeemed");
             return HttpClientResponse.fromWeb(request, Response.json({ result: claim.result }));
           }
           return HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }));
-        }),
+        }).pipe(Effect.orDie),
       );
       const instanceId = ProviderInstanceId.make("claude_reset");
       const { registry } = yield* makeProviderInstanceRegistry({
@@ -807,12 +811,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [instanceId]: {
             driver: ProviderDriverKind.make("claudeAgent"),
             enabled: true,
-            environment: [
-              { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
-              ...(claim.usageFailsAfterClaim
-                ? [{ name: "T3_CLAUDE_USAGE_FAILS_AFTER_CLAIM", value: "1", sensitive: false }]
-                : []),
-            ],
             config: makeClaudeConfig({
               enabled: true,
               binaryPath: fixtures.claudeBinaryPath,

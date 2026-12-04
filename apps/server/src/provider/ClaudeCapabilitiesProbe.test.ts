@@ -74,6 +74,63 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("uses one quota read for a file-backed subscription and leaves Keychain to the CLI", () =>
+  Effect.gen(function* () {
+    const sdkUsage = vi.fn(async () => ({
+      rate_limits_available: true,
+      rate_limits: { five_hour: { utilization: 99, resets_at: null } },
+    }));
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      () =>
+        ({
+          initializationResult: async () => ({
+            account: { subscriptionType: "pro", apiProvider: "firstParty" },
+            commands: [],
+            models: [],
+          }),
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: sdkUsage,
+        }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const settings = yield* decodeClaudeSettings({ binaryPath: "claude" });
+    const env = { PATH: (yield* HostProcess.Environment).PATH };
+    const reading = {
+      usage: {
+        rate_limits_available: true,
+        rate_limits: { five_hour: { utilization: 30, resets_at: null } },
+      },
+      usageCheckedAt: "1970-01-01T00:00:00.000Z",
+      resetCredits: { availableCount: 1 },
+    };
+    const direct = yield* probeClaudeCapabilities(
+      settings,
+      env,
+      undefined,
+      true,
+      Effect.succeed(reading),
+    );
+    assert.deepInclude(direct, reading);
+    const limited = yield* probeClaudeCapabilities(
+      settings,
+      env,
+      undefined,
+      true,
+      Effect.succeed({}),
+    );
+    assert.isUndefined(limited.usage);
+    assert.equal(sdkUsage.mock.calls.length, 0);
+    const keychain = yield* probeClaudeCapabilities(
+      settings,
+      env,
+      undefined,
+      true,
+      Effect.undefined,
+    );
+    assert.equal(keychain.usage?.rate_limits?.five_hour?.utilization, 99);
+    assert.equal(sdkUsage.mock.calls.length, 1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
   Effect.gen(function* () {
     let abortSignal: AbortSignal | undefined;

@@ -6,6 +6,7 @@ import {
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,17 @@ import {
 } from "@t3tools/provider-grok/server";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
-import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
+import {
+  ClaudeOAuthUsage,
+  claudeOAuthUsageToResponse,
+  claudeUsageResponseToLimits,
+} from "../provider/claudeUsageLimits.ts";
+import {
+  CLAUDE_OAUTH_USAGE_URL,
+  ClaudeUsageRateLimited,
+  isClaudeUsageRateLimited,
+  makeClaudeUsagePoll,
+} from "../provider/claudeUsagePoll.ts";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
@@ -48,7 +59,11 @@ const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const ApiResponse = Schema.Struct({
+  status_code: Schema.Number,
+  body: Schema.String,
+  header: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
+});
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -61,42 +76,6 @@ const CodexUsage = Schema.Struct({
       primary_window: Schema.optional(Schema.NullOr(CodexWindow)),
       secondary_window: Schema.optional(Schema.NullOr(CodexWindow)),
     }),
-  ),
-});
-// The usage endpoint can report a window without a utilization, as the CLI's own schema allows.
-const ClaudeWindow = Schema.Struct({
-  utilization: Schema.NullOr(Schema.Number),
-  resets_at: Schema.NullOr(Schema.String),
-});
-const ClaudeUsage = Schema.Struct({
-  five_hour: Schema.optional(Schema.NullOr(ClaudeWindow)),
-  seven_day: Schema.optional(Schema.NullOr(ClaudeWindow)),
-  spend: Schema.optional(Schema.Unknown),
-  extra_usage: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        is_enabled: Schema.Boolean,
-        monthly_limit: Schema.NullOr(Schema.Number),
-        used_credits: Schema.NullOr(Schema.Number),
-        utilization: Schema.NullOr(Schema.Number),
-      }),
-    ),
-  ),
-  limits: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        kind: Schema.String,
-        percent: Schema.optional(Schema.NullOr(Schema.Number)),
-        resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-        scope: Schema.optional(
-          Schema.NullOr(
-            Schema.Struct({
-              model: Schema.optional(Schema.NullOr(Schema.Struct({ display_name: Schema.String }))),
-            }),
-          ),
-        ),
-      }),
-    ),
   ),
 });
 const CreditList = Schema.Struct({
@@ -115,7 +94,7 @@ const decodeAuthFileModels = Schema.decodeUnknownEffect(AuthFileModels);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
-const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeOAuthUsage));
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
@@ -191,7 +170,7 @@ type AuthFile = typeof AuthFile.Type;
 type HubCall = (
   url: string,
   data?: unknown,
-) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError>;
+) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError | ClaudeUsageRateLimited>;
 type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
@@ -200,7 +179,17 @@ interface HubProvider {
     readonly account: AuthFile;
     readonly call: HubCall;
     readonly checkedAt: string;
-  }) => Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError>;
+  }) => Effect.Effect<
+    HubReading,
+    UsageLimitSourceError | Schema.SchemaError | ClaudeUsageRateLimited
+  >;
+}
+
+function hubManagementBaseUrl(input: string) {
+  const url = new URL(input);
+  // Users often paste the hub's web panel URL, which ends in management.html.
+  url.pathname = url.pathname.replace(/(\/management\.html)?\/?$/i, "/");
+  return new URL("v0/management/", url);
 }
 
 const listedIdentity = (account: AuthFile) => ({
@@ -296,33 +285,13 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         "User-Agent": "claude-code/2.1.273",
       }),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-        const usage = yield* decodeClaudeUsage(
-          yield* call("https://api.anthropic.com/api/oauth/usage"),
-        );
-        const model_scoped = (usage.limits ?? []).flatMap((limit) =>
-          limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
-            ? [
-                {
-                  display_name: limit.scope.model.display_name,
-                  utilization: limit.percent,
-                  resets_at: limit.resets_at ?? null,
-                },
-              ]
-            : [],
-        );
-        const rateLimits = {
-          five_hour: usage.five_hour ?? null,
-          seven_day: usage.seven_day ?? null,
-          model_scoped,
-          spend: usage.spend,
-          extra_usage: usage.extra_usage ?? null,
-        };
+        const usage = yield* decodeClaudeUsage(yield* call(CLAUDE_OAUTH_USAGE_URL));
         return {
           ...listedIdentity(account),
           plan: "Claude Subscription",
           usageLimits: claudeUsageResponseToLimits({
             checkedAt,
-            response: { rate_limits_available: true, rate_limits: rateLimits },
+            response: claudeOAuthUsageToResponse(usage),
           }).limits,
         };
       }),
@@ -352,6 +321,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
 export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
+  const claudePoll = makeClaudeUsagePoll<HubReading, UsageLimitSourceError | Schema.SchemaError>();
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -359,12 +329,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     body?: unknown,
   ) {
     const url = yield* Effect.try({
-      try: () => {
-        const base = new URL(hub.url);
-        // Users often paste the hub's web panel URL, which ends in management.html.
-        base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
-        return new URL(`v0/management/${path}`, base).toString();
-      },
+      try: () => new URL(path, hubManagementBaseUrl(hub.url)).toString(),
       catch: () => new UsageLimitSourceError({ detail: "The hub URL is not valid." }),
     });
     const request = (
@@ -417,6 +382,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ...(data === undefined ? {} : { data: yield* encodeJson(data) }),
     });
     const response = yield* decodeApiResponse(raw);
+    if (url === CLAUDE_OAUTH_USAGE_URL && response.status_code === 429) {
+      const retryAfter = Object.entries(response.header ?? {}).find(
+        ([name]) => name.toLowerCase() === "retry-after",
+      )?.[1][0];
+      return yield* ClaudeUsageRateLimited.fromHeader(retryAfter, yield* Clock.currentTimeMillis);
+    }
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
         detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
@@ -432,7 +403,18 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
-    const reading = yield* provider.read({ account, call, checkedAt }).pipe(
+    const probe = provider.read({ account, call, checkedAt });
+    // An auth index identifies the credential only within its hub.
+    const reading = yield* (
+      account.provider === "claude"
+        ? claudePoll
+            .read(
+              `${hubManagementBaseUrl(hub.url).href}\0${account.auth_index}\0${account.email ?? ""}`,
+              probe,
+            )
+            .pipe(Effect.map(({ value }) => value))
+        : probe
+    ).pipe(
       Effect.catch((error) =>
         Effect.succeed({
           ...listedIdentity(account),
@@ -442,7 +424,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
             // Source-error details are already credential-free (status codes only).
             message: isUsageLimitSourceError(error)
               ? error.detail
-              : "The hub could not read this account's usage.",
+              : isClaudeUsageRateLimited(error)
+                ? error.message
+                : "The hub could not read this account's usage.",
           }),
         }),
       ),

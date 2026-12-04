@@ -57,7 +57,11 @@ function fixture(
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
-    upstream?: (request: RequestBody) => { status: number; body: unknown };
+    upstream?: (request: RequestBody) => {
+      status: number;
+      body: unknown;
+      header?: Record<string, string[]>;
+    };
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -116,7 +120,11 @@ function fixture(
       };
       return HttpClientResponse.fromWeb(
         request,
-        Response.json({ status_code: upstream.status, body: encodeJson(upstream.body) }),
+        Response.json({
+          status_code: upstream.status,
+          body: encodeJson(upstream.body),
+          ...("header" in upstream ? { header: upstream.header } : {}),
+        }),
       );
     }),
   );
@@ -143,6 +151,36 @@ const unreachableHub = (
   );
 
 describe("CLIProxyAPI hub failures", () => {
+  it.effect("keeps a rate-limited Claude account's last reading and timestamp", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const { api: makeApi } = fixture({
+        accounts: [{ id: "claude.json", auth_index: "a", provider: "claude" }],
+        upstream: () =>
+          ++requests === 2
+            ? {
+                status: 429,
+                body: {},
+                header: { "Retry-After": ["Thu, 01 Jan 1970 00:02:00 GMT"] },
+              }
+            : { status: 200, body: { five_hour: { utilization: requests, resets_at: null } } },
+      });
+      const api = yield* makeApi;
+      const read = api.readAccounts(config);
+      const first = yield* read;
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* read).toEqual(first);
+      yield* TestClock.adjust("89 seconds");
+      expect(yield* read).toEqual(first);
+      expect(requests).toBe(2);
+      yield* TestClock.adjust("1 second");
+      const fresh = yield* read;
+      expect(requests).toBe(3);
+      expect(fresh[0]?.usageLimits.checkedAt).not.toBe(first[0]?.usageLimits.checkedAt);
+      expect(fresh[0]?.usageLimits.windows[0]?.usedPercent).toBe(3);
+    }),
+  );
+
   it.effect("names the TLS code when the hub's certificate is not trusted", () =>
     Effect.gen(function* () {
       const api = yield* unreachableHub(

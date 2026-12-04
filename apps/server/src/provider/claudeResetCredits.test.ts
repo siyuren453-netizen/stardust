@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -129,14 +130,72 @@ describe("claudeResetCreditsToContract", () => {
   });
 });
 
-effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
+effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
+  it.effect(
+    "shares account reads and retains quota and grants through Retry-After and backoff",
+    () =>
+      Effect.gen(function* () {
+        const { configDir } = yield* writeLogin;
+        const second = yield* writeLogin;
+        let requests = 0;
+        const client = HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests += 1;
+            const response =
+              requests === 2
+                ? Response.json({}, { status: 429, headers: { "Retry-After": "120" } })
+                : requests === 3
+                  ? Response.json({}, { status: 429 })
+                  : Response.json({
+                      five_hour: { utilization: 42, resets_at: null },
+                      cedar_ember: {
+                        eligible: true,
+                        next_grant_id: "grant_a",
+                        grants: [grant({})],
+                      },
+                    });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        );
+        const read = (dir = configDir) =>
+          ClaudeResetCredits.readClaudeOAuthUsage(dir, "2.1.0").pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HttpClient.HttpClient, client),
+          );
+        const [first, duplicate] = yield* Effect.all([read(), read(second.configDir)], {
+          concurrency: 2,
+        });
+        expect(first).toMatchObject({
+          usage: { rate_limits: { five_hour: { utilization: 42 } } },
+          resetCredits: { availableCount: 1 },
+        });
+        expect(duplicate).toEqual(first);
+        expect(requests).toBe(1);
+
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* read()).toEqual(first);
+        yield* TestClock.adjust("119 seconds");
+        expect(yield* read()).toEqual(first);
+        expect(requests).toBe(2);
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* read()).toEqual(first);
+        yield* TestClock.adjust("119 seconds");
+        expect(yield* read()).toEqual(first);
+        expect(requests).toBe(3);
+        yield* TestClock.adjust("1 second");
+        expect((yield* read())?.usageCheckedAt).not.toBe(first?.usageCheckedAt);
+        expect(requests).toBe(4);
+      }),
+  );
+
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
       const client = HttpClient.make((request) => {
         expect(request.method).toBe("GET");
         expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage");
-        expect(UrlParams.toString(request.urlParams)).toBe("cedar_ember=1&skip_spend=1");
+        expect(UrlParams.toString(request.urlParams)).toBe("cedar_ember=1");
         expect(request.headers.authorization).toBe("Bearer oauth-token");
         expect(request.headers["anthropic-beta"]).toBe("oauth-2025-04-20");
         expect(request.headers["user-agent"]).toBe("claude-cli/2.1.0 (external, cli)");
@@ -149,26 +208,26 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits?.resetCredits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
     }),
   );
 
   it.effect("reads nothing from keychain logins or failed requests", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
-      const darwin = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const darwin = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HttpClient.HttpClient, refuseRequests),
       );
-      const limited = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const limited = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, respond(429, {})),
       );
-      expect([darwin, limited]).toEqual([undefined, undefined]);
+      expect([darwin, limited]).toEqual([undefined, {}]);
     }),
   );
 });
