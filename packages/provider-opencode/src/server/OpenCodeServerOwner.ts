@@ -1,4 +1,6 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -9,6 +11,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 
 const OPENCODE_SERVER_IDLE_TTL = "30 seconds";
+const STATUS_INVENTORY_TTL_MS = Duration.toMillis(Duration.hours(1));
+
+interface StatusInventory {
+  readonly cwd: string;
+  readonly version: string;
+  readonly inventory: OpenCodeRuntime.OpenCodeInventory;
+}
 
 interface OpenCodeServerOwnerState {
   server: OpenCodeRuntime.OpenCodeServerProcess | null;
@@ -23,6 +32,11 @@ export class OpenCodeServerOwner extends Context.Service<
     readonly withServer: <A, E, R>(
       use: (server: OpenCodeRuntime.OpenCodeServerProcess) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
+    readonly readIdleInventory: (
+      cwd: string,
+      version: string,
+    ) => Effect.Effect<OpenCodeRuntime.OpenCodeInventory | undefined>;
+    readonly rememberInventory: (inventory: StatusInventory) => Effect.Effect<void>;
   }
 >()("@t3tools/provider-opencode/server/OpenCodeServerOwner") {}
 
@@ -38,6 +52,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     Scope.close(scope, Exit.void),
   );
   const mutex = yield* Semaphore.make(1);
+  let cachedInventory: (StatusInventory & { readonly expiresAt: number }) | undefined;
   const state: OpenCodeServerOwnerState = {
     server: null,
     serverScope: null,
@@ -166,6 +181,22 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   );
 
   return OpenCodeServerOwner.of({
+    readIdleInventory: Effect.fn("OpenCodeServerOwner.readIdleInventory")(function* (cwd, version) {
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        state.server === null &&
+        cachedInventory?.cwd === cwd &&
+        cachedInventory.version === version &&
+        cachedInventory.expiresAt > now
+      ) {
+        return cachedInventory.inventory;
+      }
+      cachedInventory = undefined;
+    }),
+    rememberInventory: Effect.fn("OpenCodeServerOwner.rememberInventory")(function* (inventory) {
+      const now = yield* Clock.currentTimeMillis;
+      cachedInventory = { ...inventory, expiresAt: now + STATUS_INVENTORY_TTL_MS };
+    }),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
       return Effect.uninterruptibleMask((restore) =>
         restore(acquireServer).pipe(

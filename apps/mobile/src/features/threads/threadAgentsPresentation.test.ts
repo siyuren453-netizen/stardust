@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import zhCatalog from "../../i18n/translations/zh.json";
+import enCatalog from "../../i18n/translations/en.json";
 import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
@@ -253,6 +255,26 @@ describe("workflow member rows", () => {
         },
       ),
     ).toMatchObject({ model: "Claude Opus 5.5", effort: "Extra High" });
+  });
+
+  it("localizes raw xhigh and English effort labels to Chinese in mobile zh.json", () => {
+    expect(enCatalog["4b007374fb02e565"]).toBe("Extra High");
+    expect(zhCatalog["4b007374fb02e565"]).toBe("超高");
+    expect(zhCatalog["611cecd85ce278f2"]).toBe("高");
+    expect(zhCatalog["a79e4677c1019396"]).toBe("中");
+    const zhResolver = ((message: string) => {
+      if (message.includes("Extra High")) return zhCatalog["4b007374fb02e565"];
+      if (message.includes("High")) return zhCatalog["611cecd85ce278f2"];
+      if (message.includes("Medium")) return zhCatalog["a79e4677c1019396"];
+      return message;
+    }) as Parameters<typeof workflowMemberMetadata>[2];
+
+    expect(
+      workflowMemberMetadata({ model: "gemini-4-neon", effort: "xhigh" }, undefined, zhResolver),
+    ).toMatchObject({ effort: "超高" });
+    expect(
+      workflowMemberMetadata({ model: "claude-opus-5-5", effort: "medium" }, undefined, zhResolver),
+    ).toMatchObject({ effort: "中" });
   });
 
   it("shows a failed agent's error under its prompt", () => {

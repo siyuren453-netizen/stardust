@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { decodeOptions } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
@@ -34,6 +35,8 @@ import {
   formatModelSelectionEffort,
   formatSubagentEffort,
   isBackgroundWorkStopPending,
+  localizeReasoningDescriptorLabel,
+  localizeReasoningEffortLabel,
   presentPendingBackgroundWork,
   presentProviderGoal,
   presentRunStop,
@@ -892,6 +895,40 @@ describe("formatModelSelectionEffort", () => {
     expect(
       readSelectedEffortValue(customSelection, models[1]?.capabilities?.optionDescriptors),
     ).toBe("deep");
+  });
+
+  it("localizes raw effort ids, English catalog labels, and capped labels through the resolver", () => {
+    const zhMap: Record<string, string> = {
+      Low: "低",
+      Medium: "中",
+      High: "高",
+      "Extra High": "超高",
+      Max: "最大",
+      Reasoning: "推理",
+      "Thinking level": "思考档位",
+    };
+    const zhResolve = ((message: string) => {
+      const decoded = decodeOptions(message);
+      const source = typeof decoded?.$_source === "string" ? decoded.$_source : message;
+      if (source === "{effort} (capped to {cap})") {
+        return `${String(decoded?.effort ?? "")}（上限 ${String(decoded?.cap ?? "")}）`;
+      }
+      return zhMap[source] ?? source;
+    }) as Parameters<typeof localizeReasoningEffortLabel>[1];
+
+    expect(localizeReasoningEffortLabel("xhigh")).toBe("Extra High");
+    expect(localizeReasoningEffortLabel("xhigh", zhResolve)).toBe("超高");
+    expect(localizeReasoningEffortLabel("Extra High", zhResolve)).toBe("超高");
+    expect(localizeReasoningEffortLabel("Extra High (capped to High)", zhResolve)).toBe(
+      "超高（上限 高）",
+    );
+    expect(localizeReasoningEffortLabel("medium", zhResolve)).toBe("中");
+    expect(localizeReasoningEffortLabel("High", zhResolve)).toBe("高");
+    expect(localizeReasoningEffortLabel("max", zhResolve)).toBe("最大");
+    expect(localizeReasoningEffortLabel("Deep", zhResolve)).toBe("Deep");
+    expect(localizeReasoningEffortLabel(null, zhResolve)).toBeNull();
+    expect(localizeReasoningDescriptorLabel("thought_level", zhResolve)).toBe("思考档位");
+    expect(localizeReasoningDescriptorLabel("Reasoning", zhResolve)).toBe("推理");
   });
 });
 

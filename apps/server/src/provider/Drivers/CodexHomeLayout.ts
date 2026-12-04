@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem lacks junctions and lossless Windows file IDs.
-import * as NodeFSP from "node:fs/promises";
+import NodeFSP from "node:fs/promises";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -66,6 +66,7 @@ const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.jso
 // under `plugins/`, so sharing it across shadow homes causes concurrent accounts to delete
 // each other's remote plugins and leak staging directories on Windows.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "plugins", "tmp", ".DS_Store"]);
+const BACKUP_OR_SANDBOX_LOG_PATTERN = /(?:\.bak(?:[.-].*)?$|^sandbox\..*\.log$)/iu;
 const SQLITE_ENTRY_PATTERN = /\.sqlite(?:3)?(?:-wal|-shm|-journal)?$/iu;
 const ORPHANED_ENTRY_PATTERN = /\.orphaned-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z(?:-\d+)?$/u;
 const windowsSharedEntriesLock = Semaphore.makeUnsafe(1);
@@ -498,7 +499,7 @@ const reconcileWindowsSharedFile = Effect.fn("CodexHomeLayout.reconcileWindowsSh
         const [shadow, shared] = stats;
         if (!shadow.isFile() || !shared.isFile()) return "conflict" as const;
         if (shadow.ino !== 0n && shadow.dev === shared.dev && shadow.ino === shared.ino) {
-          return "linked" as const;
+          return "done" as const;
         }
         if (replaceable) return "conflict" as const;
 
@@ -506,7 +507,10 @@ const reconcileWindowsSharedFile = Effect.fn("CodexHomeLayout.reconcileWindowsSh
           NodeFSP.readFile(link),
           NodeFSP.readFile(target),
         ]);
-        if (!shadowBytes.equals(sharedBytes)) {
+        const differentVolumes = shadow.dev !== shared.dev;
+        const sameContent = shadowBytes.equals(sharedBytes);
+        if (differentVolumes && sameContent) return "done" as const;
+        if (!sameContent) {
           if (shadow.mtimeNs > shared.mtimeNs) {
             // Replacing the shared path would strand the hard links in other shadow homes.
             await archiveSharedFile(target, timestamp, sharedBytes, false);
@@ -518,14 +522,15 @@ const reconcileWindowsSharedFile = Effect.fn("CodexHomeLayout.reconcileWindowsSh
             } finally {
               await file.close();
             }
+            if (differentVolumes) return "done" as const;
           } else {
             const move = shadow.nlink === 1n;
             await archiveSharedFile(link, timestamp, shadowBytes, move);
-            if (move) return "relink" as const;
+            if (move) return differentVolumes ? ("copy" as const) : ("relink" as const);
           }
         }
         await NodeFSP.unlink(link);
-        return "relink" as const;
+        return differentVolumes ? ("copy" as const) : ("relink" as const);
       },
       catch: (cause) =>
         new CodexShadowHomeFileSystemError({
@@ -563,41 +568,48 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       onSome: (info) => info.type === "Directory",
     });
 
-  const copySharedFileWithWarning = (fallbackCause: unknown) =>
-    Effect.tryPromise({
-      try: async () => {
-        const stat = await NodeFSP.stat(target, { bigint: true });
-        await NodeFSP.copyFile(target, link, NodeFSP.constants.COPYFILE_EXCL);
-        await restoreFileTimes(link, stat);
-      },
-      catch: (copyCause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause: copyCause,
-        }),
-    }).pipe(
-      Effect.tap(() =>
-        Effect.logWarning(
-          "Codex shadow home fell back to copying a shared file because symlinks and hard links were unavailable.",
-          {
-            entryName: input.entryName,
-            path: link,
-            targetPath: target,
-            cause: fallbackCause,
-          },
-        ),
-      ),
+  const fileMaterializationError = (cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation: "symlink",
+      path: link,
+      targetPath: target,
+      entryName: input.entryName,
+      cause,
+    });
+  const copySharedFile = Effect.tryPromise({
+    try: async () => {
+      const stat = await NodeFSP.stat(target, { bigint: true });
+      await NodeFSP.copyFile(target, link, NodeFSP.constants.COPYFILE_EXCL);
+      await restoreFileTimes(link, stat);
+    },
+    catch: fileMaterializationError,
+  });
+  const createWindowsFileFallback = Effect.gen(function* () {
+    const [source, destination] = yield* Effect.tryPromise({
+      try: () =>
+        Promise.all([
+          NodeFSP.stat(target, { bigint: true }),
+          NodeFSP.stat(input.effectiveHomePath, { bigint: true }),
+        ]),
+      catch: fileMaterializationError,
+    });
+    if (source.dev !== destination.dev) return yield* copySharedFile;
+    yield* input.fileSystem.link(target, link).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          copySharedFile.pipe(
+            Effect.tap(() =>
+              Effect.logWarning(
+                "Codex shadow home fell back to copying a shared file because symlinks and hard links were unavailable.",
+                { entryName: input.entryName, path: link, targetPath: target, cause },
+              ),
+            ),
+          ),
+      }),
     );
-
-  // Unprivileged Windows users can create same-volume hard links without Developer Mode; cross-volume falls back to copy.
-  const createWindowsFileFallback = input.fileSystem
-    .link(target, link)
-    .pipe(Effect.catchTags({ PlatformError: copySharedFileWithWarning }));
+  });
 
   // Windows lets unprivileged users create directory junctions without Developer Mode or elevation.
   const createLink =
@@ -680,7 +692,8 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   if (state._tag === "NotSymlink") {
     if (platform === "win32" && !isDirectoryTarget) {
       const result = yield* reconcileWindowsSharedFile({ ...input, link, target });
-      if (result === "linked") return;
+      if (result === "done") return;
+      if (result === "copy") return yield* copySharedFile;
       if (result === "relink") return yield* createLink;
     }
 
@@ -932,7 +945,8 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       !PRIVATE_ENTRY_NAMES.has(entryName) &&
       !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
       !SQLITE_ENTRY_PATTERN.test(entryName) &&
-      !ORPHANED_ENTRY_PATTERN.test(entryName)
+      !ORPHANED_ENTRY_PATTERN.test(entryName) &&
+      !BACKUP_OR_SANDBOX_LOG_PATTERN.test(entryName)
     ) {
       entries.add(entryName);
     }

@@ -8,6 +8,15 @@ import { truncate } from "@t3tools/shared/String";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
 
+export const DEFAULT_THREAD_TITLE = "New thread";
+
+/** Localizes the server's default `"New thread"` title while leaving user-authored titles intact. */
+export function displayThreadTitle(title: string, resolve: MFunctionType = mFallback): string {
+  return title === DEFAULT_THREAD_TITLE
+    ? resolve(msg("New thread", { $context: "default thread title" }))
+    : title;
+}
+
 export interface ThreadTitleSeedInput {
   readonly text: string;
   readonly attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "name">>;

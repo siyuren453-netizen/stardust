@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
@@ -136,5 +138,27 @@ describe("navigation tab order", () => {
     expect(
       resolveSelectedNavigationTab(undefined, NAVIGATION_TAB_ORDER, "threads"),
     ).toBeUndefined();
+  });
+
+  it("uses Chinese '拉取请求' for pullRequests workspace and navigation labels matching desktop", () => {
+    const mobileZhPath = NodePath.resolve(
+      import.meta.dirname,
+      "../../../i18n/translations/zh.json",
+    );
+    const webZhPath = NodePath.resolve(
+      import.meta.dirname,
+      "../../../../../web/src/i18n/translations/zh.json",
+    );
+    const mobileZh = JSON.parse(NodeFS.readFileSync(mobileZhPath, "utf8")) as Record<
+      string,
+      string
+    >;
+    const webZh = JSON.parse(NodeFS.readFileSync(webZhPath, "utf8")) as Record<string, string>;
+    const desktopLabel = webZh["13087312bc6a0b45"];
+    expect(desktopLabel).toBe("拉取请求");
+    expect(mobileZh["13087312bc6a0b45"]).toBe(desktopLabel);
+    expect(mobileZh["46dd10a5f50eb53f"]).toBe(desktopLabel);
+    expect(mobileZh["f1bb8f9323639c63"]).toBe(desktopLabel);
+    expect(mobileZh["71ebd11ab0001609"]).toBe(desktopLabel);
   });
 });

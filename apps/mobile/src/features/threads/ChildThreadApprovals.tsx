@@ -5,7 +5,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
@@ -17,6 +18,7 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
+  const m = useMessages();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
@@ -25,7 +27,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
     <View className="mx-3.5 my-2 gap-2">
       <AppText className="font-t3-bold text-sm text-foreground">
         <T>
-          Approval from <Var>{entry.title}</Var>
+          Approval from <Var>{displayThreadTitle(entry.title, m)}</Var>
         </T>
       </AppText>
       <PendingApprovalCard

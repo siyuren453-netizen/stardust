@@ -1,3 +1,4 @@
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   buildProjectGroups,
   pickableProjectGroups,
@@ -431,11 +432,11 @@ export function resolveHomeAssistantChatTarget(
     environmentId: String(thread.environmentId),
     assistantThreadId: String(thread.assistantConversationOf ?? thread.id),
     conversationThreadId: String(thread.id),
-    name: parentThread?.title ?? thread.title,
+    name: displayThreadTitle(parentThread?.title ?? thread.title, m),
     role: profile?.role ?? "",
     ...(preset !== undefined ? { preset } : {}),
     isButler,
-    parentTitle: parentThread?.title ?? null,
+    parentTitle: parentThread ? displayThreadTitle(parentThread.title, m) : null,
   };
 }
 

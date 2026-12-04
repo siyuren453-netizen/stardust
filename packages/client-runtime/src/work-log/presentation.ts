@@ -87,13 +87,24 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+const SYSTEM_NOTIFICATION_SUMMARIES: Readonly<Record<string, string>> = {
+  "Resumed thread": msg("Resumed thread"),
+  "The agent runtime exited and stopped background work": msg(
+    "The agent runtime exited and stopped background work",
+  ),
+  "T3 Code restarted and stopped background work": msg(
+    "T3 Code restarted and stopped background work",
+  ),
+  "T3 Code restarted and resumed this turn": msg("T3 Code restarted and resumed this turn"),
+};
+
 export function notificationSummaryLabel(
   item: Extract<OrchestrationV2TurnItem, { type: "notification" }>,
   resolve: MFunctionType,
 ): string {
-  return item.source.kind === "system" && item.summary === "Resumed thread"
-    ? resolve(msg("Resumed thread"))
-    : item.summary;
+  if (item.source.kind !== "system") return item.summary;
+  const template = SYSTEM_NOTIFICATION_SUMMARIES[item.summary];
+  return template !== undefined ? resolve(template) : item.summary;
 }
 
 export interface WorkLogPresentationEntry {

@@ -3,10 +3,41 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 
 describe("ProviderLatestVersions", () => {
+  it.effect("backs off repeated missing versions, caps the delay, and resets after success", () =>
+    Effect.gen(function* () {
+      const latestVersions = yield* ProviderLatestVersions.make();
+      let lookups = 0;
+      let version: string | null = null;
+      const lookup = Effect.sync(() => {
+        lookups += 1;
+        return version;
+      });
+      const check = latestVersions.cached("cli", lookup);
+      const refresh = latestVersions.cached("cli", lookup, { fresh: true });
+      for (let minute = 0; minute < 288; minute++) {
+        expect(yield* minute % 2 === 0 ? check : refresh).toBeNull();
+        yield* TestClock.adjust("1 minute");
+      }
+      // The attempts fall at minutes 0, 1, 3, 7, 15, 31, 63, 123, 183, and 243.
+      expect(lookups).toBe(10);
+      version = "2.0.0";
+      yield* TestClock.adjust("15 minutes");
+      expect(yield* check).toBe("2.0.0");
+      version = null;
+      yield* TestClock.adjust("59 minutes");
+      expect(yield* check).toBe("2.0.0");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* check).toBeNull();
+      yield* TestClock.adjust("1 minute");
+      expect(yield* check).toBeNull();
+      expect(lookups).toBe(13);
+    }),
+  );
   it.effect("concurrent misses for one key share a single lookup", () =>
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();

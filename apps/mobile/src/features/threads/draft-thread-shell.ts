@@ -1,3 +1,4 @@
+import { DEFAULT_THREAD_TITLE, displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
@@ -8,7 +9,6 @@ import type {
   ProviderInteractionMode,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -30,7 +30,7 @@ export function draftThreadShell(
   return presentThreadShell(input.environmentId, {
     id: input.threadId,
     projectId: input.projectId,
-    title: resolve(msg("New thread")),
+    title: displayThreadTitle(DEFAULT_THREAD_TITLE, resolve),
     providerInstanceId: input.modelSelection.instanceId,
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,

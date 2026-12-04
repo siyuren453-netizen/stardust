@@ -6,6 +6,7 @@ import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {
   buildPendingUserInputAnswers,
@@ -648,7 +649,9 @@ export function selectAssistantPendingSubagentTasks(
     results.push({
       environmentId: thread.environmentId,
       threadId,
-      title: thread.title.trim() || resolve(msg("Subtask")),
+      title: thread.title.trim()
+        ? displayThreadTitle(thread.title.trim(), resolve)
+        : resolve(msg("Subtask")),
       kind,
     });
   }

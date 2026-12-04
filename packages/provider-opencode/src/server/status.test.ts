@@ -57,7 +57,7 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
         FileSystem.FileSystem,
         FileSystem.makeNoop({
           readFileString: (path) => {
-            NodeAssert.equal(path, "/instance/data/opencode/auth.json");
+            NodeAssert.equal(path.replaceAll("\\", "/"), "/instance/data/opencode/auth.json");
             return Effect.succeed(
               JSON.stringify({ "opencode-go": { type: "api", key: "instance-key" } }),
             );
@@ -874,6 +874,52 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
           },
         ],
       );
+    }),
+  );
+
+  it.effect("reuses a recent legacy catalog after the managed server idles out", () =>
+    Effect.gen(function* () {
+      runtimeMock.state.inventory = {
+        providerList: {
+          connected: ["openai"],
+          all: [
+            {
+              id: "openai",
+              name: "OpenAI",
+              models: { "gpt-5.4": { id: "gpt-5.4", name: "GPT-5.4", variants: {} } },
+            },
+          ],
+          default: {},
+        },
+        agents: [],
+        skills: [],
+      };
+      const settings = makeOpenCodeSettings();
+      const owner = yield* OpenCodeServerOwner.make({
+        binaryPath: settings.binaryPath,
+        directory: process.cwd(),
+      });
+      const check = checkOpenCodeProviderStatus(
+        settings,
+        process.cwd(),
+        Effect.succeed({ version: "1.14.19", generation: "v1" }),
+        Effect.succeed([]),
+      ).pipe(Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, owner));
+
+      const initial = yield* check;
+      NodeAssert.equal(initial.status, "ready");
+      for (let refresh = 0; refresh < 3; refresh++) {
+        yield* TestClock.adjust("10 minutes");
+        const current = yield* check;
+        NodeAssert.equal(current.status, "ready");
+        NodeAssert.deepEqual(current.models, initial.models);
+      }
+      NodeAssert.equal(runtimeMock.state.startCalls, 1);
+      NodeAssert.equal(runtimeMock.state.closeCalls, 1);
+
+      yield* TestClock.adjust("30 minutes");
+      NodeAssert.equal((yield* check).status, "ready");
+      NodeAssert.equal(runtimeMock.state.startCalls, 2);
     }),
   );
 

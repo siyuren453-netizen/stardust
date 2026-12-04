@@ -1,5 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -279,6 +280,7 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
 
 function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
+  const m = useMessages();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
   const { connectionState } = useRemoteConnectionStatus();
@@ -314,7 +316,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     props.inspectorPresentation ? (
       <InspectorHeaderShownContext value>
         <ThreadInspectorHeader
-          title={selectedThread?.title ?? gt("Thread")}
+          title={selectedThread ? displayThreadTitle(selectedThread.title, m) : gt("Thread")}
           {...props.inspectorPresentation}
         />
         {content}
@@ -433,7 +435,9 @@ function ThreadRouteContent(
     // A preview beside its host names its thread, so the two threads' statuses can't be confused.
     subject:
       props.inspectorPresentation !== undefined && "onMaximize" in props.inspectorPresentation
-        ? (selectedThread?.title ?? null)
+        ? selectedThread
+          ? displayThreadTitle(selectedThread.title, m)
+          : null
         : null,
     approvalRequestId: requests.activePendingApproval?.requestId ?? null,
     userInputRequestId: requests.activePendingUserInput?.requestId ?? null,
@@ -1047,7 +1051,7 @@ function ThreadRouteContent(
   );
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
-      title={selectedThread?.title ?? gt("Thread")}
+      title={selectedThread ? displayThreadTitle(selectedThread.title, m) : gt("Thread")}
       subtitle={threadStatusLabel ?? undefined}
       {...props.inspectorPresentation}
     />
@@ -1117,7 +1121,7 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader
-              title={selectedThread.title}
+              title={displayThreadTitle(selectedThread.title, m)}
               subtitle={resolvedHeaderSubtitle}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}

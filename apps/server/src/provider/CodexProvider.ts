@@ -252,7 +252,7 @@ const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
 const CODEX_CONFIG_PROBE_TIMEOUT_MS = 3_000;
 const CODEX_CATALOG_REFRESH_POLL = "100 millis" as const;
 const CODEX_CLIENT_NAME = "T3 Code";
-// Handshake plus account/models/skills requests can exceed the shared 10s probe budget.
+// Handshake plus account and model requests can exceed the shared 10s probe budget.
 const CODEX_AUTH_PROBE_TIMEOUT_MS = 20_000;
 const CODEX_DISCOVERY_MARGIN_MS = 250;
 // `codex-cli 0.159.0`, `codex-cli 0.160.0-alpha.1` or the npm CLI's bare `0.1.4161006`.
@@ -940,9 +940,8 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
           deadlineMs,
         })
       : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs);
-  const [skillsResponse, modelsProbe, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [modelsProbe, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
       modelsRequest.pipe(
         Effect.matchEffect({
           onSuccess: (models) => Effect.succeed({ models, authInvalidated: false }),
@@ -1008,7 +1007,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     cyberAccessProgramsUnavailable:
       accountResponse.account?.type === "apiKey" &&
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
-    skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
+    skills: [],
   } satisfies CodexAppServerProviderSnapshot;
 });
 
