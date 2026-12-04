@@ -1119,6 +1119,9 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
       }),
     );
   });
+  const cachedInventory = isExternalServer
+    ? undefined
+    : yield* serverOwner.readIdleInventory(cwd, probed.version);
   const inventoryEffect = isExternalServer
     ? openCodeRuntime
         .connectToOpenCodeServer({
@@ -1131,7 +1134,9 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
           ...(environment !== undefined ? { environment } : {}),
         })
         .pipe(Effect.flatMap(loadInventory), Effect.scoped)
-    : serverOwner.withServer(loadInventory);
+    : cachedInventory === undefined
+      ? serverOwner.withServer(loadInventory)
+      : Effect.succeed(cachedInventory);
   const inventoryExit = yield* Effect.exit(
     inventoryEffect.pipe(
       Effect.mapError(
@@ -1166,6 +1171,9 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   const skills = openCodeSkillsToServerProviderSkills(inventoryExit.value.skills);
   const connectedCount = inventoryExit.value.providerList.connected.length;
   const catalogReady = connectedCount > 0 && catalogModels !== undefined;
+  if (!isExternalServer && cachedInventory === undefined && catalogReady) {
+    yield* serverOwner.rememberInventory({ cwd, version, inventory: inventoryExit.value });
+  }
   if (connectedCount > 0 && catalogModels === undefined) {
     yield* logDiscoveryFailure({ phase: "inventory", isExternalServer, version });
   }
