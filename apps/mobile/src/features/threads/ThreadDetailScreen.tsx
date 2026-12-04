@@ -1,3 +1,7 @@
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import { Sheet } from "../../components/ui/Sheet";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useMemo } from "react";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -41,7 +45,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
-import type { LegendListRef } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
   deriveBottomControlInsets,
@@ -1546,6 +1550,7 @@ function ThreadDetailBody(
   const isRainyWindow = themeId === "rainy-window";
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
   const [dismissedFailureKey, setDismissedFailureKey] = useState<string | null>(null);
@@ -1740,6 +1745,14 @@ function ThreadDetailBody(
     Keyboard.dismiss();
     setQuickPromptsOpen(true);
   };
+  const steps = useMemo(
+    () =>
+      selectedThreadFeed.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      ),
+    [selectedThreadFeed],
+  );
+  const stepCount = steps.length;
   const handleJumpToOutlineMessage = (messageId: MessageId) => {
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
@@ -1767,10 +1780,35 @@ function ThreadDetailBody(
     activeThreadProvider?.models,
     reportedModelSelection,
   );
-  const activeModelCompactPillLabel = activeThreadEffortLabel
-    ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
-    : activeThreadModelLabel;
-  const handleOpenQuickModelPicker = () => {
+  const historicalRuns = mobileProjection?.runs;
+  const historicalProviders = props.serverConfig?.providers;
+  const runLabels = useMemo(
+    () =>
+      new Map(
+        (historicalRuns ?? []).map((run) => {
+          const selection = run.modelSelection;
+          const provider = historicalProviders?.find((p) => p.instanceId === selection.instanceId);
+          const model = provider?.models.find((m) => m.slug === selection.model);
+          const effort = formatModelSelectionEffort(selection, provider?.models);
+          return [
+            run.id,
+            {
+              label: [model?.name ?? formatModelSlugName(selection.model), effort]
+                .filter(Boolean)
+                .join(" · "),
+              provider: provider?.driver ?? selection.instanceId,
+              account: provider?.displayName ?? undefined,
+            },
+          ] as const;
+        }),
+      ),
+    [historicalRuns, historicalProviders],
+  );
+  const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find(
+    (d) =>
+      d.type === "select" && (d.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(d.id)),
+  );
+  const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
     void Haptics.selectionAsync();
     Keyboard.dismiss();
@@ -1778,6 +1816,7 @@ function ThreadDetailBody(
       StackActions.push("ThreadSettingsSheet", {
         environmentId: props.environmentId,
         threadId: props.selectedThread.id,
+        ...(initialTrait ? { initialTrait } : {}),
         draftKey: props.composerDraftKey ?? selectedThreadKey,
       } satisfies ExistingThreadSettingsRouteParams),
     );
@@ -1856,6 +1895,7 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
+                  runLabels={runLabels}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
@@ -1915,6 +1955,19 @@ function ThreadDetailBody(
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
+          {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setStepsOpen(true)}
+              style={{ position: "absolute", right: 16, bottom: estimatedOverlayHeight + 6 }}
+              className="flex-row items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1"
+            >
+              <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
+              <AppText className="text-xs text-foreground-muted">
+                {gt("{count} steps", { count: stepCount })}
+              </AppText>
+            </Pressable>
+          ) : null}
         </View>
       ) : (
         <View className="flex-1" />
@@ -2346,10 +2399,10 @@ function ThreadDetailBody(
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={gt("Quick switch model: {model}", {
-                              model: activeModelCompactPillLabel,
+                              model: activeThreadModelLabel,
                             })}
                             disabled={!props.canOperateThread}
-                            onPress={handleOpenQuickModelPicker}
+                            onPress={() => handleOpenQuickModelPicker()}
                             hitSlop={4}
                             className="h-[30px] max-w-[55%] min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                             style={toolPillStyle}
@@ -2364,7 +2417,7 @@ function ThreadDetailBody(
                               numberOfLines={1}
                               className="shrink font-t3-semibold text-foreground"
                             >
-                              {activeModelCompactPillLabel}
+                              {activeThreadModelLabel}
                             </AppText>
                             <SymbolView
                               name="chevron.down"
@@ -2372,6 +2425,33 @@ function ThreadDetailBody(
                               tintColorClassName="accent-icon-muted"
                             />
                           </Pressable>
+                          {effortTrait ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={!props.canOperateThread}
+                              onPress={() =>
+                                handleOpenQuickModelPicker({
+                                  id: effortTrait.id,
+                                  title: effortTrait.label,
+                                })
+                              }
+                              hitSlop={5}
+                              className="max-w-[24%] shrink flex-row items-center gap-1 border-l border-border pl-2"
+                            >
+                              <AppText
+                                numberOfLines={1}
+                                className="shrink text-xs text-foreground-secondary"
+                              >
+                                {activeThreadEffortLabel ?? effortTrait.label}
+                              </AppText>
+                              <SymbolView
+                                name="chevron.down"
+                                size={9}
+                                tintColorClassName="accent-icon-muted"
+                              />
+                            </Pressable>
+                          ) : null}
+                          <View className="flex-1" />
                           <ContextUsagePill
                             state={contextLiquidState}
                             appearance={themeAppearance}
@@ -2564,6 +2644,30 @@ function ThreadDetailBody(
           onClose={() => setQuickPromptsOpen(false)}
           onSelectPrompt={handleSelectQuickPrompt}
         />
+      ) : null}
+      {stepsOpen ? (
+        <Sheet
+          title={gt("{count} steps", { count: stepCount })}
+          onClose={() => setStepsOpen(false)}
+        >
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            estimatedItemSize={46}
+            data={steps}
+            keyExtractor={(item) => item.id}
+            contentContainerClassName="px-4 pb-8"
+            renderItem={({ item, index }) => (
+              <View className="flex-row gap-3 border-b border-border px-1 py-3">
+                <AppText className="text-sm tabular-nums text-foreground-muted">
+                  {index + 1}
+                </AppText>
+                <AppText selectable className="flex-1 text-sm text-foreground">
+                  {item.summary}
+                </AppText>
+              </View>
+            )}
+          />
+        </Sheet>
       ) : null}
       {outlineOpen && !props.draftMode ? (
         <ConversationOutlineSheet

@@ -1,3 +1,4 @@
+import { isGlimmerPalette } from "./glimmerPalettes";
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
 import {
   DEFAULT_MOBILE_THEME_ID,
@@ -55,6 +56,7 @@ function platformThemeVariables(
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
+  if (isGlimmerPalette(themeId)) return getMobileThemeVariables(themeId, appearance);
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]

@@ -7,6 +7,19 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+type AssistantIdentity = Pick<AssistantProfile, "kind" | "preset"> & {
+  readonly avatarPreset?: AssistantPreset;
+  readonly allowDelegation?: boolean;
+};
+
+export function assistantAvatarPreset(profile: AssistantIdentity | undefined) {
+  return profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
+}
+
+export function assistantAllowsDelegation(profile: AssistantIdentity | undefined) {
+  return profile !== undefined && profile.allowDelegation !== false;
+}
+
 export const ALL_ASSISTANT_PRESETS = [
   "butler",
   "development",
@@ -900,7 +913,7 @@ export function buildMobileAssistantCards<T extends MobileAssistantThread>(input
       kind: "existing" as const,
       key,
       isButler,
-      preset,
+      preset: assistantAvatarPreset(assistant.assistantProfile),
       name: assistant.title,
       role,
       subtitle: preview ?? role,

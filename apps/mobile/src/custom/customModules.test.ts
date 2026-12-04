@@ -12,6 +12,8 @@ import {
   ASSISTANT_PRESET_CATALOG,
   buildAssistantConversationItems,
   buildMobileAssistantCards,
+  assistantAvatarPreset,
+  assistantAllowsDelegation,
   createAssistantPresetDraft,
   filterMobileAssistantHub,
   resolveAssistantVisual,
@@ -816,6 +818,16 @@ describe("mobile Bark push validation & API", () => {
 });
 
 describe("mobile assistant hub profiles & mapping", () => {
+  it("uses a synced appearance and delegation choice, including assistants saved before either option existed", () => {
+    const profile = createAssistantPresetDraft("development").profile;
+    expect(assistantAvatarPreset(profile)).toBe("development");
+    expect(assistantAllowsDelegation(profile)).toBe(true);
+    const edited = { ...profile, avatarPreset: "design" as const, allowDelegation: false };
+    expect(assistantAvatarPreset(edited)).toBe("design");
+    expect(assistantAllowsDelegation(edited)).toBe(false);
+    expect(assistantAllowsDelegation(undefined)).toBe(false);
+  });
+
   it("provides all 7 core Glimmer assistant presets with localized metadata and distinct visuals", () => {
     expect(ALL_ASSISTANT_PRESETS).toEqual([
       "butler",

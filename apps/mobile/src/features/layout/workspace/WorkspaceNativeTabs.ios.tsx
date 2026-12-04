@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import { useThreadShells } from "../../../state/entities";
+import { overviewActivity } from "../../home/overviewActivity";
 import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
@@ -17,7 +20,7 @@ import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import type { NavigationTab } from "./navigation-tab-order";
+import { visibleNavigationTabs, type NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   workspaceTabForNativeSlot,
@@ -147,8 +150,10 @@ export function WorkspaceNativeTabs(props: {
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
-  const primaryTabs = order.slice(0, 4);
-  const overflow = order[4];
+  const shells = useThreadShells();
+  const pendingCount = useMemo(() => overviewActivity(shells).waiting.length, [shells]);
+  const primaryTabs = visibleNavigationTabs();
+  const overflow = order.find((tab) => !primaryTabs.includes(tab));
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -235,16 +240,19 @@ export function WorkspaceNativeTabs(props: {
                 // Stable slot controllers keep UIKit's stacks attached when a section moves into Settings.
                 key={slot}
                 screenKey={slot}
-                title=""
-                tabBarItemAccessibilityLabel={
-                  settings ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])
+                title={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
+                badgeValue={
+                  !settings && tab === "board" && pendingCount > 0
+                    ? String(pendingCount)
+                    : undefined
                 }
+                tabBarItemAccessibilityLabel={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
                 ios={{
                   experimental_userInterfaceStyle: colorScheme,
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: settings
-                    ? { type: "sfSymbol", name: "gearshape" }
+                    ? { type: "sfSymbol", name: "ellipsis.circle" }
                     : tab === "pullRequests"
                       ? {
                           type: "imageSource",
@@ -259,7 +267,7 @@ export function WorkspaceNativeTabs(props: {
                           }
                         : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
                   selectedIcon: settings
-                    ? { type: "sfSymbol", name: "gearshape.fill" }
+                    ? { type: "sfSymbol", name: "ellipsis.circle.fill" }
                     : tab === "threads"
                       ? { type: "sfSymbol", name: "text.bubble.fill" }
                       : tab === "assistants"

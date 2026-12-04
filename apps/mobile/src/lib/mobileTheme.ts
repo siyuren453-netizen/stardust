@@ -1,3 +1,4 @@
+import { glimmerPalettes, isGlimmerPalette, type GlimmerPaletteId } from "./glimmerPalettes";
 import {
   BUILT_IN_THEMES,
   IRIS_THEME,
@@ -25,8 +26,14 @@ const MOBILE_PALETTE_THEMES = [
 ] as const;
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
-export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
-export type MobileThemeId = SharedMobileThemeId | "material-you";
+export const MOBILE_THEME_IDS = [
+  ...SHARED_MOBILE_THEME_IDS,
+  "stardust",
+  "glimmer-paper",
+  "glimmer-celadon",
+  "material-you",
+] as const;
+export type MobileThemeId = SharedMobileThemeId | GlimmerPaletteId | "material-you";
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
@@ -36,6 +43,9 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly label: string;
   readonly labelZh?: string;
 }> = [
+  { id: "stardust", label: "Night Voyage" },
+  { id: "glimmer-paper", label: "Paper" },
+  { id: "glimmer-celadon", label: "Celadon" },
   {
     id: DEFAULT_MOBILE_THEME_ID,
     label: RAINY_WINDOW_THEME.label,
@@ -78,7 +88,8 @@ export function resolveMobileThemeIds(preferences: {
   readonly lightThemeId?: unknown;
   readonly darkThemeId?: unknown;
 }): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+  const legacyThemeId =
+    preferences.themeId === undefined ? "stardust" : normalizeMobileThemeId(preferences.themeId);
   return {
     light:
       preferences.lightThemeId === undefined
@@ -478,9 +489,70 @@ export function createMobileThemeVariables(
 }
 
 export function getMobileThemeColors(
-  themeId: SharedMobileThemeId,
+  themeId: SharedMobileThemeId | GlimmerPaletteId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
+  if (isGlimmerPalette(themeId)) {
+    const p = glimmerPalettes[themeId][appearance];
+    return {
+      ...(appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS),
+      canvas: p["bg"],
+      chrome: p["bg"],
+      toolbar: p["bg"],
+      sidebar: p["bg"],
+      terminalBackground: p["bg"],
+      surface: p["surface"],
+      surfaceRaised: p["surface"],
+      surfaceOverlay: p["surface"],
+      sidebarRowActive: p["surface"],
+      sidebarRowSelected: p["surface"],
+      text: p["text"],
+      toolbarForeground: p["text"],
+      secondaryForeground: p["text"],
+      messageForeground: p["text"],
+      codeForeground: p["text"],
+      sidebarForeground: p["text"],
+      terminalForeground: p["text"],
+      textMuted: p["text-muted"],
+      iconMuted: p["text-muted"],
+      toolbarControlForeground: p["text-muted"],
+      sidebarMutedForeground: p["text-muted"],
+      mutedForeground: p["text-3"],
+      secondaryLabel: p["text-3"],
+      placeholder: p["text-3"],
+      muted: p["fill"],
+      codeBackground: p["fill"],
+      sidebarRowHover: p["fill"],
+      toolbarControl: p["fill"],
+      sidebarControlSurface: p["fill"],
+      messageSurface: p["fill-2"],
+      toolbarControlHover: p["fill-2"],
+      secondary: p["fill-2"],
+      border: p["border"],
+      toolbarBorder: p["border"],
+      sidebarBorder: p["border"],
+      input: p["border-2"],
+      accent: p["accent"],
+      focus: p["accent"],
+      messageAction: p["accent"],
+      messageActionHover: p["accent"],
+      update: p["accent"],
+      updateForeground: p["accent"],
+      accentSurfaceForeground: p["accent"],
+      terminalCursor: p["accent"],
+      accentForeground: p["accent-text"],
+      messageActionForeground: p["accent-text"],
+      accentSurface: p["accent-bg"],
+      updateSurface: p["accent-bg"],
+      terminalSelection: p["accent-bg"],
+      warning: p["warning"],
+      warningForeground: p["warning-text"],
+      error: p["danger"],
+      errorForeground: p["danger"],
+      warningSurface: flattenThemeColor(withAlpha(p.warning, 0.07), p.surface),
+      errorSurface: flattenThemeColor(withAlpha(p.danger, 0.07), p.surface),
+    };
+  }
   if (themeId === "t3-code") {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
@@ -490,13 +562,14 @@ export function getMobileThemeColors(
 }
 
 export function getMobileThemeVariables(
-  themeId: SharedMobileThemeId,
+  themeId: SharedMobileThemeId | GlimmerPaletteId,
   appearance: MobileThemeAppearance,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
-  const groupedCard =
-    themeId === DEFAULT_MOBILE_THEME_ID
+  const groupedCard = isGlimmerPalette(themeId)
+    ? colors.surface
+    : themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
         ? colors.surface
         : colors.sidebarRowActive
@@ -549,6 +622,10 @@ export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
+  if (isGlimmerPalette(themeId)) {
+    const { bg: canvas, accent } = glimmerPalettes[themeId][appearance];
+    return { canvas, accent, messageAction: accent };
+  }
   if (themeId === "t3-code" || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
   const theme =

@@ -23,7 +23,15 @@ export { SettingsScreenContent };
 export function SettingsScreen(
   props: Pick<
     AppBarProps,
-    "title" | "actions" | "refresh" | "trailing" | "search" | "menus" | "guardBack"
+    | "title"
+    | "actions"
+    | "refresh"
+    | "trailing"
+    | "search"
+    | "menus"
+    | "guardBack"
+    | "confirm"
+    | "subtitle"
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
@@ -58,6 +66,8 @@ export function SettingsScreen(
         title={props.title}
         titleContent={rainyHeaderTitleNode}
         iosTitleContent={rainyHeaderTitleNode}
+        confirm={props.confirm}
+        subtitle={props.subtitle}
         actions={props.actions}
         refresh={props.refresh}
         search={props.search}

@@ -1,3 +1,4 @@
+import { useNowMinuteMs } from "../../lib/clock";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { Button } from "../../components/ui/Button";
 import type {
@@ -36,13 +37,19 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
-    { decision: "accept", label: gt("Allow once") },
+    {
+      decision: "accept",
+      label: props.approval.requestKind === "command" ? gt("Approve run") : gt("Allow once"),
+    },
     { decision: "acceptForSession", label: gt("Allow session") },
     {
       decision: "decline",
       label: gt("Decline", { $context: "verb, rejects the approval request" }),
     },
   ];
+  const now = useNowMinuteMs(true);
+  const minutes = Math.max(0, Math.floor((now - Date.parse(props.approval.createdAt)) / 60_000));
+  const command = props.approval.requestKind === "command" && !props.approval.pushHooks;
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
@@ -51,30 +58,38 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  const primaryOption =
-    options.length === 3 && options[0]?.decision === "accept" ? options[0] : null;
-  const secondaryOptions = primaryOption ? options.slice(1) : options;
+  const accept = options.find((o) => o.decision === "accept");
+  const decline = options.find((o) => o.decision === "decline");
+  const secondaryOptions = accept && decline ? [decline, accept] : options;
+  const additionalOptions =
+    accept && decline ? options.filter((o) => o !== accept && o !== decline) : [];
   const optionTone = (decision: ProviderApprovalDecision) =>
     decision === "accept" ? "primary" : decision === "decline" ? "danger" : "secondary";
 
   return (
-    <View className="gap-2 rounded-[18px] border border-warning-border bg-card-alt p-3.5">
-      <View className="flex-row items-center gap-1.5 self-start rounded-full bg-warning/15 px-2.5 py-0.5">
+    <View className="gap-2 rounded-xl border border-input-border bg-card px-3 py-2.5">
+      <View className="flex-row items-center gap-1.5">
         <SymbolView
           name="exclamationmark.triangle"
           size={11}
           tintColorClassName="accent-warning-foreground"
           type="monochrome"
         />
-        <Text className="font-t3-bold text-2xs uppercase tracking-[0.9px] text-warning-foreground">
-          <T>Approval needed</T>
+        <Text className="font-t3-semibold text-sm text-warning-foreground">
+          {command ? gt("Waiting to run a command") : gt("Approval needed")}
+        </Text>
+        <View className="flex-1" />
+        <Text className="text-xs text-foreground-muted">
+          {minutes ? gt("{minutes} min", { minutes }) : gt("Just now")}
         </Text>
       </View>
-      <Text className="font-t3-bold text-base text-foreground">
-        {pushHooks
-          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
-      </Text>
+      {!command || props.approval.appName ? (
+        <Text className="font-t3-bold text-base text-foreground">
+          {pushHooks
+            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+            : (props.approval.appName ?? props.approval.requestKind)}
+        </Text>
+      ) : null}
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -105,7 +120,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               <ApprovalTextScroll parts={detail.tail} fromEnd />
             </>
           ) : (
-            <ApprovalTextParts parts={detail.parts} />
+            <View className="rounded-md bg-subtle px-2 py-1.5">
+              <ApprovalTextParts parts={detail.parts} />
+            </View>
           )}
         </>
       ) : null}
@@ -142,17 +159,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
       <View className="gap-2 pt-0.5">
-        {primaryOption ? (
-          <Button
-            key={primaryOption.decision}
-            label={primaryOption.label}
-            tone={optionTone(primaryOption.decision)}
-            size="compact"
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, primaryOption.decision)}
-            fullWidth
-          />
-        ) : null}
         {secondaryOptions.length === 2 ? (
           <View className="flex-row gap-2">
             {secondaryOptions.map((option) => (
@@ -181,6 +187,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             />
           ))
         )}
+        {additionalOptions.map((option) => (
+          <Button
+            key={option.decision}
+            label={option.label}
+            tone="secondary"
+            size="compact"
+            disabled={disabled || !props.canOperateThread}
+            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+          />
+        ))}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

@@ -346,6 +346,7 @@ export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
+  readonly initialTrait?: { readonly id: string; readonly title: string };
 };
 
 type ThreadSettingsSessionValue = {
@@ -2031,6 +2032,7 @@ type ThreadSettingsPickerStackParams = {
 };
 
 type ThreadSettingsPickerPresentation = {
+  readonly initialTrait?: ExistingThreadSettingsRouteParams["initialTrait"];
   readonly onClose: () => void;
 };
 
@@ -2178,7 +2180,7 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
   return (
     <ThreadSettingsPickerPresentationContext.Provider value={presentation}>
       <ThreadSettingsPickerStack.Navigator
-        initialRouteName="ThreadSettingsModels"
+        initialRouteName={props.initialTrait ? "ThreadSettingsChoice" : "ThreadSettingsModels"}
         screenOptions={screenOptions}
       >
         <ThreadSettingsPickerStack.Screen
@@ -2193,6 +2195,9 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
         />
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsChoice"
+          initialParams={
+            props.initialTrait ? { kind: "descriptor", ...props.initialTrait } : undefined
+          }
           component={ThreadSettingsChoiceScreen}
           options={({ route }) => ({ title: route.params.title })}
         />
@@ -2202,11 +2207,11 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
 }
 
 export function ThreadSettingsPickerScreen(
-  props: ThreadSettingsSessionProps & { readonly onClose: () => void },
+  props: ThreadSettingsSessionProps & ThreadSettingsPickerPresentation,
 ) {
   return (
     <ThreadSettingsSessionProvider {...props}>
-      <ThreadSettingsPickerNavigator onClose={props.onClose} />
+      <ThreadSettingsPickerNavigator onClose={props.onClose} initialTrait={props.initialTrait} />
     </ThreadSettingsSessionProvider>
   );
 }
@@ -2262,6 +2267,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      initialTrait={route.params.initialTrait}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}

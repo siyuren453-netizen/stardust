@@ -1,3 +1,10 @@
+import { Menu } from "../../components/ui/Menu";
+import { buildModelOptions } from "../../lib/modelOptions";
+import {
+  setStickyComposerModelSelection,
+  useStickyComposerModelSelection,
+} from "../../state/use-composer-drafts";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
@@ -112,6 +119,8 @@ function resolveRingValueColor(item: HomeQuotaRingItem, tokens: GlimmerDepthToke
 }
 
 export interface HomeGlimmerQuotaSummaryProps {
+  readonly expanded?: boolean;
+  readonly accounts?: boolean;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -175,7 +184,169 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
     },
   );
 
+  const preferred = useStickyComposerModelSelection();
+  const models = useMemo(
+    () =>
+      props.accounts && connected
+        ? buildModelOptions(serverConfig, preferred, undefined, null).filter(
+            (option) => !option.isUnavailable && !option.isHidden,
+          )
+        : [],
+    [props.accounts, connected, serverConfig, preferred],
+  );
   const label = gt("Remaining quota");
+  if (props.accounts) {
+    return (
+      <View className="overflow-hidden rounded-2xl border border-border bg-card">
+        {(["claudeAgent", "codex", "antigravity"] as const).map((driver, index) => {
+          const providers = (serverConfig?.providers ?? []).filter((p) => p.driver === driver);
+          const selected =
+            providers.find((p) => p.instanceId === preferred?.instanceId) ?? providers[0];
+          const card =
+            overview.cards.find(
+              (item) => selected && item.instanceIds?.includes(selected.instanceId),
+            ) ?? overview.cards.find((item) => item.driver === driver);
+          const pool = card?.codexPoolSummary;
+          const account = pool?.accounts.find((a) => a.instanceId === selected?.instanceId);
+          const percent = account?.bottleneckRemainingPercent ?? card?.headlinePercent;
+          const low = percent != null && percent <= 25;
+          const choices = providers.flatMap((p) => {
+            const poolAccount = pool?.accounts.find((a) => a.instanceId === p.instanceId);
+            if (poolAccount && !poolAccount.usable) return [];
+            const available = models.filter((o) => o.selection.instanceId === p.instanceId);
+            const model =
+              available.find((o) => o.selection.model === preferred?.model) ??
+              available.find((o) => o.isDefault) ??
+              available[0];
+            return model
+              ? [
+                  {
+                    id: p.instanceId,
+                    title: [
+                      poolAccount?.identity.name ?? p.displayName ?? p.instanceId,
+                      model.label,
+                    ].join(" · "),
+                    model: model.selection,
+                    remaining:
+                      poolAccount?.bottleneckRemainingPercent ??
+                      overview.byProviderKey.get(p.instanceId)?.headlinePercent ??
+                      null,
+                  },
+                ]
+              : [];
+          });
+          const currentChoice = choices.find((c) => c.id === selected?.instanceId);
+          const backup = choices
+            .filter(
+              (c) =>
+                c.id !== selected?.instanceId &&
+                c.remaining != null &&
+                c.remaining > 25 &&
+                currentChoice?.model.model === c.model.model,
+            )
+            .sort((a, b) => (b.remaining ?? 0) - (a.remaining ?? 0))[0];
+          const quick = low && backup;
+          const row = (
+            <Pressable
+              onPress={
+                quick
+                  ? () => setStickyComposerModelSelection({ ...preferred, ...backup.model })
+                  : choices.length < 2
+                    ? props.onOpenUsage
+                    : undefined
+              }
+              accessibilityRole="button"
+              className={`min-h-[54px] flex-row items-center gap-3 border-b border-border px-3.5 py-2 ${low ? "bg-warning" : ""}`}
+            >
+              <ProviderIcon provider={driver} size={19} />
+              <View className="min-w-0 flex-1">
+                <RNText className="font-t3-semibold text-base text-foreground">
+                  {["Claude", "Codex", "Gemini"][index]}
+                </RNText>
+                <RNText numberOfLines={1} className="text-xs text-foreground-muted">
+                  {account?.identity.name ??
+                    selected?.displayName ??
+                    card?.statusText ??
+                    gt("Unavailable")}
+                </RNText>
+              </View>
+              <RNText
+                className={low ? "text-sm text-warning-foreground" : "text-sm text-foreground"}
+              >
+                {percent == null ? gt("Unavailable") : `${percent}%`}
+              </RNText>
+              <RNText className="text-sm text-primary-text">
+                {quick ? gt("Switch to backup") : choices.length > 1 ? gt("Switch") : gt("Manage")}
+              </RNText>
+            </Pressable>
+          );
+          return quick || choices.length < 2 ? (
+            <View key={driver}>{row}</View>
+          ) : (
+            <Menu
+              key={driver}
+              title={gt("Account for new conversations")}
+              actions={choices.map((c) => ({
+                id: c.id,
+                title: c.title,
+                state: c.id === selected?.instanceId ? "on" : "off",
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const choice = choices.find((c) => c.id === nativeEvent.event);
+                if (choice) setStickyComposerModelSelection(choice.model);
+              }}
+            >
+              {row}
+            </Menu>
+          );
+        })}
+      </View>
+    );
+  }
+  if (props.expanded) {
+    return (
+      <View className="flex-row gap-2.5 px-3.5 py-3">
+        {(["claudeAgent", "codex", "antigravity"] as const).map((driver, index) => {
+          const card = overview.cards.find((entry) => entry.driver === driver);
+          const amount = card?.headlinePercent;
+          const window = card?.primaryWindows.find((entry) => entry.percent === amount);
+          const low = amount != null && amount <= 25;
+          return (
+            <View key={driver} className="min-w-0 flex-1 gap-1.5">
+              <View className="flex-row items-center gap-1">
+                <ProviderIcon provider={driver} size={12} />
+                <RNText className="text-sm text-foreground-secondary">
+                  {["Claude", "Codex", "Gemini"][index]}
+                </RNText>
+              </View>
+              <RNText
+                className={
+                  low
+                    ? "font-t3-semibold text-lg text-warning-foreground"
+                    : "font-t3-semibold text-lg text-foreground"
+                }
+              >
+                {amount == null ? gt("Unavailable") : `${amount}%`}{" "}
+                <RNText className="font-sans text-xs text-foreground-muted">{window?.label}</RNText>
+              </RNText>
+              <View className="h-1 rounded-full bg-subtle-strong">
+                {amount != null ? (
+                  <View
+                    className={
+                      low
+                        ? "h-1 rounded-full bg-warning-foreground"
+                        : "h-1 rounded-full bg-foreground-muted"
+                    }
+                    style={{ width: `${Math.min(100, Math.max(0, amount))}%` }}
+                  />
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"

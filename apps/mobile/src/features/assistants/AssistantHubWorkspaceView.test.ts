@@ -1,3 +1,5 @@
+vi.mock("./room-store", () => ({ useDiscussionRooms: () => [] }));
+vi.mock("../../custom/useFileTransferBadge", () => ({ useUnreadFileTransferCount: () => 0 }));
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";

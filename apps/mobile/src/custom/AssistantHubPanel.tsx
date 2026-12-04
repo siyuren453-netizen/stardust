@@ -1,21 +1,14 @@
+import { assistantAvatarPreset } from "./assistantProfiles";
 import { useGT } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
-import * as Haptics from "expo-haptics";
 import { memo, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
+import { Pressable, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
 
-import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
-import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
-import {
-  formatGlimmerClockDuration,
-  getGlimmerDepthTokens,
-  GLIMMER_TABULAR_NUM_STYLE,
-  type GlimmerDepthTokens,
-} from "../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
   ASSISTANT_BOT_SHAPES,
@@ -27,7 +20,6 @@ import {
   type AssistantPaletteId,
   type AssistantShapeId,
   type AssistantShapeSpec,
-  type DelegatedAssistantTaskItem,
   type MobileAssistantThread,
 } from "./assistantProfiles";
 
@@ -446,6 +438,8 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly header?: ReactNode | undefined;
   /** 隐藏列表中的常驻管家项（当顶部已用独立主区展示时避免重复） */
   readonly excludeButler?: boolean | undefined;
+  readonly onRooms?: (() => void) | undefined;
+  readonly rooms?: readonly { id: string; title: string; preview: string; onPress: () => void }[];
   readonly showTasksOnly?: boolean;
   /** 兼容旧版样式透传参数 */
   readonly cardStyle?: ViewStyle | undefined;
@@ -455,999 +449,257 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly bottomPadding?: number | undefined;
 }
 
-function SectionHeading(props: {
-  readonly title: string;
-  readonly count: number;
-  readonly tokens: GlimmerDepthTokens;
+function FeedRow(props: {
+  name: string;
+  preview: string;
+  tag?: string;
+  time?: string;
+  mood: AssistantMood;
+  avatar: ReactNode;
+  onPress: () => void;
+  onLongPress?: () => void;
 }) {
+  const ring =
+    props.mood === "waiting"
+      ? "border-warning-foreground"
+      : props.mood === "error"
+        ? "border-danger-foreground"
+        : props.mood === "working"
+          ? "border-primary"
+          : "border-border";
   return (
-    <View
-      style={{
-        marginTop: 22,
-        height: 34,
-        paddingHorizontal: 16,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}
+    <Pressable
+      accessibilityRole="button"
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      className="min-h-[58px] flex-row items-center gap-[13px] px-[18px] py-2 active:bg-subtle"
     >
-      <AppText
-        style={{
-          fontSize: 13,
-          lineHeight: 18,
-          fontWeight: "600",
-          letterSpacing: 0.2,
-          color: props.tokens.t2,
-          includeFontPadding: false,
-        }}
-      >
-        {props.title}
-      </AppText>
-      <AppText
-        style={[
-          GLIMMER_TABULAR_NUM_STYLE,
-          {
-            fontSize: 13,
-            lineHeight: 18,
-            fontWeight: "500",
-            color: props.tokens.t3,
-          },
-        ]}
-      >
-        {props.count}
-      </AppText>
-    </View>
-  );
-}
-
-function DelegatedTaskStatusMark(props: {
-  readonly status: DelegatedAssistantTaskItem["status"];
-  readonly appearance: MobileThemeAppearance;
-  readonly tokens: GlimmerDepthTokens;
-  readonly runningAccentColor?: string | undefined;
-}) {
-  if (props.status === "running") {
-    return (
-      <GlimmerLampDot
-        appearance={props.appearance}
-        size="md"
-        style={props.runningAccentColor ? { backgroundColor: props.runningAccentColor } : undefined}
-      />
-    );
-  }
-  if (props.status === "waiting") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.tokens.statusWarnColor,
-        }}
-      />
-    );
-  }
-  if (props.status === "error") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.tokens.bad,
-        }}
-      />
-    );
-  }
-  return (
-    <View
-      style={{
-        width: 9,
-        height: 9,
-        borderRadius: 4.5,
-        borderWidth: 1.6,
-        borderColor: props.tokens.t3,
-      }}
-    />
+      <View className={`size-[38px] items-center justify-center rounded-full border-2 ${ring}`}>
+        {props.avatar}
+      </View>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <AppText className="shrink font-t3-semibold text-base text-foreground" numberOfLines={1}>
+            {props.name}
+          </AppText>
+          {props.tag ? (
+            <AppText className="rounded bg-inline-skill-background px-1.5 text-xs text-primary-text">
+              {props.tag}
+            </AppText>
+          ) : null}
+          <View className="flex-1" />
+          <AppText className="text-xs text-foreground-muted">{props.time}</AppText>
+        </View>
+        <AppText
+          numberOfLines={1}
+          className={
+            props.mood === "waiting"
+              ? "text-sm text-warning-foreground"
+              : props.mood === "error"
+                ? "text-sm text-danger-foreground"
+                : "text-sm text-foreground-secondary"
+          }
+        >
+          {props.preview}
+        </AppText>
+      </View>
+    </Pressable>
   );
 }
 
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
   props: AssistantHubPanelProps<T>,
 ) {
-  const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
-  const resolvedAppearance: MobileThemeAppearance = props.appearance ?? systemScheme;
   const gt = useGT();
-  const depthTokens = getGlimmerDepthTokens(resolvedAppearance);
-  const customRunningAccentColor =
-    props.isRainyWindow === false && props.accentColor ? props.accentColor : undefined;
-  const runningAccentColor = customRunningAccentColor ?? depthTokens.lampText;
-  const [fallbackNowMs] = useState(() => Date.now());
-  const effectiveNowMs = props.nowMs ?? fallbackNowMs;
-
-  const searchSurfaceStyle: ViewStyle = props.inputStyle ?? {
-    borderRadius: 16,
-    backgroundColor: depthTokens.seg,
-  };
-
-  const [internalQuery, setInternalQuery] = useState("");
-  const [delegatedExpanded, setDelegatedExpanded] = useState<boolean | null>(null);
-  const [presetsExpanded, setPresetsExpanded] = useState(false);
-
-  const query = props.query ?? internalQuery;
-  const setQuery = (next: string) => {
-    if (props.onQueryChange) props.onQueryChange(next);
-    else setInternalQuery(next);
-  };
-
-  const hubData = buildMobileAssistantCards({
+  const [filter, setFilter] = useState<"all" | "assistants" | "rooms" | "tasks">("all");
+  const [query, setQuery] = useState("");
+  const [clock] = useState(() => Date.now());
+  const now = props.nowMs ?? clock;
+  const data = buildMobileAssistantCards({
     threads: props.threads ?? [],
     environmentId: props.environmentId ?? null,
     localVisitsByKey: props.localVisitsByKey,
-    includeUninstalledPresets: props.showPresets ?? true,
+    includeUninstalledPresets: true,
   });
-
-  const hasQuery = query.trim().length > 0;
-  const rawFiltered = filterMobileAssistantHub({
-    configured: hubData.configured,
-    presets: hubData.presets,
-    tasks: hubData.tasks,
+  const filtered = filterMobileAssistantHub({
+    ...data,
     filter: "all",
-    query,
+    query: props.query ?? query,
   });
-  const filtered =
-    props.excludeButler === true && !hasQuery
-      ? {
-          ...rawFiltered,
-          configured: rawFiltered.configured.filter((card) => !card.isButler),
-          presets: rawFiltered.presets.filter((card) => !card.isButler),
-        }
-      : rawFiltered;
-
-  const showSearch = props.showSearch === true;
-  const allowPresets = props.showPresets ?? true;
-  const activeDelegatedTasks = filtered.tasks.filter(
-    (task) => task.status === "running" || task.status === "waiting",
-  );
-  const idleDelegatedTasks = filtered.tasks.filter(
-    (task) => task.status !== "running" && task.status !== "waiting",
-  );
-  const showDelegatedHistory = hasQuery || (delegatedExpanded ?? props.showTasksOnly ?? false);
-  const showAddRow =
-    !hasQuery && allowPresets && (filtered.presets.length > 0 || props.onOpenPresets !== undefined);
-  const showInlinePresets =
-    !hasQuery &&
-    allowPresets &&
-    filtered.presets.length > 0 &&
-    ((filtered.configured.length === 0 && !props.onOpenPresets) ||
-      (presetsExpanded && !props.onOpenPresets));
-  const showSpecialistSection =
-    !props.showTasksOnly && (filtered.configured.length > 0 || showAddRow || showInlinePresets);
-  const hasAnyResult = showSpecialistSection || filtered.tasks.length > 0;
-
-  let historyAccentColor: string | null = null;
-  for (const task of idleDelegatedTasks) {
-    if (task.status === "error") {
-      historyAccentColor = depthTokens.bad;
-      break;
-    }
-    if (task.unread && historyAccentColor === null) {
-      historyAccentColor = depthTokens.t1;
-    }
-  }
-
+  const assistants = filter === "all" || filter === "assistants" ? filtered.configured : [];
+  const tasks = filter === "all" || filter === "tasks" ? filtered.tasks : [];
+  const butler =
+    filter === "all" || filter === "assistants" ? filtered.presets.find((p) => p.isButler) : null;
+  const rooms =
+    (filter === "rooms" || filter === "all") && !(props.query ?? query).trim() && props.onRooms;
+  const visibleRooms =
+    filter === "rooms" || filter === "all"
+      ? (props.rooms?.filter((room) =>
+          [room.title, room.preview].some((value) =>
+            value.toLocaleLowerCase().includes((props.query ?? query).trim().toLocaleLowerCase()),
+          ),
+        ) ?? [])
+      : [];
   return (
     <NativeScrollView
-      className="flex-1"
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardDismissMode="on-drag"
+      className="flex-1 bg-screen"
       keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 36 }}
+      contentInsetAdjustmentBehavior="never"
+      contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
     >
       {props.titleHeader}
-
-      {showSearch ? (
-        <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
-          <View
-            style={[
-              searchSurfaceStyle,
-              {
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                paddingHorizontal: 14,
-              },
-            ]}
-          >
-            <SymbolView name="magnifyingglass" size={15} tintColor={depthTokens.t3} />
-            <AppTextInput
-              autoFocus
-              accessibilityLabel={gt("Search assistants or delegated tasks")}
-              value={query}
-              onChangeText={setQuery}
-              placeholder={gt("Search assistants or delegated tasks")}
-              returnKeyType="search"
-              className="min-h-10 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
-              style={{ color: depthTokens.t1 }}
-            />
-            {query.length > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Clear search")}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setQuery("");
-                }}
-                hitSlop={8}
-                className="p-1 active:opacity-60"
-              >
-                <SymbolView name="xmark.circle.fill" size={15} tintColor={depthTokens.t3} />
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
+      {props.showSearch ? (
+        <AppTextInput
+          accessibilityLabel={gt("Search")}
+          value={props.query ?? query}
+          onChangeText={props.onQueryChange ?? setQuery}
+          placeholder={gt("Search assistants or delegated tasks")}
+          className="mx-4 mb-2 rounded-xl bg-subtle px-3 py-2 text-foreground"
+        />
       ) : null}
-
-      {!hasQuery ? props.header : null}
-
-      {activeDelegatedTasks.length > 0 ? (
-        <View>
-          <SectionHeading
-            title={gt("Active delegated tasks")}
-            count={activeDelegatedTasks.length}
-            tokens={depthTokens}
-          />
-          {activeDelegatedTasks.map((task, index) => {
-            const startedAtMs = resolveAssistantThreadRunStartedAtMs(task.thread);
-            const clockLabel = formatGlimmerClockDuration(
-              startedAtMs !== null ? Math.max(0, effectiveNowMs - startedAtMs) : 0,
-            );
-            return (
-              <View key={task.key}>
-                {index > 0 ? (
-                  <View
-                    style={{
-                      marginLeft: 50,
-                      height: 1,
-                      backgroundColor: depthTokens.line,
-                    }}
-                  />
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Open delegated task {title}", {
-                    title: task.thread.title,
-                  })}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onOpenDelegatedTask?.({
-                      threadId: task.thread.id,
-                      environmentId: task.thread.environmentId,
-                      thread: task.thread,
-                      assistant: task.assistant,
-                    });
-                  }}
-                  style={({ pressed }) => ({
-                    flexDirection: "row",
-                    alignItems: "flex-start",
-                    gap: 10,
-                    paddingVertical: 12,
-                    paddingHorizontal: 16,
-                    opacity: pressed ? 0.6 : 1,
-                  })}
-                >
-                  <View
-                    style={{
-                      width: 20,
-                      height: 22,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <DelegatedTaskStatusMark
-                      status={task.status}
-                      appearance={resolvedAppearance}
-                      tokens={depthTokens}
-                      runningAccentColor={customRunningAccentColor}
-                    />
-                  </View>
-
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                      }}
-                    >
-                      <AppText
-                        numberOfLines={1}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          fontSize: 16,
-                          lineHeight: 22,
-                          fontWeight: "500",
-                          color: depthTokens.t1,
-                          includeFontPadding: false,
-                        }}
-                      >
-                        {task.thread.title}
-                      </AppText>
-
-                      {task.status === "waiting" ? (
-                        <View
-                          style={{
-                            height: 22,
-                            paddingHorizontal: 9,
-                            borderRadius: 11,
-                            backgroundColor: depthTokens.statusWarnBg,
-                            borderWidth: StyleSheet.hairlineWidth,
-                            borderColor: depthTokens.statusWarnColor,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                          }}
-                        >
-                          <AppText
-                            style={{
-                              fontSize: 12,
-                              lineHeight: 16,
-                              fontWeight: "600",
-                              color: depthTokens.statusWarnColor,
-                              includeFontPadding: false,
-                            }}
-                          >
-                            {gt("Needs attention")}
-                          </AppText>
-                        </View>
-                      ) : (
-                        <AppText
-                          style={[
-                            GLIMMER_TABULAR_NUM_STYLE,
-                            {
-                              fontSize: 15,
-                              lineHeight: 22,
-                              fontWeight: "500",
-                              color: runningAccentColor,
-                              flexShrink: 0,
-                            },
-                          ]}
-                        >
-                          {clockLabel}
-                        </AppText>
-                      )}
-                    </View>
-
-                    <AppText
-                      numberOfLines={1}
-                      style={{
-                        marginTop: 1,
-                        fontSize: 13,
-                        lineHeight: 18,
-                        fontWeight: "400",
-                        color: depthTokens.t2,
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {task.assistant.title}
-                    </AppText>
-                  </View>
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-
-      {showSpecialistSection ? (
-        <View>
-          <SectionHeading
-            title={hasQuery ? gt("Matching assistants") : gt("Specialist assistants")}
-            count={filtered.configured.length}
-            tokens={depthTokens}
-          />
-
-          {filtered.configured.map((card, index) => {
-            const isSelected = card.thread.id === props.selectedThreadId;
-            const latestConversationId = card.history[0]?.id ?? card.thread.id;
-            const dateLabel = formatAssistantListTime(card.latestActivityAt, effectiveNowMs);
-
-            return (
-              <View key={card.key}>
-                {index > 0 ? (
-                  <View
-                    style={{
-                      marginLeft: 74,
-                      height: 1,
-                      backgroundColor: depthTokens.line,
-                    }}
-                  />
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Open assistant {name}", { name: card.name })}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onOpenAssistant?.({
-                      threadId: card.thread.id,
-                      environmentId: card.thread.environmentId,
-                      assistant: card.thread,
-                      latestConversationId,
-                    });
-                  }}
-                  onLongPress={
-                    props.onLongPressAssistant
-                      ? () => {
-                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                          props.onLongPressAssistant?.({
-                            threadId: card.thread.id,
-                            environmentId: card.thread.environmentId,
-                            assistant: card.thread,
-                            latestConversationId,
-                          });
-                        }
-                      : undefined
-                  }
-                  style={({ pressed }) => ({
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 14,
-                    paddingVertical: 11,
-                    paddingHorizontal: 16,
-                    backgroundColor: isSelected ? depthTokens.seg : undefined,
-                    opacity: pressed ? 0.6 : 1,
-                  })}
-                >
-                  <AssistantAvatarSvg
-                    preset={card.preset}
-                    seed={card.thread.id}
-                    slotIndex={index}
-                    mood={card.mood}
-                    appearance={resolvedAppearance}
-                    size={40}
-                    hideStatusDot
-                  />
-
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <AppText
-                        numberOfLines={1}
-                        style={{
-                          flexShrink: 1,
-                          fontSize: 17,
-                          lineHeight: 22,
-                          fontWeight: card.unread ? "600" : "500",
-                          color: depthTokens.t1,
-                          includeFontPadding: false,
-                        }}
-                      >
-                        {card.name}
-                      </AppText>
-                      {card.isButler ? (
-                        <View
-                          style={{
-                            height: 20,
-                            paddingHorizontal: 7,
-                            borderRadius: 6,
-                            borderWidth: 1,
-                            borderColor: depthTokens.t4,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <AppText
-                            style={{
-                              fontSize: 11,
-                              lineHeight: 14,
-                              fontWeight: "500",
-                              color: depthTokens.t2,
-                              includeFontPadding: false,
-                            }}
-                          >
-                            {gt("Butler")}
-                          </AppText>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <AppText
-                      numberOfLines={1}
-                      style={{
-                        marginTop: 1,
-                        fontSize: 13,
-                        lineHeight: 18,
-                        fontWeight: "400",
-                        color: depthTokens.t2,
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {card.subtitle || card.role || gt("Tap to start a conversation")}
-                    </AppText>
-                  </View>
-
-                  <View
-                    style={{
-                      flexShrink: 0,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 7,
-                    }}
-                  >
-                    {card.waitingCount > 0 ? (
-                      <View
-                        style={{
-                          height: 22,
-                          paddingHorizontal: 9,
-                          borderRadius: 11,
-                          backgroundColor: depthTokens.statusWarnBg,
-                          borderWidth: StyleSheet.hairlineWidth,
-                          borderColor: depthTokens.statusWarnColor,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <AppText
-                          style={{
-                            fontSize: 12,
-                            lineHeight: 16,
-                            fontWeight: "600",
-                            color: depthTokens.statusWarnColor,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {gt("Needs attention")}
-                        </AppText>
-                      </View>
-                    ) : (
-                      <>
-                        {card.runningCount > 0 ? (
-                          <GlimmerLampDot
-                            appearance={resolvedAppearance}
-                            size="sm"
-                            style={
-                              customRunningAccentColor
-                                ? { backgroundColor: customRunningAccentColor }
-                                : undefined
-                            }
-                          />
-                        ) : card.errorCount > 0 ? (
-                          <View
-                            accessibilityLabel={gt("Error")}
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: 3.5,
-                              backgroundColor: depthTokens.bad,
-                            }}
-                          />
-                        ) : card.unreadCount > 1 ? (
-                          <View
-                            accessibilityLabel={gt("{count} unread", { count: card.unreadCount })}
-                            style={{
-                              minWidth: 18,
-                              height: 18,
-                              paddingHorizontal: 5,
-                              borderRadius: 9,
-                              backgroundColor: depthTokens.t1,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <AppText
-                              style={[
-                                GLIMMER_TABULAR_NUM_STYLE,
-                                {
-                                  fontSize: 11,
-                                  lineHeight: 14,
-                                  fontWeight: "600",
-                                  color: depthTokens.invInk,
-                                },
-                              ]}
-                            >
-                              {card.unreadCount > 99 ? "99+" : String(card.unreadCount)}
-                            </AppText>
-                          </View>
-                        ) : card.unreadCount === 1 ? (
-                          <View
-                            accessibilityLabel={gt("New activity")}
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: 3.5,
-                              backgroundColor: depthTokens.t1,
-                            }}
-                          />
-                        ) : null}
-
-                        {dateLabel ? (
-                          <AppText
-                            style={[
-                              GLIMMER_TABULAR_NUM_STYLE,
-                              {
-                                fontSize: 13,
-                                lineHeight: 18,
-                                fontWeight: "400",
-                                color: card.runningCount > 0 ? runningAccentColor : depthTokens.t3,
-                              },
-                            ]}
-                          >
-                            {dateLabel}
-                          </AppText>
-                        ) : null}
-                      </>
-                    )}
-                  </View>
-                </Pressable>
-              </View>
-            );
-          })}
-
-          {showAddRow ? (
-            <View>
-              {filtered.configured.length > 0 ? (
-                <View
-                  style={{
-                    marginLeft: 74,
-                    height: 1,
-                    backgroundColor: depthTokens.line,
-                  }}
-                />
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Add a specialist assistant")}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  if (props.onOpenPresets) props.onOpenPresets();
-                  else setPresetsExpanded((current) => !current);
-                }}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 14,
-                  paddingVertical: 12,
-                  paddingHorizontal: 16,
-                  opacity: pressed ? 0.6 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    width: 40,
-                    height: 40,
-                    borderRadius: 20,
-                    borderWidth: 1.5,
-                    borderColor: depthTokens.t4,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <SymbolView name="plus" size={18} tintColor={depthTokens.t2} />
-                </View>
-                <AppText
-                  style={{
-                    fontSize: 16,
-                    lineHeight: 22,
-                    fontWeight: "500",
-                    color: depthTokens.t2,
-                    includeFontPadding: false,
-                  }}
-                >
-                  {gt("Add a specialist assistant")}
-                </AppText>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {showInlinePresets
-            ? filtered.presets.map((card, index) => {
-                const isCreating = props.creatingPreset === card.preset;
-                return (
-                  <View key={card.key}>
-                    {index > 0 || showAddRow ? (
-                      <View
-                        style={{
-                          marginLeft: 74,
-                          height: 1,
-                          backgroundColor: depthTokens.line,
-                        }}
-                      />
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Create and open {name}", { name: card.name })}
-                      disabled={props.creatingPreset != null}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        props.onCreateAssistant?.({
-                          preset: card.preset,
-                          name: card.name,
-                          profile: card.profile,
-                        });
-                      }}
-                      style={({ pressed }) => ({
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 14,
-                        paddingVertical: 11,
-                        paddingHorizontal: 16,
-                        opacity:
-                          props.creatingPreset != null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
-                      })}
-                    >
-                      <AssistantAvatarSvg
-                        preset={card.preset}
-                        slotIndex={index}
-                        appearance={resolvedAppearance}
-                        size={40}
-                        hideStatusDot
-                      />
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 17,
-                            lineHeight: 22,
-                            fontWeight: "500",
-                            color: depthTokens.t1,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {card.name}
-                        </AppText>
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            marginTop: 1,
-                            fontSize: 13,
-                            lineHeight: 18,
-                            fontWeight: "400",
-                            color: depthTokens.t2,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {card.role}
-                        </AppText>
-                      </View>
-                      <View
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 15,
-                          borderWidth: 1.5,
-                          borderColor: depthTokens.t4,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {isCreating ? (
-                          <AppActivityIndicator color={depthTokens.t2} />
-                        ) : (
-                          <SymbolView name="plus" size={14} tintColor={depthTokens.t2} />
-                        )}
-                      </View>
-                    </Pressable>
-                  </View>
-                );
-              })
-            : null}
-        </View>
-      ) : null}
-
-      {idleDelegatedTasks.length > 0 ? (
-        <View>
+      <View accessibilityRole="tablist" className="mb-1 flex-row gap-1 px-4">
+        {(
+          [
+            ["all", gt("All")],
+            ["assistants", gt("Assistants")],
+            ["rooms", gt("Group chats")],
+            ["tasks", gt("Delegated tasks")],
+          ] as const
+        ).map(([id, label]) => (
           <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showDelegatedHistory }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setDelegatedExpanded(!showDelegatedHistory);
-            }}
-            style={({ pressed }) => ({
-              marginTop: 22,
-              height: 34,
-              paddingHorizontal: 16,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              opacity: pressed ? 0.6 : 1,
-            })}
+            key={id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: filter === id }}
+            onPress={() => setFilter(id)}
+            className={`min-h-7 justify-center rounded-full px-3 ${filter === id ? "bg-subtle-strong" : ""}`}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <AppText
-                style={{
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: "600",
-                  letterSpacing: 0.2,
-                  color: depthTokens.t2,
-                  includeFontPadding: false,
-                }}
-              >
-                {activeDelegatedTasks.length > 0
-                  ? gt("Past delegated tasks")
-                  : gt("Finished delegated tasks")}
-              </AppText>
-              {historyAccentColor ? (
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: historyAccentColor,
-                  }}
-                />
-              ) : null}
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <AppText
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  {
-                    fontSize: 13,
-                    lineHeight: 18,
-                    fontWeight: "500",
-                    color: depthTokens.t3,
-                  },
-                ]}
-              >
-                {idleDelegatedTasks.length}
-              </AppText>
-              <SymbolView
-                name={showDelegatedHistory ? "chevron.down" : "chevron.right"}
-                size={11}
-                tintColor={depthTokens.t3}
-              />
-            </View>
+            <AppText
+              className={
+                filter === id
+                  ? "font-t3-semibold text-sm text-foreground"
+                  : "text-sm text-foreground-secondary"
+              }
+            >
+              {label}
+            </AppText>
           </Pressable>
-
-          {showDelegatedHistory
-            ? idleDelegatedTasks.map((task, index) => {
-                const dateLabel = formatAssistantListTime(task.thread.updatedAt, effectiveNowMs);
-                return (
-                  <View key={task.key}>
-                    {index > 0 ? (
-                      <View
-                        style={{
-                          marginLeft: 50,
-                          height: 1,
-                          backgroundColor: depthTokens.line,
-                        }}
-                      />
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Open delegated task {title}", {
-                        title: task.thread.title,
-                      })}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        props.onOpenDelegatedTask?.({
-                          threadId: task.thread.id,
-                          environmentId: task.thread.environmentId,
-                          thread: task.thread,
-                          assistant: task.assistant,
-                        });
-                      }}
-                      style={({ pressed }) => ({
-                        flexDirection: "row",
-                        alignItems: "flex-start",
-                        gap: 10,
-                        paddingVertical: 11,
-                        paddingHorizontal: 16,
-                        opacity: pressed ? 0.6 : 1,
-                      })}
-                    >
-                      <View
-                        style={{
-                          width: 20,
-                          height: 20,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <DelegatedTaskStatusMark
-                          status={task.status}
-                          appearance={resolvedAppearance}
-                          tokens={depthTokens}
-                        />
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 10,
-                          }}
-                        >
-                          <AppText
-                            numberOfLines={1}
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              fontSize: 15,
-                              lineHeight: 20,
-                              fontWeight: task.unread ? "500" : "400",
-                              color: task.status === "error" ? depthTokens.bad : depthTokens.t2,
-                              includeFontPadding: false,
-                            }}
-                          >
-                            {task.thread.title}
-                          </AppText>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            {task.unread ? (
-                              <View
-                                accessibilityLabel={gt("Unread task update")}
-                                style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: 3,
-                                  backgroundColor: depthTokens.t1,
-                                }}
-                              />
-                            ) : null}
-                            {dateLabel ? (
-                              <AppText
-                                style={[
-                                  GLIMMER_TABULAR_NUM_STYLE,
-                                  {
-                                    fontSize: 13,
-                                    lineHeight: 20,
-                                    color: depthTokens.t3,
-                                  },
-                                ]}
-                              >
-                                {dateLabel}
-                              </AppText>
-                            ) : null}
-                          </View>
-                        </View>
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            marginTop: 1,
-                            fontSize: 13,
-                            lineHeight: 18,
-                            color: depthTokens.t3,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {task.assistant.title}
-                        </AppText>
-                      </View>
-                    </Pressable>
-                  </View>
-                );
-              })
-            : null}
-        </View>
+        ))}
+      </View>
+      {assistants.map((card, index) => {
+        const payload = {
+          assistant: card.thread,
+          threadId: card.thread.id,
+          environmentId: card.thread.environmentId,
+          latestConversationId: card.history[0]?.id ?? card.thread.id,
+        };
+        return (
+          <FeedRow
+            key={card.key}
+            name={card.name}
+            preview={card.subtitle || card.role}
+            time={formatAssistantListTime(card.latestActivityAt, now)}
+            mood={card.mood}
+            {...(card.isButler ? { tag: gt("Lead") } : {})}
+            avatar={
+              <AssistantAvatarSvg
+                preset={card.preset}
+                appearance={props.appearance}
+                slotIndex={index}
+                size={30}
+                hideStatusDot
+              />
+            }
+            onPress={() => props.onOpenAssistant?.(payload)}
+            onLongPress={() => props.onLongPressAssistant?.(payload)}
+          />
+        );
+      })}
+      {butler ? (
+        <FeedRow
+          name={butler.name}
+          preview={gt("Enable the butler")}
+          mood="idle"
+          tag={gt("Lead")}
+          avatar={
+            <AssistantAvatarSvg
+              preset="butler"
+              appearance={props.appearance}
+              size={30}
+              hideStatusDot
+            />
+          }
+          onPress={() =>
+            props.onCreateAssistant?.({
+              preset: "butler",
+              name: butler.name,
+              profile: butler.profile,
+            })
+          }
+        />
       ) : null}
-
-      {!hasAnyResult ? (
-        <View style={{ alignItems: "center", justifyContent: "center", gap: 6, padding: 40 }}>
-          <SymbolView name="robot" size={24} tintColor={depthTokens.t3} />
-          <AppText style={{ fontSize: 15, fontWeight: "500", color: depthTokens.t1 }}>
-            {props.showTasksOnly
-              ? gt("No delegated tasks")
-              : hasQuery
-                ? gt("No matching assistants or tasks")
-                : gt("No assistants")}
-          </AppText>
-          <AppText style={{ fontSize: 13, color: depthTokens.t3 }}>
-            {props.showTasksOnly
-              ? gt("Tasks delegated by your assistants appear here.")
-              : hasQuery
-                ? gt("Try another search")
-                : gt("Use the plus button to add a specialist assistant.")}
-          </AppText>
-        </View>
+      {visibleRooms.map((room) => (
+        <FeedRow
+          key={room.id}
+          name={room.title}
+          preview={room.preview}
+          tag={gt("Group chat")}
+          mood="idle"
+          avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
+          onPress={room.onPress}
+        />
+      ))}
+      {rooms && filter === "rooms" ? (
+        <FeedRow
+          name={gt("New group chat")}
+          preview={gt("Choose members")}
+          mood="idle"
+          tag={gt("Group chat")}
+          avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
+          onPress={rooms}
+        />
+      ) : null}
+      {tasks.map((task) => (
+        <FeedRow
+          key={task.key}
+          name={task.thread.title}
+          time={formatAssistantListTime(task.thread.updatedAt, now)}
+          mood={
+            task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status
+          }
+          preview={[
+            task.status === "error"
+              ? gt("Error")
+              : task.status === "waiting"
+                ? gt("Needs your input")
+                : task.assistant.title,
+            task.thread.assistantReply?.text,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          avatar={
+            <AssistantAvatarSvg
+              preset={assistantAvatarPreset(task.assistant.assistantProfile)}
+              appearance={props.appearance}
+              size={30}
+              hideStatusDot
+            />
+          }
+          onPress={() =>
+            props.onOpenDelegatedTask?.({
+              threadId: task.thread.id,
+              environmentId: task.thread.environmentId,
+              thread: task.thread,
+              assistant: task.assistant,
+            })
+          }
+        />
+      ))}
+      {!assistants.length &&
+      !butler &&
+      !tasks.length &&
+      !visibleRooms.length &&
+      !(rooms && filter === "rooms") ? (
+        <AppText className="px-4 py-6 text-foreground-muted">{gt("No results")}</AppText>
       ) : null}
     </NativeScrollView>
   );

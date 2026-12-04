@@ -1,3 +1,4 @@
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -397,6 +398,10 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly runLabels?: ReadonlyMap<
+    RunId,
+    { label: string; provider: string; account: string | undefined }
+  >;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -1999,6 +2004,7 @@ function renderFeedEntry(
   props: Pick<
     ThreadFeedProps,
     | "environmentId"
+    | "runLabels"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
@@ -2724,6 +2730,7 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
+    const identity = message.runId ? props.runLabels?.get(message.runId) : null;
     const assistantContent = (
       <>
         {renderedText.trim().length > 0 ? (
@@ -2760,6 +2767,22 @@ function renderFeedEntry(
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
+        {identity ? (
+          <View className="mb-2 flex-row items-center gap-1.5">
+            <ProviderIcon provider={identity.provider} size={15} />
+            <Text numberOfLines={1} className="shrink text-sm text-foreground-secondary">
+              {identity.label}
+            </Text>
+            {identity.account ? (
+              <Text
+                numberOfLines={1}
+                className="shrink rounded-md bg-subtle-strong px-1.5 py-0.5 text-xs text-foreground-muted"
+              >
+                {identity.account}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
         {assistantContent}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
@@ -3284,10 +3307,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     minimumPadding: horizontalPadding,
   });
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
-  const userBubbleMaxWidth = contentWidth * 0.85;
+  const userBubbleMaxWidth = contentWidth * 0.82;
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
   const assistantMarkdownContentWidth = markdownContentWidth;
-  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
+  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.82), contentWidth);
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();
   const bottomContentInset = props.contentBottomInset ?? 18;
@@ -4297,6 +4320,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {renderFeedEntry(info, {
+            ...(props.runLabels ? { runLabels: props.runLabels } : {}),
             m,
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,

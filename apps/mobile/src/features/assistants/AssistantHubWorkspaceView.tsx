@@ -1,5 +1,9 @@
+import { assistantAvatarPreset } from "../../custom/assistantProfiles";
+import { useDiscussionRooms } from "./room-store";
+import { PageAction } from "../../components/ui/PageAction";
+import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useAtomValue, useAtomSet } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -70,10 +74,8 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
-import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { Sheet } from "../../components/ui/Sheet";
-import { Toolbar } from "../../components/ui/Toolbar";
 import {
   AssistantAvatarSvg,
   AssistantHubPanel,
@@ -86,7 +88,6 @@ import {
   buildAssistantConversationItems,
   buildMobileAssistantCards,
   collectMobileAssistantFamilyRoots,
-  createAssistantPresetDraft,
   resolveFallbackConversationId,
   type AssistantConversationItem,
   type AssistantConversationStatus,
@@ -110,11 +111,7 @@ import {
   filePreviewSourceIdentifier,
   remoteAttachmentImageSource,
 } from "../../lib/filePreviewGallery";
-import {
-  formatGlimmerClockDuration,
-  getGlimmerDepthTokens,
-  GLIMMER_TABULAR_NUM_STYLE,
-} from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import {
   buildThreadFeed,
@@ -169,8 +166,6 @@ import {
   type AssistantTurnAttempt,
 } from "./assistant-turn";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { panoramicBoardSegmentAtom } from "../board/boardHelpers";
-import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -2973,11 +2968,6 @@ export interface AssistantHubWorkspaceViewProps {
 
 export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useLocale();
-  const selectWorkspaceTab = useSelectWorkspaceTab();
-  const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
-  const [showTasksOnly, setShowTasksOnly] = useState(false);
 
   const navigation = useNavigation();
   const isFocused = useIsFocused();
@@ -2991,12 +2981,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const { environments } = useEnvironments();
   const serverConfigs = useServerConfigs();
   const threads = useThreadShells();
-  const boardCounts = { needs_you: 0, running: 0, error: 0, done: 0 };
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.deletedAt != null) continue;
-    boardCounts[classifyBoardStatus(thread).status] += 1;
-  }
-
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -3028,12 +3012,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const activeAccentColor = isRainyWindow
     ? depthTokens.lampText
     : (themeVariables?.["--color-primary"] ?? depthTokens.lampText);
-  const activePrimaryBg = isRainyWindow
-    ? depthTokens.accent
-    : (themeVariables?.["--color-primary"] ?? depthTokens.accent);
-  const activePrimaryInk = isRainyWindow
-    ? "#FFFFFF"
-    : (themeVariables?.["--color-primary-foreground"] ?? "#FFFFFF");
   const presetSheetStyle: ViewStyle = {
     backgroundColor: isRainyWindow
       ? depthTokens.sheet
@@ -3071,7 +3049,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     includeUninstalledPresets: true,
   });
   const existingButler = hubSnapshot.configured.find((card) => card.isButler) ?? null;
-  const butlerPreset = hubSnapshot.presets.find((card) => card.isButler) ?? null;
   const familyRootsKey = JSON.stringify(collectMobileAssistantFamilyRoots(hubSnapshot.groups));
   const butlerRunningStartedAtMs = existingButler
     ? resolveButlerRunningStartedAtMs(existingButler)
@@ -3228,7 +3205,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       conversationThreadId: payload.latestConversationId,
       name: payload.assistant.title,
       role: profile?.role ?? "",
-      preset: isButler ? "butler" : profile?.preset,
+      preset: assistantAvatarPreset(profile),
       isButler,
     });
   };
@@ -3301,7 +3278,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       conversationThreadId: String(nextThreadId),
       name: assistant.title,
       role: profile?.role ?? "",
-      preset: isButler ? "butler" : profile?.preset,
+      preset: assistantAvatarPreset(profile),
       isButler,
     });
   };
@@ -3407,6 +3384,17 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             },
           ]
         : []),
+      {
+        id: "assistant-settings",
+        label: gt("Bot settings"),
+        icon: "gearshape" as AppSymbolName,
+        destructive: false,
+        onPress: () =>
+          navigation.navigate("AssistantSettings", {
+            environmentId: payload.environmentId,
+            threadId: payload.threadId,
+          }),
+      },
       {
         id: "new-conversation",
         label: gt("Start a new conversation"),
@@ -3535,30 +3523,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       ? Math.max(insets.bottom + 24, (workspace?.bottomClearance ?? 0) + 24, 96)
       : Math.max(insets.bottom + 28, 36);
 
-  const butlerDraft = butlerPreset ?? createAssistantPresetDraft("butler");
-  const butlerCreating = creatingPreset === "butler";
-  const butlerPresentation = existingButler
-    ? resolveButlerHeroPresentation(
-        {
-          mood: existingButler.mood,
-          subtitle: existingButler.subtitle,
-          role: existingButler.role,
-          latestActivityAt: existingButler.latestActivityAt,
-          runningCount: existingButler.runningCount,
-          waitingCount: existingButler.waitingCount,
-          errorCount: existingButler.errorCount,
-          unreadCount: existingButler.unreadCount,
-          connectionPhase: activeEnvironment?.connection.phase ?? null,
-          locale,
-        },
-        messages,
-      )
-    : null;
-  const butlerRunningClockLabel =
-    butlerRunningStartedAtMs !== null
-      ? formatGlimmerClockDuration(Math.max(0, nowMs - butlerRunningStartedAtMs))
-      : (butlerPresentation?.statusLabel ?? gt("Running"));
-
   const toggleSearch = () => {
     void Haptics.selectionAsync();
     setSearchOpen((current) => {
@@ -3577,445 +3541,43 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     setPresetPickerOpen(false);
   };
 
-  const listBarActions: ReadonlyArray<AppBarAction> = [
-    {
-      accessibilityLabel: searchOpen
-        ? gt("Close search")
-        : gt("Search assistants or delegated tasks"),
-      icon: searchOpen ? "xmark" : "magnifyingglass",
-      selected: searchOpen,
-      onPress: toggleSearch,
-    },
-    {
-      accessibilityLabel: gt("Add a specialist assistant"),
-      icon: "plus",
-      onPress: openPresetPicker,
-    },
-  ];
-
-  const butlerCardBorderColor =
-    butlerPresentation?.statusTone === "waiting"
-      ? isDark
-        ? "rgba(251, 191, 36, 0.32)"
-        : "rgba(154, 67, 6, 0.24)"
-      : butlerPresentation?.statusTone === "error"
-        ? isDark
-          ? "rgba(249, 112, 102, 0.32)"
-          : "rgba(185, 28, 28, 0.22)"
-        : butlerPresentation?.statusTone === "running" && isRainyWindow
-          ? isDark
-            ? "rgba(59, 158, 255, 0.24)"
-            : "rgba(0, 113, 227, 0.18)"
-          : depthTokens.line;
-
-  const butlerCardSurfaceStyle: ViewStyle = {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 4,
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    ...(isRainyWindow
-      ? { backgroundColor: depthTokens.sheet, borderWidth: 1, borderColor: butlerCardBorderColor }
-      : {}),
-  };
-
-  const boardSummary = (
-    <AppText
-      textRole="micro"
-      numberOfLines={1}
-      style={[GLIMMER_TABULAR_NUM_STYLE, { marginTop: 6, color: depthTokens.t2 }]}
-    >
-      {gt("{waiting} waiting · {running} running · {errors} errors", {
-        waiting: boardCounts.needs_you,
-        running: boardCounts.running,
-        errors: boardCounts.error,
-      })}
-    </AppText>
-  );
-
-  const butlerHero =
-    existingButler && butlerPresentation ? (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("Open butler {name}", { name: existingButler.name })}
-        className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
-          openAssistantChat({
-            environmentId: existingButler.thread.environmentId,
-            assistantThreadId: existingButler.thread.id,
-            conversationThreadId: targetConversationId,
-            name: existingButler.name,
-            role: existingButler.role,
-            preset: "butler",
-            isButler: true,
-          });
-        }}
-        onLongPress={() => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
-          handleLongPressAssistant({
-            threadId: existingButler.thread.id,
-            environmentId: existingButler.thread.environmentId,
-            assistant: existingButler.thread,
-            latestConversationId: targetConversationId,
-          });
-        }}
-        style={({ pressed }) => [
-          butlerCardSurfaceStyle,
-          {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 14,
-            opacity: pressed ? 0.72 : 1,
-          },
-        ]}
-      >
-        <AssistantAvatarSvg
-          preset="butler"
-          seed={existingButler.thread.id}
-          mood={existingButler.mood}
-          appearance={themeAppearance}
-          eyeColor={isRainyWindow ? depthTokens.sheet : undefined}
-          size={58}
-          hideStatusDot
-        />
-
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                flexShrink: 1,
-                minWidth: 0,
-              }}
-            >
-              <AppText
-                numberOfLines={1}
-                style={{
-                  flexShrink: 1,
-                  fontSize: 20,
-                  lineHeight: 25,
-                  fontWeight: "600",
-                  color: depthTokens.t1,
-                  includeFontPadding: false,
-                }}
-              >
-                {existingButler.name}
-              </AppText>
-            </View>
-
-            {butlerPresentation.statusTone === "waiting" ? (
-              <View
-                style={{
-                  height: 22,
-                  paddingHorizontal: 9,
-                  borderRadius: 11,
-                  backgroundColor: depthTokens.statusWarnBg,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: depthTokens.statusWarnColor,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <AppText
-                  style={{
-                    fontSize: 12,
-                    lineHeight: 16,
-                    fontWeight: "600",
-                    color: depthTokens.statusWarnColor,
-                    includeFontPadding: false,
-                  }}
-                >
-                  {butlerPresentation.statusLabel}
-                </AppText>
-              </View>
-            ) : butlerPresentation.statusTone === "running" ? (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  flexShrink: 0,
-                }}
-              >
-                <GlimmerLampDot
-                  appearance={themeAppearance}
-                  size="sm"
-                  style={!isRainyWindow ? { backgroundColor: activeAccentColor } : undefined}
-                />
-                <AppText
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: 14,
-                      lineHeight: 20,
-                      fontWeight: "500",
-                      color: activeAccentColor,
-                    },
-                  ]}
-                >
-                  {butlerRunningClockLabel}
-                </AppText>
-              </View>
-            ) : butlerPresentation.statusTone === "error" ? (
-              <AppText
-                style={{
-                  fontSize: 12,
-                  lineHeight: 18,
-                  fontWeight: "500",
-                  color: depthTokens.bad,
-                  flexShrink: 0,
-                  includeFontPadding: false,
-                }}
-              >
-                {butlerPresentation.statusLabel}
-              </AppText>
-            ) : butlerPresentation.statusTone === "unread" ? (
-              existingButler.unreadCount > 1 ? (
-                <View
-                  style={{
-                    minWidth: 18,
-                    height: 18,
-                    paddingHorizontal: 5,
-                    borderRadius: 9,
-                    backgroundColor: depthTokens.t1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <AppText
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      {
-                        fontSize: 11,
-                        lineHeight: 14,
-                        fontWeight: "600",
-                        color: depthTokens.invInk,
-                      },
-                    ]}
-                  >
-                    {existingButler.unreadCount > 99 ? "99+" : String(existingButler.unreadCount)}
-                  </AppText>
-                </View>
-              ) : (
-                <View
-                  accessibilityLabel={gt("New activity")}
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 3.5,
-                    backgroundColor: depthTokens.t1,
-                    flexShrink: 0,
-                  }}
-                />
-              )
-            ) : null}
-          </View>
-
-          <AppText
-            numberOfLines={2}
-            style={{
-              marginTop: 4,
-              fontSize: 14,
-              lineHeight: 20,
-              fontWeight: "400",
-              color: butlerPresentation.statusTone === "error" ? depthTokens.bad : depthTokens.t2,
-              includeFontPadding: false,
-            }}
-          >
-            {butlerPresentation.summaryText}
-          </AppText>
-          {boardSummary}
-        </View>
-      </Pressable>
-    ) : (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("Enable the butler")}
-        className={!isRainyWindow ? "border border-border-subtle/80 bg-card" : undefined}
-        disabled={creatingPreset !== null}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          void handleCreateAssistant({
-            preset: "butler",
-            name: butlerDraft.name,
-            profile: butlerDraft.profile,
-          });
-        }}
-        style={({ pressed }) => [
-          butlerCardSurfaceStyle,
-          {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 14,
-            opacity: creatingPreset !== null && !butlerCreating ? 0.55 : pressed ? 0.72 : 1,
-          },
-        ]}
-      >
-        <AssistantAvatarSvg
-          preset="butler"
-          appearance={themeAppearance}
-          eyeColor={isRainyWindow ? depthTokens.sheet : undefined}
-          size={58}
-          hideStatusDot
-        />
-
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                flexShrink: 1,
-                minWidth: 0,
-              }}
-            >
-              <AppText
-                numberOfLines={1}
-                style={{
-                  flexShrink: 1,
-                  fontSize: 20,
-                  lineHeight: 25,
-                  fontWeight: "600",
-                  color: depthTokens.t1,
-                  includeFontPadding: false,
-                }}
-              >
-                {butlerDraft.name}
-              </AppText>
-            </View>
-
-            <View
-              style={{
-                height: 28,
-                paddingHorizontal: 13,
-                borderRadius: 14,
-                backgroundColor: activePrimaryBg,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              {butlerCreating ? (
-                <AppActivityIndicator color={activePrimaryInk} />
-              ) : (
-                <AppText
-                  style={{
-                    fontSize: 13,
-                    lineHeight: 16,
-                    fontWeight: "600",
-                    color: activePrimaryInk,
-                    includeFontPadding: false,
-                  }}
-                >
-                  {gt("Enable")}
-                </AppText>
-              )}
-            </View>
-          </View>
-
-          <AppText
-            numberOfLines={2}
-            style={{
-              marginTop: 4,
-              fontSize: 14,
-              lineHeight: 20,
-              fontWeight: "400",
-              color: depthTokens.t2,
-              includeFontPadding: false,
-            }}
-          >
-            {butlerDraft.profile.role}
-          </AppText>
-          {boardSummary}
-        </View>
-      </Pressable>
-    );
-
-  const showIosWorkspaceBar = props.mode === "workspace" && Platform.OS === "ios";
-
+  const rooms = useDiscussionRooms(activeEnvironmentId);
+  const hasTransfer = useUnreadFileTransferCount(viewVisible);
   return (
     <View
-      collapsable={false}
-      className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
+      className="flex-1 bg-screen"
+      style={{ paddingTop: props.mode === "workspace" ? insets.top : 0 }}
     >
-      {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
-
-      {showIosWorkspaceBar ? (
-        <Toolbar placement="right">
-          {/* UIKit lays trailing items out from the trailing edge inward: [🔍 | +]. */}
-          <Toolbar.Button
-            identifier="assistants-add-preset"
-            accessibilityLabel={gt("Add a specialist assistant")}
-            icon="plus"
-            onPress={openPresetPicker}
-          />
-          <Toolbar.Button
-            identifier="assistants-search"
-            accessibilityLabel={
-              searchOpen ? gt("Close search") : gt("Search assistants or delegated tasks")
-            }
-            icon={searchOpen ? "xmark" : "magnifyingglass"}
-            tintColor={
-              searchOpen
-                ? isRainyWindow
-                  ? depthTokens.lampText
-                  : themeVariables?.["--color-primary"]
-                : undefined
-            }
-            onPress={toggleSearch}
-          />
-        </Toolbar>
-      ) : null}
-
-      {props.mode === "route" ? (
-        <AppBar
-          title={gt("Assistant")}
-          subtitle={
-            environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
-          }
-          onBack={props.onBack}
-          actions={listBarActions}
-          hideBottomBorder
+      <View className="flex-row items-center px-3 py-1">
+        {props.mode === "route" && props.onBack ? (
+          <PageAction label={gt("Back")} icon="chevron.left" onPress={props.onBack} />
+        ) : null}
+        <View className="min-w-0 flex-1 pl-1.5">
+          <AppText accessibilityRole="header" className="font-t3-bold text-xl text-foreground">
+            {gt("Assistants")}
+          </AppText>
+          <AppText className="text-xs text-foreground-muted" numberOfLines={1}>
+            {[
+              activeEnvironment?.label,
+              activeEnvironment?.connection.phase === "connected" ? gt("Online") : gt("Offline"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </AppText>
+        </View>
+        <PageAction
+          label={gt("File Transfer")}
+          icon="arrow.left.arrow.right"
+          badge={hasTransfer}
+          onPress={() => navigation.navigate("FileTransfer")}
         />
-      ) : Platform.OS === "android" ? (
-        <AppBar
-          title={gt("Assistant")}
-          titleContent={
-            isRainyWindow ? (
-              <GlimmerHeaderTitle title={gt("Assistant")} appearance={themeAppearance} fit />
-            ) : undefined
-          }
-          subtitle={
-            environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
-          }
-          actions={listBarActions}
-          hideBottomBorder
+        <PageAction label={gt("Search")} icon="magnifyingglass" onPress={toggleSearch} />
+        <PageAction
+          label={gt("Add a specialist assistant")}
+          icon="plus"
+          onPress={openPresetPicker}
         />
-      ) : null}
-
+      </View>
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
@@ -4058,27 +3620,22 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               </View>
             ) : undefined
           }
-          header={
-            <>
-              {butlerHero}
-              <View className="mx-4 my-2 flex-row gap-2">
-                <Chip
-                  label={gt("Delegated tasks")}
-                  selected={showTasksOnly}
-                  onPress={() => setShowTasksOnly(!showTasksOnly)}
-                />
-                <Chip
-                  label={gt("Collaboration rooms")}
-                  onPress={() => {
-                    selectBoardSegment("collaboration");
-                    selectWorkspaceTab("board");
-                  }}
-                />
-              </View>
-            </>
+          onRooms={
+            activeEnvironmentId
+              ? () => navigation.navigate("DiscussionRoom", { environmentId: activeEnvironmentId })
+              : undefined
           }
-          showTasksOnly={showTasksOnly}
-          excludeButler
+          rooms={rooms.map((room) => ({
+            id: room.id,
+            title: room.title,
+            preview: room.rounds.at(-1)?.prompt ?? room.members.map((m) => m.name).join(" · "),
+            onPress: () =>
+              activeEnvironmentId &&
+              navigation.navigate("DiscussionRoom", {
+                environmentId: activeEnvironmentId,
+                roomId: room.id,
+              }),
+          }))}
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
@@ -4306,7 +3863,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             conversationThreadId: conversationId,
             name: assistant.title,
             role: profile?.role ?? "",
-            preset: isButler ? "butler" : profile?.preset,
+            preset: assistantAvatarPreset(profile),
             isButler,
           });
         }}
