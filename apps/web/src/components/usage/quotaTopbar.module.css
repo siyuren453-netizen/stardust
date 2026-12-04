@@ -404,13 +404,14 @@
 
 .qh-row-title-btn {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   width: 100%;
   min-width: 0;
+  min-height: 24px;
   border: 0;
-  padding: 0;
+  padding: 2px 0;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -550,9 +551,6 @@
 .qh-sub-window-reset {
   text-align: right;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 92px;
 }
 
 .qh-note {
@@ -571,6 +569,7 @@
 
 .qh-relay-trigger {
   width: 100%;
+  min-height: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;

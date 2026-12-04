@@ -321,7 +321,7 @@ function CodexPoolWindowBar({
         {percent}%
       </span>
       {resetsIn ? (
-        <span className="w-19 shrink-0 text-right whitespace-nowrap text-muted-foreground">
+        <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground">
           {resetsIn}
         </span>
       ) : null}
@@ -1658,9 +1658,9 @@ function SidebarQuotaWindowRow({
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
   return (
     <div className="flex items-center gap-2 text-2xs leading-tight tabular-nums">
-      <span className="w-18 shrink-0 truncate text-muted-foreground">{label}</span>
+      <span className="w-15 shrink-0 truncate text-muted-foreground">{label}</span>
       <span
-        className={cn(styles["qh-bar-track"], "flex-1")}
+        className={cn(styles["qh-bar-track"], "min-w-8 flex-1")}
         role="progressbar"
         aria-label={qt("{percent}% remaining", { percent })}
         aria-valuemin={0}
@@ -1679,11 +1679,11 @@ function SidebarQuotaWindowRow({
           }
         />
       </span>
-      <span className={cn("w-8 shrink-0 text-right font-semibold", POOL_TEXT_TONE_CLASS[tone])}>
+      <span className={cn("w-9 shrink-0 text-right font-semibold", POOL_TEXT_TONE_CLASS[tone])}>
         {percent}%
       </span>
       {resetsIn ? (
-        <span className="w-16 shrink-0 text-right whitespace-nowrap text-muted-foreground">
+        <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground">
           {resetsIn}
         </span>
       ) : null}
@@ -1935,6 +1935,7 @@ export function SidebarQuotaSummaryCardView({
           align={align}
           sideOffset={8}
           width="md"
+          className="w-[348px] max-w-[calc(100vw-24px)]"
           padding="compact"
           data-usage-portal
           data-sidebar-quota-popup=""
