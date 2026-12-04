@@ -1876,6 +1876,11 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   let latestPayload: SystemMetricsPayload | null = null;
   let history: SystemMetricsHistoryPoint[] = [];
 
+  let previousSummaryCpu: {
+    readonly atMs: number;
+    readonly times: ReadonlyArray<CpuTimesSample>;
+    readonly usagePercent: number;
+  } | null = null;
   let prevCpuTimes: ReadonlyArray<CpuTimesSample> | null = null;
   let prevNetwork: {
     readonly totalRxBytes: number;
@@ -2308,8 +2313,8 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   )(function* (getOptions) {
     const nowMs = yield* Clock.currentTimeMillis;
     if (getOptions?.summary === true) {
-      const initial = readHostBasicInfo();
-      if (initial.platform === "win32") {
+      let info = readHostBasicInfo();
+      if (info.platform === "win32") {
         if (
           latestPayload !== null &&
           lastSampledAtMs !== null &&
@@ -2317,10 +2322,28 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
         ) {
           return { snapshot: latestPayload.snapshot, history: [] };
         }
-        // Windows CPU counters need two readings. No PowerShell or GPU worker is needed.
-        yield* Effect.sleep("100 millis");
-        const info = readHostBasicInfo();
-        const sampledAt = yield* DateTime.now;
+        const previous = previousSummaryCpu;
+        let sampledAtMs = nowMs;
+        let usagePercent: number;
+        if (
+          previous === null ||
+          nowMs < previous.atMs ||
+          nowMs - previous.atMs > 15_000 ||
+          previous.times.length !== info.cpuTimes.length
+        ) {
+          const baseline = info.cpuTimes;
+          yield* Effect.sleep("100 millis");
+          info = readHostBasicInfo();
+          sampledAtMs = yield* Clock.currentTimeMillis;
+          usagePercent = computeCpuUsagePercent(baseline, info.cpuTimes);
+          previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
+        } else if (nowMs - previous.atMs < 100) {
+          usagePercent = previous.usagePercent;
+        } else {
+          usagePercent = computeCpuUsagePercent(previous.times, info.cpuTimes);
+          previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
+        }
+        const sampledAt = DateTime.makeUnsafe(sampledAtMs);
         const freeBytes = Math.min(info.totalMemBytes, info.freeMemBytes);
         const usedBytes = info.totalMemBytes - freeBytes;
         return {
@@ -2333,7 +2356,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
               model: info.cpuModel,
               logicalCores: Math.max(1, info.cpuTimes.length),
               physicalCores: null,
-              usagePercent: computeCpuUsagePercent(initial.cpuTimes, info.cpuTimes),
+              usagePercent,
               temperatureC: null,
               temperatureSource: null,
             },

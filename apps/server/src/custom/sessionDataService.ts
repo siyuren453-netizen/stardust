@@ -604,8 +604,8 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
             COALESCE(
               (
                 SELECT SUM(
-                  COALESCE(LENGTH(CAST(payload_json AS BLOB)), 0) +
-                  COALESCE(LENGTH(CAST(metadata_json AS BLOB)), 0)
+                  COALESCE(octet_length(payload_json), 0) +
+                  COALESCE(octet_length(metadata_json), 0)
                 )
                 FROM orchestration_events
               ),
@@ -613,7 +613,7 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
             ) +
             COALESCE(
               (
-                SELECT SUM(COALESCE(LENGTH(CAST(payload_json AS BLOB)), 0))
+                SELECT SUM(COALESCE(octet_length(payload_json), 0))
                 FROM orchestration_v2_events
               ),
               0
@@ -656,7 +656,7 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
       readonly cnt: number;
       readonly bytes: number;
     }>`
-      SELECT thread_id, COUNT(*) AS cnt, COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) AS bytes
+      SELECT thread_id, COUNT(*) AS cnt, COALESCE(SUM(octet_length(payload_json)), 0) AS bytes
       FROM orchestration_v2_projection_messages
       GROUP BY thread_id
     `.pipe(NodeSqliteClient.readOnly),
@@ -665,7 +665,7 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
       readonly cnt: number;
       readonly bytes: number;
     }>`
-      SELECT thread_id, COUNT(*) AS cnt, COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) AS bytes
+      SELECT thread_id, COUNT(*) AS cnt, COALESCE(SUM(octet_length(payload_json)), 0) AS bytes
       FROM orchestration_v2_projection_turn_items
       GROUP BY thread_id
     `.pipe(NodeSqliteClient.readOnly),

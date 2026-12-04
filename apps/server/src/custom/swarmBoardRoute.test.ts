@@ -11,7 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
@@ -27,6 +27,8 @@ import {
   resolveSwarmAppDataRootByKey,
   swarmRootKey,
 } from "./swarmBoardRoute.ts";
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 const tempDirs: string[] = [];
 
@@ -1027,6 +1029,63 @@ describe("GET /api/custom/swarm-boards", () => {
     expect(
       (includeStaleRes.json as unknown as SwarmBoardsResponse).boards.map((board) => board.swarmId),
     ).toEqual(["swarm-live", "swarm-recent-done", "swarm-stale-done"]);
+  });
+
+  it("rereads only changed swarm files and reflects a removed board after the snapshot expires", async () => {
+    const stateDir = await makeTempDir("swarm-file-cache-");
+    let nowMs = Date.parse("2026-12-01T00:00:00.000Z");
+    const boardText = JSON.stringify({ seq: 1, agent: "助手", text: "" });
+    const fixture = {
+      stateDir,
+      brainId: "brain-cache",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-cache" }),
+      membersJson: JSON.stringify({ title: "看板🚀", members: {} }),
+      boardJsonl: boardText,
+      mtimeMs: nowMs,
+    };
+    const swarmDir = await writeSwarmFixture(fixture);
+    const routeLayer = createSwarmBoardRouteLayer({
+      scanRoots: [stateDir],
+      now: () => nowMs,
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+    const { handler, dispose } = HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+    const request = async (query = "") => {
+      const response = await handler(new Request(`http://localhost${SWARM_BOARDS_PATH}${query}`));
+      expect(response.status).toBe(200);
+      return (await response.json()) as SwarmBoardsResponse;
+    };
+
+    try {
+      const open = vi.mocked(NodeFSP.open);
+      open.mockClear();
+      const cold = await request("?boardTail=0");
+      expect(cold.boards[0]).toMatchObject({ title: "看板🚀", messages: [], truncatedBoard: true });
+      expect(open).toHaveBeenCalledTimes(3);
+
+      nowMs += 3_000;
+      const warm = await request("?boardTail=10");
+      expect(warm.boards[0]?.messages).toEqual([
+        { seq: 1, agent: "助手", text: "", time: "", kind: null },
+      ]);
+      expect(open).toHaveBeenCalledTimes(3);
+
+      nowMs += 3_000;
+      const boardPath = NodePath.join(swarmDir, "board.jsonl");
+      await NodeFSP.appendFile(
+        boardPath,
+        "\n" + JSON.stringify({ seq: 2, agent: "助手", text: "改好🚀" }),
+      );
+      const changed = await request("?boardTail=10");
+      expect(changed.boards[0]?.messages.map((entry) => entry.text)).toEqual(["", "改好🚀"]);
+      expect(open).toHaveBeenCalledTimes(4);
+
+      nowMs += 3_000;
+      await NodeFSP.unlink(boardPath);
+      expect((await request("?boardTail=10")).boards[0]?.messages).toEqual([]);
+      expect(open).toHaveBeenCalledTimes(4);
+    } finally {
+      await dispose();
+    }
   });
 
   it("coalesces concurrent scans in-flight, caches snapshots for the 2.5s default TTL, bypasses with ?fresh=1, and recovers cleanly after scan failure", async () => {
