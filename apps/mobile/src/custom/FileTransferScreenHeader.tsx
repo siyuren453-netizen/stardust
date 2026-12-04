@@ -7,6 +7,7 @@ import { View, ScrollView, Pressable } from "react-native";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
+import { formatFileTransferSize } from "./fileTransfer";
 import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
@@ -33,6 +34,8 @@ export function fileTransferScreenHeaderContent({
   gt,
   transferBusy,
   connection,
+  maxFileBytes,
+  retentionDays,
 }: Pick<
   ReturnType<typeof useFileTransferScreenData>,
   | "isConnected"
@@ -48,6 +51,8 @@ export function fileTransferScreenHeaderContent({
   | "gt"
   | "transferBusy"
   | "connection"
+  | "maxFileBytes"
+  | "retentionDays"
 > &
   Pick<
     ReturnType<typeof createFileTransferScreenActions>,
@@ -103,14 +108,31 @@ export function fileTransferScreenHeaderContent({
           </Pressable>
         </Menu>
       </View>
+      <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <View className="flex-row items-center gap-1.5">
+          <View
+            className={`size-2 rounded-full ${isConnected ? "bg-adaptive-emerald-600-400" : "bg-foreground-muted"}`}
+          />
+          <AppText className="text-xs text-foreground-secondary">
+            {props.environmentLabel ?? (isConnected ? m(msg("Online")) : m(msg("Offline")))}
+          </AppText>
+        </View>
+        <AppText className="text-xs text-foreground-muted">
+          · {m(msg("Max {size}", { size: formatFileTransferSize(maxFileBytes) }))} ·{" "}
+          {m(msg("Kept {days}d", { days: retentionDays }))}
+        </AppText>
+        {isConnected && activeTab === "dropbox" ? (
+          <AppText className="font-t3-medium text-xs text-adaptive-emerald-600-400">
+            · {m(msg("Live syncing"))}
+          </AppText>
+        ) : null}
+      </View>
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={
-            tokens
-              ? { paddingHorizontal: 20, flexDirection: "row", alignItems: "center", gap: 8 }
-              : undefined
+            tokens ? { flexDirection: "row", alignItems: "center", gap: 8 } : undefined
           }
           contentContainerClassName={tokens ? undefined : "flex-row items-center gap-2 py-0.5"}
         >
@@ -125,7 +147,7 @@ export function fileTransferScreenHeaderContent({
         </ScrollView>
       ) : null}
 
-      <View className="gap-1 px-1">
+      <View className="gap-1">
         <View
           accessibilityRole="tablist"
           className="flex-row rounded-[10px] bg-subtle-strong p-[3px]"
@@ -176,7 +198,7 @@ export function fileTransferScreenHeaderContent({
         onCancel={handleCancelActiveTransfer}
       />
       {transferLifecycle.failedTransfers.length > 0 ? (
-        <View className="mx-4 gap-2 pb-3">
+        <View className="gap-2 pb-3">
           {transferLifecycle.failedTransfers.map((failure) => (
             <View
               key={failure.id}

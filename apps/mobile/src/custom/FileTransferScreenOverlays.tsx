@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { Image } from "expo-image";
+import { useState } from "react";
 import { Modal, View, Pressable, StyleSheet, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
@@ -13,6 +14,11 @@ import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { type DownloadedMobileFile, formatDownloadedFileSourceLabel } from "./downloadedFiles";
 import { formatFileTransferSize } from "./fileTransfer";
 import { useFileTransferManagerSnapshotForHost } from "./fileTransferManager";
+import {
+  isSensitiveTransferText,
+  maskSensitiveTransferText,
+  summarizeTransferTextTitle,
+} from "./fileTransferSensitiveText";
 import { type TextPreviewPayload, type SurfacePalette } from "./fileTransferScreenPresentation";
 
 export function DownloadedImagePreviewModal(props: {
@@ -111,9 +117,16 @@ export function TextContentPreviewModal(props: {
   readonly onCopy: (item: TextPreviewPayload) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const [revealedItemId, setRevealedItemId] = useState<string | null>(null);
   const item = props.item;
   const tokens = props.surface.tokens;
   if (item === null) return null;
+
+  const sensitive = isSensitiveTransferText(item.content);
+  const revealed = revealedItemId === item.id;
+  const displayTitle = sensitive ? summarizeTransferTextTitle(item.content, item.name) : item.name;
+  const displayContent =
+    sensitive && !revealed ? maskSensitiveTransferText(item.content) : item.content;
 
   return (
     <Modal
@@ -148,7 +161,7 @@ export function TextContentPreviewModal(props: {
               className={cn("font-t3-semibold", !tokens && "text-foreground")}
               style={tokens ? { color: tokens.t1 } : undefined}
             >
-              {item?.name ?? ""}
+              {displayTitle}
             </AppText>
             {item ? (
               <AppText
@@ -187,12 +200,12 @@ export function TextContentPreviewModal(props: {
         >
           {item ? (
             <AppText
-              selectable
+              selectable={!sensitive || revealed}
               textRole="body"
               className={cn("leading-6", !tokens && "text-foreground")}
               style={tokens ? { color: tokens.t1 } : undefined}
             >
-              {item.content}
+              {displayContent}
             </AppText>
           ) : null}
         </ScrollView>
@@ -209,6 +222,32 @@ export function TextContentPreviewModal(props: {
                 : { borderTopWidth: StyleSheet.hairlineWidth }
             }
           >
+            {sensitive ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={revealed ? "隐藏原文" : "显示原文"}
+                onPress={() => setRevealedItemId(revealed ? null : item.id)}
+                className={cn(
+                  "mr-auto flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75",
+                  !tokens && "bg-subtle",
+                )}
+                style={tokens ? props.surface.pillStyle : undefined}
+              >
+                <SymbolView
+                  name={revealed ? "eye.slash" : "eye"}
+                  size={14}
+                  tintColor={tokens?.t2}
+                  tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+                />
+                <AppText
+                  textRole="footnote"
+                  className={cn("font-t3-medium", !tokens && "text-foreground")}
+                  style={tokens ? { color: tokens.t1 } : undefined}
+                >
+                  {revealed ? "隐藏原文" : "显示原文"}
+                </AppText>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="关闭预览"
@@ -289,11 +328,7 @@ export function ActiveTransferProgressCard(props: {
         "gap-2.5 p-3.5",
         !props.isRainyWindow && "rounded-2xl border border-primary bg-card",
       )}
-      style={
-        tokens
-          ? [props.surface.panelStyle, { marginHorizontal: 16 }]
-          : { borderWidth: StyleSheet.hairlineWidth }
-      }
+      style={tokens ? props.surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">

@@ -7,6 +7,7 @@ import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
+import { RunningStatusRing } from "../components/ui/RunningStatusRing";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { getGlimmerDepthTokens, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
@@ -455,6 +456,7 @@ function FeedRow(props: {
   tag?: string;
   time?: string;
   mood: AssistantMood;
+  appearance: MobileThemeAppearance;
   avatar: ReactNode;
   onPress: () => void;
   onLongPress?: () => void;
@@ -465,7 +467,7 @@ function FeedRow(props: {
       : props.mood === "error"
         ? "border-danger-foreground"
         : props.mood === "working"
-          ? "border-primary"
+          ? "border-adaptive-emerald-600-400"
           : "border-border";
   return (
     <Pressable
@@ -479,6 +481,9 @@ function FeedRow(props: {
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
+          {props.mood === "working" ? (
+            <RunningStatusRing appearance={props.appearance} size={12} strokeWidth={1.7} />
+          ) : null}
           <AppText className="shrink font-t3-semibold text-base text-foreground" numberOfLines={1}>
             {props.name}
           </AppText>
@@ -548,6 +553,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
     >
       {props.titleHeader}
+      {props.header}
       {props.showSearch ? (
         <AppTextInput
           accessibilityLabel={gt("Search")}
@@ -599,6 +605,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             preview={card.subtitle || card.role}
             time={formatAssistantListTime(card.latestActivityAt, now)}
             mood={card.mood}
+            appearance={props.appearance}
             {...(card.isButler ? { tag: gt("Lead") } : {})}
             avatar={
               <AssistantAvatarSvg
@@ -619,6 +626,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           name={butler.name}
           preview={gt("Enable the butler")}
           mood="idle"
+          appearance={props.appearance}
           tag={gt("Lead")}
           avatar={
             <AssistantAvatarSvg
@@ -644,6 +652,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           preview={room.preview}
           tag={gt("Group chat")}
           mood="idle"
+          appearance={props.appearance}
           avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
           onPress={room.onPress}
         />
@@ -653,6 +662,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           name={gt("New group chat")}
           preview={gt("Choose members")}
           mood="idle"
+          appearance={props.appearance}
           tag={gt("Group chat")}
           avatar={<SymbolView name="person.2" size={20} tintColorClassName="accent-icon" />}
           onPress={rooms}
@@ -666,6 +676,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           mood={
             task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status
           }
+          appearance={props.appearance}
           preview={[
             task.status === "error"
               ? gt("Error")

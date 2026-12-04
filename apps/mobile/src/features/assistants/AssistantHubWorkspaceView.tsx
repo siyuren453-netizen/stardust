@@ -3,7 +3,7 @@ import { useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -75,6 +75,7 @@ import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Sheet } from "../../components/ui/Sheet";
 import {
   AssistantAvatarSvg,
@@ -165,8 +166,10 @@ import {
   sameAssistantDraftContent,
   type AssistantTurnAttempt,
 } from "./assistant-turn";
+import { panoramicBoardSegmentAtom } from "../board/boardHelpers";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
@@ -3541,6 +3544,14 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     setPresetPickerOpen(false);
   };
 
+  const selectWorkspaceTab = useSelectWorkspaceTab();
+  const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
+  const boardCounts = { needs_you: 0, running: 0, error: 0, done: 0 };
+  for (const thread of threads) {
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined) continue;
+    boardCounts[classifyBoardStatus(thread).status] += 1;
+  }
+
   const rooms = useDiscussionRooms(activeEnvironmentId);
   const hasTransfer = useUnreadFileTransferCount(viewVisible);
   return (
@@ -3619,6 +3630,45 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 </ScrollView>
               </View>
             ) : undefined
+          }
+          header={
+            <View className="mx-4 mb-2 mt-1 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-2.5">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <View className="flex-row items-center gap-1.5">
+                  {boardCounts.running > 0 ? (
+                    <RunningStatusRing appearance={themeAppearance} size={12} strokeWidth={1.8} />
+                  ) : (
+                    <View
+                      className={`size-2 rounded-full ${boardCounts.needs_you > 0 || boardCounts.error > 0 ? "bg-adaptive-amber-700-300" : "bg-adaptive-emerald-600-400"}`}
+                    />
+                  )}
+                  <AppText className="font-t3-semibold text-xs text-foreground-secondary">
+                    {gt("Cross-project status")}
+                  </AppText>
+                </View>
+                <AppText className="text-sm text-foreground" numberOfLines={1}>
+                  {gt("{running} running · {waiting} needs you · {errors} errors", {
+                    running: boardCounts.running,
+                    waiting: boardCounts.needs_you,
+                    errors: boardCounts.error,
+                  })}
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  selectBoardSegment("collaboration");
+                  selectWorkspaceTab("board");
+                }}
+                className="shrink-0 flex-row items-center gap-1 rounded-full bg-inline-skill-background px-3 py-1.5 active:opacity-75"
+              >
+                <SymbolView name="square.grid.2x2" size={13} tintColorClassName="accent-primary" />
+                <AppText className="font-t3-semibold text-xs text-primary-text">
+                  {gt("Collaboration board")}
+                </AppText>
+              </Pressable>
+            </View>
           }
           onRooms={
             activeEnvironmentId

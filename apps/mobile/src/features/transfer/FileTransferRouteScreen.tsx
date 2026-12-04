@@ -74,7 +74,7 @@ export function FileTransferRouteScreen({
   return (
     <FileTransferScreen
       connection={connection}
-      environmentLabel={environments.length > 1 ? activeEnvironment?.label : undefined}
+      environmentLabel={activeEnvironment?.label}
       environments={environmentOptions}
       selectedEnvironmentId={activeEnvironmentId}
       onSelectEnvironment={setSelectedEnvironmentId}
