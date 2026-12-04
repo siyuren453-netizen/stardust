@@ -1042,11 +1042,45 @@ describe("MessagesTimeline messages", () => {
     });
 
     const jump = screen.buttons(/^Jump to message/)[0]!;
-    await vi.waitFor(() =>
-      expect(jump.getBoundingClientRect().right).toBeLessThanOrEqual(
-        lane.getBoundingClientRect().left,
-      ),
+    await vi.waitFor(() => {
+      const rect = jump.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThanOrEqual(20);
+      expect(rect.height).toBeGreaterThanOrEqual(20);
+      expect(rect.right).toBeLessThanOrEqual(lane.getBoundingClientRect().left);
+    });
+  });
+
+  it("keeps the jump-to-message hit target at least 20x20 on a 2-turn narrow-gutter thread", async () => {
+    setup();
+    const pageSize = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(906, 812);
+    await using _pageSize = {
+      [Symbol.asyncDispose]: () => page.viewport(pageSize.width, pageSize.height),
+    };
+    const props = baseProps();
+    const entries = [
+      message("First question", {}, "user-0"),
+      message("First answer", { role: "assistant" }, "assistant-0"),
+      message("Second question", {}, "user-1"),
+      message("Second answer", { role: "assistant" }, "assistant-1"),
+    ];
+    await using screen = await renderElement(
+      <div
+        data-chat-canvas
+        style={{ display: "flex", flexDirection: "column", height: 700, width: 620 }}
+        className="[--chat-content-max-width:548px]"
+      >
+        <MessagesTimeline {...props} timelineEntries={entries} />
+      </div>,
     );
+    const lane = screen.container.querySelector<HTMLElement>("[data-timeline-root]")!;
+    const jump = screen.buttons(/^Jump to message/)[0]!;
+    await vi.waitFor(() => {
+      const rect = jump.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThanOrEqual(20);
+      expect(rect.height).toBeGreaterThanOrEqual(20);
+      expect(rect.right).toBeLessThanOrEqual(lane.getBoundingClientRect().left);
+    });
   });
 
   it("moves the minimap off the chat lane when the lane shifts left without resizing", async () => {
