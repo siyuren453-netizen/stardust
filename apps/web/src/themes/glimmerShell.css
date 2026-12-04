@@ -75,7 +75,7 @@ html:root:is(
   border-color: var(--glimmer-line);
 }
 [data-glimmer-shell][data-window-focused="false"]
-  .shell-primary-nav
+  :is(.shell-primary-nav, .shell-primary-utilities)
   :is(a, button)[aria-current="page"]::before {
   opacity: 0.45;
 }
@@ -225,7 +225,8 @@ html:root:is(
   color: var(--glimmer-t1);
   box-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
 }
-.shell-primary-nav :is(a, button)[aria-current="page"]::before {
+.shell-primary-nav :is(a, button)[aria-current="page"]::before,
+.shell-primary-utilities :is(a, button)[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: -7px;
@@ -236,6 +237,9 @@ html:root:is(
   border-radius: 0 3px 3px 0;
   background: var(--glimmer-accent);
   pointer-events: none;
+}
+.shell-primary-utilities :is(a, button)[aria-current="page"]::before {
+  left: -8px;
 }
 .shell-primary-nav-drawer :is(a, button)[aria-current="page"]::before {
   left: 50%;
@@ -250,23 +254,27 @@ html:root:is(
 .shell-primary-utilities :is(a, button):focus-visible {
   box-shadow: inset 0 0 0 2px var(--ring);
 }
-.shell-primary-nav svg {
+.shell-primary-nav :is(a, button) > svg {
   width: 18px;
   height: 18px;
   stroke-width: 1.6;
   color: var(--glimmer-t2);
 }
-.shell-primary-utilities svg {
+.shell-primary-utilities :is(a, button) > svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.6;
   color: var(--glimmer-t2);
 }
-.shell-primary-nav :is(a, button)[aria-current="page"] svg,
-.shell-primary-utilities :is(a, button)[aria-current="page"] svg,
-.shell-primary-nav :is(a, button):hover svg,
-.shell-primary-utilities :is(a, button):hover svg {
+.shell-primary-nav :is(a, button)[aria-current="page"] > svg,
+.shell-primary-utilities :is(a, button)[aria-current="page"] > svg,
+.shell-primary-nav :is(a, button):hover > svg,
+.shell-primary-utilities :is(a, button):hover > svg {
   color: var(--glimmer-t1);
+}
+.shell-primary-nav :is(a, button)[aria-current="page"] > svg,
+.shell-primary-utilities :is(a, button)[aria-current="page"] > svg {
+  stroke-width: 1.9;
 }
 .shell-rail-badge {
   position: absolute;
@@ -297,14 +305,23 @@ html:root:is(
 }
 .shell-rail-status-mark {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: 2px;
+  right: 2px;
+  padding: 1px;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
   background: var(--glimmer-bg);
+}
+:is(.shell-primary-nav, .shell-primary-utilities)
+  :is(a, button)[aria-current="page"]
+  .shell-rail-status-mark {
+  background: var(--glimmer-seg-on);
+}
+:is(.shell-primary-nav, .shell-primary-utilities) :is(a, button):hover .shell-rail-status-mark {
+  background: var(--glimmer-hover);
 }
 .shell-unread-dot {
   display: block;
@@ -325,21 +342,22 @@ html:root:is(
   font-size: 14px;
   letter-spacing: -0.005em;
 }
-[data-app-sidebar] [data-sidebar-cap] {
+html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   font-size: 12px;
   line-height: 16px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--glimmer-t2);
 }
 [data-app-sidebar] [data-project-item] [data-sidebar="menu-button"] {
   min-height: 30px;
-  padding-inline: 6px;
+  padding-inline: 8px 6px;
   gap: 6px;
 }
 [data-app-sidebar] [data-project-name] {
   font-size: 13px;
   line-height: 18px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--glimmer-t1);
 }
 .shell-list-heading [data-slot="sidebar-new-thread-pill"] {
@@ -451,7 +469,7 @@ html:root:is(
   background: var(--glimmer-warn);
 }
 .shell-folder-mark {
-  width: 22px;
+  width: 20px;
   flex: none;
   display: grid;
   place-items: center;
@@ -574,6 +592,7 @@ html:root:is(
   color: var(--glimmer-t3);
   font-weight: 400;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .shell-thread-status {
   min-width: 0;
@@ -597,6 +616,19 @@ html:root:is(
 }
 [data-shell-thread="error"] .shell-thread-status {
   color: var(--glimmer-del);
+}
+@media (prefers-contrast: more) {
+  [data-glimmer-shell][data-window-frame="rounded"]::after {
+    border-width: 1.5px;
+    border-color: var(--glimmer-t2);
+  }
+  .shell-primary-nav :is(a, button)[aria-current="page"],
+  .shell-primary-utilities :is(a, button)[aria-current="page"] {
+    box-shadow: inset 0 0 0 1.5px var(--glimmer-t1);
+  }
+  [data-app-sidebar] [data-shell-thread][data-selected] {
+    box-shadow: inset 0 0 0 1.5px var(--glimmer-t2);
+  }
 }
 @media (width < 906px) {
   .shell-quota-service:not(:first-of-type) .shell-quota-window:not(:first-of-type) {

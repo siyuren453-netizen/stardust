@@ -18,6 +18,7 @@ import { memo } from "react";
 
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { StardustMark } from "../components/sidebar/StardustMark";
+import { SidebarStatusGlyph, type SidebarGlyphStatus } from "../components/shell/AgentStatusMark";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
 import { useUiText } from "../i18n/useUiText";
@@ -25,13 +26,18 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import {
-  ERROR_DOT_CLASS,
-  OVERVIEW_LIST_VIEW_PARAM,
-  usePrimaryNavigationState,
-} from "./AssistantSidebarEntry";
+import { OVERVIEW_LIST_VIEW_PARAM, usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { useCustomText } from "./i18n/customText";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
+
+function assistantGlyphStatus(
+  kind: "waiting" | "error" | "working" | "unread",
+): SidebarGlyphStatus {
+  if (kind === "error") return "error";
+  if (kind === "waiting") return "waiting";
+  if (kind === "working") return "running";
+  return "unread";
+}
 
 export interface PrimaryActivityRailProps {
   readonly isElectron?: boolean;
@@ -66,8 +72,11 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
     context: { usagePageOpen: nav.isUsage },
   });
   const expandSidebarLabel = toggleShortcut
-    ? gt("Toggle main sidebar ({shortcut})", { shortcut: toggleShortcut })
-    : gt("Toggle main sidebar");
+    ? uiText("Expand thread sidebar ({shortcut})", { shortcut: toggleShortcut })
+    : uiText("Expand thread sidebar");
+  const settingsLabel = hasPendingMemoryProposal
+    ? `${gt("Settings")} · ${uiText("Pending memory proposals")}`
+    : gt("Settings");
 
   const reserveTrafficLightsTop = isMacosDesktop && !isWindowFullscreen;
 
@@ -125,12 +134,16 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
           <span aria-hidden="true" className="shell-rail-badge shell-attention-count">
             {attention}
           </span>
-        ) : nav.overviewIndicator && nav.overviewDotClass ? (
+        ) : nav.overviewIndicator ? (
           <span
             aria-hidden="true"
             data-overview-status={nav.overviewIndicator.kind}
-            className={cn("shell-rail-dot", nav.overviewDotClass)}
-          />
+            className="shell-rail-status-mark"
+          >
+            <SidebarStatusGlyph
+              status={nav.overviewIndicator.kind === "attention" ? "waiting" : "running"}
+            />
+          </span>
         ) : null}
       </SharedTooltipTrigger>
 
@@ -150,12 +163,16 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
       >
         <Columns3Icon aria-hidden="true" />
         <span className="sr-only">{nav.boardLabel}</span>
-        {nav.overviewIndicator && nav.overviewDotClass ? (
+        {nav.overviewIndicator ? (
           <span
             aria-hidden="true"
             data-board-status={nav.overviewIndicator.kind}
-            className={cn("shell-rail-dot", nav.overviewDotClass)}
-          />
+            className="shell-rail-status-mark"
+          >
+            <SidebarStatusGlyph
+              status={nav.overviewIndicator.kind === "attention" ? "waiting" : "running"}
+            />
+          </span>
         ) : null}
       </SharedTooltipTrigger>
 
@@ -180,12 +197,14 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
       >
         <BotMessageSquareIcon aria-hidden="true" />
         <span className="sr-only">{uiText("Assistant")}</span>
-        {nav.assistantIndicator && nav.assistantDotClass ? (
+        {nav.assistantIndicator ? (
           <span
             aria-hidden="true"
             data-butler-status={nav.assistantIndicator.kind}
-            className={cn("shell-rail-dot", nav.assistantDotClass)}
-          />
+            className="shell-rail-status-mark"
+          >
+            <SidebarStatusGlyph status={assistantGlyphStatus(nav.assistantIndicator.kind)} />
+          </span>
         ) : null}
       </SharedTooltipTrigger>
 
@@ -231,8 +250,10 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
           <span
             aria-hidden="true"
             data-sidebar-transfer-badge="error"
-            className={cn("shell-rail-dot", ERROR_DOT_CLASS)}
-          />
+            className="shell-rail-status-mark"
+          >
+            <SidebarStatusGlyph status="error" />
+          </span>
         ) : null}
       </SharedTooltipTrigger>
 
@@ -400,22 +421,24 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
 
         <SharedTooltipTrigger
           side="right"
-          label={gt("Settings")}
+          label={settingsLabel}
           render={
             <Link
               to="/settings"
-              aria-label={gt("Settings")}
+              aria-label={settingsLabel}
               aria-current={nav.isSettings ? "page" : undefined}
               data-activity-rail-item="settings"
             >
               <SettingsIcon aria-hidden="true" />
-              <span className="sr-only">{gt("Settings")}</span>
+              <span className="sr-only">{settingsLabel}</span>
               {hasPendingMemoryProposal ? (
                 <span
                   aria-hidden="true"
                   data-memory-proposal-dot=""
-                  className="shell-rail-dot bg-(--glimmer-accent,var(--primary))"
-                />
+                  className="shell-rail-status-mark"
+                >
+                  <SidebarStatusGlyph status="unread" />
+                </span>
               ) : null}
             </Link>
           }

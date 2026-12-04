@@ -37,7 +37,7 @@ export const OVERVIEW_LIST_VIEW_PARAM = "list";
 const ATTENTION_DOT_CLASS =
   "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn,var(--warning))";
 
-export const ERROR_DOT_CLASS =
+const ERROR_DOT_CLASS =
   "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-del,var(--destructive))";
 
 const RUNNING_DOT_CLASS =
@@ -470,9 +470,9 @@ export function usePrimaryNavigationState(options?: {
       : null;
   const assistantTooltip = assistantStatusText
     ? activeHostSummary
-      ? `${t("Assistant messages")} · ${assistantStatusText} · ${activeHostSummary}`
-      : `${t("Assistant messages")} · ${assistantStatusText}`
-    : t("Assistant messages");
+      ? `${t("Assistant")} · ${assistantStatusText} · ${activeHostSummary}`
+      : `${t("Assistant")} · ${assistantStatusText}`
+    : t("Assistant");
   const assistantDotClass =
     assistantIndicator?.kind === "error"
       ? ERROR_DOT_CLASS
