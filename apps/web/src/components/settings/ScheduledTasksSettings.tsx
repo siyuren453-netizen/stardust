@@ -930,7 +930,7 @@ function ScheduledTaskRow({
             <Badge
               variant={
                 !task.enabled && task.lastRunStatus === "succeeded"
-                  ? "outline"
+                  ? "secondary"
                   : statusVariant(task.lastRunStatus)
               }
             >
