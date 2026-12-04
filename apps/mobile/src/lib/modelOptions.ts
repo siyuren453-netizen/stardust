@@ -83,15 +83,17 @@ export function formatMobileModelDisplayName(
   modelSlug: string | null | undefined,
   model?: { readonly name?: string | null; readonly label?: string | null } | null,
 ): string | null {
+  const rawSlug = modelSlug?.trim() ?? "";
+  const leaf = rawSlug ? (rawSlug.split("/").at(-1)?.trim() ?? rawSlug) : "";
   const catalogName = model?.name?.trim() || model?.label?.trim();
-  if (catalogName) return normalizeModelDisplayName(catalogName);
-  const rawSlug = modelSlug?.trim();
-  if (!rawSlug) return null;
-  const leaf = rawSlug.split("/").at(-1)?.trim() ?? rawSlug;
-  if (!leaf) return null;
-  if (/\s/u.test(leaf)) return normalizeModelDisplayName(leaf);
+  if (catalogName && catalogName !== rawSlug && catalogName !== leaf) {
+    return normalizeModelDisplayName(catalogName);
+  }
+  const source = leaf || catalogName;
+  if (!source) return null;
+  if (/\s/u.test(source)) return normalizeModelDisplayName(source);
 
-  const gptMatch = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/iu.exec(leaf);
+  const gptMatch = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/iu.exec(source);
   if (gptMatch) {
     const version = gptMatch[1];
     const suffix = gptMatch[2];
@@ -104,10 +106,10 @@ export function formatMobileModelDisplayName(
     return suffixWords ? `GPT-${version} ${suffixWords}` : `GPT-${version}`;
   }
 
-  const shared = formatModelSlugName(leaf);
-  if (shared !== leaf) return normalizeModelDisplayName(shared);
+  const shared = formatModelSlugName(source);
+  if (shared !== source) return normalizeModelDisplayName(shared);
 
-  return leaf
+  return source
     .replace(/^(claude-[a-z]+-\d+)-(\d{1,2})(?=-|\[|$)/iu, "$1.$2")
     .split(/[-_]+/u)
     .filter(Boolean)
@@ -546,9 +548,7 @@ export function buildModelOptions(
         : undefined;
       options.set(key, {
         key,
-        label:
-          formatMobileModelDisplayName(fallbackModelSelection.model, model) ??
-          fallbackModelSelection.model,
+        label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
