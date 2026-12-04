@@ -69,7 +69,7 @@ import {
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
-import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
@@ -752,11 +752,8 @@ function HandoffEndpoint(props: {
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
-        ? model
+        ? (humanizeModelSlug(model) ?? model)
         : (entry?.displayName ?? props.instanceId);
-  const labelColor = providerTextColor(
-    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
-  );
   return (
     <SharedTooltipTrigger
       render={
@@ -775,12 +772,8 @@ function HandoffEndpoint(props: {
             iconClassName={cn(showBadge && "opacity-60")}
             indicatorBackground="var(--background)"
           />
-          <span
-            className={cn("truncate font-medium", labelColor.className)}
-            style={labelColor.style}
-          >
-            {label}
-          </span>
+          {/* Brand color stays on the icon; colored text fell below 4.5:1 (HIG accessibility › Vision). */}
+          <span className="truncate font-medium text-foreground">{label}</span>
         </span>
       }
       label={

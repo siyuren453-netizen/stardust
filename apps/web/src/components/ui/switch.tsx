@@ -11,7 +11,9 @@ function Switch({
   return (
     <SwitchPrimitive.Root
       className={cn(
-        "inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 cursor-pointer items-center rounded-full p-[2px] outline-none transition-[background-color,box-shadow] duration-200 data-checked:bg-primary data-checked:text-primary-foreground data-unchecked:bg-input data-unchecked:ring-1 data-unchecked:ring-inset data-unchecked:ring-border/75 dark:data-unchecked:bg-muted-foreground/28 dark:data-unchecked:ring-foreground/15 data-[mixed]:bg-input data-[mixed]:ring-1 data-[mixed]:ring-inset data-[mixed]:ring-border/75 dark:data-[mixed]:bg-muted-foreground/28 dark:data-[mixed]:ring-foreground/15 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-disabled:cursor-not-allowed data-disabled:opacity-64",
+        "relative inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 cursor-pointer items-center rounded-full p-[2px] outline-none transition-[background-color,box-shadow] duration-200 data-checked:bg-primary data-checked:text-primary-foreground data-unchecked:bg-input data-unchecked:ring-1 data-unchecked:ring-inset data-unchecked:ring-border/75 dark:data-unchecked:bg-muted-foreground/28 dark:data-unchecked:ring-foreground/15 data-[mixed]:bg-input data-[mixed]:ring-1 data-[mixed]:ring-inset data-[mixed]:ring-border/75 dark:data-[mixed]:bg-muted-foreground/28 dark:data-[mixed]:ring-foreground/15 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-disabled:cursor-not-allowed data-disabled:opacity-64",
+        // Extends the hit region to at least 20x20 on desktop without changing the drawn switch (HIG accessibility › Mobility).
+        "before:absolute before:-inset-1 before:content-['']",
         size === "sm"
           ? "[--thumb-size:--spacing(4)] sm:[--thumb-size:--spacing(3.5)]"
           : "[--thumb-size:--spacing(5)] sm:[--thumb-size:--spacing(4)]",
