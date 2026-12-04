@@ -522,6 +522,7 @@ export interface DesktopServerExposureState {
   advertisedHost: string | null;
   tailscaleServeEnabled: boolean;
   tailscaleServePort: number;
+  tailscaleNotInstalled?: boolean;
   customHttpsEndpointUrls?: readonly string[];
 }
 
@@ -531,6 +532,7 @@ export const DesktopServerExposureStateSchema = Schema.Struct({
   advertisedHost: Schema.NullOr(Schema.String),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: Schema.Number,
+  tailscaleNotInstalled: Schema.optionalKey(Schema.Boolean),
   customHttpsEndpointUrls: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 

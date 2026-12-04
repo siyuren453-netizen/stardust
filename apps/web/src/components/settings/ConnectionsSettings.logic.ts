@@ -68,9 +68,13 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
 /** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
  * means unchecked. */
 export function missingTailscaleEndpointDescription(
-  state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
+  state: Pick<
+    DesktopServerExposureState,
+    "mode" | "tailscaleServeEnabled" | "tailscaleNotInstalled"
+  > | null,
   resolve: MessageResolver = m,
 ): string {
+  if (state?.tailscaleNotInstalled) return resolve(msg("Tailscale is not installed."));
   return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
     ? resolve(msg("Turn on Network access to detect Tailscale."))
     : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));

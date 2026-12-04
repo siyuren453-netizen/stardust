@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -153,6 +154,36 @@ const withHarness = <A, E, R>(
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
 
 describe("DesktopServerExposure", () => {
+  it.effect("reports missing Tailscale to settings and skips later probes", () => {
+    let launches = 0;
+    const missing = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          launches += 1;
+          return Effect.die(Object.assign(new Error("executable missing"), { code: "ENOENT" }));
+        }),
+      ),
+    );
+    return withHarness(
+      lanNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4780 });
+        assert.isUndefined((yield* serverExposure.getState).tailscaleNotInstalled);
+        assert.equal(launches, 0);
+        yield* serverExposure.setMode("network-accessible");
+        assert.isTrue((yield* serverExposure.getState).tailscaleNotInstalled);
+        yield* TestClock.adjust("10 minutes");
+        yield* serverExposure.getAdvertisedEndpoints;
+        assert.isTrue((yield* serverExposure.getState).tailscaleNotInstalled);
+        assert.equal(launches, 1);
+      }),
+      {},
+      missing,
+    );
+  });
+
   it.effect("uses cached Tailscale identity to exclude another VPN's pairing address", () => {
     let statusReads = 0;
     return withHarness(

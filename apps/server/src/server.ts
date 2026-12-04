@@ -284,6 +284,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   disableTailscaleServe,
   ensureTailscaleServe,
+  isTailscaleMissing,
   readTailscaleServeRootHolder,
   readTailscaleServeRoutesTo,
   readTailscaleStatus,
@@ -1158,7 +1159,15 @@ const layerMakeServer = Layer.unwrap(
               const holder = yield* tailscaleServeRootHolder({
                 host: route.localHost,
                 port: localPort,
-              }).pipe(Effect.orElseSucceed(() => "unreadable" as const));
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.succeed(isTailscaleMissing(error) ? "not-installed" : "unreadable"),
+                ),
+              );
+              if (holder === "not-installed") {
+                yield* Effect.logInfo("Tailscale Serve left off; Tailscale is not installed");
+                return null;
+              }
               if (holder === "other" || holder === "unreadable") {
                 yield* Effect.logWarning(
                   holder === "other"
@@ -1269,8 +1278,14 @@ const layerMakeServer = Layer.unwrap(
                           )
                         : Effect.void,
                     ),
-                    Effect.ignore,
+                    Effect.catchIf(
+                      (error) => !isTailscaleMissing(error),
+                      () => Effect.void,
+                    ),
                     Effect.forever,
+                    Effect.catch(() =>
+                      Effect.logInfo("Tailscale Serve repair stopped; Tailscale is not installed"),
+                    ),
                     Effect.forkScoped,
                   ),
             ),

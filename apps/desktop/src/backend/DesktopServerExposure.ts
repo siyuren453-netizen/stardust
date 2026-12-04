@@ -11,7 +11,11 @@ import {
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
 } from "@t3tools/contracts";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import {
+  isTailscaleIpv4Address,
+  isTailscaleMissing,
+  readTailscaleStatus,
+} from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -513,13 +517,25 @@ export const make = Effect.gen(function* () {
 
   // Key status by interface addresses so network changes bypass stale DNS and
   // identity. Cache unchanged addresses to avoid repeated macOS TCC prompts.
+  const tailscaleNotInstalled = yield* Ref.make(false);
   const tailscaleStatusCache = yield* Cache.make({
     capacity: 1,
     timeToLive: TAILSCALE_STATUS_CACHE_TTL,
     lookup: (_addresses: string) =>
-      readTailscaleStatus.pipe(
-        Effect.orElseSucceed(() => null),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      Ref.get(tailscaleNotInstalled).pipe(
+        Effect.flatMap((missing) =>
+          missing
+            ? Effect.succeed(null)
+            : readTailscaleStatus.pipe(
+                Effect.catch((error) =>
+                  (isTailscaleMissing(error)
+                    ? Ref.set(tailscaleNotInstalled, true)
+                    : Effect.void
+                  ).pipe(Effect.as(null)),
+                ),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+              ),
+        ),
       ),
   });
 
@@ -544,10 +560,17 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const getState = readNetworkInterfaces.pipe(
-    Effect.flatMap(readCurrentState),
-    Effect.map(toContractState),
-  );
+  const getState = Effect.gen(function* () {
+    const interfaces = yield* readNetworkInterfaces;
+    const state = yield* readCurrentState(interfaces);
+    if (state.mode === "network-accessible" || state.tailscaleServeEnabled) {
+      yield* Cache.get(tailscaleStatusCache, tailscaleIpv4AddressKey(interfaces));
+      if (yield* Ref.get(tailscaleNotInstalled)) {
+        return { ...toContractState(state), tailscaleNotInstalled: true };
+      }
+    }
+    return toContractState(state);
+  });
   const backendConfig = Ref.get(stateRef).pipe(Effect.map(toBackendConfig));
 
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(

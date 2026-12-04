@@ -12,6 +12,7 @@ import type {
 import {
   disableTailscaleServe,
   disableTailscaleServeTcp,
+  isTailscaleMissing,
   readTailscaleServeRoutesTo,
   tailscaleServeOffArgs,
   readTailscaleStatus,
@@ -19,7 +20,6 @@ import {
   type TailscaleStderrDiagnostic,
 } from "@t3tools/tailscale";
 import * as Effect from "effect/Effect";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as NetService from "@t3tools/shared/Net";
@@ -85,11 +85,6 @@ const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
 
 export const refuseConnect = (policy: PolicyDocument) => refuse(policy, "T3 Connect");
 
-// Node throws ENOTDIR, outside the spawner's error mapping, when PATH ends in a file.
-const isMissingCli = (cause: unknown) =>
-  (PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound") ||
-  (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR");
-
 const NOTHING_FORWARDED: ReadonlyArray<TailscaleServeRoute> = [];
 
 /** Tailscale answers that leave nothing forwarding here right now. */
@@ -121,7 +116,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
     Effect.catchTags({
       // Only a CLI that is not there; one that will not run might still front a daemon.
       TailscaleCommandSpawnError: (error) =>
-        isMissingCli(error.cause) ? Effect.succeed(NOTHING_FORWARDED) : Effect.fail(error),
+        isTailscaleMissing(error) ? Effect.succeed(NOTHING_FORWARDED) : Effect.fail(error),
       TailscaleCommandExitError: (error) =>
         NOTHING_TO_CLOSE.has(error.stderrDiagnostic)
           ? Effect.succeed(NOTHING_FORWARDED)
