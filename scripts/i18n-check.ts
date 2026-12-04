@@ -85,6 +85,17 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
     const customChinese = app === "apps/web" && locale === "zh";
+    // A non-UTF-8 writer turns every non-ASCII letter into "?".
+    for (const [key, text] of Object.entries(catalog)) {
+      const lost =
+        /\?\?/.test(String(text)) ||
+        (String(text).includes("?") && !String(source[key] ?? "").includes("?"));
+      if (lost) {
+        problems.push(
+          `${app}: ${locale}.json ${key} ${JSON.stringify(text)} lost its non-ASCII letters to "?"; rewrite the entry from a UTF-8 writer (Node or an editor), not a PowerShell redirect`,
+        );
+      }
+    }
     if (locale === "zh") {
       for (const [key, text] of Object.entries(catalog)) {
         if (UPSTREAM_APP_NAME.test(JSON.stringify(text))) {
