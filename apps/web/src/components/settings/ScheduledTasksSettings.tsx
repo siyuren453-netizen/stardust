@@ -1,5 +1,5 @@
 import { useUiText } from "../../i18n/useUiText";
-import { AgentStatusMark } from "../shell/AgentStatusMark";
+import { AgentStatusMark, AgentStatusRing } from "../shell/AgentStatusMark";
 import { PageTopBar } from "../shell/PageTopBar";
 import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../shell/WorkspaceList";
 import { uiText } from "~/i18n";
@@ -9,6 +9,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
+  AlertCircleIcon,
+  CheckCircle2Icon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -462,6 +464,7 @@ export function ScheduledTasksSettings(target: {
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
   const uiText = useUiText();
+  const providersByEnvironment = useEnvironmentProviders();
   const tasks = useScheduledTaskSummary(connectedEnvironments.map((entry) => entry.environmentId));
   const scopedTasks = tasks.filter(({ environmentId, task }) =>
     matchesScheduledTaskScope(scope, environmentId, task.projectId),
@@ -477,17 +480,16 @@ export function ScheduledTasksSettings(target: {
       <PageTopBar
         title={uiText("Scheduling workspace")}
         tags={
-          <WorkspaceTag>
-            {next
-              ? uiText("{count} enabled ? Next {time}", {
-                  count: enabled.length,
-                  time: new Date(next).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }),
-                })
-              : uiText("{count} enabled", { count: enabled.length })}
-          </WorkspaceTag>
+          next ? (
+            <WorkspaceTag>
+              {uiText("Next run at {time}", {
+                time: new Date(next).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+              })}
+            </WorkspaceTag>
+          ) : undefined
         }
         actions={
           <Button
@@ -531,36 +533,47 @@ export function ScheduledTasksSettings(target: {
           />
         )}
         <WorkspaceList title={uiText("Recent scheduled runs")}>
-          {history.slice(0, 8).map(({ environmentId, task }) => (
-            <WorkspaceRow
-              key={JSON.stringify([environmentId, task.id])}
-              icon={
-                <span
-                  className={
-                    task.lastRunStatus === "failed" ? "text-destructive" : "text-muted-foreground"
-                  }
-                >
-                  {task.lastRunStatus === "failed"
-                    ? "?"
-                    : task.lastRunStatus === "running"
-                      ? "?"
-                      : "?"}
-                </span>
-              }
-              title={task.title}
-              detail={task.lastRunError ?? messages(RUN_STATUS_LABELS[task.lastRunStatus])}
-              actions={
-                <span className="text-xs text-muted-foreground">
-                  {task.lastRunAt
-                    ? new Date(task.lastRunAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })
-                    : null}
-                </span>
-              }
-            />
-          ))}
+          {history.slice(0, 8).map(({ environmentId, task }) => {
+            const provider = (providersByEnvironment.get(environmentId) ?? []).find(
+              (entry) => entry.instanceId === task.modelSelection.instanceId,
+            );
+            const icon =
+              task.lastRunStatus === "running" ? (
+                provider ? (
+                  <AgentStatusMark
+                    driverKind={provider.driver}
+                    displayName={provider.displayName ?? provider.instanceId}
+                    status="running"
+                  />
+                ) : (
+                  <span aria-hidden className="relative inline-block size-5 shrink-0">
+                    <AgentStatusRing status="running" />
+                  </span>
+                )
+              ) : task.lastRunStatus === "failed" ? (
+                <AlertCircleIcon aria-hidden className="size-4 shrink-0 text-destructive" />
+              ) : (
+                <CheckCircle2Icon aria-hidden className="size-4 shrink-0 text-success-foreground" />
+              );
+            return (
+              <WorkspaceRow
+                key={JSON.stringify([environmentId, task.id])}
+                icon={icon}
+                title={task.title}
+                detail={task.lastRunError ?? messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+                actions={
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {task.lastRunAt
+                      ? new Date(task.lastRunAt).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : null}
+                  </span>
+                }
+              />
+            );
+          })}
           {history.length === 0 ? (
             <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
               {uiText("No scheduled runs yet")}
@@ -808,6 +821,7 @@ function ScheduledTaskRow({
   const messages = useMessages();
   const locale = useLocale();
   const gt = useGT();
+  const t = useUiText();
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
@@ -872,6 +886,10 @@ function ScheduledTaskRow({
                   : "idle"
             }
           />
+        ) : task.lastRunStatus === "running" ? (
+          <span aria-hidden className="relative inline-block size-5 shrink-0">
+            <AgentStatusRing status="running" />
+          </span>
         ) : (
           <Clock3Icon className="size-5 text-muted-foreground" />
         )
@@ -909,8 +927,16 @@ function ScheduledTaskRow({
             )}
           </span>
           {task.lastRunStatus !== "never" ? (
-            <Badge variant={statusVariant(task.lastRunStatus)}>
-              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+            <Badge
+              variant={
+                !task.enabled && task.lastRunStatus === "succeeded"
+                  ? "outline"
+                  : statusVariant(task.lastRunStatus)
+              }
+            >
+              {t("Last run: {status}", {
+                status: messages(RUN_STATUS_LABELS[task.lastRunStatus]),
+              })}
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
