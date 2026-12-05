@@ -315,6 +315,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
+      backgroundCatalogProbe = false,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -369,6 +370,7 @@ export const AntigravityDriver: ProviderDriver<
         start: () =>
           startCompatible().pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
+              !backgroundCatalogProbe &&
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
                 ? provider.onAuthRequired
@@ -380,6 +382,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
+      backgroundCatalogProbe = false,
     ) {
       const cwd = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
@@ -404,11 +407,14 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
+      const runtime = yield* makeRuntime(
+        {
+          cwd,
+          mcpServers: [],
+          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        },
+        backgroundCatalogProbe,
+      );
       return {
         ...runtime,
         start: () =>
@@ -503,7 +509,7 @@ export const AntigravityDriver: ProviderDriver<
         "getEvents" | "drainEvents" | "setModel"
       >,
     ) {
-      yield* provider.onSessionStarted(started);
+      yield* provider.onSessionStarted(started, undefined, { fromCatalogProbe: true });
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
@@ -577,6 +583,7 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const catalogBackfill = yield* Deferred.make<Effect.Effect<void, ProviderDriverError>>();
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       profileDirectory,
@@ -598,6 +605,12 @@ export const AntigravityDriver: ProviderDriver<
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
       ),
+      catalogProbe: {
+        isSignedIn: antigravityAuthUsesBrowser(auth.authMethod)
+          ? usageLimitsProbe.hasSavedSignIn
+          : Effect.succeed(authConfigIssue === null),
+        refresh: Deferred.await(catalogBackfill).pipe(Effect.flatten),
+      },
       checkUsageLimits: usageLimitsProbe.probe,
       clearUsageLimitsCache: usageLimitsProbe.clear,
     }).pipe(
@@ -656,14 +669,14 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
-      function* () {
+      function* (backgroundCatalogProbe: boolean) {
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow
           .withProcess(
             Scope.close(processScope, Exit.void),
             Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime({});
+              const runtime = yield* makeDisposableRuntime({}, backgroundCatalogProbe);
               const started = yield* runtime.start();
               yield* publishCatalog(started, runtime);
             }),
@@ -682,9 +695,6 @@ export const AntigravityDriver: ProviderDriver<
             }),
           ),
       }),
-      Effect.tapError((cause) =>
-        isAntigravitySignInRequiredError(cause) ? provider.onAuthRequired : Effect.void,
-      ),
       Effect.mapError((cause) =>
         cause._tag === "ProviderDriverError"
           ? cause
@@ -707,6 +717,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
+    yield* Deferred.succeed(catalogBackfill, refreshModels(true));
 
     return {
       instanceId,
@@ -736,7 +747,12 @@ export const AntigravityDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       auth: authFlow.controller,
-      refreshModels,
+      refreshModels: () =>
+        refreshModels(false).pipe(
+          Effect.tapError((error) =>
+            isAntigravitySignInRequiredError(error.cause) ? provider.onAuthRequired : Effect.void,
+          ),
+        ),
     } satisfies ProviderInstance;
   }),
 };

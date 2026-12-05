@@ -599,6 +599,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
   return {
     probe,
+    hasSavedSignIn: Effect.gen(function* () {
+      if ((yield* fs.exists(tokenPath)) || (yield* fs.exists(cliTokenPath))) return true;
+      return input.authMethod === "oauth-business" && (yield* readKeyringSecret) !== undefined;
+    }).pipe(Effect.orElseSucceed(() => false)),
     clear: Effect.sync(() => {
       cached = undefined;
       cachedCli = undefined;
