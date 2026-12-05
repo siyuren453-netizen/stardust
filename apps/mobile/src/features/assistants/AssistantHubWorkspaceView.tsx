@@ -70,6 +70,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
+import { useAutoGrowComposerEditor } from "../../components/composerAutoGrow";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
@@ -172,6 +173,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 
@@ -1349,6 +1351,11 @@ export function MobileAssistantConversationView(props: {
   const capabilities = serverConfig?.environment.capabilities;
   const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const editorRef = useRef<ComposerEditorHandle>(null);
+  const bodyText = useComposerTextRole();
+  const autoGrowEditor = useAutoGrowComposerEditor(bodyText, draft.text, {
+    minHeight: 44,
+    maxLines: 4,
+  });
   const sendingRef = useRef(false);
   const pendingTurnRef = useRef<AssistantTurnAttempt | null>(null);
   const [sending, setSending] = useState(false);
@@ -2846,7 +2853,7 @@ export function MobileAssistantConversationView(props: {
           ) : null}
           <View
             className={cn(
-              "flex-row items-end gap-2 rounded-3xl border px-3 py-2",
+              "flex-row items-end gap-2 rounded-3xl border px-3 py-1.5",
               !props.inputStyle && "border-input-border bg-input",
             )}
             style={props.inputStyle}
@@ -2884,9 +2891,14 @@ export function MobileAssistantConversationView(props: {
                   ? gt("Steer {name}", { name: props.chat.name })
                   : gt("Send a message to {name}", { name: props.chat.name })
               }
-              style={{ flex: 1, minHeight: 36, maxHeight: 112 }}
+              {...autoGrowEditor.editorProps}
+              textStyle={{
+                ...bodyText,
+                color: themeVariables["--color-foreground"],
+              }}
+              style={{ flex: 1, height: autoGrowEditor.height }}
             />
-            <View className="mb-0.5 flex-row items-center gap-1.5">
+            <View className="h-[44px] flex-row items-center gap-1.5">
               {runtimeActive && activeRunId ? (
                 <Pressable
                   accessibilityRole="button"

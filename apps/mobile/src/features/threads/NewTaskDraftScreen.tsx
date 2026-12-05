@@ -42,6 +42,9 @@ import {
 } from "@t3tools/contracts";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
+import { useAutoGrowComposerEditor } from "../../components/composerAutoGrow";
+import { useComposerTextStyle } from "../../components/ComposerSurface";
+import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import { composerContextImportsAtom } from "../../state/use-composer-drafts";
 import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
@@ -286,6 +289,12 @@ export function NewTaskDraftScreen(props: {
     });
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
+  const bodyText = useComposerTextRole();
+  const fallbackTextStyle = useComposerTextStyle(bodyText);
+  const fallbackEditor = useAutoGrowComposerEditor(bodyText, flow.prompt, {
+    minHeight: 64,
+    maxLines: 4,
+  });
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
@@ -1117,7 +1126,9 @@ export function NewTaskDraftScreen(props: {
               onChangeText={flow.setPrompt}
               placeholder={gt("Ask anything")}
               multiline
-              style={{ minHeight: 64 }}
+              {...fallbackEditor.editorProps}
+              textStyle={fallbackTextStyle}
+              style={{ height: fallbackEditor.height }}
             />
           </View>
         </KeyboardStickyView>
