@@ -403,7 +403,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     );
   });
 
-  it("localizes No project in ThreadRouteScreen & ThreadHeader and uses single-button tap-photo/long-press-files in ComposerAttachmentButton", () => {
+  it("localizes No project in ThreadRouteScreen & ThreadHeader and opens the quick photo attachment sheet from a single plus trigger", () => {
     const headerSource = NodeFS.readFileSync(
       NodePath.join(mobileSrcRoot, "features/threads/ThreadHeader.tsx"),
       "utf8",
@@ -416,18 +416,23 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/threads/ComposerAttachmentButton.tsx"),
       "utf8",
     );
+    const sheetSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ComposerAttachmentSheet.tsx"),
+      "utf8",
+    );
 
     expect(headerSource).toContain('segment === "No project" ? gt("No project") : segment');
     expect(routeSource).toContain('selectedThreadProject?.title === "No project"');
     expect(routeSource).toContain('gt("No project")');
     expect(attachmentSource).not.toContain("<Menu");
-    expect(attachmentSource).not.toContain('name="folder"');
-    expect(attachmentSource).toContain('name="camera"');
-    expect(attachmentSource).toContain("props.onTakePhoto");
-    expect(attachmentSource).toContain('name="photo"');
-    expect(attachmentSource).toContain("props.onPickMedia()");
-    expect(attachmentSource).toContain("onLongPress=");
-    expect(attachmentSource).toContain("props.onPickFiles()");
+    expect(attachmentSource).toContain('name="plus"');
+    expect(attachmentSource).toContain("<ComposerAttachmentSheet");
+    expect(sheetSource).toContain('name="camera"');
+    expect(sheetSource).toContain('name="paperclip"');
+    expect(sheetSource).toContain('name="play.circle"');
+    expect(sheetSource).toContain("props.onPickMedia");
+    expect(sheetSource).toContain("props.onPickFiles");
+    expect(sheetSource).toContain("props.onPickVideos");
   });
 
   it("keeps rainy-window background, single-row draft controls, centered non-compose tab dock, and clean narrow usage segments", () => {

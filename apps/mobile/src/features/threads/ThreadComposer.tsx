@@ -87,6 +87,7 @@ import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
 } from "../../lib/composerImages";
+import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
@@ -181,6 +182,8 @@ export interface ThreadComposerProps {
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftVideos?: () => Promise<void>;
+  readonly onAttachRecentPhotos?: (items: ReadonlyArray<RecentPhotoItem>) => Promise<void>;
   readonly onTakeDraftPhoto?: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
@@ -860,7 +863,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
+                remainingSlots={Math.max(
+                  0,
+                  PROVIDER_SEND_TURN_MAX_ATTACHMENTS - draftAttachments.length,
+                )}
                 onPickMedia={props.onPickDraftMedia}
+                onPickVideos={props.onPickDraftVideos}
+                onAttachRecentPhotos={props.onAttachRecentPhotos}
                 onTakePhoto={props.onTakeDraftPhoto}
                 onPickFiles={props.onPickDraftFiles}
               />

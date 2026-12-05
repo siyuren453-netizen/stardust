@@ -225,6 +225,18 @@ describe("ThreadSubagentsBar", () => {
       </div>,
     );
 
+    // Collapsed to a single compact summary bar by default so it does not block the chat.
+    expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(0);
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      "[data-thread-subagents-toggle]",
+    )!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("2 个子智能体");
+
+    await toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
     const rows = screen.container.querySelectorAll("[data-thread-subagent-row]");
     expect(rows).toHaveLength(2);
 
@@ -252,7 +264,7 @@ describe("ThreadSubagentsBar", () => {
     expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth + 1);
   });
 
-  it("caps visible rows at 4 and toggles remaining subagents with overflow button", async () => {
+  it("stays collapsed to one summary line by default and toggles all subagents on click", async () => {
     using _locale = testUiLocale("zh-CN");
     const subagents = Array.from({ length: 6 }, (_, index) =>
       makeSubagent({
@@ -274,17 +286,21 @@ describe("ThreadSubagentsBar", () => {
       />,
     );
 
-    expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(4);
-    const toggle = screen.getByRole("button", { name: "还有 2 个" });
-    await expect.element(toggle).toBeVisible();
+    expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(0);
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      "[data-thread-subagents-toggle]",
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("6 个子智能体");
 
     await toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(6);
     await expect.element(screen.getByText("并行检查 6")).toBeVisible();
 
-    const collapse = screen.getByRole("button", { name: "收起" });
-    await collapse.click();
-    expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(4);
+    await toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.container.querySelectorAll("[data-thread-subagent-row]")).toHaveLength(0);
   });
 
   it("shows finished subagents with their result until the next turn starts, and hides when empty", async () => {
@@ -331,6 +347,12 @@ describe("ThreadSubagentsBar", () => {
         onOpenThread={vi.fn()}
       />,
     );
+
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      "[data-thread-subagents-toggle]",
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await toggle.click();
 
     await expect.element(screen.getByText("已完成")).toBeVisible();
     await expect.element(screen.getByText("已核对 12 条中文文案，全部通过")).toBeVisible();

@@ -1,9 +1,14 @@
 import {
+  attachComposerMediaAssets,
   pickComposerFiles,
   pickComposerMedia,
+  pickComposerVideos,
   takeComposerPhoto,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import { resolveRecentPhotoFiles, type RecentPhotoItem } from "../lib/recentPhotos";
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -84,7 +89,7 @@ interface QuestionAttachmentScope {
 export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
-    readonly kind: "media" | "camera" | "files";
+    readonly kind: "media" | "videos" | "camera" | "files";
     readonly maxUploadBytes?: number | undefined;
   },
 ): Promise<{ error: string | null; rejected: number }> {
@@ -104,13 +109,46 @@ export async function pickQuestionAttachments(
               existingCount,
               acceptSelection,
             })
-          : await pickComposerMedia({
-              existingCount,
-              maxVideoBytes: input.maxUploadBytes,
-              acceptSelection,
-            });
+          : input.kind === "videos"
+            ? await pickComposerVideos({
+                existingCount,
+                maxVideoBytes: input.maxUploadBytes,
+                acceptSelection,
+              })
+            : await pickComposerMedia({
+                existingCount,
+                maxVideoBytes: input.maxUploadBytes,
+                acceptSelection,
+              });
     const attachments = "files" in result ? result.files : result.attachments;
     return await preparation.complete({ attachments, error: result.error }, input);
+  } finally {
+    preparation.finish();
+  }
+}
+
+export async function attachQuestionRecentPhotos(
+  input: QuestionAttachmentScope & {
+    readonly key: string;
+    readonly items: ReadonlyArray<RecentPhotoItem>;
+  },
+): Promise<{ error: string | null; rejected: number }> {
+  if (input.items.length === 0) return { error: null, rejected: 0 };
+  const preparation = startQuestionImagePreparation(input.key, false);
+  try {
+    const existingCount = getComposerDraftSnapshot(input.key).attachments.length;
+    const resolved = await resolveRecentPhotoFiles(input.items);
+    if (resolved.length === 0) {
+      return { error: m(msg("Could not read the selected photos.")), rejected: 0 };
+    }
+    const result = await attachComposerMediaAssets({
+      assets: resolved,
+      existingCount,
+    });
+    return await preparation.complete(
+      { attachments: result.attachments, error: result.error },
+      input,
+    );
   } finally {
     preparation.finish();
   }

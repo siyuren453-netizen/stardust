@@ -32,7 +32,7 @@ import { AgentElapsed } from "./AgentElapsed";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import {
   buildThreadSubagentRows,
-  MAX_VISIBLE_INLINE_SUBAGENTS,
+  formatThreadSubagentBarSummary,
   type ThreadSubagentDisplayStatus,
   type ThreadSubagentRowModel,
 } from "@t3tools/client-runtime/state/thread-subagent-rows";
@@ -323,9 +323,8 @@ export function ThreadSubagentsBar({
   if (rows.length === 0) return null;
 
   const expanded = expandedForKey === threadKey;
-  const hasOverflow = rows.length > MAX_VISIBLE_INLINE_SUBAGENTS;
-  const visibleRows = expanded || !hasOverflow ? rows : rows.slice(0, MAX_VISIBLE_INLINE_SUBAGENTS);
-  const hiddenCount = rows.length - visibleRows.length;
+  const barSummary = formatThreadSubagentBarSummary(rows, resolveMessages);
+  const previewRows = rows.slice(0, 3);
 
   const handleStopRow = async (row: ThreadSubagentRowModel) => {
     if (stoppingRowId !== null) return;
@@ -371,54 +370,63 @@ export function ThreadSubagentsBar({
       data-thread-subagents-bar="true"
       className="surface-glass mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) overflow-hidden rounded-xl border border-border/55 shadow-2xs"
     >
-      <div
-        role="list"
-        className={cn(
-          "divide-y divide-border/40",
-          expanded && hasOverflow && "max-h-60 overflow-y-auto",
-        )}
+      <button
+        type="button"
+        data-thread-subagents-toggle=""
+        aria-expanded={expanded}
+        onClick={() => setExpandedForKey(expanded ? null : threadKey)}
+        className="flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        {visibleRows.map((row) => (
-          <ThreadSubagentRowItem
-            key={row.id}
-            parentRef={parentRef}
-            row={row}
-            onOpenThread={onOpenThread}
-            onStop={(target) => {
-              void handleStopRow(target);
-            }}
-            isStopping={
-              stoppingRowId === row.id ||
-              (row.stopMode === "background" && isStoppingBackgroundWork)
-            }
-          />
-        ))}
-      </div>
-      {hasOverflow ? (
-        <button
-          type="button"
-          data-thread-subagents-toggle=""
-          aria-expanded={expanded}
-          onClick={() => setExpandedForKey(expanded ? null : threadKey)}
-          className="flex w-full cursor-pointer items-center justify-center gap-1 border-t border-border/40 px-2.5 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
+        <span aria-hidden className="flex shrink-0 items-center -space-x-1.5">
+          {previewRows.map((row) => (
+            <ThreadSubagentStaticAvatar key={row.id} row={row} className="size-5" />
+          ))}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+          {barSummary.title}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 text-2xs">
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap font-medium",
+              STATUS_TEXT_CLASS[barSummary.tone],
+            )}
+          >
+            {barSummary.statusSummary}
+          </span>
+          {barSummary.elapsedAgent ? (
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
+              <AgentElapsed agent={barSummary.elapsedAgent} />
+            </span>
+          ) : null}
           {expanded ? (
-            <>
-              <span>{gt("Show less", { $context: "subagent list collapse" })}</span>
-              <ChevronUpIcon aria-hidden className="size-3 shrink-0" />
-            </>
+            <ChevronUpIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           ) : (
-            <>
-              <span>
-                {gt("{count} more", {
-                  count: hiddenCount,
-                  $context: "subagent list collapsed overflow",
-                })}
-              </span>
-              <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-            </>
+            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           )}
-        </button>
+        </span>
+      </button>
+      {expanded ? (
+        <div
+          role="list"
+          className="max-h-60 divide-y divide-border/40 overflow-y-auto border-t border-border/40"
+        >
+          {rows.map((row) => (
+            <ThreadSubagentRowItem
+              key={row.id}
+              parentRef={parentRef}
+              row={row}
+              onOpenThread={onOpenThread}
+              onStop={(target) => {
+                void handleStopRow(target);
+              }}
+              isStopping={
+                stoppingRowId === row.id ||
+                (row.stopMode === "background" && isStoppingBackgroundWork)
+              }
+            />
+          ))}
+        </div>
       ) : null}
     </section>
   );

@@ -6,6 +6,7 @@ import { TextInputWrapper } from "expo-paste-input";
 import { AppTextInput as TextInput } from "../../components/ui/AppText";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { convertPastedImagesToAttachments } from "../../lib/composerImages";
+import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
@@ -27,6 +28,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {
+  attachQuestionRecentPhotos,
   pickQuestionAttachments,
   startQuestionImagePreparation,
 } from "../../state/question-attachment-preparation";
@@ -140,7 +142,7 @@ export function QuestionAttachments(props: {
     props.question.id,
   );
   const attachments = drafts[key]?.attachments ?? [];
-  const pick = async (kind: "media" | "camera" | "files") => {
+  const pick = async (kind: "media" | "videos" | "camera" | "files") => {
     const scope = pickerScope.current;
     const picked = await settlePromise(async () => {
       const result = await pickQuestionAttachments({
@@ -158,13 +160,33 @@ export function QuestionAttachments(props: {
       Dialog.alert(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
     }
   };
+  const attachRecentPhotos = async (items: ReadonlyArray<RecentPhotoItem>) => {
+    const scope = pickerScope.current;
+    const picked = await settlePromise(async () => {
+      const result = await attachQuestionRecentPhotos({
+        key,
+        items,
+        isActive: () => scope.active,
+        append: (attachments) => append(key, attachments),
+      });
+      if (result.error || result.rejected > 0)
+        Dialog.alert(gt("Could not attach file"), result.error ?? gt("Too many attachments."));
+    });
+    if (AsyncResult.isFailure(picked)) {
+      const error = squashAtomCommandFailure(picked);
+      Dialog.alert(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
+    }
+  };
   return (
     <View className="gap-2">
       {canAttach ? (
         <ComposerAttachmentButton
           disabled={props.disabled}
           supportsFiles
+          remainingSlots={Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachments.length)}
           onPickMedia={() => pick("media")}
+          onPickVideos={() => pick("videos")}
+          onAttachRecentPhotos={attachRecentPhotos}
           onTakePhoto={() => pick("camera")}
           onPickFiles={() => pick("files")}
         />

@@ -37,8 +37,6 @@ import {
   readSelectedEffortValue,
 } from "./threadExecution.ts";
 
-export const MAX_VISIBLE_INLINE_SUBAGENTS = 4;
-
 export type ThreadSubagentDisplayStatus =
   | "running"
   | "needs_user"
@@ -118,7 +116,16 @@ export interface ThreadSubagentRowsSummary {
   readonly runningCount: number;
   readonly needsUserCount: number;
   readonly failedCount: number;
+  readonly completedCount: number;
+  readonly stoppedCount: number;
   readonly firstActive: ThreadSubagentRowModel | null;
+}
+
+export interface ThreadSubagentBarSummary {
+  readonly title: string;
+  readonly statusSummary: string;
+  readonly tone: ThreadSubagentDisplayStatus;
+  readonly elapsedAgent: ThreadSubagentRowModel["elapsedAgent"] | null;
 }
 
 interface ProviderDisplayEntry {
@@ -769,6 +776,8 @@ export function summarizeThreadSubagentRows(
   let runningCount = 0;
   let needsUserCount = 0;
   let failedCount = 0;
+  let completedCount = 0;
+  let stoppedCount = 0;
   let firstActive: ThreadSubagentRowModel | null = null;
   for (const row of rows) {
     if (row.statusKind === "running") {
@@ -779,6 +788,10 @@ export function summarizeThreadSubagentRows(
       if (firstActive === null) firstActive = row;
     } else if (row.statusKind === "failed") {
       failedCount += 1;
+    } else if (row.statusKind === "completed") {
+      completedCount += 1;
+    } else {
+      stoppedCount += 1;
     }
   }
   return {
@@ -786,6 +799,94 @@ export function summarizeThreadSubagentRows(
     runningCount,
     needsUserCount,
     failedCount,
+    completedCount,
+    stoppedCount,
     firstActive,
+  };
+}
+
+export function formatThreadSubagentBarSummary(
+  rows: ReadonlyArray<ThreadSubagentRowModel>,
+  resolve: MFunctionType = mFallback,
+): ThreadSubagentBarSummary {
+  const first = rows[0];
+  if (rows.length === 1 && first !== undefined) {
+    return {
+      title: first.title,
+      statusSummary: first.statusLabel,
+      tone: first.statusKind,
+      elapsedAgent: first.elapsedAgent,
+    };
+  }
+  const summary = summarizeThreadSubagentRows(rows);
+  const parts: string[] = [];
+  if (summary.needsUserCount > 0) {
+    parts.push(
+      resolve(
+        msg("{count} needs you", {
+          count: summary.needsUserCount,
+          $context: "subagent summary bar count",
+        }),
+      ),
+    );
+  }
+  if (summary.runningCount > 0) {
+    parts.push(
+      resolve(
+        msg("{count} running", {
+          count: summary.runningCount,
+          $context: "subagent summary bar count",
+        }),
+      ),
+    );
+  }
+  if (summary.failedCount > 0) {
+    parts.push(
+      resolve(
+        msg("{count} failed", {
+          count: summary.failedCount,
+          $context: "subagent summary bar count",
+        }),
+      ),
+    );
+  }
+  if (summary.completedCount > 0) {
+    parts.push(
+      resolve(
+        msg("{count} completed", {
+          count: summary.completedCount,
+          $context: "subagent summary bar count",
+        }),
+      ),
+    );
+  }
+  if (summary.stoppedCount > 0) {
+    parts.push(
+      resolve(
+        msg("{count} stopped", {
+          count: summary.stoppedCount,
+          $context: "subagent summary bar count",
+        }),
+      ),
+    );
+  }
+  const tone: ThreadSubagentDisplayStatus =
+    summary.needsUserCount > 0
+      ? "needs_user"
+      : summary.runningCount > 0
+        ? "running"
+        : summary.failedCount > 0
+          ? "failed"
+          : (first?.statusKind ?? "completed");
+  return {
+    title: resolve(
+      msg("{count, plural, one {{count} subagent} other {{count} subagents}}", {
+        count: summary.total,
+        $context: "subagent summary bar title",
+      }),
+    ),
+    statusSummary: parts.join(" · "),
+    tone,
+    elapsedAgent: summary.firstActive?.elapsedAgent ?? null,
   };
 }

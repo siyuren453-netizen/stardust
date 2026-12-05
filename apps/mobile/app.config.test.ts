@@ -338,6 +338,7 @@ it("uses Glimmer Chinese permission and widget copy under Glimmer builds while p
   const glimmerAudio = findPluginEntry(glimmerConfig.plugins, "expo-audio");
   const glimmerCamera = findPluginEntry(glimmerConfig.plugins, "expo-camera");
   const glimmerPicker = findPluginEntry(glimmerConfig.plugins, "expo-image-picker");
+  const glimmerMediaLibrary = findPluginEntry(glimmerConfig.plugins, "expo-media-library");
   const glimmerWidgets = findPluginEntry(glimmerConfig.plugins, "expo-widgets");
 
   expect(
@@ -355,6 +356,21 @@ it("uses Glimmer Chinese permission and widget copy under Glimmer builds while p
       ? (glimmerPicker[1] as { microphonePermission?: string }).microphonePermission
       : undefined,
   ).toContain("微光");
+  expect(
+    Array.isArray(glimmerMediaLibrary)
+      ? (glimmerMediaLibrary[1] as {
+          photosPermission?: string;
+          savePhotosPermission?: boolean;
+          preventAutomaticLimitedAccessAlert?: boolean;
+          granularPermissions?: string[];
+        })
+      : undefined,
+  ).toMatchObject({
+    photosPermission: expect.stringContaining("微光"),
+    savePhotosPermission: false,
+    preventAutomaticLimitedAccessAlert: true,
+    granularPermissions: ["photo"],
+  });
 
   const glimmerWidgetList = Array.isArray(glimmerWidgets)
     ? ((

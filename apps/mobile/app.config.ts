@@ -450,6 +450,17 @@ const config: ExpoConfig = {
       },
     ],
     [
+      "expo-media-library",
+      {
+        photosPermission: isGlimmerBrand
+          ? "允许微光访问你的相册，以便在聊天时快速预览和选择最近照片。"
+          : "Allow T3 Code to access your photos so you can preview and attach recent photos.",
+        savePhotosPermission: false,
+        preventAutomaticLimitedAccessAlert: true,
+        granularPermissions: ["photo"],
+      },
+    ],
+    [
       "expo-splash-screen",
       {
         image: assets.splashIcon,

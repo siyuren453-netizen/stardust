@@ -701,6 +701,114 @@ export async function pickComposerMedia(input: {
   });
 }
 
+export async function pickComposerVideos(input: {
+  readonly existingCount: number;
+  readonly maxVideoBytes?: number;
+  readonly acceptSelection?: () => boolean;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly error: string | null;
+}> {
+  if (input.maxVideoBytes === undefined) {
+    return {
+      attachments: [],
+      error: m(msg("Video attachments are unavailable here.")),
+    };
+  }
+  const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  if (remainingSlots <= 0) {
+    return {
+      attachments: [],
+      error: m(
+        msg("You can attach up to {max} attachments per message.", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      ),
+    };
+  }
+
+  let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
+  try {
+    imagePicker = await loadImagePicker();
+  } catch (error) {
+    return {
+      attachments: [],
+      error: errorDisplayMessage(error, m) ?? m(msg("The photo library is unavailable right now.")),
+    };
+  }
+
+  const endHandoff = beginForegroundHandoff();
+  let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
+  try {
+    result = await imagePicker.launchImageLibraryAsync({
+      mediaTypes: ["videos"],
+      allowsMultipleSelection: true,
+      selectionLimit: remainingSlots,
+      base64: false,
+      quality: 1,
+      shouldDownloadFromNetwork: true,
+    });
+  } catch (error) {
+    return {
+      attachments: [],
+      error: errorDisplayMessage(error, m) ?? m(msg("Could not open the photo library.")),
+    };
+  } finally {
+    endHandoff();
+  }
+
+  if (result.canceled || input.acceptSelection?.() === false) {
+    return {
+      attachments: [],
+      error: null,
+    };
+  }
+
+  return processImagePickerAssets({
+    assets: result.assets,
+    remainingSlots,
+    maxVideoBytes: input.maxVideoBytes,
+  });
+}
+
+export async function attachComposerMediaAssets(input: {
+  readonly assets: ReadonlyArray<{
+    readonly uri: string;
+    readonly fileName?: string | null;
+    readonly mimeType?: string | null;
+    readonly width?: number | null;
+    readonly height?: number | null;
+  }>;
+  readonly existingCount: number;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly error: string | null;
+}> {
+  const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  if (remainingSlots <= 0) {
+    return {
+      attachments: [],
+      error: m(
+        msg("You can attach up to {max} attachments per message.", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      ),
+    };
+  }
+
+  return processImagePickerAssets({
+    assets: input.assets.map((asset) => ({
+      uri: asset.uri,
+      type: "image" as const,
+      fileName: asset.fileName ?? undefined,
+      mimeType: asset.mimeType ?? undefined,
+      width: asset.width ?? 0,
+      height: asset.height ?? 0,
+    })),
+    remainingSlots,
+  });
+}
+
 function mimeTypeFromUri(uri: string): string {
   const ext = uri.split(".").pop()?.toLowerCase();
   switch (ext) {

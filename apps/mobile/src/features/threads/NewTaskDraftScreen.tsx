@@ -611,6 +611,8 @@ export function NewTaskDraftScreen(props: {
 
   const {
     onPickDraftMedia: handlePickMedia,
+    onPickDraftVideos: handlePickVideos,
+    onAttachRecentPhotos: handleAttachRecentPhotos,
     onTakeDraftPhoto: handleTakePhoto,
     onPickDraftFiles: handlePickFiles,
     onNativePasteImages: handleNativePasteImages,
@@ -1210,6 +1212,8 @@ export function NewTaskDraftScreen(props: {
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
         onChangeDraftMessage={flow.setPrompt}
         onPickDraftMedia={handlePickMedia}
+        onPickDraftVideos={handlePickVideos}
+        onAttachRecentPhotos={handleAttachRecentPhotos}
         onTakeDraftPhoto={handleTakePhoto}
         onPickDraftFiles={handlePickFiles}
         onNativePasteImages={handleNativePasteImages}

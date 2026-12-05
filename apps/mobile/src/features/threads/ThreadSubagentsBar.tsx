@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadSubagentRows,
-  MAX_VISIBLE_INLINE_SUBAGENTS,
+  formatThreadSubagentBarSummary,
   type ThreadSubagentDisplayStatus,
   type ThreadSubagentModelLabelFormatter,
   type ThreadSubagentRowModel,
@@ -483,44 +483,45 @@ export interface ThreadSubagentsBarProps {
 
 export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
   const gt = useGT();
+  const resolveMessages = useMessages();
   const threadKey = `${props.environmentId}:${props.threadId}`;
   const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
 
   if (props.rows.length === 0) return null;
 
   const expanded = expandedForKey === threadKey;
-  const hasOverflow = props.rows.length > MAX_VISIBLE_INLINE_SUBAGENTS;
-  const visibleRows =
-    expanded || !hasOverflow ? props.rows : props.rows.slice(0, MAX_VISIBLE_INLINE_SUBAGENTS);
-  const hiddenCount = props.rows.length - visibleRows.length;
+  const barSummary = formatThreadSubagentBarSummary(props.rows, resolveMessages);
+  const previewRows = props.rows.slice(0, 3);
 
-  const listContent = visibleRows.map((row, index) => {
-    const target = props.resolveRowTarget(row);
-    const openHint =
-      target === null
-        ? undefined
-        : target.linked === undefined
-          ? gt("Opens this agent's thread")
-          : gt("Opens a read-only view of this agent's thread on {label}", {
-              label: target.linked.label,
-            });
-    return (
-      <View key={row.id}>
-        {index > 0 ? (
-          <View className="bg-separator" style={{ height: StyleSheet.hairlineWidth }} />
-        ) : null}
-        <ThreadSubagentRowCard
-          row={row}
-          appearance={props.appearance}
-          canOpen={target !== null}
-          openHint={openHint}
-          onOpen={() => props.onOpenRow(row)}
-          onStop={props.onStopRow}
-          isStopping={props.isRowStopping(row)}
-        />
-      </View>
-    );
-  });
+  const listContent = expanded
+    ? props.rows.map((row, index) => {
+        const target = props.resolveRowTarget(row);
+        const openHint =
+          target === null
+            ? undefined
+            : target.linked === undefined
+              ? gt("Opens this agent's thread")
+              : gt("Opens a read-only view of this agent's thread on {label}", {
+                  label: target.linked.label,
+                });
+        return (
+          <View key={row.id}>
+            {index > 0 ? (
+              <View className="bg-separator" style={{ height: StyleSheet.hairlineWidth }} />
+            ) : null}
+            <ThreadSubagentRowCard
+              row={row}
+              appearance={props.appearance}
+              canOpen={target !== null}
+              openHint={openHint}
+              onOpen={() => props.onOpenRow(row)}
+              onStop={props.onStopRow}
+              isStopping={props.isRowStopping(row)}
+            />
+          </View>
+        );
+      })
+    : null;
 
   return (
     <View
@@ -529,44 +530,61 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
       className="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-composer-border bg-composer-surface"
       style={{ borderWidth: StyleSheet.hairlineWidth }}
     >
-      {expanded && hasOverflow ? (
-        <ScrollView
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          style={{ maxHeight: EXPANDED_LIST_MAX_HEIGHT }}
+      <Pressable
+        testID="thread-subagents-toggle"
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setExpandedForKey(expanded ? null : threadKey);
+        }}
+        className="flex-row items-center gap-2 px-3 py-2 active:opacity-75"
+      >
+        <View className="flex-row items-center">
+          {previewRows.map((row, index) => (
+            <View key={row.id} style={index > 0 ? { marginLeft: -6 } : undefined}>
+              <ThreadSubagentStaticAvatar row={row} appearance={props.appearance} />
+            </View>
+          ))}
+        </View>
+        <AppText
+          numberOfLines={1}
+          className="min-w-0 flex-1 font-t3-medium text-[13px] leading-[17px] text-foreground"
         >
-          {listContent}
-        </ScrollView>
-      ) : (
-        <View>{listContent}</View>
-      )}
-      {hasOverflow ? (
-        <Pressable
-          testID="thread-subagents-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setExpandedForKey(expanded ? null : threadKey);
-          }}
-          className="flex-row items-center justify-center gap-1 border-t border-separator px-3 py-1.5 active:opacity-70"
-          style={{ borderTopWidth: StyleSheet.hairlineWidth }}
-        >
-          <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-            {expanded
-              ? gt("Show less", { $context: "subagent list collapse" })
-              : gt("{count} more", {
-                  count: hiddenCount,
-                  $context: "subagent list collapsed overflow",
-                })}
+          {barSummary.title}
+        </AppText>
+        <View className="shrink-0 flex-row items-center gap-1.5">
+          <AppText
+            textRole="micro"
+            numberOfLines={1}
+            className={cn("shrink-0 font-t3-medium", STATUS_TEXT_CLASS[barSummary.tone])}
+          >
+            {barSummary.statusSummary}
           </AppText>
+          {barSummary.elapsedAgent ? (
+            <MobileSubagentElapsed elapsedAgent={barSummary.elapsedAgent} />
+          ) : null}
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}
-            size={10}
+            size={11}
             tintColorClassName="accent-icon-muted"
             type="monochrome"
           />
-        </Pressable>
+        </View>
+      </Pressable>
+      {expanded ? (
+        <View
+          className="border-t border-separator"
+          style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+        >
+          <ScrollView
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: EXPANDED_LIST_MAX_HEIGHT }}
+          >
+            {listContent}
+          </ScrollView>
+        </View>
       ) : null}
     </View>
   );

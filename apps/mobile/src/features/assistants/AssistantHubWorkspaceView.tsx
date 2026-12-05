@@ -27,6 +27,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ThreadId,
   type AssistantPreset,
   type ChatAttachment,
@@ -2861,7 +2862,13 @@ export function MobileAssistantConversationView(props: {
             <ComposerAttachmentButton
               disabled={sending || operateDenied}
               supportsFiles={capabilities?.fileAttachments !== undefined}
+              remainingSlots={Math.max(
+                0,
+                PROVIDER_SEND_TURN_MAX_ATTACHMENTS - draft.attachments.length,
+              )}
               onPickMedia={attachmentActions.onPickDraftMedia}
+              onPickVideos={attachmentActions.onPickDraftVideos}
+              onAttachRecentPhotos={attachmentActions.onAttachRecentPhotos}
               onTakePhoto={attachmentActions.onTakeDraftPhoto}
               onPickFiles={attachmentActions.onPickDraftFiles}
             />

@@ -1,76 +1,63 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { useState } from "react";
+import { Keyboard, Pressable } from "react-native";
 
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import type { RecentPhotoItem } from "../../lib/recentPhotos";
+import { ComposerAttachmentSheet } from "./ComposerAttachmentSheet";
 
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles: boolean;
+  readonly remainingSlots?: number;
   readonly onPickMedia: () => Promise<void>;
+  readonly onPickVideos?: () => Promise<void>;
   readonly onTakePhoto?: () => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
+  readonly onAttachRecentPhotos?: (items: ReadonlyArray<RecentPhotoItem>) => Promise<void>;
 }) {
   const gt = useGT();
   const { scale } = useAndroidControlSizing();
-  const photoIconSize = Math.round((props.size === "large" ? 22 : 19) * scale);
-  const cameraIconSize = Math.round((props.size === "large" ? 21 : 18) * scale);
-  const hasCameraButton = props.onTakePhoto !== undefined;
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const plusIconSize = Math.round((props.size === "large" ? 22 : 20) * scale);
 
   return (
-    <View className="flex-row items-center">
-      {props.onTakePhoto ? (
-        <Pressable
-          accessibilityLabel={gt("Take photo")}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: props.disabled }}
-          className="h-[44px] w-[36px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
-          hitSlop={4}
-          disabled={props.disabled}
-          onPress={() => void props.onTakePhoto?.()}
-        >
-          <SymbolView
-            name="camera"
-            size={cameraIconSize}
-            weight="regular"
-            tintColorClassName="accent-icon"
-            type="monochrome"
-          />
-        </Pressable>
-      ) : null}
+    <>
       <Pressable
-        accessibilityLabel={gt("Photo Library")}
-        accessibilityHint={props.supportsFiles ? gt("Choose Files") : undefined}
+        accessibilityLabel={gt("Add attachment")}
         accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled }}
-        className={
-          hasCameraButton
-            ? "h-[44px] w-[36px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
-            : "size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
-        }
+        accessibilityState={{ disabled: props.disabled, expanded: sheetOpen }}
+        className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
         hitSlop={4}
         disabled={props.disabled}
-        onPress={() => void props.onPickMedia()}
-        onLongPress={
-          props.supportsFiles
-            ? () => {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                void props.onPickFiles();
-              }
-            : undefined
-        }
-        delayLongPress={320}
+        onPress={() => {
+          Keyboard.dismiss();
+          void Haptics.selectionAsync();
+          setSheetOpen(true);
+        }}
       >
         <SymbolView
-          name="photo"
-          size={photoIconSize}
-          weight="regular"
+          name="plus"
+          size={plusIconSize}
+          weight="medium"
           tintColorClassName="accent-icon"
           type="monochrome"
         />
       </Pressable>
-    </View>
+      <ComposerAttachmentSheet
+        open={sheetOpen}
+        supportsFiles={props.supportsFiles}
+        remainingSlots={props.remainingSlots}
+        onClose={() => setSheetOpen(false)}
+        onPickMedia={props.onPickMedia}
+        onPickVideos={props.onPickVideos}
+        onTakePhoto={props.onTakePhoto}
+        onPickFiles={props.onPickFiles}
+        onAttachRecentPhotos={props.onAttachRecentPhotos}
+      />
+    </>
   );
 }

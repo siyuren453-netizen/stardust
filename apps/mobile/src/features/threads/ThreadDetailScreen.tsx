@@ -5,6 +5,7 @@ import {
   localizeReasoningEffortLabel,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
+import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useMemo } from "react";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -370,6 +371,8 @@ export interface ThreadDetailScreenProps {
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftVideos?: () => Promise<void>;
+  readonly onAttachRecentPhotos?: (items: ReadonlyArray<RecentPhotoItem>) => Promise<void>;
   readonly onTakeDraftPhoto?: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
@@ -2765,6 +2768,8 @@ function ThreadDetailBody(
                         bottomInset={composerBottomInset}
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}
+                        onPickDraftVideos={props.onPickDraftVideos}
+                        onAttachRecentPhotos={props.onAttachRecentPhotos}
                         onTakeDraftPhoto={props.onTakeDraftPhoto}
                         onPickDraftFiles={props.onPickDraftFiles}
                         onNativePasteImages={props.onNativePasteImages}

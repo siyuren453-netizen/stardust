@@ -8,14 +8,17 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
+  attachComposerMediaAssets,
   convertPastedImagesToAttachments,
   createPastedTextComposerAttachment,
   pickComposerFiles,
   pickComposerMedia,
+  pickComposerVideos,
   removePersistedComposerAttachmentFile,
   takeComposerPhoto,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import { resolveRecentPhotoFiles, type RecentPhotoItem } from "../lib/recentPhotos";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
@@ -76,6 +79,55 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+      });
+      report(
+        m(msg("Could not attach photo or video")),
+        result.error,
+        await append(key, signal, result.attachments, insertion),
+      );
+    });
+  };
+  const onPickDraftVideos = async () => {
+    const key = props.draftKey;
+    if (!key || props.locked) return;
+    const maxVideoBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    if (maxVideoBytes === undefined) {
+      Dialog.alert(
+        m(msg("Could not attach photo or video")),
+        m(msg("Video attachments are unavailable here.")),
+      );
+      return;
+    }
+    const insertion = captureComposerDraftInsertion(key);
+    await withDraftOperation(key, async (signal) => {
+      const result = await pickComposerVideos({
+        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        maxVideoBytes,
+      });
+      report(
+        m(msg("Could not attach photo or video")),
+        result.error,
+        await append(key, signal, result.attachments, insertion),
+      );
+    });
+  };
+  const onAttachRecentPhotos = async (items: ReadonlyArray<RecentPhotoItem>) => {
+    const key = props.draftKey;
+    if (!key || props.locked || items.length === 0) return;
+    const insertion = captureComposerDraftInsertion(key);
+    await withDraftOperation(key, async (signal) => {
+      const resolved = await resolveRecentPhotoFiles(items);
+      if (resolved.length === 0) {
+        report(
+          m(msg("Could not attach photo or video")),
+          m(msg("Could not read the selected photos.")),
+          0,
+        );
+        return;
+      }
+      const result = await attachComposerMediaAssets({
+        assets: resolved,
+        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -178,6 +230,8 @@ export function useComposerAttachmentActions(props: {
   };
   return {
     onPickDraftMedia,
+    onPickDraftVideos,
+    onAttachRecentPhotos,
     onTakeDraftPhoto,
     onPickDraftFiles,
     onNativePasteImages,

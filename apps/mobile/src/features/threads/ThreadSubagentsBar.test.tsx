@@ -376,6 +376,19 @@ describe("ThreadSubagentsBar (mobile)", () => {
         );
       });
 
+      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
+      const toggle = container.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-subagents-toggle"]',
+      );
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle?.textContent).toContain("2 subagents");
+
+      await act(() => {
+        toggle!.click();
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+
       const rows = container.querySelectorAll('[data-testid^="thread-subagent-row-"]');
       expect(rows).toHaveLength(2);
       expect(container.textContent).toContain("排查底部遮挡");
@@ -420,7 +433,7 @@ describe("ThreadSubagentsBar (mobile)", () => {
     }
   });
 
-  it("collapses subagents past 4 rows and toggles expansion", async () => {
+  it("starts collapsed to a single summary bar and toggles all subagents on tap", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const subagents = Array.from({ length: 6 }, (_, index) =>
       makeSubagent({
@@ -437,12 +450,12 @@ describe("ThreadSubagentsBar (mobile)", () => {
         root.render(<Harness subagents={subagents} runs={[makeRun("run-1", 1, "running")]} />);
       });
 
-      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(4);
+      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
       const toggle = container.querySelector<HTMLButtonElement>(
         '[data-testid="thread-subagents-toggle"]',
       );
       expect(toggle).not.toBeNull();
-      expect(toggle?.textContent).toContain("2 more");
+      expect(toggle?.textContent).toContain("6 subagents");
       expect(toggle?.getAttribute("aria-expanded")).toBe("false");
 
       await act(() => {
@@ -450,13 +463,13 @@ describe("ThreadSubagentsBar (mobile)", () => {
       });
       expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(6);
       expect(container.textContent).toContain("并行检查 6");
-      expect(toggle?.textContent).toContain("Show less");
       expect(toggle?.getAttribute("aria-expanded")).toBe("true");
 
       await act(() => {
         toggle!.click();
       });
-      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(4);
+      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();
@@ -507,6 +520,12 @@ describe("ThreadSubagentsBar (mobile)", () => {
       });
       expect(container.querySelector('[data-testid="thread-subagents-bar"]')).not.toBeNull();
       expect(container.textContent).toContain("Completed");
+      const toggle = container.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-subagents-toggle"]',
+      );
+      await act(() => {
+        toggle!.click();
+      });
       expect(container.textContent).toContain("已核对 12 条中文文案");
 
       await act(() => {
