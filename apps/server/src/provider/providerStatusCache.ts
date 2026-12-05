@@ -77,9 +77,14 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  // Antigravity restores options from its profile once the passive probe verifies the version.
+  const cachedModels =
+    input.cachedProvider.driver === "antigravity"
+      ? input.cachedProvider.models.map((model) => ({ ...model, capabilities: null }))
+      : input.cachedProvider.models;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: mergeProviderModels(input.fallbackProvider.models, cachedModels),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,

@@ -384,7 +384,14 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const antigravityVersionChanged =
+    nextProvider.driver === ProviderDriverKind.make("antigravity") &&
+    nextProvider.version !== null &&
+    nextProvider.version !== previousProvider.version;
+  const previousModels = antigravityVersionChanged
+    ? previousProvider.models.map((model) => ({ ...model, capabilities: null }))
+    : previousProvider.models;
+  const models = mergeProviderModels(nextProvider, previousModels, nextProvider.models);
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
