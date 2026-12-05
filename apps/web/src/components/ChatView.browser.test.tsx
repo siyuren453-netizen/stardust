@@ -404,9 +404,6 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   if (!page.getByRole("region", { name: "Thread details" }).query()) {
     await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
   }
-  await userEvent.click(
-    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
-  );
   await expect
     .element(
       page.getByRole("region", { name: "Thread details" }).getByRole("link", {
