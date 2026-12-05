@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="agent_notification_activity">任务动态</string>
+  <string name="agent_notification_alert_channel">任务提醒</string>
+  <string name="agent_notification_activity_channel">任务进度</string>
+  <string name="agent_notification_dismiss">关闭</string>
+  <string name="agent_notification_open">打开</string>
+  <string name="agent_notification_approve">批准</string>
+  <string name="agent_notification_answer">回复</string>
+  <string name="agent_notification_connecting">连接中</string>
+  <string name="agent_notification_working">进行中</string>
+  <string name="agent_notification_approval">待批准</string>
+  <string name="agent_notification_input">待回复</string>
+  <string name="agent_notification_waiting">等待更新</string>
+  <string name="agent_notification_done">已完成</string>
+  <string name="agent_notification_failed">失败</string>
+  <string name="agent_notification_active">进行中</string>
+  <string name="agent_notification_all_finished">任务已结束</string>
+  <string name="agent_notification_failed_count">%1$d 个任务失败</string>
+  <string name="agent_notification_working_count">%1$d 个任务进行中</string>
+  <string name="agent_notification_finished_failed_count">任务已结束，%1$d 个失败</string>
+  <string name="agent_notification_active_count">%1$d 个进行中</string>
+  <string name="agent_notification_thread_count">%1$d 个任务</string>
+  <string name="agent_notification_live_count">%1$s 个进行中</string>
+  <plurals name="agent_notification_needs_you">
+    <item quantity="other">%1$d 个任务需要你处理</item>
+  </plurals>
+</resources>

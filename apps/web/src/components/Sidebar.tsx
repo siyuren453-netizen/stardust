@@ -2079,8 +2079,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: didArchive ? "Thread archived, but navigation failed" : "Failed to archive thread",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: didArchive
+            ? m(msg("Thread archived, but navigation failed"))
+            : m(msg("Failed to archive thread")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
       );
     }
@@ -2104,8 +2106,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to stop thread",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: m(msg("Failed to stop thread")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
           }),
         );
       }

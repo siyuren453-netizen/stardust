@@ -374,6 +374,16 @@ describe("Android delivery routing", () => {
     expect(
       FcmDeliveries.androidAlertForAggregate({
         ...input,
+        preferences: { ...preferences, locale: "zh" },
+      }),
+    ).toMatchObject({
+      alert_id: alert?.alert_id,
+      alert_title: "2 个任务已结束",
+      alert_body: "Fix notifications、Second thread",
+    });
+    expect(
+      FcmDeliveries.androidAlertForAggregate({
+        ...input,
         nextAggregate: {
           ...input.nextAggregate,
           activities: input.nextAggregate.activities.toReversed(),
@@ -405,10 +415,10 @@ describe("Android delivery routing", () => {
       FcmDeliveries.androidAlertForAggregate({
         previousAggregate: aggregateFor([alreadyWaiting, other]),
         nextAggregate: aggregateFor([alreadyWaiting, { ...other, phase: "waiting_for_input" }]),
-        preferences,
+        preferences: { ...preferences, locale: "zh-CN" },
         nowMs: 0,
       }),
-    ).toMatchObject({ alert_title: "Second thread", alert_body: "Input: Project" });
+    ).toMatchObject({ alert_title: "Second thread", alert_body: "待回复：Project" });
   });
 
   it("keeps notification groups distinct when identifiers contain slashes", () => {

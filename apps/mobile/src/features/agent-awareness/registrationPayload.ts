@@ -18,6 +18,7 @@ export function makeRelayDeviceRegistrationRequest(
     readonly pushToken?: string;
     readonly pushToStartToken?: string;
     readonly notificationsEnabled: boolean;
+    readonly locale: string;
     readonly preferences: Preferences;
   } & (
     | { readonly platform?: "ios"; readonly iosMajorVersion: number }
@@ -47,6 +48,7 @@ export function makeRelayDeviceRegistrationRequest(
     ...(input.pushToken ? { pushToken: input.pushToken } : {}),
     ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
     preferences: {
+      locale: input.locale,
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       notifyOnApproval: true,

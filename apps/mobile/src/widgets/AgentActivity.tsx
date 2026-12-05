@@ -45,7 +45,7 @@ export interface AgentActivityRowProps {
 
 /**
  * Copy for the widget extension, which runs without the app's catalogs. Count-keyed tables hold
- * one string per count. Live Activities updated by push have none and fall back to English.
+ * one string per count. Older push payloads omit this field.
  */
 export interface AgentActivityText {
   readonly outOfDate: string;

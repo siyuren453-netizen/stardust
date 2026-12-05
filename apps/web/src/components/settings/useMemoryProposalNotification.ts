@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { readUiLocale, uiText } from "../../i18n";
+import { uiText } from "../../i18n";
 import { useEffect, useRef } from "react";
 import { useEnvironments } from "../../state/environments";
 import { toastManager } from "../ui/toast";
@@ -24,7 +24,7 @@ export function useMemoryProposalNotification() {
         title: uiText("New memory proposal to review"),
         description: uiText("Models receive approved memories only."),
         actionProps: {
-          children: readUiLocale() === "zh-CN" ? "去审核" : "Review",
+          children: uiText("Review proposal"),
           onClick: () => {
             toastManager.close(id);
             void navigate({ to: "/settings/memory" });

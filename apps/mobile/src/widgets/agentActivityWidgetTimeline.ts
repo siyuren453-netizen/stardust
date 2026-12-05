@@ -64,6 +64,33 @@ export function agentActivityText(
   };
 }
 
+export function localizeAgentActivity(aggregate: AgentActivityProps, resolve: MessageResolver = m) {
+  const text = agentActivityText(
+    Math.max(aggregate.activeCount, aggregate.activities.length),
+    resolve,
+  );
+  const status = {
+    starting: resolve(msg("Connecting", { $context: "agent status" })),
+    running: resolve(msg("Working", { $context: "agent work status" })),
+    waiting_for_approval: text.approval,
+    waiting_for_input: text.input,
+    completed: text.done,
+    failed: text.failed,
+    stale: text.outOfDate,
+  };
+  return {
+    ...aggregate,
+    text,
+    subtitle:
+      aggregate.activeCount > 0
+        ? resolve(msg("Agent work in progress"))
+        : aggregate.activities.some((row) => row.phase === "failed")
+          ? text.workFailed
+          : text.workCompleted,
+    activities: aggregate.activities.map((row) => ({ ...row, status: status[row.phase] })),
+  };
+}
+
 export function agentActivityWidgetTimeline(
   source: AgentActivityWidgetSource,
   now: number,
@@ -90,14 +117,7 @@ export function agentActivityWidgetTimeline(
   }
 
   const { aggregate } = source;
-  const props: AgentActivityProps = {
-    text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
-  };
+  const props = localizeAgentActivity(aggregate, resolve);
   const hasInFlightRows = props.activities.some(
     (row) => row.phase !== "completed" && row.phase !== "failed",
   );

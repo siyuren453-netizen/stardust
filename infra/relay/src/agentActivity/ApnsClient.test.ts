@@ -63,6 +63,7 @@ describe("ApnsClient", () => {
         token: "token",
         state,
         alert: { title: "Thread", body: "Approval: Project" },
+        locale: "zh",
         nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
         nowIso: DateTime.formatIso(now),
       });
@@ -71,6 +72,7 @@ describe("ApnsClient", () => {
       expect(request.payload).toMatchObject({
         aps: {
           event: "update",
+          "content-state": { props: expect.stringContaining('"status":"进行中"') },
           alert: {
             title: "Thread",
             body: "Approval: Project",

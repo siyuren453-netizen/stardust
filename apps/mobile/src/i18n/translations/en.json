@@ -6047,5 +6047,22 @@
   "ad208e3e32c85029": "Hide all",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "4d080e910743a394": "Working",
+  "811daa87d1c8095f": "This example only changes local catalog state.",
+  "bf5602410d695db3": "Discard",
+  "bf22bab52df50316": "This action could not finish. Try again.",
+  "7875c196da295586": "Example alert",
+  "57a2093baeb0a4dc": "Choose an action.",
+  "5e419f53c3b28604": "More information",
+  "c7c27282ae3d61e2": "This second alert stays open.",
+  "7de0d8edef5b50bc": "Rename example",
+  "69ba5155e6e2ef95": "Rename",
+  "776fd8baa5970001": "Changes are ready to review.",
+  "a6caa48b22f6f702": "Delete {name}?",
+  "45c18b5ff9123fdd": "This custom API and its models will disappear from the model picker on {environment}. Your existing conversations will be kept.",
+  "ccb3295ad496cc00": "{status}: {project}",
+  "32911eab9202ff22": "Review",
+  "263191544791695c": "Active",
+  "74cb97701ebe705e": "{status}: {thread} · {project}"
 }

@@ -11,6 +11,7 @@ import type {
   AgentActivityProps,
   AgentActivityRowProps,
 } from "../../widgets/AgentActivity";
+import { localizeAgentActivity } from "../../widgets/agentActivityWidgetTimeline";
 
 const SHOWCASE_AGENT_ACTIVITY_ROWS = [
   { threadId: "pocket-command-center", phase: "waiting_for_approval", minutesAgo: 1 },
@@ -83,7 +84,7 @@ function showcaseAgentAlert(activity: AgentActivityProps) {
   if (!row) return null;
   return {
     title: row.threadTitle,
-    body: `${row.status}: ${row.projectTitle}`,
+    body: m(msg("{status}: {project}", { status: row.status, project: row.projectTitle })),
     path: row.deepLink,
     environmentId: row.environmentId,
     threadId: row.threadId,
@@ -98,18 +99,35 @@ export function showcaseAndroidActivityData(
   const attentionCount = activity.activities.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   ).length;
-  const hero = activity.activities[0];
-  const alert = showcaseAgentAlert(activity);
+  const localized = localizeAgentActivity(activity);
+  const hero = localized.activities[0];
+  const alert = showcaseAgentAlert(localized);
   return {
     t3_kind: "agent_activity",
     updated_at: String(now),
     active: String(activity.activeCount > 0),
-    activity_chip: attentionCount > 0 ? "Review" : "Active",
-    activity_title: `${activity.activeCount} active agents · ${attentionCount} need attention`,
+    activity_chip:
+      attentionCount > 0
+        ? m(msg("Review", { $context: "agent activity chip" }))
+        : m(msg("Active", { $context: "agent activity chip" })),
+    activity_title: [
+      localized.text.activeAgents[activity.activeCount],
+      localized.text.needAttention[attentionCount],
+    ]
+      .filter(Boolean)
+      .join(" · "),
     activity_phase: hero?.phase ?? "",
     activity_active_count: String(activity.activeCount),
     activity_attention_count: String(attentionCount),
-    activity_body: hero ? `${hero.status}: ${hero.threadTitle} · ${hero.projectTitle}` : "",
+    activity_body: hero
+      ? m(
+          msg("{status}: {thread} · {project}", {
+            status: hero.status,
+            thread: hero.threadTitle,
+            project: hero.projectTitle,
+          }),
+        )
+      : "",
     ...Object.fromEntries(
       activity.activities.map((row, index) => [
         `activity_line_${index}`,

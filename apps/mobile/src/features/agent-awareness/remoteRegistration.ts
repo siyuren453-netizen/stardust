@@ -25,7 +25,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { m } from "../../i18n/messages";
+import { getActiveLocale, m } from "../../i18n/messages";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -38,6 +38,7 @@ import {
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
 import {
   agentActivityText,
+  localizeAgentActivity,
   type AgentActivityWidgetSource,
 } from "../../widgets/agentActivityWidgetTimeline";
 import { publishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget";
@@ -377,6 +378,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.platform,
     body.iosMajorVersion,
     body.androidApiLevel,
+    body.preferences.locale,
     body.preferences.notificationsEnabled,
     body.preferences.liveActivitiesEnabled,
     body.preferences.notifyOnApproval,
@@ -676,8 +678,13 @@ function startPendingDeviceRegistration(): void {
   })();
 }
 
-function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: string): void {
+function enqueueDeviceRegistration(
+  input: DeviceRegistrationInput,
+  context: string,
+  refresh = false,
+): void {
   if (
+    !refresh &&
     activeDeviceRegistration &&
     !registrationAddsInformation(activeDeviceRegistration.input, input)
   ) {
@@ -691,6 +698,15 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
       }
     : { input, context };
   startPendingDeviceRegistration();
+}
+
+export function syncAgentAwarenessLocale(): void {
+  if (!relayTokenProvider || !relayTokenProviderIdentity) return;
+  enqueueDeviceRegistration({}, "notification language registration failed", true);
+  runRegistrationInBackground(
+    refreshActiveLiveActivityRemoteRegistration(),
+    "agent activity language refresh failed",
+  );
 }
 
 const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
@@ -728,11 +744,13 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
     input.preferencesOverride,
   );
   if (expectedGeneration !== deviceRegistrationGeneration) return;
+  const locale = getActiveLocale();
   if (relayTokenProvider && relayTokenProviderIdentity) {
     configureAndroidAgentNotifications(
       deviceId,
       relayTokenProviderIdentity,
       preferences.liveActivitiesEnabled !== false,
+      locale,
     );
   }
   const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
@@ -761,6 +779,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
         : {}),
       ...(pushTokenRegistration.pushToken ? { pushToken: pushTokenRegistration.pushToken } : {}),
       notificationsEnabled: pushTokenRegistration.notificationsEnabled,
+      locale,
       preferences,
     }),
     expectedGeneration,
@@ -1124,20 +1143,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
         const aggregate = snapshot.aggregate;
         const primed = yield* Effect.try({
           try: () =>
-            startAgentLiveActivity(
-              {
-                text: agentActivityText(
-                  Math.max(aggregate.activeCount, aggregate.activities.length),
-                  m,
-                ),
-                title: aggregate.title,
-                subtitle: aggregate.subtitle,
-                activeCount: aggregate.activeCount,
-                updatedAt: aggregate.updatedAt,
-                activities: aggregate.activities,
-              },
-              liveActivityStaleDate(),
-            ),
+            startAgentLiveActivity(localizeAgentActivity(aggregate), liveActivityStaleDate()),
           catch: (cause) =>
             new AgentAwarenessOperationError({
               operation: "prime-live-activity",

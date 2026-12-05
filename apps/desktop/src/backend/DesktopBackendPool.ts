@@ -301,8 +301,12 @@ export const layer = Layer.effect(
       onRestartExhausted: Effect.fn("desktop.backendPool.onRestartExhausted")(function* () {
         yield* desktopWindow.ensureMain.pipe(Effect.ignore);
         yield* electronDialog.showErrorBox(
-          "Stardust backend stopped",
-          "The local backend failed repeatedly. Automatic retries have stopped. Your saved conversations have not been deleted. Restart Stardust to retry; if it happens again, check the desktop backend log.",
+          m(msg("Stardust backend stopped")),
+          m(
+            msg(
+              "The local backend failed repeatedly. Automatic retries have stopped. Your saved conversations have not been deleted. Restart Stardust to retry; if it happens again, check the desktop backend log.",
+            ),
+          ),
         );
       }),
       onStateDirOwned: () =>
@@ -452,7 +456,8 @@ export const layer = Layer.effect(
         Stream.map(activeInstances),
         Stream.changesWith(
           (previous, next) =>
-            previous.length === next.length && previous.every((entry, index) => entry === next[index]),
+            previous.length === next.length &&
+            previous.every((entry, index) => entry === next[index]),
         ),
       ),
       primary: Effect.succeed(primary),

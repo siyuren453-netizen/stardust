@@ -160,7 +160,7 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
       m(msg("Stardust failed to start")),
-      `Stage: ${stage}\n${message}${detail}`,
+      `${m(msg("Stage: {stage}"), { stage })}\n${message}${detail}`,
     );
   }
   yield* shutdown.request;

@@ -1,5 +1,6 @@
 import { NativeAppBarExample } from "./NativeAppBarExample";
 import { Toast } from "../../components/ui/Toast";
+import { useGT } from "gt-react-native";
 import { Progress } from "../../components/ui/Progress";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
@@ -35,6 +36,7 @@ const CHOICES = [
 ];
 
 export function ComponentCatalogScreen() {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const appearance = useAppearancePreferences();
@@ -50,9 +52,9 @@ export function ComponentCatalogScreen() {
   const announceAction = () => setNotice(true);
   const confirm = () => {
     Dialog.confirm({
-      title: "Discard changes?",
-      message: "This example only changes local catalog state.",
-      confirmText: "Discard",
+      title: gt("Discard changes?"),
+      message: gt("This example only changes local catalog state."),
+      confirmText: gt("Discard"),
       destructive: true,
       onConfirm: () => setText(""),
     });
@@ -215,7 +217,7 @@ export function ComponentCatalogScreen() {
         {page === "feedback" ? (
           <View className="gap-3">
             <AppText className="text-lg font-t3-semibold">Feedback and presentation</AppText>
-            <Notice message="This action could not finish. Try again." tone="danger" />
+            <Notice message={gt("This action could not finish. Try again.")} tone="danger" />
             <Button label="Show notice" onPress={announceAction} />
             <View className="flex-row flex-wrap gap-2">
               <Button label="Sheet" onPress={() => setSheet(true)} />
@@ -223,14 +225,14 @@ export function ComponentCatalogScreen() {
               <Button
                 label="Alert"
                 onPress={() =>
-                  Dialog.alert("Example alert", "Choose an action.", [
+                  Dialog.alert(gt("Example alert"), gt("Choose an action."), [
                     {
-                      text: "More info",
+                      text: gt("More info"),
                       onPress: () =>
-                        Dialog.alert("More information", "This second alert stays open."),
+                        Dialog.alert(gt("More information"), gt("This second alert stays open.")),
                     },
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Continue", onPress: announceAction },
+                    { text: gt("Cancel"), style: "cancel" },
+                    { text: gt("Continue"), onPress: announceAction },
                   ])
                 }
               />
@@ -238,9 +240,9 @@ export function ComponentCatalogScreen() {
                 label="Prompt"
                 onPress={() =>
                   Dialog.prompt({
-                    title: "Rename example",
+                    title: gt("Rename example"),
                     initialValue: text,
-                    confirmText: "Rename",
+                    confirmText: gt("Rename"),
                     onConfirm: setText,
                   })
                 }
@@ -280,11 +282,11 @@ export function ComponentCatalogScreen() {
           pointerEvents="box-none"
         >
           <Toast
-            message="Changes are ready to review."
+            message={gt("Changes are ready to review.")}
             tone="success"
             dismissMode="swipe"
             action={{
-              label: "Undo",
+              label: gt("Undo"),
               onPress: () => {
                 setNotice(false);
                 setText("Restored example");

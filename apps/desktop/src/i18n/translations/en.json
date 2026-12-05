@@ -132,5 +132,14 @@
   "3bfd417161488a19": "Your saved login information is preserved. If a system prompt is still open, respond to it first. Restart Stardust to try again, then choose Allow when macOS requests access.",
   "a873207f8485c1f7": "Restart and retry",
   "9c1b20fbc881de5d": "Desktop config",
-  "1b14230874f19eb9": "Images"
+  "1b14230874f19eb9": "Images",
+  "f160e9bb0b0553c8": "Stage: {stage}",
+  "01f6fed8024d4740": "Stardust backend stopped",
+  "456d092e27acb3b7": "The local backend failed repeatedly. Automatic retries have stopped. Your saved conversations have not been deleted. Restart Stardust to retry; if it happens again, check the desktop backend log.",
+  "ce389f962d890216": "Drafts are not saved",
+  "600053c2c625809a": "Quit without saving draft changes?",
+  "2b8d28a79a6c9cc2": "Keep Stardust open to retry saving or export drafts from the composer. Quitting now can lose unsaved input and attachments.",
+  "0320b7f63f55f35e": "Keep Stardust open",
+  "7c991bd7ab3f7c52": "Quit without saving",
+  "0a57cd87f8c31325": "{count} threads with new notifications"
 }

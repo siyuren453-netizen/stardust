@@ -2771,6 +2771,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   Involvement: "参与情况",
   Draft: "草稿",
   Review: "评审",
+  "Review proposal": "去审核",
   Checks: "检查",
   Reviewing: "需要我评审",
   Authored: "由我创建",

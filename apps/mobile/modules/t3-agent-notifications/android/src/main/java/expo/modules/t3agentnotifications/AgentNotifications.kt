@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -18,6 +19,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
+import java.util.Locale
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -59,7 +61,8 @@ object AgentNotifications {
     deviceId: String,
     userId: String,
     scheme: String,
-    ongoingEnabled: Boolean
+    ongoingEnabled: Boolean,
+    locale: String? = null
   ) {
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     // JS identity is empty on a cold start. Compare the durable identity here
@@ -73,7 +76,7 @@ object AgentNotifications {
     prefs.edit().putString(
       "deviceId",
       deviceId
-    ).putString("userId", userId).putString("scheme", scheme)
+    ).putString("userId", userId).putString("scheme", scheme).putString("locale", locale)
       .putBoolean("enabled", true).putBoolean("ongoing", ongoingEnabled).apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
@@ -222,10 +225,11 @@ object AgentNotifications {
    * foreground checks, for the showcase capture's staged notifications.
    */
   @Synchronized
-  fun showcase(context: Context, scheme: String, data: Map<String, String>) {
-    channels(context)
+  fun showcase(context: Context, scheme: String, data: Map<String, String>, locale: String) {
+    val localized = localizedContext(context, locale)
+    channels(context, localized)
     data["alert_id"]?.let { postAlert(context, scheme, data, it) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
+    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS, localized)
   }
 
   private fun updateActivity(
@@ -296,7 +300,8 @@ object AgentNotifications {
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
-    remainingMs: Long
+    remainingMs: Long,
+    localized: Context = notificationContext(context)
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -304,7 +309,7 @@ object AgentNotifications {
       Intent(context, AgentActivityDismissReceiver::class.java),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val presentation = ActivityPresentation(data, active)
+    val presentation = ActivityPresentation(data, active, localized)
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     // Retained results still need Android's ongoing flag to remain promoted.
     val ongoing = active || Build.VERSION.SDK_INT >= 36
@@ -320,7 +325,9 @@ object AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
+    if (ongoing) {
+      builder.addAction(0, localized.getString(R.string.agent_notification_dismiss), dismissIntent)
+    }
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also
@@ -352,14 +359,27 @@ object AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-  private fun channels(context: Context) {
+  private fun notificationContext(context: Context): Context =
+    context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString("locale", null)
+      ?.let { localizedContext(context, it) } ?: context
+
+  private fun localizedContext(context: Context, locale: String): Context =
+    context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+      setLocale(Locale.forLanguageTag(locale))
+    })
+
+  private fun channels(context: Context, localized: Context = notificationContext(context)) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            ALERT_CHANNEL,
+            localized.getString(R.string.agent_notification_alert_channel),
+            NotificationManager.IMPORTANCE_HIGH
+          ),
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            localized.getString(R.string.agent_notification_activity_channel),
             NotificationManager.IMPORTANCE_LOW
           ),
         )

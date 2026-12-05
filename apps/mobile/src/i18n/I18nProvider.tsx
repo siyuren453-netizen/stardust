@@ -6,6 +6,7 @@ import { createContext, use, useDeferredValue, useEffect, useMemo, type ReactNod
 import { Platform, TurboModuleRegistry, View, type TurboModule } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
+import { syncAgentAwarenessLocale } from "../features/agent-awareness/remoteRegistration";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 import { setActiveLocale } from "./messages";
 
@@ -87,6 +88,9 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
 function ActiveLocale() {
   const locale = useLocale();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- call-time m() outside React reads the committed locale, whose catalog GT has loaded
-  useEffect(() => setActiveLocale(locale), [locale]);
+  useEffect(() => {
+    setActiveLocale(locale);
+    syncAgentAwarenessLocale();
+  }, [locale]);
   return null;
 }
