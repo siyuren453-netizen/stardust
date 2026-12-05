@@ -21,7 +21,7 @@ import {
 import { useUiText } from "~/i18n/useUiText";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { BackgroundThreadContext } from "./backgroundThread";
+import { BackgroundThreadContext, KeepAliveHiddenContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -44,6 +44,14 @@ export function AssistantSelectionToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const [previousHidden, setPreviousHidden] = useState(keepAliveHidden);
+  if (previousHidden !== keepAliveHidden) {
+    setPreviousHidden(keepAliveHidden);
+    if (keepAliveHidden && selection !== null) {
+      setSelection(null);
+    }
+  }
   const uiText = useUiText();
   const { t: ergonomicsT } = useErgonomicsText();
   const triggerSideChat = useEffectEvent((citation: AssistantCitation) => {
@@ -63,14 +71,15 @@ export function AssistantSelectionToolbar({
     const below = selection.bottom + gap;
     const fitsAbove = above >= inset;
     const fitsBelow = below + rect.height <= window.innerHeight - inset;
+    const clampedTop = Math.max(inset, Math.min(below, window.innerHeight - rect.height - inset));
     toolbar.style.left = `${Math.max(inset, Math.min(selection.x, window.innerWidth - rect.width - inset))}px`;
-    toolbar.style.top = `${fitsAbove ? above : below}px`;
-    toolbar.style.visibility = fitsAbove || fitsBelow ? "visible" : "hidden";
+    toolbar.style.top = `${fitsAbove ? above : fitsBelow ? below : clampedTop}px`;
+    toolbar.style.visibility = "visible";
   }, [selection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
-    if (!viewport) return;
+    if (!viewport || keepAliveHidden) return;
     let contextMenuFrame: number | null = null;
     const clear = () => {
       if (contextMenuFrame !== null) {
@@ -254,9 +263,9 @@ export function AssistantSelectionToolbar({
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [backgroundThread, threadRef, viewport]);
+  }, [backgroundThread, keepAliveHidden, threadRef, viewport]);
 
-  if (!selection) return null;
+  if (!selection || keepAliveHidden) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();

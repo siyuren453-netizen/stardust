@@ -60,6 +60,7 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
+  readonly macOrWindowsOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly storageCleanupRunOnly?: boolean;
@@ -199,7 +200,7 @@ export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
   const groups = hasSecretProvidersEnvironment
     ? ALL_SETTINGS_NAV_GROUPS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
-  return platformProfile.id === "mac"
+  return platformProfile.id === "mac" || platformProfile.id === "windows"
     ? groups
     : groups.map((group) => ({
         ...group,
@@ -301,7 +302,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "storage-tidy",
-    macOnly: true,
+    macOrWindowsOnly: true,
     title: msg("Storage & cleanup"),
     to: "/settings/storage",
     scope: "environment-defaults",
@@ -313,7 +314,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "storage-tidy-settings",
-    macOnly: true,
+    macOrWindowsOnly: true,
     title: msg("Cleanup preferences"),
     to: "/settings/storage",
     scope: "environment-defaults",
@@ -1779,6 +1780,7 @@ export function settingsForThisPlatform(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
       (!item.macOnly || isMacPlatform(platform)) &&
+      (!item.macOrWindowsOnly || isMacPlatform(platform) || isWindowsPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );
 }

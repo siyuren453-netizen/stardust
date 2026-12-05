@@ -328,8 +328,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       "min-w-0 flex-1 overflow-hidden truncate",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
       props.isComposerOwned && "max-w-56",
-      // The model name outranks the effort detail beside it, which truncates first.
-      props.splitComposerTrigger && "shrink-0 flex-none",
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -399,7 +397,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               size="xs"
               disabled={props.disabled}
               aria-label={uiText("Choose agent")}
-              className="order-first h-7 min-w-0 gap-1.5 rounded-md px-1.5 text-stardust-body"
+              className="order-first h-7 min-w-0 shrink gap-1.5 rounded-md px-1.5 text-stardust-body"
             />
           }
         >

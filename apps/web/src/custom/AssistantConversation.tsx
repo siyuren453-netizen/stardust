@@ -25,6 +25,7 @@ import { use, useRef, useState } from "react";
 
 import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
+import { ComposerHandleContext } from "../composerHandleContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -747,21 +748,27 @@ export function AssistantConversation({
         </p>
       </>
     ) : (
-      <ThreadRouteView
-        key={scopedThreadKey(threadRef)}
-        target={{ kind: "server", threadRef }}
-        assistantConversation={{
-          name: assistant.title,
-          header: workspaceHeader(slots?.situation),
-          greeting,
-          commands: slots?.commands,
-          responseAvatar: (
-            <AssistantAvatar preset={preset} seed={assistant.id} size="sm" className="size-4.5" />
-          ),
-          responseFooter:
-            activeButlerTasks.length > 0 ? <ButlerTaskList tasks={activeButlerTasks} /> : undefined,
-        }}
-      />
+      // Isolate the assistant chat's composer handle so its keep-alive instance never overwrites
+      // the primary conversation's shared CommandPalette composer ref (which breaks quotes/replies).
+      <ComposerHandleContext value={null}>
+        <ThreadRouteView
+          key={scopedThreadKey(threadRef)}
+          target={{ kind: "server", threadRef }}
+          assistantConversation={{
+            name: assistant.title,
+            header: workspaceHeader(slots?.situation),
+            greeting,
+            commands: slots?.commands,
+            responseAvatar: (
+              <AssistantAvatar preset={preset} seed={assistant.id} size="sm" className="size-4.5" />
+            ),
+            responseFooter:
+              activeButlerTasks.length > 0 ? (
+                <ButlerTaskList tasks={activeButlerTasks} />
+              ) : undefined,
+          }}
+        />
+      </ComposerHandleContext>
     );
   return (
     <div

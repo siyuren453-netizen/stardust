@@ -61,6 +61,7 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   desktopConversation?: boolean | undefined;
+  compactFooter?: boolean | undefined;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -178,12 +179,14 @@ export function ComposerControlsBar(props: {
     controlSize,
     unifiedModelPicker,
   );
-  const accounts =
-    props.desktopConversation && !composerControlsCollapsed
-      ? providerInstanceEntries.filter(
-          (entry) => entry.driverKind === selectedProvider && entry.enabled,
-        )
-      : [];
+  const splitDesktopTrigger = Boolean(
+    props.desktopConversation && !composerControlsCollapsed && !props.compactFooter,
+  );
+  const accounts = splitDesktopTrigger
+    ? providerInstanceEntries.filter(
+        (entry) => entry.driverKind === selectedProvider && entry.enabled,
+      )
+    : [];
   const activeAccount = accounts.find((entry) => entry.instanceId === selectedInstanceId);
   const accountPicker =
     activeAccount && accounts.length > 1 ? (
@@ -265,7 +268,7 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
-      splitComposerTrigger={Boolean(props.desktopConversation && !composerControlsCollapsed)}
+      splitComposerTrigger={splitDesktopTrigger}
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
@@ -295,7 +298,7 @@ export function ComposerControlsBar(props: {
         "group/model-trigger",
         props.desktopConversation && "max-w-64",
         MODEL_TRIGGER_STATES,
-        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13 shrink",
       )}
       terminalOpen={terminalOpen}
       open={modelPickerOpen}
