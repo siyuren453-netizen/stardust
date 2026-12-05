@@ -862,7 +862,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const displayStatus = threadListStatus(thread);
+  const runningSubagents = props.subagentSummary?.running ?? 0;
+  const displayStatus = threadListStatus(thread, runningSubagents);
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
@@ -1574,25 +1575,32 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {props.sweepAction !== null ? dragDestination : null}
         </div>
         <div className="shell-thread-detail">
-          <ThreadStatusLine thread={thread} status={displayStatus} unread={isUnread} />
-          {props.subagentSummary && props.subagentSummary.total > 0 ? (
-            <ThreadSubagentBadge
-              total={props.subagentSummary.total}
-              running={props.subagentSummary.running}
+          <div className="shell-thread-detail-main">
+            <ThreadStatusLine
+              thread={thread}
+              status={displayStatus}
+              unread={isUnread}
+              runningSubagents={runningSubagents}
             />
-          ) : null}
-          <TaskBoardDot
-            cwd={thread.worktreePath ?? props.project?.workspaceRoot ?? null}
-            threadId={thread.id}
-          />
-          {pinIndicator}
-          {terminalStatusIcon}
-          {issueBadge}
-          {prBadge}
+            {props.subagentSummary && props.subagentSummary.total > 0 ? (
+              <ThreadSubagentBadge
+                total={props.subagentSummary.total}
+                running={props.subagentSummary.running}
+              />
+            ) : null}
+            <TaskBoardDot
+              cwd={thread.worktreePath ?? props.project?.workspaceRoot ?? null}
+              threadId={thread.id}
+            />
+            {pinIndicator}
+            {terminalStatusIcon}
+            {issueBadge}
+            {prBadge}
+          </div>
           {!pendingSync &&
           !(variantAction === "unsnooze" && props.snoozeWakeLabelText !== null) &&
           !(inFolder ? isWokeStatus : isWoke) ? (
-            <span className="glimmer-num ml-auto shrink-0 text-xs text-(--glimmer-t3) tabular-nums">
+            <span className="glimmer-num shrink-0 text-xs text-(--glimmer-t3) tabular-nums empty:hidden">
               <ThreadListTime
                 environmentId={thread.environmentId}
                 timestamp={

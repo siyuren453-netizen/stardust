@@ -4,13 +4,12 @@ import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
 import type { ProjectFaviconProject } from "../ProjectFavicon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { FolderIcon, GitForkIcon } from "lucide-react";
-import { useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { readUiLocale } from "../../i18n";
 import { translateSessionError } from "../../i18n/sessionErrorTranslation";
 import { useUiText } from "../../i18n/useUiText";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -138,10 +137,14 @@ export function resolvePreviousProviderNames(
   return names;
 }
 
-export function threadListStatus(thread: SidebarThreadSummary): SidebarThreadStatus {
+export function threadListStatus(
+  thread: SidebarThreadSummary,
+  runningSubagents = 0,
+): SidebarThreadStatus {
   const status = resolveSidebarThreadStatus(thread);
   if ((status === "ready" || status === "waiting") && thread.latestRun?.status === "failed")
     return "failed";
+  if (status === "ready" && runningSubagents > 0) return "waiting";
   return status;
 }
 
@@ -149,6 +152,7 @@ export function threadMarkStatus(status: SidebarThreadStatus, unread: boolean): 
   if (status === "approval" || status === "input" || status === "request") return "waiting";
   if (status === "failed" || status === "limited") return "error";
   if (status === "working" || status === "preparing") return "running";
+  if (status === "waiting") return "idle";
   return unread ? "unread" : "idle";
 }
 
@@ -291,49 +295,45 @@ export function ThreadSubagentBadge({
   readonly total: number;
   readonly running: number;
 }) {
-  const text = useUiText();
+  const gt = useGT();
   if (total <= 0) {
     return null;
   }
-  if (running > 0) {
-    return (
-      <span
-        className="shell-thread-subagents"
-        data-running="true"
-        data-subagent-total={total}
-        data-subagent-running={running}
-      >
-        <svg
-          ref={observeVisibleAnimation}
-          aria-hidden
-          viewBox="0 0 16 16"
-          fill="none"
-          strokeWidth={1.75}
-          className="size-3 shrink-0 motion-safe:visible-animate-spin"
-        >
-          <circle cx="8" cy="8" r="6.2" className="stroke-(--glimmer-ok,var(--success))/25" />
-          <circle
-            cx="8"
-            cy="8"
-            r="6.2"
-            pathLength={100}
-            className="stroke-(--glimmer-ok,var(--success)) [stroke-dasharray:42_100] [stroke-linecap:round]"
-          />
-        </svg>
-        <span>{text("Subagents {total} · {running} running", { total, running })}</span>
-      </span>
-    );
-  }
+  const runningCount = Math.min(Math.max(0, running), total);
+  const isRunning = runningCount > 0;
+  const compactCount =
+    isRunning && runningCount < total
+      ? `${runningCount}/${total}`
+      : `${isRunning ? runningCount : total}`;
+  const description = isRunning
+    ? gt("{total, plural, one {{total} subagent} other {{total} subagents}} · {running} running", {
+        total,
+        running: runningCount,
+      })
+    : gt("{total, plural, one {{total} subagent} other {{total} subagents}}", {
+        total,
+        $context: "sidebar subagent badge",
+      });
   return (
-    <span
-      className="shell-thread-subagents"
-      data-running="false"
-      data-subagent-total={total}
-      data-subagent-running={0}
+    <SharedTooltipTrigger
+      side="top"
+      label={description}
+      render={
+        <span
+          role="img"
+          aria-label={description}
+          className="shell-thread-subagents"
+          data-running={isRunning ? "true" : "false"}
+          data-subagent-total={total}
+          data-subagent-running={runningCount}
+        />
+      }
     >
-      <GitForkIcon className="size-3 shrink-0" aria-hidden />
-      <span>{text("Subagents {total}", { total })}</span>
-    </span>
+      <GitForkIcon className="shell-thread-subagents-icon" aria-hidden />
+      <span className="shell-thread-subagents-count" aria-hidden>
+        {compactCount}
+      </span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -341,12 +341,18 @@ export function ThreadStatusLine({
   thread,
   status,
   unread,
+  runningSubagents = 0,
 }: {
   thread: SidebarThreadSummary;
   status: SidebarThreadStatus;
   unread: boolean;
+  runningSubagents?: number | undefined;
 }) {
   const text = useUiText();
+  const gt = useGT();
+  const hasPendingSubagents =
+    runningSubagents > 0 ||
+    (thread.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false);
   let label;
   switch (status) {
     case "approval":
@@ -362,6 +368,9 @@ export function ThreadStatusLine({
     case "preparing":
       label = text("Setting up");
       break;
+    case "waiting":
+      label = hasPendingSubagents ? gt("Waiting on subagents") : text("Waiting");
+      break;
     case "limited":
     case "failed": {
       const error = thread.runtime?.lastError;
@@ -371,11 +380,13 @@ export function ThreadStatusLine({
       break;
     }
     default:
-      label = thread.blockedOnThreadWait
-        ? text("Waiting")
-        : unread
-          ? text("New result")
-          : text("Idle");
+      label = hasPendingSubagents
+        ? gt("Waiting on subagents")
+        : thread.blockedOnThreadWait
+          ? text("Waiting")
+          : unread
+            ? text("New result")
+            : text("Idle");
   }
   return <span className="shell-thread-status">{label}</span>;
 }

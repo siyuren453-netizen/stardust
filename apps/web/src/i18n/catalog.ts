@@ -86,8 +86,6 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Running · {minutes} min elapsed": "运行中 · 已跑 {minutes} 分钟",
   "Running · {minutes}m {seconds}s elapsed": "运行中 · 已跑 {minutes} 分 {seconds} 秒",
   "Running · {hours}h {minutes}m elapsed": "运行中 · 已跑 {hours} 时 {minutes} 分",
-  "Subagents {total} · {running} running": "子代理 {total} · {running} 运行中",
-  "Subagents {total}": "子代理 {total}",
   "Switched from {previous} to {current}": "由 {previous} 切换至 {current}",
   "Share with guest": "与访客共享",
   "Guest Request": "访客请求",
