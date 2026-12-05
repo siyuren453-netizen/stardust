@@ -21,7 +21,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
 import { ThreadSubagentsBar } from "./ThreadSubagentsBar";
-import type { ThreadSubagentRowModel } from "./threadSubagentRows";
+import type { ThreadSubagentRowModel } from "@t3tools/client-runtime/state/thread-subagent-rows";
 
 const ENV_ID = EnvironmentId.make("env-local");
 const THREAD_ID = ThreadId.make("thread-parent");

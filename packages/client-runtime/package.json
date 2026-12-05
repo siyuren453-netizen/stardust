@@ -483,6 +483,10 @@
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"
     },
+    "./state/thread-subagent-rows": {
+      "types": "./src/state/threadSubagentRows.ts",
+      "default": "./src/state/threadSubagentRows.ts"
+    },
     "./state/thread-undo": {
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"

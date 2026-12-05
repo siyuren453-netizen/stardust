@@ -22,7 +22,10 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { ThreadSubagentRowItem } from "./ThreadSubagentsBar";
 import { quotaSnapshot } from "./runInspectorModel";
-import { buildThreadSubagentRows, selectEligibleThreadSubagents } from "./threadSubagentRows";
+import {
+  buildThreadSubagentRows,
+  selectEligibleThreadSubagents,
+} from "@t3tools/client-runtime/state/thread-subagent-rows";
 
 export function RunQuota({
   limits,

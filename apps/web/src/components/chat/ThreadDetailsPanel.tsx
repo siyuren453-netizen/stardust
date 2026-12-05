@@ -8,7 +8,7 @@ import {
   useQuietThreadShell,
   useThreadShells,
 } from "../../state/entities";
-import { selectEligibleThreadSubagents } from "./threadSubagentRows";
+import { selectEligibleThreadSubagents } from "@t3tools/client-runtime/state/thread-subagent-rows";
 import { availableInspectorTabs, hasContinuationRecords } from "./threadDetailsTabs";
 import { ContinuationHistoryPanel } from "./ContinuationHistoryPanel";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";

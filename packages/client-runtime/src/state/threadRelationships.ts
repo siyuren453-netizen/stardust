@@ -218,3 +218,40 @@ export function orderWebThreadLineageRows(input: {
     return left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0;
   });
 }
+
+function shellParentThreadId(
+  thread: Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage">,
+): ThreadId | null {
+  return thread.forkedFrom?.type === "run"
+    ? thread.forkedFrom.threadId
+    : thread.lineage.parentThreadId;
+}
+
+/** Retains unchanged reachable shells so unrelated streams do not re-render consumers. */
+export function selectThreadRelationshipShells(
+  threadId: ThreadId,
+  projection: Pick<ThreadStructure, "thread" | "subagents" | "contextTransfers"> | null,
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const named = new Set<string>([threadId]);
+  if (projection !== null) {
+    const parentThreadId = shellParentThreadId(projection.thread);
+    if (parentThreadId !== null) named.add(parentThreadId);
+    for (const subagent of projection.subagents) {
+      if (subagent.childThreadId !== null) named.add(subagent.childThreadId);
+      for (const agent of subagent.workflow?.agents ?? []) {
+        if (agent.childThreadId !== undefined) named.add(agent.childThreadId);
+      }
+    }
+    for (const transfer of projection.contextTransfers) {
+      named.add(transfer.sourceThreadId);
+      named.add(transfer.targetThreadId);
+    }
+  }
+  const current = threads.find((thread) => thread.id === threadId);
+  const currentParentId = current === undefined ? null : shellParentThreadId(current);
+  if (currentParentId !== null) named.add(currentParentId);
+  return threads.filter(
+    (thread) => named.has(thread.id) || shellParentThreadId(thread) === threadId,
+  );
+}

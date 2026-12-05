@@ -1,19 +1,8 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import {
-  formatSubagentDisplayTitle,
-  resolveSubagentMetadata,
-} from "@t3tools/client-runtime/state/subagent-display";
-import type { RuntimeSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
-import {
-  formatSubagentEffort,
-  localizeReasoningEffortLabel,
-  readSelectedEffortValue,
-} from "@t3tools/client-runtime/state/thread-execution";
 import {
   isOrchestrationV2WorkActive,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
   type EnvironmentId,
   type NodeId,
   type OrchestrationV2PendingBackgroundTask,
@@ -23,20 +12,32 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   type ServerProvider,
+  type ServerProviderModel,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
+import { copySorted } from "@t3tools/shared/Array";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { ThreadStructure } from "./models.ts";
 import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "../../providerInstances";
-import type { ServerSettings } from "@t3tools/contracts";
+} from "./providerInstanceDisplay.ts";
+import { formatSubagentDisplayTitle, resolveSubagentMetadata } from "./subagentDisplay.ts";
+import { promptTitle, type RuntimeSubagentStatus } from "./subagentRuntime.ts";
+import {
+  formatSubagentEffort,
+  localizeReasoningEffortLabel,
+  readSelectedEffortValue,
+} from "./threadExecution.ts";
+
+export const MAX_VISIBLE_INLINE_SUBAGENTS = 4;
 
 export type ThreadSubagentDisplayStatus =
   | "running"
@@ -45,7 +46,7 @@ export type ThreadSubagentDisplayStatus =
   | "failed"
   | "stopped";
 
-type ThreadSubagentStopMode = "subagent" | "workflow" | "background" | null;
+export type ThreadSubagentStopMode = "subagent" | "workflow" | "background" | null;
 
 export interface ThreadSubagentRowModel {
   readonly id: string;
@@ -79,7 +80,15 @@ export interface ThreadSubagentRowModel {
   readonly updatedAtMs: number;
 }
 
-interface BuildThreadSubagentRowsInput {
+export type ThreadSubagentModelLabelFormatter = (input: {
+  readonly rawModel: string;
+  readonly modelSlug: string | null;
+  readonly modelLabel: string;
+  readonly provider: ServerProvider | undefined;
+  readonly providerModel: ServerProviderModel | undefined;
+}) => string;
+
+export interface BuildThreadSubagentRowsInput {
   readonly threadId: ThreadId;
   readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
   readonly runs?:
@@ -92,12 +101,34 @@ interface BuildThreadSubagentRowsInput {
   readonly providersByEnvironment?:
     | ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>
     | undefined;
-  readonly serverSettings?: ServerSettings | null | undefined;
+  readonly serverSettings?:
+    | Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">
+    | null
+    | undefined;
   readonly runIsLive?: boolean | undefined;
   readonly canOperateThread?: boolean | undefined;
   readonly canOperateWorkflow?: boolean | undefined;
   readonly scope: "inline" | "all";
-  readonly resolveMessages?: MessageResolver | undefined;
+  readonly resolveMessages?: MFunctionType | undefined;
+  readonly formatModelLabel?: ThreadSubagentModelLabelFormatter | undefined;
+}
+
+export interface ThreadSubagentRowsSummary {
+  readonly total: number;
+  readonly runningCount: number;
+  readonly needsUserCount: number;
+  readonly failedCount: number;
+  readonly firstActive: ThreadSubagentRowModel | null;
+}
+
+interface ProviderDisplayEntry {
+  readonly instanceId: ProviderInstanceId;
+  readonly driverKind: ProviderDriverKind;
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly enabled: boolean;
 }
 
 const STATUS_MESSAGES: Readonly<Record<ThreadSubagentDisplayStatus, string>> = {
@@ -118,10 +149,72 @@ const FALLBACK_SUBAGENT_TITLE_MSG = msg("Subagent", {
   $context: "fallback subagent title",
 });
 
-// oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Match persisted default Chinese thread titles so real subagent titles take priority.
 const GENERIC_THREAD_TITLES = new Set(["new thread", "untitled thread", "新会话", "未命名会话"]);
 const LIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const MAX_ACTIVITY_CHARS = 180;
+
+function findLastItem<T>(items: ReadonlyArray<T>, predicate: (item: T) => boolean): T | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const candidate = items[index]!;
+    if (predicate(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function deriveProviderDisplayEntries(
+  providers: ReadonlyArray<ServerProvider>,
+  serverSettings?:
+    | Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">
+    | null
+    | undefined,
+): ReadonlyArray<ProviderDisplayEntry> {
+  return providers.map((snapshot) => {
+    const instanceId = snapshot.instanceId;
+    const driverKind = snapshot.driver;
+    const enabled = serverSettings
+      ? resolveProjectProviderInstanceEnabled(serverSettings, null, instanceId)
+      : snapshot.enabled;
+    let acpRegistryAgentId: string | undefined;
+    let acpRegistryIconUrl: string | undefined =
+      driverKind === "acpRegistry" && snapshot.iconUrl ? snapshot.iconUrl : undefined;
+
+    if (
+      driverKind === "acpRegistry" &&
+      serverSettings &&
+      Object.hasOwn(serverSettings.providerInstances, instanceId)
+    ) {
+      const explicitInstance = serverSettings.providerInstances[instanceId];
+      const rawConfig = explicitInstance?.config;
+      const config =
+        rawConfig !== null && typeof rawConfig === "object"
+          ? (rawConfig as Readonly<Record<string, unknown>>)
+          : null;
+      if (config?.source === "local") {
+        acpRegistryAgentId = undefined;
+        acpRegistryIconUrl = undefined;
+      } else {
+        const agentId = config?.agentId;
+        const iconUrl = config?.registryIconUrl;
+        if (typeof agentId === "string" && agentId.trim()) {
+          acpRegistryAgentId = agentId.trim();
+        }
+        if (typeof iconUrl === "string" && iconUrl.trim()) {
+          acpRegistryIconUrl = iconUrl.trim();
+        }
+      }
+    }
+
+    return {
+      instanceId,
+      driverKind,
+      displayName: resolveProviderInstanceDisplayName(snapshot),
+      accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+      acpRegistryAgentId,
+      acpRegistryIconUrl,
+      enabled,
+    };
+  });
+}
 
 function cleanSubagentOneLineText(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -172,7 +265,7 @@ function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
 function resolveDisplayTitle(
   subagent: Pick<OrchestrationV2Subagent, "title" | "prompt" | "workflow" | "remoteChild">,
   childShell: OrchestrationV2ThreadShell | undefined,
-  resolve: MessageResolver,
+  resolve: MFunctionType,
 ): string {
   const shellTitle = childShell?.title?.trim();
   const usefulShellTitle =
@@ -225,7 +318,7 @@ export function selectEligibleThreadSubagents(
 export function buildThreadSubagentRows(
   input: BuildThreadSubagentRowsInput,
 ): ReadonlyArray<ThreadSubagentRowModel> {
-  const resolve = input.resolveMessages ?? m;
+  const resolve = input.resolveMessages ?? mFallback;
   const runs = input.runs ?? [];
   const turnItems = input.turnItems ?? [];
   const childShells = input.childShells ?? [];
@@ -266,11 +359,7 @@ export function buildThreadSubagentRows(
 
   const pendingSubagentTasks = pendingTasks.filter((task) => task.kind === "subagent");
   const matchedPendingTaskIds = new Set<string>();
-
-  const derivedLocalEntries = deriveProviderInstanceEntries(input.providers);
-  const localProviderEntries = input.serverSettings
-    ? applyProviderInstanceSettings(derivedLocalEntries, input.serverSettings, null)
-    : derivedLocalEntries;
+  const localProviderEntries = deriveProviderDisplayEntries(input.providers, input.serverSettings);
 
   const findPendingTaskForSubagent = (
     subagent: OrchestrationV2Subagent,
@@ -359,7 +448,7 @@ export function buildThreadSubagentRows(
     const effectiveEntries =
       effectiveProviders === input.providers
         ? localProviderEntries
-        : deriveProviderInstanceEntries(effectiveProviders);
+        : deriveProviderDisplayEntries(effectiveProviders);
     const provider = effectiveProviders.find(
       (candidate) => candidate.instanceId === subagent.providerInstanceId,
     );
@@ -402,9 +491,23 @@ export function buildThreadSubagentRows(
           resolve,
         )
       : null;
-    const modelLabel = metadata?.modelLabel ?? null;
+    const rawModelLabel = metadata?.modelLabel ?? null;
     const modelSlug = metadata?.modelSlug ?? null;
-    const providerModel = provider?.models.find((candidate) => candidate.slug === modelSlug);
+    const providerModel = provider?.models.find(
+      (candidate) =>
+        candidate.slug === modelSlug ||
+        (modelSlug !== null && candidate.aliases?.includes(modelSlug) === true),
+    );
+    const modelLabel =
+      rawModel && rawModelLabel
+        ? (input.formatModelLabel?.({
+            rawModel,
+            modelSlug,
+            modelLabel: rawModelLabel,
+            provider,
+            providerModel,
+          }) ?? rawModelLabel)
+        : rawModelLabel;
     const matchingSelection =
       effectiveSelection &&
       (effectiveSelection.instanceId === subagent.providerInstanceId ||
@@ -421,9 +524,9 @@ export function buildThreadSubagentRows(
       childShell?.latestVisibleMessage?.role === "assistant"
         ? cleanSubagentOneLineText(childShell.latestVisibleMessage.text)
         : null;
-    const runningWorkflowAgent = subagent.workflow?.agents.findLast(
-      (member) => member.state === "running",
-    );
+    const runningWorkflowAgent = subagent.workflow
+      ? findLastItem(subagent.workflow.agents, (member) => member.state === "running")
+      : undefined;
     const workflowActivity = runningWorkflowAgent
       ? cleanSubagentOneLineText(runningWorkflowAgent.label || runningWorkflowAgent.prompt)
       : null;
@@ -522,7 +625,7 @@ export function buildThreadSubagentRows(
   for (const task of pendingSubagentTasks) {
     if (matchedPendingTaskIds.has(task.taskId)) continue;
     const childShell = task.childThreadId ? shellById.get(task.childThreadId) : undefined;
-    const matchedItem = turnItems.findLast((candidate) =>
+    const matchedItem = findLastItem(turnItems, (candidate) =>
       task.itemId !== undefined
         ? candidate.id === task.itemId
         : (candidate.nativeItemRef?.nativeId || candidate.id) === task.taskId,
@@ -547,9 +650,23 @@ export function buildThreadSubagentRows(
     const metadata = rawModel
       ? resolveSubagentMetadata({ model: rawModel, modelSelection: selection, provider }, resolve)
       : null;
-    const modelLabel = metadata?.modelLabel ?? null;
+    const rawModelLabel = metadata?.modelLabel ?? null;
     const modelSlug = metadata?.modelSlug ?? null;
-    const providerModel = provider?.models.find((candidate) => candidate.slug === modelSlug);
+    const providerModel = provider?.models.find(
+      (candidate) =>
+        candidate.slug === modelSlug ||
+        (modelSlug !== null && candidate.aliases?.includes(modelSlug) === true),
+    );
+    const modelLabel =
+      rawModel && rawModelLabel
+        ? (input.formatModelLabel?.({
+            rawModel,
+            modelSlug,
+            modelLabel: rawModelLabel,
+            provider,
+            providerModel,
+          }) ?? rawModelLabel)
+        : rawModelLabel;
     const rawEffort =
       formatSubagentEffort({ modelSlug, modelSelection: selection, provider }) ??
       readSelectedEffortValue(selection, providerModel?.capabilities?.optionDescriptors);
@@ -635,7 +752,7 @@ export function buildThreadSubagentRows(
     }
   }
 
-  return deduped.toSorted((left, right) => {
+  return copySorted(deduped, (left, right) => {
     const rankDiff = statusSortRank(left.statusKind) - statusSortRank(right.statusKind);
     if (rankDiff !== 0) return rankDiff;
     // Keep live rows stable by start time so progress updates never shuffle click targets.
@@ -644,14 +761,6 @@ export function buildThreadSubagentRows(
     }
     return right.updatedAtMs - left.updatedAtMs || left.id.localeCompare(right.id);
   });
-}
-
-interface ThreadSubagentRowsSummary {
-  readonly total: number;
-  readonly runningCount: number;
-  readonly needsUserCount: number;
-  readonly failedCount: number;
-  readonly firstActive: ThreadSubagentRowModel | null;
 }
 
 export function summarizeThreadSubagentRows(

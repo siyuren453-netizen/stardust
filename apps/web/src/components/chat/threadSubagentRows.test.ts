@@ -23,7 +23,7 @@ import {
   buildThreadSubagentRows,
   filterNonSubagentBackgroundTasks,
   summarizeThreadSubagentRows,
-} from "./threadSubagentRows";
+} from "@t3tools/client-runtime/state/thread-subagent-rows";
 
 const THREAD_ID = ThreadId.make("thread-parent");
 

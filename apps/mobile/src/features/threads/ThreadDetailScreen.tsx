@@ -88,6 +88,7 @@ import {
   presentPendingBackgroundWork,
   presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { filterNonSubagentBackgroundTasks } from "@t3tools/client-runtime/state/thread-subagent-rows";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
@@ -281,6 +282,7 @@ import {
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { ThreadSubagentsBar, useThreadSubagentsController } from "./ThreadSubagentsBar";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -833,7 +835,7 @@ function ThreadDetailBody(
     setGoalCommandPending(false);
   };
   const pendingBackgroundWork = presentPendingBackgroundWork(
-    props.selectedThread.pendingBackgroundTasks,
+    filterNonSubagentBackgroundTasks(props.selectedThread.pendingBackgroundTasks),
     messages,
   );
   const extensionStatus = props.extensionStatuses?.length
@@ -1571,6 +1573,25 @@ function ThreadDetailBody(
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
+  const backgroundWorkRunIsLive =
+    (props.activeThreadBusy && props.selectedThread.runtime?.status !== "waiting") ||
+    props.connectionStateLabel === "connecting";
+  const subagentsController = useThreadSubagentsController({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    subagents: props.draftMode ? [] : allSubagents.subagents,
+    runs: quietThreadStructure?.projection?.runs,
+    turnItems: quietThreadStructure?.projection?.turnItems,
+    pendingBackgroundTasks: props.draftMode
+      ? undefined
+      : props.selectedThread.pendingBackgroundTasks,
+    runIsLive: backgroundWorkRunIsLive,
+    canOperateThread: props.canOperateThread,
+    isStoppingBackgroundWork: statusPending,
+    onStopBackgroundWork: () => runStatusAction("stop"),
+    providers: props.serverConfig?.providers,
+    serverSettings: props.serverConfig?.settings,
+  });
   const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
   const [dismissedFailureKey, setDismissedFailureKey] = useState<string | null>(null);
   const [diagnosticBusyAction, setDiagnosticBusyAction] = useState<ThreadFailureActionKind | null>(
@@ -2417,6 +2438,24 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                  {!props.draftMode &&
+                  !isKeyboardVisible &&
+                  subagentsController.inlineRows.length > 0 ? (
+                    <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
+                      <ThreadSubagentsBar
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
+                        appearance={themeAppearance}
+                        rows={subagentsController.inlineRows}
+                        resolveRowTarget={subagentsController.resolveRowTarget}
+                        onOpenRow={subagentsController.openRow}
+                        onStopRow={(row) => {
+                          void subagentsController.stopRow(row);
+                        }}
+                        isRowStopping={subagentsController.isRowStopping}
+                      />
+                    </View>
+                  ) : null}
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"
@@ -2571,6 +2610,15 @@ function ThreadDetailBody(
                               appearance={themeAppearance}
                               enabled={showContent}
                               active={isScreenActive}
+                              subagentRows={subagentsController.allRows}
+                              canOpenSubagentRow={(row) =>
+                                subagentsController.resolveRowTarget(row) !== null
+                              }
+                              onOpenSubagentRow={subagentsController.openRow}
+                              onStopSubagentRow={(row) => {
+                                void subagentsController.stopRow(row);
+                              }}
+                              isSubagentRowStopping={subagentsController.isRowStopping}
                               renderTrigger={(openCollaboration) => (
                                 <Menu
                                   title={gt("Conversation tools")}

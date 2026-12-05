@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  arrayElementsEqual,
+  parseThreadKey,
+  threadKey as runtimeThreadKey,
+} from "@t3tools/client-runtime/state/entities";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import { selectThreadRelationshipShells } from "@t3tools/client-runtime/state/thread-relationships";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
@@ -12,6 +18,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ComposerContextRecord,
+  type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
@@ -234,6 +241,44 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
 
 export function useChildThreadInputs(ref: ScopedThreadRef) {
   return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
+}
+
+const EMPTY_RELATIONSHIP_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
+const EMPTY_RELATIONSHIP_SHELLS_ATOM = Atom.make(EMPTY_RELATIONSHIP_SHELLS).pipe(
+  Atom.withLabel("mobile-thread-relationship-shells:empty"),
+);
+
+const relationshipShellsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = EMPTY_RELATIONSHIP_SHELLS;
+  return Atom.make((get) => {
+    const next = selectThreadRelationshipShells(
+      ref.threadId,
+      get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
+      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
+    ).map(
+      (thread) =>
+        get(
+          environmentThreadShells.quietThreadShellAtom({
+            environmentId: ref.environmentId,
+            threadId: thread.id,
+          }),
+        )?.source ?? thread,
+    );
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`mobile-thread-relationship-shells:${key}`));
+});
+
+export function useThreadRelationshipShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_RELATIONSHIP_SHELLS_ATOM
+      : relationshipShellsAtomFamily(runtimeThreadKey(ref)),
+  );
 }
 
 export function useSideChats(ref: ScopedThreadRef) {

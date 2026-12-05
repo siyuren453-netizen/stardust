@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
 import { LegendList } from "@legendapp/list/react-native";
+import type { ThreadSubagentRowModel } from "@t3tools/client-runtime/state/thread-subagent-rows";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
@@ -12,6 +13,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Sheet } from "../components/ui/Sheet";
 import { useSelectWorkspaceDetail } from "../features/layout/workspace/useSelectWorkspaceDetail";
+import { ThreadSubagentRowCard } from "../features/threads/ThreadSubagentsBar";
 import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { useThreadShell } from "../state/entities";
@@ -198,10 +200,14 @@ export interface ThreadSwarmPillSummary {
 export function resolveThreadSwarmPillSummary(input: {
   readonly relevantBoard: MobileSwarmBoardSummary | null;
   readonly threadSubagents: ReadonlyArray<MobileSubagentStatusEntry>;
+  readonly subagentRows?: ReadonlyArray<Pick<ThreadSubagentRowModel, "isActive" | "origin">>;
 }): ThreadSwarmPillSummary {
-  const { relevantBoard, threadSubagents } = input;
+  const { relevantBoard, threadSubagents, subagentRows = [] } = input;
   const boardIsLive = relevantBoard !== null && isMobileSwarmBoardActive(relevantBoard);
-  const runningSubagents = threadSubagents.filter(isMobileSubagentRunning).length;
+  const runningSubagents =
+    subagentRows.filter((row) => row.isActive).length +
+    threadSubagents.filter(isMobileSubagentRunning).length;
+  const totalSubagents = subagentRows.length + threadSubagents.length;
   const hasBoost = threadSubagents.some((entry) => isBoostSubagentOrigin(entry.origin));
 
   if (boardIsLive && relevantBoard) {
@@ -234,13 +240,13 @@ export function resolveThreadSwarmPillSummary(input: {
       runningCount: 0,
     };
   }
-  if (threadSubagents.length > 0) {
+  if (totalSubagents > 0) {
     const prefix = hasBoost ? "Boost" : "协作";
     return {
       visible: true,
       live: false,
-      label: `${prefix} · ${threadSubagents.length}`,
-      accessibilityLabel: `查看${prefix}子任务记录（共 ${threadSubagents.length} 项）`,
+      label: `${prefix} · ${totalSubagents}`,
+      accessibilityLabel: `查看${prefix}子任务记录（共 ${totalSubagents} 项）`,
       runningCount: 0,
     };
   }
@@ -270,6 +276,7 @@ type SwarmSheetListItem =
       readonly count: number;
       readonly runningCount: number;
     }
+  | { readonly key: string; readonly kind: "subagent-row"; readonly row: ThreadSubagentRowModel }
   | { readonly key: string; readonly kind: "subagent"; readonly entry: MobileSubagentStatusEntry }
   | { readonly key: string; readonly kind: "section-messages"; readonly count: number }
   | { readonly key: string; readonly kind: "empty-messages" }
@@ -298,6 +305,11 @@ export interface ThreadSwarmPillProps {
   readonly appearance: MobileThemeAppearance;
   readonly enabled: boolean;
   readonly active?: boolean | undefined;
+  readonly subagentRows?: ReadonlyArray<ThreadSubagentRowModel> | undefined;
+  readonly canOpenSubagentRow?: ((row: ThreadSubagentRowModel) => boolean) | undefined;
+  readonly onOpenSubagentRow?: ((row: ThreadSubagentRowModel) => void) | undefined;
+  readonly onStopSubagentRow?: ((row: ThreadSubagentRowModel) => void) | undefined;
+  readonly isSubagentRowStopping?: ((row: ThreadSubagentRowModel) => boolean) | undefined;
   readonly renderTrigger: (onOpen: () => void) => React.ReactNode;
 }
 
@@ -517,11 +529,37 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     return filterSubagentsForThread(subagentPayload.subagents, props.threadId);
   }, [connectionKey, props.threadId, subagentPayload]);
 
+  const sharedSubagentRows = props.subagentRows ?? [];
+  const sharedChildThreadIds = new Set(
+    sharedSubagentRows
+      .map((row) => row.childThreadId)
+      .filter((id): id is ThreadId => id !== null)
+      .map(String),
+  );
+  const sharedSubagentIds = new Set(
+    sharedSubagentRows
+      .map((row) => row.subagentId)
+      .filter((id): id is NonNullable<typeof id> => id !== null)
+      .map(String),
+  );
+  const extraHttpSubagents = threadSubagents.filter(
+    (entry) =>
+      !sharedChildThreadIds.has(entry.childThreadId) && !sharedSubagentIds.has(entry.subagentId),
+  );
+  const totalSubagentCount = sharedSubagentRows.length + extraHttpSubagents.length;
+  const runningSubagentCount =
+    sharedSubagentRows.filter((row) => row.isActive).length +
+    extraHttpSubagents.filter(isMobileSubagentRunning).length;
+
   const activeBoards = boards.filter(isMobileSwarmBoardActive);
   const completedBoards = boards.filter((board) => !isMobileSwarmBoardActive(board));
   const liveBoard = selectRelevantSwarmBoard(activeBoards, props.threadId);
   const relevantBoard = selectRelevantSwarmBoardForReview(boards, props.threadId);
-  const pillSummary = resolveThreadSwarmPillSummary({ relevantBoard, threadSubagents });
+  const pillSummary = resolveThreadSwarmPillSummary({
+    relevantBoard,
+    threadSubagents: extraHttpSubagents,
+    subagentRows: sharedSubagentRows,
+  });
 
   const activeBoard =
     (selectedSwarmId !== null ? boards.find((board) => board.swarmId === selectedSwarmId) : null) ??
@@ -627,14 +665,21 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     }
   }
 
-  if (threadSubagents.length > 0) {
+  if (totalSubagentCount > 0) {
     sheetItems.push({
       key: "section-subagents",
       kind: "section-subagents",
-      count: threadSubagents.length,
-      runningCount: threadSubagents.filter(isMobileSubagentRunning).length,
+      count: totalSubagentCount,
+      runningCount: runningSubagentCount,
     });
-    for (const entry of threadSubagents) {
+    for (const row of sharedSubagentRows) {
+      sheetItems.push({
+        key: `subagent-row:${row.id}`,
+        kind: "subagent-row",
+        row,
+      });
+    }
+    for (const entry of extraHttpSubagents) {
       sheetItems.push({
         key: `subagent:${entry.subagentId}:${entry.childThreadId}`,
         kind: "subagent",
@@ -802,6 +847,34 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             ) : null}
           </View>
         );
+
+      case "subagent-row": {
+        const { row } = item;
+        const canOpen =
+          props.canOpenSubagentRow?.(row) ??
+          (row.childThreadId !== null || row.remoteChild !== undefined);
+        const handleOpenRow = () => {
+          closeSheet();
+          if (props.onOpenSubagentRow) {
+            props.onOpenSubagentRow(row);
+            return;
+          }
+          if (row.childThreadId !== null) {
+            handleOpenSubagentThread(String(row.childThreadId));
+          }
+        };
+        return (
+          <ThreadSubagentRowCard
+            row={row}
+            appearance={props.appearance}
+            variant="sheet"
+            canOpen={canOpen}
+            onOpen={canOpen ? handleOpenRow : undefined}
+            onStop={props.onStopSubagentRow}
+            isStopping={props.isSubagentRowStopping?.(row) ?? false}
+          />
+        );
+      }
 
       case "subagent": {
         const { entry } = item;
@@ -1073,8 +1146,8 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       <View className="flex-row items-center justify-between gap-2">
         <AppText textRole="caption" className="min-w-0 flex-1 text-foreground-muted">
           {activeBoard === null
-            ? threadSubagents.length > 0
-              ? `共 ${threadSubagents.length} 个子任务 · ${threadSubagents.filter(isMobileSubagentRunning).length} 运行中`
+            ? totalSubagentCount > 0
+              ? `共 ${totalSubagentCount} 个子任务 · ${runningSubagentCount} 运行中`
               : "当前没有运行中的协作团队"
             : activeBoardIsLive
               ? `${activeBoard.counts.runningMembers} 运行中 · ${activeBoard.counts.activeMembers} 活跃 · 共 ${activeBoard.counts.messageCount} 条消息`
@@ -1183,6 +1256,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
               showKilledMembers,
               historyExpanded,
               isDark,
+              subagentRows: sharedSubagentRows,
             }}
             ListHeaderComponent={sheetHeader}
             contentInsetAdjustmentBehavior="automatic"
