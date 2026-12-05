@@ -106,7 +106,12 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#4E5562";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#A0A7B4";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
-const MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS = 30_000;
+const MAIN_WINDOW_PERMISSIONS = new Set([
+  "media",
+  "notifications",
+  "fullscreen",
+  "clipboard-sanitized-write",
+]);
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -289,26 +294,41 @@ export function resolveInitialMainWindowBounds(
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
-  mode: "local" | "wsl" | "closing" = "wsl",
+  mode: "local" | "wsl" | "closing",
+  displayName: string,
+  chinese: boolean,
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#A0A7B4" : "#4E5562";
   const titleColor = shouldUseDarkColors ? "#F3F5F8" : "#111317";
   const accent = shouldUseDarkColors ? "#3B9EFF" : "#0071E3";
   const track = shouldUseDarkColors ? "rgba(255,255,255,0.12)" : "rgba(15,23,36,0.1)";
+  const name = displayName.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const message =
     mode === "closing"
-      ? "Closing Stardust…"
+      ? chinese
+        ? `正在关闭${name}…`
+        : `Closing ${name}…`
       : progress !== null
-        ? `Upgrading database (${progress.current} of ${progress.total})`
+        ? chinese
+          ? `正在升级数据库（${progress.current}/${progress.total}）`
+          : `Upgrading database (${progress.current} of ${progress.total})`
         : mode === "wsl"
-          ? "Connecting to WSL…"
-          : "Starting Stardust…";
+          ? chinese
+            ? "正在连接 WSL…"
+            : "Connecting to WSL…"
+          : chinese
+            ? `正在启动${name}…`
+            : `Starting ${name}…`;
   const detail =
     mode === "closing"
-      ? "Stopping local services. Running local tasks will be interrupted."
-      : "Opening your workspace. Your history stays on this device.";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%}.label{font-size:14px;font-weight:500;color:${titleColor}}.detail{font-size:12px;line-height:1.5;text-align:center;max-width:280px;padding:0 20px}</style></head><body><main role="status" aria-live="polite" style="display:contents"><div class="mark" aria-hidden="true"></div><div class="label">${message}</div><div class="detail">${detail}</div></main></body></html>`;
+      ? chinese
+        ? "正在停止本地服务。运行中的本地任务将会中断。"
+        : "Stopping local services. Running local tasks will be interrupted."
+      : chinese
+        ? "正在打开工作区。历史记录保存在此设备上。"
+        : "Opening your workspace. Your history stays on this device.";
+  const html = `<!doctype html><html lang="${chinese ? "zh" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%}.label{font-size:14px;font-weight:500;color:${titleColor}}.detail{font-size:12px;line-height:1.5;text-align:center;max-width:280px;padding:0 20px}</style></head><body><main role="status" aria-live="polite" style="display:contents"><div class="mark" aria-hidden="true"></div><div class="label">${message}</div><div class="detail">${detail}</div></main></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -833,10 +853,29 @@ export const make = Effect.gen(function* () {
       }
       return { action: "deny" };
     });
-    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+    const allowPermission = (
+      contents: Electron.WebContents | null,
+      permission: string,
+      url: string,
+      mainFrame: boolean,
+    ) =>
+      !window.isDestroyed() &&
+      contents?.id === window.webContents.id &&
+      mainFrame &&
+      MAIN_WINDOW_PERMISSIONS.has(permission) &&
+      isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url });
+    window.webContents.session.setPermissionRequestHandler(
+      (contents, permission, callback, details) =>
+        callback(allowPermission(contents, permission, details.requestingUrl, details.isMainFrame)),
+    );
+    window.webContents.session.setPermissionCheckHandler(
+      (contents, permission, origin, details) =>
+        allowPermission(contents, permission, origin, details.isMainFrame) &&
+        (details.securityOrigin === undefined ||
+          isSameOriginRendererNavigation({
+            applicationUrl,
+            navigationUrl: details.securityOrigin,
+          })),
     );
     window.webContents.on("will-navigate", (event, url) => {
       if (
@@ -877,16 +916,20 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    let ignoringMenuShortcuts = false;
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
+      const ignore =
         (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
+        !input.alt &&
+        !input.shift &&
+        input.key.toLowerCase() === "w";
+      if (ignoringMenuShortcuts !== ignore) {
+        window.webContents.setIgnoreMenuShortcuts(ignore);
+        ignoringMenuShortcuts = ignore;
+      }
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
       const modifier = environment.platform === "darwin" ? input.meta : input.control;
@@ -934,50 +977,14 @@ export const make = Effect.gen(function* () {
         window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, false);
       }
     });
-    let hiddenCacheTrimFiber: Fiber.Fiber<void, never> | undefined;
-    const cancelHiddenCacheTrim = () => {
-      if (hiddenCacheTrimFiber === undefined) return;
-      const fiber = hiddenCacheTrimFiber;
-      hiddenCacheTrimFiber = undefined;
-      runFork(Fiber.interrupt(fiber));
-    };
-    const scheduleHiddenCacheTrim = () => {
-      cancelHiddenCacheTrim();
-      hiddenCacheTrimFiber = runFork(
-        Effect.sleep(MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              hiddenCacheTrimFiber = undefined;
-              if (window.isDestroyed()) return;
-              if (!window.isMinimized() && window.isVisible()) return;
-              const session = window.webContents.session;
-              const clearCache = session?.clearCache;
-              if (typeof clearCache === "function") {
-                void clearCache.call(session).catch(() => undefined);
-              }
-              const clearCodeCaches = session?.clearCodeCaches;
-              if (typeof clearCodeCaches === "function") {
-                void clearCodeCaches.call(session, {}).catch(() => undefined);
-              }
-            }),
-          ),
-        ),
-      );
-    };
     const enterBackgroundLowPower = () => {
       if (!window.isDestroyed()) {
         window.webContents.setBackgroundThrottling(true);
       }
-      scheduleHiddenCacheTrim();
     };
     window.on("minimize", enterBackgroundLowPower);
     window.on("hide", enterBackgroundLowPower);
-    window.on("restore", () => {
-      cancelHiddenCacheTrim();
-      sendWindowFrameState();
-    });
-    window.on("show", cancelHiddenCacheTrim);
-    window.on("focus", cancelHiddenCacheTrim);
+    window.on("restore", sendWindowFrameState);
     window.on("close", (event) => {
       const isQuitting = runSync(Ref.get(desktopState.quitting));
       if (
@@ -991,11 +998,9 @@ export const make = Effect.gen(function* () {
         if (!window.isDestroyed()) {
           window.webContents.setBackgroundThrottling(true);
           window.hide();
-          scheduleHiddenCacheTrim();
         }
         return;
       }
-      cancelHiddenCacheTrim();
       runFork(flushBoundsPersist);
     });
 
@@ -1208,7 +1213,6 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
-      cancelHiddenCacheTrim();
       if (remoteRequestHeaderOwner === window) {
         remoteRequestHeaderOwner = null;
         detachRemoteRequestHeaders();
@@ -1261,6 +1265,13 @@ export const make = Effect.gen(function* () {
     yield* ensureMain;
   }).pipe(Effect.withSpan("desktop.window.createMainIfBackendReady"));
 
+  const splashUsesChinese = Effect.gen(function* () {
+    const saved = yield* clientSettings.get.pipe(Effect.orElseSucceed(() => Option.none()));
+    const language = Option.isSome(saved) ? saved.value.language : "system";
+    const locale = language === "system" ? yield* electronApp.systemLocale : language;
+    return locale.toLowerCase().startsWith("zh");
+  });
+
   const showConnectingSplash = Effect.gen(function* () {
     const settings = yield* desktopSettings.get;
     const splashMode =
@@ -1312,12 +1323,19 @@ export const make = Effect.gen(function* () {
     }
     yield* rendererHistory.register(splash.webContents, { surface: "splash" });
     yield* Ref.set(splashWindowRef, Option.some(splash));
+    const chinese = yield* splashUsesChinese;
     let renderedUrl: string | undefined;
     const progressFiber = runFork(
       Effect.gen(function* () {
         if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
         const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
-        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress, splashMode);
+        const url = buildConnectingSplashDataUrl(
+          shouldUseDarkColors,
+          progress,
+          splashMode,
+          environment.displayName,
+          chinese,
+        );
         if (url === renderedUrl) return;
         const loaded = yield* Effect.promise(() =>
           splash.loadURL(url).then(
@@ -1466,8 +1484,12 @@ export const make = Effect.gen(function* () {
       // The hold-to-quit shortcut already concealed this window. Keep it that way during shutdown.
       if (window.isDestroyed() || window.getOpacity() === 0) return true;
       const dark = yield* electronTheme.shouldUseDarkColors;
+      const chinese = yield* splashUsesChinese;
       yield* Effect.tryPromise({
-        try: () => window.loadURL(buildConnectingSplashDataUrl(dark, null, "closing")),
+        try: () =>
+          window.loadURL(
+            buildConnectingSplashDataUrl(dark, null, "closing", environment.displayName, chinese),
+          ),
         catch: (cause) => new DesktopShutdownPreparationError({ cause }),
       }).pipe(Effect.timeout("3 seconds"), Effect.ignore);
       return true;

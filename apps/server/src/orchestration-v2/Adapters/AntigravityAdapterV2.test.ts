@@ -2489,6 +2489,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
+        sentAt: "2026-11-28T00:00:00Z",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
       const opened = yield* openSessionWithRunningCommand({}, profile, {
@@ -2519,14 +2520,48 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       });
       assert.equal(opened.cancels(), 0, "a steer must not cancel the agent's subagents");
       assert.lengthOf(opened.prompts, 2);
-      yield* write(records("mock-session-1", "messages"), "report.json", { sender: "child-1" });
+      yield* write(records("mock-session-1", "messages"), "report.json", {
+        sender: "child-1",
+        sentAt: "2026-11-28T00:01:00Z",
+      });
       yield* send({
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "I'll have the footnotes checked too." },
       });
+      yield* TestClock.adjust("6 seconds");
+      const reported = yield* until(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
+      );
+      assert.isFalse(reported.some((event) => event.type === "turn.terminal"));
+      assert.isTrue(
+        reported.some(
+          (event) => event.type === "subagent.updated" && event.subagent.completedAt !== null,
+        ),
+      );
+      yield* write(records("child-1", "messages"), "followup.json", {
+        sender: "mock-session-1",
+        sentAt: "2026-11-28T00:02:00Z",
+        sourceMetadata: { tool: { toolCall: { id: "call_followup", name: "send_message" } } },
+      });
       yield* send(usage);
+      const revived = yield* until(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+      );
+      assert.isTrue(
+        revived.some(
+          (event) => event.type === "subagent.updated" && event.subagent.completedAt === null,
+        ),
+      );
+      yield* write(records("mock-session-1", "messages"), "followup-report.json", {
+        sender: "child-1",
+        sentAt: "2026-11-28T00:03:00Z",
+      });
       yield* opened.releaseSteer;
-      const run = [...prompt, ...(yield* until((event) => event.type === "turn.terminal"))];
+      const run = [
+        ...prompt,
+        ...reported,
+        ...(yield* until((event) => event.type === "turn.terminal")),
+      ];
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
       assert.include(JSON.stringify(run), "I'll have the footnotes checked too.");

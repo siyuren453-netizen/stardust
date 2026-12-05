@@ -69,8 +69,9 @@ const electronMock = vi.hoisted(() => {
       activeBlockers.delete(id);
     }),
     powerSaveIsStarted: vi.fn((id: number) => activeBlockers.has(id)),
+    showNotification: vi.fn(),
     clipboardWriteText: vi.fn(),
-    getLoginItemSettings: vi.fn(() => ({ wasOpenedAsHidden: false })),
+    getLoginItemSettings: vi.fn(() => ({ wasOpenedAsHidden: false, openAtLogin: false })),
     setLoginItemSettings: vi.fn(),
     reset() {
       trays.length = 0;
@@ -81,9 +82,10 @@ const electronMock = vi.hoisted(() => {
       this.powerSaveStart.mockClear();
       this.powerSaveStop.mockClear();
       this.powerSaveIsStarted.mockClear();
+      this.showNotification.mockClear();
       this.clipboardWriteText.mockClear();
       this.getLoginItemSettings.mockReset();
-      this.getLoginItemSettings.mockReturnValue({ wasOpenedAsHidden: false });
+      this.getLoginItemSettings.mockReturnValue({ wasOpenedAsHidden: false, openAtLogin: false });
       this.setLoginItemSettings.mockClear();
     },
   };
@@ -93,6 +95,18 @@ vi.mock("electron", () => ({
   app: {
     getLoginItemSettings: electronMock.getLoginItemSettings,
     setLoginItemSettings: electronMock.setLoginItemSettings,
+  },
+  Notification: class {
+    static isSupported() {
+      return true;
+    }
+    readonly options: Electron.NotificationConstructorOptions;
+    constructor(options: Electron.NotificationConstructorOptions) {
+      this.options = options;
+    }
+    show() {
+      electronMock.showNotification(this.options);
+    }
   },
   clipboard: {
     writeText: electronMock.clipboardWriteText,
@@ -501,7 +515,7 @@ it.effect.each([false, true])(
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(
         events.filter((event) => event !== "token"),
-        ["identity", "ready", "identity", "backend", "menu", "window"],
+        ["identity", "ready", "backend", "menu", "window"],
       );
       assert.isAbove(events.indexOf("token"), events.indexOf("backend"));
       assert.isFalse(yield* Deferred.isDone(registrationStopped));
@@ -773,6 +787,10 @@ it.effect(
       const revealCalled = yield* Deferred.make<void>();
       const allMenuActionsDispatched = yield* Deferred.make<void>();
       const clipboardWritten = yield* Deferred.make<string>();
+      electronMock.getLoginItemSettings.mockReturnValue({
+        wasOpenedAsHidden: false,
+        openAtLogin: true,
+      });
       const splashShown: string[] = [];
       const menuActions: Array<{ readonly action: string; readonly reveal?: boolean }> = [];
       electronMock.clipboardWriteText.mockImplementation((text: string) => {
@@ -839,6 +857,10 @@ it.effect(
         .find((item) => item.label === "复制配对地址")
         ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       assert.equal(yield* Deferred.await(clipboardWritten), "http://192.168.1.50:3773");
+      assert.deepEqual(electronMock.showNotification.mock.lastCall, [
+        { title: "微光", body: "配对地址已复制。" },
+      ]);
+      assert.isTrue(template.find((item) => item.label === "开机静默启动到托盘")?.checked);
 
       electronMock.trays[0]!.listeners.get("click")?.();
       yield* Deferred.await(revealCalled);

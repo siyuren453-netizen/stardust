@@ -480,12 +480,20 @@ describe("WindowsDesktopPolish", () => {
     try {
       const store = createFileWindowsTrayPreferencesStore({ userDataPath: tempDir });
       // Missing file defaults to closeToTray: true, launchHiddenToTray: false.
-      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+      expect(store.load()).toEqual({
+        closeToTray: true,
+        launchHiddenToTray: false,
+        preventSleep: true,
+      });
 
       // Legacy JSON with only closeToTray remains compatible and defaults launchHiddenToTray to false.
       const savedPath = NodePath.join(tempDir, WINDOWS_TRAY_PREFERENCES_FILE_NAME);
       NodeFS.writeFileSync(savedPath, JSON.stringify({ closeToTray: false }), "utf8");
-      expect(store.load()).toEqual({ closeToTray: false, launchHiddenToTray: false });
+      expect(store.load()).toEqual({
+        closeToTray: false,
+        launchHiddenToTray: false,
+        preventSleep: true,
+      });
       NodeFS.unlinkSync(savedPath);
 
       const makeTray = (): TrayLike => ({
@@ -529,9 +537,12 @@ describe("WindowsDesktopPolish", () => {
       launchHiddenItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       expect(firstKeepAlive.isCloseToTrayEnabled()).toBe(false);
       expect(firstKeepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
+      const preventSleepItem = templates.at(-1)!.find((item) => item.label === "长任务防休眠")!;
+      preventSleepItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       expect(JSON.parse(NodeFS.readFileSync(savedPath, "utf8"))).toEqual({
         closeToTray: false,
         launchHiddenToTray: true,
+        preventSleep: false,
       });
       firstTray.dispose();
 
@@ -552,6 +563,7 @@ describe("WindowsDesktopPolish", () => {
           return { template } as unknown as Electron.Menu;
         },
       });
+      expect(secondKeepAlive.isPreventSleepEnabled()).toBe(false);
       expect(secondKeepAlive.isCloseToTrayEnabled()).toBe(false);
       expect(secondKeepAlive.isLaunchHiddenToTrayEnabled()).toBe(true);
       expect(templates.at(-1)!.find((item) => item.label === "关闭按钮最小化到托盘")?.checked).toBe(
@@ -564,19 +576,31 @@ describe("WindowsDesktopPolish", () => {
 
       // Corrupt JSON falls back safely to defaults.
       NodeFS.writeFileSync(savedPath, "{not-json", "utf8");
-      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+      expect(store.load()).toEqual({
+        closeToTray: true,
+        launchHiddenToTray: false,
+        preventSleep: true,
+      });
       NodeFS.writeFileSync(
         savedPath,
         JSON.stringify({ closeToTray: "invalid", launchHiddenToTray: 123 }),
         "utf8",
       );
-      expect(store.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+      expect(store.load()).toEqual({
+        closeToTray: true,
+        launchHiddenToTray: false,
+        preventSleep: true,
+      });
 
       // Unwritable userData path (a regular file instead of directory) degrades cleanly without throwing.
       const blockerFile = NodePath.join(tempDir, "not-a-dir");
       NodeFS.writeFileSync(blockerFile, "file", "utf8");
       const unwritableStore = createFileWindowsTrayPreferencesStore({ userDataPath: blockerFile });
-      expect(unwritableStore.load()).toEqual({ closeToTray: true, launchHiddenToTray: false });
+      expect(unwritableStore.load()).toEqual({
+        closeToTray: true,
+        launchHiddenToTray: false,
+        preventSleep: true,
+      });
       expect(unwritableStore.save({ closeToTray: false })).toBe(false);
 
       // Throwing store still toggles in-memory state cleanly.

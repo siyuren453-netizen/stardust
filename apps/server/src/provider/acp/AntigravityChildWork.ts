@@ -1219,7 +1219,7 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
 );
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
-async function readInbox(profileRoot: string, conversationId: string, partial = false) {
+async function readInbox(profileRoot: string, conversationId: string, onUnreadable?: () => void) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return [];
@@ -1247,7 +1247,8 @@ async function readInbox(profileRoot: string, conversationId: string, partial = 
               : NaN;
         return { ...message, timeMs: Number.isFinite(parsed) ? parsed : file.info.mtimeMs };
       } catch (cause) {
-        if (!partial) throw cause;
+        if (!onUnreadable) throw cause;
+        onUnreadable();
         return undefined;
       }
     }),
@@ -1441,7 +1442,7 @@ export const readAntigravitySwarmLiveMembers = Effect.fn("readAntigravitySwarmLi
       if (members.size === 0) return [];
       const results: Array<AntigravitySwarmLiveMember> = [];
       for (const member of members.values()) {
-        const inbox = await readInbox(profileRoot, member.conversationId, true).catch(() => []);
+        const inbox = await readInbox(profileRoot, member.conversationId, () => {}).catch(() => []);
         const nativeTaskIds = new Set<string>();
         let primaryTaskId: string | undefined;
         let prompt = "";
@@ -1692,8 +1693,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
  * a child is done, or waits for guidance, once its message is in the parent's inbox or its record
- * says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * says it was killed. Missing records cannot prove a completion during an active prompt.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
@@ -1701,10 +1701,11 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
   }) {
-    if (!NATIVE_ID.test(input.rootSessionId)) return [];
-    const read = async (): Promise<ReadonlyArray<string>> => {
+    const empty = { atWork: [], reported: [], revived: [] };
+    if (!NATIVE_ID.test(input.rootSessionId)) return empty;
+    const read = async () => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
+      if (profileRoot === undefined) return empty;
       const rootSwarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
@@ -1717,11 +1718,18 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               0,
               MAX_DETACHED_CHILDREN,
             );
-      if (childIds === undefined || childIds.length === 0) return [];
+      if (childIds === undefined || childIds.length === 0) return empty;
       const requestedIds = new Set(input.toolCallIds);
       const atWork = new Set<string>();
+      const reported = new Set<string>();
+      const revived = new Set<string>();
       const scanned = new Set([input.rootSessionId]);
-      const monitorInbox = (id: string) => readInbox(profileRoot, id, true).catch(() => []);
+      const incompleteInboxes = new Set<string>();
+      const monitorInbox = (id: string) =>
+        readInbox(profileRoot, id, () => incompleteInboxes.add(id)).catch(() => {
+          incompleteInboxes.add(id);
+          return [];
+        });
 
       async function scan(
         parentId: string,
@@ -1743,31 +1751,29 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           if (scanned.has(childId) || scanned.size >= MAX_DETACHED_CHILDREN) continue;
           scanned.add(childId);
           const swarmMember = swarmMembers.get(childId) ?? rootSwarmMembers.get(childId);
-          if (
+          const swarmStopped =
             swarmMember !== undefined &&
             (swarmMember.killed ||
               swarmMember.parked ||
               swarmMember.liveStatus === "failed" ||
               swarmMember.liveStatus === "stopped" ||
-              swarmMember.liveStatus === "waiting")
-          ) {
-            continue;
-          }
+              swarmMember.liveStatus === "waiting");
           const subagent = await readDetachedSubagent(profileRoot!, parentId, childId).catch(
             () => undefined,
           );
-          if (subagent?.state === "SUBAGENT_STATE_KILLED" && swarmMember?.running !== true) {
-            continue;
-          }
-
+          const stopped =
+            swarmStopped ||
+            (subagent?.state === "SUBAGENT_STATE_KILLED" && swarmMember?.running !== true);
           const inbox = await monitorInbox(childId);
           const ownTaskIds = new Set([`swarm:${childId}`]);
+          const individualIds = new Set([`swarm:${childId}`]);
           let dispatchedAt = -Infinity;
           let followUpAt = -Infinity;
           for (const message of inbox) {
             const launch = detachedLaunchCall(message, parentId);
             if (launch !== undefined) {
               ownTaskIds.add(launch.id);
+              if (launch.name === "invoke_subagent") individualIds.add(launch.id);
               dispatchedAt = Math.max(dispatchedAt, message.timeMs);
             }
             const toolName = message.sourceMetadata?.tool?.toolCall?.name;
@@ -1782,14 +1788,30 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             (time, message) => (message.sender === childId ? Math.max(time, message.timeMs) : time),
             -Infinity,
           );
+          if (stopped) {
+            for (const id of individualIds) if (requestedIds.has(id)) reported.add(id);
+            continue;
+          }
           const taskIds = [...ancestors, ...[...ownTaskIds].filter((id) => requestedIds.has(id))];
           // `members.json` phase=RUNNING (unparked, not killed) proves a revived swarm worker is live even after an earlier report or disconnect.
           const isAtWork =
             swarmMember?.running === true ||
             reportAt === -Infinity ||
-            Math.max(dispatchedAt, followUpAt) > reportAt;
+            dispatchedAt > reportAt ||
+            followUpAt >= reportAt;
           if (isAtWork) {
             for (const id of taskIds) atWork.add(id);
+          }
+          for (const id of individualIds) {
+            if (!requestedIds.has(id)) continue;
+            if (!isAtWork && !incompleteInboxes.has(childId)) reported.add(id);
+            if (
+              swarmMember?.running ||
+              (!incompleteInboxes.has(parentId) &&
+                followUpAt !== -Infinity &&
+                followUpAt >= reportAt)
+            )
+              revived.add(id);
           }
           const descendants = await listDetachedChildIds(profileRoot!, childId);
           if (descendants !== undefined) await scan(childId, descendants, inbox, taskIds);
@@ -1797,11 +1819,15 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       }
 
       await scan(input.rootSessionId, childIds, await monitorInbox(input.rootSessionId), []);
-      return [...atWork];
+      return {
+        atWork: [...atWork],
+        reported: [...reported].filter((id) => !atWork.has(id)),
+        revived: [...revived],
+      };
     };
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    }).pipe(Effect.orElseSucceed(() => empty));
   },
 );

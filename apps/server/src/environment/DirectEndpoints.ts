@@ -1,8 +1,7 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import { ExecutionEnvironmentDescriptor, type ServerDirectEndpoint } from "@t3tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   isTailscaleMissing,
-  probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
@@ -12,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -25,6 +24,7 @@ import {
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 
+import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import {
@@ -36,8 +36,8 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Allow the status CLI (3.5s), its Windows cleanup and the subsequent HTTPS probe (2.5s).
+const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(7);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -177,7 +177,7 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -214,42 +214,50 @@ export const make = Effect.gen(function* () {
     return endpoints;
   });
 
-  const resolve = Effect.gen(function* () {
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled && !(yield* Ref.get(tailscaleMissing))) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.catchTags({
-          TailscaleCommandSpawnError: (error) =>
-            isTailscaleMissing(error)
-              ? Ref.set(tailscaleMissing, true).pipe(Effect.as(null))
-              : Effect.fail(error),
-        }),
-        Effect.map((status) => status?.magicDnsName ?? null),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      yield* Ref.set(servedEndpoint, servedUrl);
+  const refreshServedEndpoint = Effect.gen(function* () {
+    if (yield* Ref.get(tailscaleMissing)) return;
+    const status = yield* readTailscaleStatus.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.catchTags({
+        TailscaleCommandSpawnError: (error) =>
+          isTailscaleMissing(error)
+            ? Ref.set(tailscaleMissing, true).pipe(Effect.as(null))
+            : Effect.fail(error),
+        TailscaleCommandExitError: (error) =>
+          error.stderrDiagnostic === "not-running" || error.stderrDiagnostic === "not-logged-in"
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+      }),
+    );
+    if (!status?.magicDnsName || status.running === false || status.httpsServeEnabled === false) {
+      return yield* Ref.set(servedEndpoint, Option.none());
     }
-    return yield* resolveAvailable();
-  });
+    const base = buildTailscaleHttpsBaseUrl({
+      magicDnsName: status.magicDnsName,
+      servePort: config.tailscaleServePort,
+    });
+    const verify = Effect.gen(function* () {
+      const response = yield* httpClient.get(new URL("/.well-known/t3/environment", base).href);
+      if (response.status === 404 || response.status === 410)
+        return yield* Ref.set(servedEndpoint, Option.none());
+      const ok = yield* HttpClientResponse.filterStatusOk(response);
+      const descriptor = yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(
+        ok,
+      );
+      yield* Ref.set(
+        servedEndpoint,
+        descriptor.environmentId === environmentId ? Option.some(base) : Option.none(),
+      );
+    });
+    yield* verify.pipe(Effect.scoped, Effect.timeout("2500 millis"));
+  }).pipe(Effect.timeout(TAILSCALE_ENDPOINT_TIMEOUT), Effect.ignore);
+  const refresh = yield* makeStaleWhileRevalidate(refreshServedEndpoint, "20 seconds");
 
   return DirectEndpoints.of({
     resolveAvailable,
-    resolve: Effect.fn("DirectEndpoints.resolve")(function () {
-      return resolve;
+    resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
+      if (config.tailscaleServeEnabled) yield* refresh;
+      return yield* resolveAvailable();
     }),
   });
 });

@@ -423,7 +423,8 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   }),
 });
 
-const READ_MEDIA_MAX_BYTES = 256 * 1024 * 1024;
+// IPC and the renderer each copy the payload. Allow the full 50 MiB attachment size.
+const READ_MEDIA_MAX_BYTES = 64 * 1024 * 1024;
 
 // No URL field: media URLs can carry signed query tokens.
 class MediaReadError extends Schema.TaggedError<MediaReadError>()("MediaReadError", {
@@ -448,25 +449,40 @@ export const readMedia = DesktopIpc.makeIpcMethod({
     }
     const session = window.value.webContents.session;
     return yield* Effect.tryPromise({
-      try: async () => {
+      try: async (signal) => {
         // Like an <img>, send the session's cookies.
-        const response = await session.fetch(url, { credentials: "include" });
+        const response = await session.fetch(url, {
+          credentials: "include",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
         const mimeType = response.headers.get("content-type") ?? "";
         if (!response.ok || !response.body) {
           await response.body?.cancel();
           return { status: response.status, mimeType, data: new Uint8Array() };
         }
-        // The whole body crosses IPC, so stop before a huge file can exhaust main-process memory.
+        const tooLarge = { status: 413, mimeType, data: new Uint8Array() };
+        if (Number(response.headers.get("content-length")) > READ_MEDIA_MAX_BYTES) {
+          await response.body.cancel();
+          return tooLarge;
+        }
         const chunks: Uint8Array[] = [];
         let size = 0;
-        for await (const chunk of response.body) {
-          size += chunk.byteLength;
-          if (size > READ_MEDIA_MAX_BYTES) {
-            return { status: 413, mimeType, data: new Uint8Array() };
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            size += chunk.value.byteLength;
+            if (size > READ_MEDIA_MAX_BYTES) {
+              await reader.cancel();
+              return tooLarge;
+            }
+            chunks.push(chunk.value);
           }
-          chunks.push(chunk);
+        } finally {
+          reader.releaseLock();
         }
-        return { status: response.status, mimeType, data: Buffer.concat(chunks) };
+        return { status: response.status, mimeType, data: Buffer.concat(chunks, size) };
       },
       catch: (cause) => new MediaReadError({ message: "Could not read media.", cause }),
     }).pipe(Effect.orElseSucceed(() => null));

@@ -539,9 +539,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_alive", "call_killed"],
+          toolCallIds: ["call_alive", "call_killed", "unknown"],
         }),
-      ).toEqual(["call_alive"]);
+      ).toEqual({ atWork: ["call_alive"], reported: ["call_killed"], revived: [] });
 
       const nested = "bb000000-0000-4000-8000-000000000002";
       yield* writeJson([ROOT, ".system_generated", "messages", "reply.json"], {
@@ -560,12 +560,28 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds,
         });
-      expect(yield* current(["call_alive"])).toEqual(["call_alive"]);
+      expect(yield* current(["call_alive"])).toEqual({
+        atWork: ["call_alive"],
+        reported: [],
+        revived: ["call_alive"],
+      });
       yield* writeJson([ROOT, ".system_generated", "messages", "latest-reply.json"], {
         sender: CHILD,
         sentAt: "2026-11-28T00:03:00Z",
       });
-      expect(yield* current(["call_alive"])).toEqual([]);
+      expect(yield* current(["call_alive"])).toEqual({ atWork: [], reported: [], revived: [] });
+      yield* fs.remove(
+        path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          CHILD,
+          ".system_generated",
+          "messages",
+          "broken.json",
+        ),
+      );
+      expect((yield* current(["call_alive"])).reported).toEqual(["call_alive"]);
       yield* writeJson([CHILD, ".system_generated", "subagents", `${nested}.json`], {
         conversationId: nested,
       });
@@ -574,7 +590,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         sentAt: "2026-11-28T00:04:00Z",
         sourceMetadata: { tool: { toolCall: { id: "nested-launch", name: "invoke_subagent" } } },
       });
-      expect(yield* current(["call_alive", "nested-launch"])).toEqual([
+      expect((yield* current(["call_alive", "nested-launch"])).atWork).toEqual([
         "call_alive",
         "nested-launch",
       ]);
@@ -672,7 +688,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             profileDirectory: profile,
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired"],
-          }),
+          }).pipe(Effect.map((work) => work.atWork)),
         ).toEqual(["call_batch"]);
 
         const batchChildren = yield* read(profile, "call_batch");
@@ -1324,7 +1340,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             `swarm:${parkedAllId}`,
             `swarm:${failedId}`,
           ],
-        });
+        }).pipe(Effect.map((work) => work.atWork));
         expect(atWork.toSorted()).toEqual(
           ["call_swarm_backend", `swarm:${directOnlyId}`].toSorted(),
         );

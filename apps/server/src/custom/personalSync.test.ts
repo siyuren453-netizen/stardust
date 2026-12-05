@@ -117,6 +117,9 @@ describe("PersonalSync pure helpers & encryption", () => {
     expect(validatePersonalSyncPatch({ assistantReadWatermarks: { a: -1 } }).ok).toBe(false);
     expect(validatePersonalSyncPatch({ assistantReadWatermarks: { a: "100" } }).ok).toBe(false);
 
+    for (const expectedVersion of [-1, 1.5, null, "1"]) {
+      expect(validatePersonalSyncPatch({ expectedVersion, quickPrompts: [] }).ok).toBe(false);
+    }
     const valid = validatePersonalSyncPatch({
       quickPrompts: [{ id: "p1", title: "审阅", tag: "代码", content: "请逐行检查" }],
       thoughtTranslator: {
@@ -367,13 +370,37 @@ describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
           });
           expect(putBody.assistantReadWatermarks).toEqual({ "bot-1": 12345 });
 
+          const competingWrite = (id: string) =>
+            authorized.handler(
+              new Request("http://127.0.0.1/api/custom/personal-sync", {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ expectedVersion: 1, assistantReadWatermarks: { [id]: 1 } }),
+              }),
+            );
+          const responses = yield* Effect.promise(() =>
+            Promise.all([competingWrite("a"), competingWrite("b")]),
+          );
+          expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+          const conflict = yield* Effect.promise(() =>
+            responses.find((response) => response.status === 409)!.json(),
+          );
+          expect(conflict).toMatchObject({
+            ok: false,
+            errorCode: "version_conflict",
+            snapshot: { version: 2 },
+          });
+          expect(JSON.stringify(conflict)).not.toContain(apiKey);
+
           const getRes = yield* Effect.promise(() =>
             authorized.handler(new Request("http://127.0.0.1/api/custom/personal-sync")),
           );
           expect(getRes.status).toBe(200);
           expect(getRes.headers.get("cache-control")).toBe("no-store");
           const getBody = (yield* Effect.promise(() => getRes.json())) as Record<string, unknown>;
-          expect(getBody).toEqual(putBody);
+          const { ok, ...snapshot } = getBody;
+          expect(ok).toBe(true);
+          expect(conflict).toMatchObject({ snapshot });
         } finally {
           yield* Effect.promise(() => authorized.dispose());
         }

@@ -602,14 +602,17 @@ export interface AcpAdapterV2Flavor {
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
   /**
-   * Subagents the agent goes on running after its prompt, with no update when one ends. Asked
-   * when the prompt ends and when a reply the agent started by itself ends; the native task ids
-   * it returns hold the turn open and the rest become idle.
+   * Detached work survives a prompt. A live prompt needs positive evidence of a report or
+   * follow-up. At prompt end only children still known to be working hold the turn open.
    */
-  readonly subagentsOutlivingPrompt?: (input: {
+  readonly readDetachedSubagentWork?: (input: {
     readonly sessionId: string;
     readonly nativeTaskIds: ReadonlyArray<string>;
-  }) => Effect.Effect<ReadonlyArray<string>>;
+  }) => Effect.Effect<{
+    readonly atWork: ReadonlyArray<string>;
+    readonly reported: ReadonlyArray<string>;
+    readonly revived: ReadonlyArray<string>;
+  }>;
   /**
    * Reads projected timeline entries for a subagent whose provider writes child work to a local
    * transcript instead of streaming child ACP notifications. Called periodically while active and
@@ -1819,6 +1822,7 @@ interface ActiveAcpTurn {
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
+  childWorkMonitorStarted?: boolean;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
   readonly toolCallIdsByBackgroundTaskId: Map<string, string>;
@@ -4518,6 +4522,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (stopped) break;
               if (subagent.task.status !== "idle" && subagent.task.status !== "completed") break;
               const changed = yield* drainSubagentTranscript(subagent, true);
+              if (subagent.transcriptTrailingDrainStop !== stop) break;
               if (changed && subagent.task.result === null && subagent.assistantText.length > 0) {
                 const now = yield* DateTime.now;
                 subagent.task = {
@@ -4538,6 +4543,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Re-emitting the settled subagent makes the run re-check its pending work.
             Effect.ensuring(
               Effect.suspend(() => {
+                if (subagent.transcriptTrailingDrainStop !== stop) return Effect.void;
                 trailingTranscriptDrains.delete(subagent);
                 return emitProviderEvent({
                   type: "subagent.updated",
@@ -4583,6 +4589,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const emitSubagent = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           reported: AcpAdapterV2SubagentUpdate,
+          revivedFromInbox = false,
         ) {
           // Providers with cancellation detection already classify their subagent failures.
           const update: AcpAdapterV2SubagentUpdate =
@@ -4601,7 +4608,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (
             existing !== undefined &&
             acpSubagentStatusIsTerminal(existing.task.status) &&
-            !updateIsTerminal
+            !updateIsTerminal &&
+            !revivedFromInbox
           ) {
             return;
           }
@@ -4640,6 +4648,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const turnItemId = existing?.turnItemId ?? providerTurnItemId(nativeTaskId);
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
+          if (existing && revivedFromInbox) {
+            yield* stopSubagentTranscriptFollower(existing);
+            trailingTranscriptDrains.delete(existing);
+            existing.transcriptTrailingDrainStop = undefined;
+            existing.transcriptFollowerStarted = false;
+            existing.transcriptTrailingDrainStarted = false;
+            existing.terminalStatusProjected = false;
+            existing.task = { ...existing.task, result: null, startedAt: now };
+            existing.assistantText = "";
+          }
           const taskStatus = update.status;
           const task: OrchestrationV2Subagent = {
             ...(existing?.task ?? {
@@ -4889,6 +4907,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             subagent.terminalStatusProjected = true;
           } else {
             yield* startSubagentTranscriptFollower(subagent);
+            if (flavor.readDetachedSubagentWork && !context.childWorkMonitorStarted) {
+              context.childWorkMonitorStarted = true;
+              // One inbox scan serves every child in the turn, even while the parent prompt streams.
+              yield* Effect.gen(function* () {
+                while (!context.finalized) {
+                  yield* Effect.sleep("5 seconds");
+                  if (!context.finalized) {
+                    yield* runtimeCallbackPermit.withPermit(
+                      reconcileDetachedSubagents(context, true),
+                    );
+                  }
+                }
+              }).pipe(
+                Effect.raceFirst(Deferred.await(context.completed)),
+                Effect.forkIn(sessionScope),
+              );
+            }
           }
         });
 
@@ -5265,7 +5300,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // finalizeTurn idles these subagents, so waiting on them would never settle.
           if (
             flavor.subagentsIdleOnTurnCompletion === true &&
-            flavor.subagentsOutlivingPrompt === undefined
+            flavor.readDetachedSubagentWork === undefined
           )
             return false;
           for (const subagent of context.subagents.values()) {
@@ -5276,36 +5311,55 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return false;
         };
 
-        const idleReportedSubagents = Effect.fn("AcpAdapterV2.idleReportedSubagents")(function* (
+        const reconcileDetachedSubagents: (
           context: ActiveAcpTurn,
+          live?: boolean,
+        ) => Effect.Effect<void> = Effect.fn("AcpAdapterV2.reconcileDetachedSubagents")(function* (
+          context: ActiveAcpTurn,
+          live = false,
         ) {
-          if (flavor.subagentsOutlivingPrompt === undefined) return;
+          if (
+            context.finalized ||
+            context.interrupted ||
+            flavor.readDetachedSubagentWork === undefined
+          )
+            return;
           const nativeTaskId = (subagent: ActiveAcpSubagent) =>
             subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
-          const running = [...context.subagents.values()].filter((subagent) =>
-            acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
+          const candidates = [...context.subagents.values()].filter(
+            (subagent) =>
+              acpSubagentStatusBlocksTurnSettlement(subagent.task.status) ||
+              subagent.task.status === "idle",
           );
-          if (running.length === 0) return;
-          const atWork = yield* flavor.subagentsOutlivingPrompt({
+          if (candidates.length === 0) return;
+          const work = yield* flavor.readDetachedSubagentWork({
             sessionId: context.nativeThreadId,
-            nativeTaskIds: running.map(nativeTaskId),
+            nativeTaskIds: candidates.map(nativeTaskId),
           });
           if (context.finalized) return;
-          for (const subagent of running) {
+          for (const subagent of candidates) {
+            const id = nativeTaskId(subagent);
+            const revived = subagent.task.status === "idle" && work.revived.includes(id);
             if (
-              atWork.includes(nativeTaskId(subagent)) ||
-              !acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
+              !revived &&
+              (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status) ||
+                (live ? !work.reported.includes(id) : work.atWork.includes(id)))
             )
               continue;
-            yield* emitSubagent(context, {
-              nativeTaskId: nativeTaskId(subagent),
-              prompt: subagent.task.prompt,
-              title: subagent.task.title,
-              model: subagent.task.model,
-              status: "idle",
-              childSessionId: subagent.childSessionId,
-              result: null,
-            });
+            yield* emitSubagent(
+              context,
+              {
+                nativeTaskId: id,
+                prompt: subagent.task.prompt,
+                title: subagent.task.title,
+                model: subagent.task.model,
+                status: revived ? "running" : "idle",
+                childSessionId: subagent.childSessionId,
+                result: null,
+              },
+              revived,
+            );
+            if (live && context.promptSettled) yield* rearmDeferredFinalize(context);
           }
         });
 
@@ -6695,7 +6749,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
-                if (context.promptSettled) yield* idleReportedSubagents(context);
+                yield* reconcileDetachedSubagents(context, !context.promptSettled);
                 yield* rearmDeferredFinalize(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
                 context.replyOpen = true;
@@ -10319,7 +10373,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     return;
                   }
-                  yield* idleReportedSubagents(context);
+                  yield* reconcileDetachedSubagents(context);
                   if (context.finalized) return;
                   const deferredBackgroundWork =
                     defersFinalizeForBackgroundWork &&
@@ -10735,7 +10789,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.promptSettled = true;
               context.promptSettledStatus = "completed";
               // The replayed reply ended before the prompt counted as settled.
-              yield* idleReportedSubagents(context);
+              yield* reconcileDetachedSubagents(context);
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
                   if (hasDeferredBackgroundWork(context)) {

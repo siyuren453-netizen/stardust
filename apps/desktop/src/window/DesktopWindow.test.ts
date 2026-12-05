@@ -24,6 +24,7 @@ vi.mock("electron", async (importOriginal) => ({
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
       setUserAgent: vi.fn(),
     })),
   },
@@ -91,6 +92,7 @@ function makeFakeBrowserWindow() {
       clearCache: vi.fn(() => Promise.resolve()),
       clearCodeCaches: vi.fn(() => Promise.resolve()),
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
       },
@@ -200,6 +202,7 @@ const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClien
 });
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
+  systemLocale: Effect.succeed("en-US"),
   quit: Effect.void,
 });
 
@@ -425,7 +428,10 @@ function layerTest(input: {
   );
 }
 
-const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | null)[]) =>
+const makeSplashScenario = (
+  createOutcomes: readonly (Electron.BrowserWindow | null)[],
+  systemLocale = "en-US",
+) =>
   Effect.gen(function* () {
     const createdWindows = yield* Ref.make<Electron.BrowserWindow[]>([]);
     const createCalls = yield* Ref.make(0);
@@ -505,7 +511,10 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           layerDesktopClientSettings,
           layerDesktopServerExposure,
           DesktopState.layer,
-          layerElectronApp,
+          Layer.mock(ElectronApp.ElectronApp)({
+            quit: Effect.void,
+            systemLocale: Effect.succeed(systemLocale),
+          }),
           layerElectronMenu,
           Layer.succeed(ElectronShell.ElectronShell, {
             openExternal: () => Effect.succeed(true),
@@ -766,7 +775,7 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(
           fakeWindow.setIgnoreMenuShortcuts.mock.calls.map(([ignore]) => ignore),
-          [true, true, false],
+          [true, false],
         );
         beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
@@ -1721,15 +1730,28 @@ describe("DesktopWindow", () => {
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+        const check = vi.mocked(fakeWindow.window.webContents.session.setPermissionCheckHandler)
+          .mock.lastCall?.[0];
+        assert.isFunction(check);
+        const owner = fakeWindow.window.webContents;
+        for (const [contents, url, permission, mainFrame, allowed] of [
+          [owner, "t3code-dev://app/", "media", true, true],
+          [owner, "t3code-dev://app/", "fullscreen", true, true],
+          [owner, "t3code-dev://app/", "notifications", true, true],
+          [owner, "t3code-dev://app/", "clipboard-sanitized-write", true, true],
+          [owner, "t3code-dev://app/", "geolocation", true, false],
+          [owner, "t3code-dev://app/", "openExternal", true, false],
+          [owner, "https://example.com/", "media", true, false],
+          [owner, "t3code-dev://other/", "media", true, false],
+          [owner, "t3code-dev://app/", "media", false, false],
+          [{ id: 2 } as Electron.WebContents, "t3code-dev://app/", "media", true, false],
+        ] as const) {
+          const details = { isMainFrame: mainFrame, requestingUrl: url };
           const callback = vi.fn();
-          answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
-            requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
-          });
-          return callback.mock.lastCall?.[0];
-        });
-        assert.deepEqual(answers, [false, true]);
+          answerPermission(contents, permission, callback, details);
+          assert.equal(callback.mock.lastCall?.[0], allowed);
+          assert.equal(check!(contents, permission, url, details), allowed);
+        }
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1784,13 +1806,13 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect(
-    "retries opening the real main on activate when a failed post-readiness open left only the splash",
-    () =>
+  it.effect.each(["en-US", "zh-CN"])(
+    "localizes the %s splash and retries opening main after a failed post-readiness open",
+    (locale) =>
       Effect.gen(function* () {
         const splash = makeFakeBrowserWindow();
         const main = makeFakeBrowserWindow();
-        const scenario = yield* makeSplashScenario([splash.window, null, main.window]);
+        const scenario = yield* makeSplashScenario([splash.window, null, main.window], locale);
 
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
@@ -1801,14 +1823,20 @@ describe("DesktopWindow", () => {
           yield* desktopWindow.showConnectingSplash;
           assert.equal(yield* Ref.get(scenario.createCalls), 1);
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Starting Stardust…");
+          assert.include(
+            splashHtml(),
+            locale === "zh-CN" ? "正在启动Stardust (Dev)…" : "Starting Stardust (Dev)…",
+          );
           const initialLoads = splash.loadURL.mock.calls.length;
           yield* TestClock.adjust("1 second");
           assert.equal(splash.loadURL.mock.calls.length, initialLoads);
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 2, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (2 of 7)");
+          assert.include(
+            splashHtml(),
+            locale === "zh-CN" ? "正在升级数据库（2/7）" : "Upgrading database (2 of 7)",
+          );
 
           const readyExit = yield* Effect.exit(
             desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773")),
@@ -1819,10 +1847,16 @@ describe("DesktopWindow", () => {
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 3, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (3 of 7)");
+          assert.include(
+            splashHtml(),
+            locale === "zh-CN" ? "正在升级数据库（3/7）" : "Upgrading database (3 of 7)",
+          );
           yield* Ref.set(state.databaseMigrationProgress, null);
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Starting Stardust…");
+          assert.include(
+            splashHtml(),
+            locale === "zh-CN" ? "正在启动Stardust (Dev)…" : "Starting Stardust (Dev)…",
+          );
           assert.notInclude(splashHtml(), "Upgrading database");
 
           yield* desktopWindow.activate;
@@ -2015,22 +2049,13 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust(29_999);
           assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
           yield* TestClock.adjust(1);
-          assert.equal(fakeWindow.clearCache.mock.calls.length, 1);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
 
           // Restoring from tray reveals the existing hidden window without recreating it.
           const shown = yield* desktopWindow.revealOrCreateMain;
           assert.strictEqual(shown, fakeWindow.window);
           assert.equal(yield* Ref.get(createCount), 1);
           assert.isAtLeast(revealed.length, 1);
-
-          // Closing again and restoring before 30s cancels the pending cache trim.
-          fakeWindow.clearCache.mockClear();
-          close({ preventDefault });
-          yield* TestClock.adjust(10_000);
-          fakeWindow.windowListeners.get("show")?.();
-          fakeWindow.isVisible.mockReturnValue(true);
-          yield* TestClock.adjust(25_000);
-          assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
         }).pipe(
           Effect.provide(layer),
           Effect.ensuring(
@@ -2146,7 +2171,7 @@ describe("DesktopWindow", () => {
   );
 
   it.effect(
-    "creates an opaque main window without transparent alpha channels and throttles plus trims caches on minimize",
+    "creates an opaque main window without transparent alpha channels and throttles while preserving caches on minimize",
     () =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
@@ -2181,8 +2206,8 @@ describe("DesktopWindow", () => {
           assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
 
           yield* TestClock.adjust(30_000);
-          assert.equal(fakeWindow.clearCache.mock.calls.length, 1);
-          assert.equal(fakeWindow.clearCodeCaches.mock.calls.length, 1);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
+          assert.equal(fakeWindow.clearCodeCaches.mock.calls.length, 0);
         }).pipe(Effect.provide(layer));
       }),
   );

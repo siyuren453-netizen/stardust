@@ -120,6 +120,18 @@ export function makePersonalSyncRoutes() {
               400,
             ),
           ),
+        PersonalSyncVersionConflict: ({ snapshot }) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "version_conflict",
+                error: "个人配置已在其他设备更新，请合并后重试。",
+                snapshot,
+              },
+              409,
+            ),
+          ),
         PersonalSyncPersistenceError: (error) =>
           Effect.succeed(
             jsonNoStore(

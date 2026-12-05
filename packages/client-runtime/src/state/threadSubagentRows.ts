@@ -409,21 +409,31 @@ export function buildThreadSubagentRows(
     const subagentTimestampMs = DateTime.toEpochMillis(
       subagent.completedAt ?? subagent.startedAt ?? subagent.updatedAt,
     );
-    const childHasNewerRun =
-      childShell?.latestRunRequestedAt != null &&
-      DateTime.toEpochMillis(childShell.latestRunRequestedAt) > subagentTimestampMs;
+    const recordActive = isOrchestrationV2WorkActive(subagent.status);
+    const endOfDelegation = DateTime.toEpochMillis(subagent.completedAt ?? subagent.updatedAt);
+    const childHasNewerRun = [
+      childShell?.activityRunStartedAt,
+      childShell?.latestRunRequestedAt,
+    ].some((time) => time != null && DateTime.toEpochMillis(time) > endOfDelegation);
+    // Native shells can be idle without a run. Only an actual completed run can supersede the provider.
+    const shellFinishedDelegation =
+      recordActive &&
+      shellLiveStatus === null &&
+      childShell?.latestRunCompletedAt != null &&
+      childShell.activeRunId === null &&
+      (subagent.origin === "app_owned" ||
+        (childShell.latestRunId !== null && childShell.status !== "idle")) &&
+      !isOrchestrationV2WorkActive(mapShellStatusToRuntime(childShell.status)) &&
+      DateTime.toEpochMillis(childShell.latestRunCompletedAt) >= endOfDelegation;
     const useShellState =
-      childShell !== undefined &&
-      !isOrchestrationV2WorkActive(subagent.status) &&
-      (shellLiveStatus !== null || childHasNewerRun);
+      childShell !== undefined && (shellFinishedDelegation || (!recordActive && childHasNewerRun));
 
     const runtimeStatus: RuntimeSubagentStatus = useShellState
       ? mapShellStatusToRuntime(shellLiveStatus ?? childShell.status)
       : subagent.status;
-    const needsUserReason =
-      isOrchestrationV2WorkActive(runtimeStatus) || shellLiveStatus !== null || childHasNewerRun
-        ? childPendingUserReason(childShell)
-        : null;
+    const needsUserReason = isOrchestrationV2WorkActive(runtimeStatus)
+      ? childPendingUserReason(childShell)
+      : null;
 
     const statusKind: ThreadSubagentDisplayStatus =
       needsUserReason !== null
@@ -551,14 +561,14 @@ export function buildThreadSubagentRows(
             latestAssistantText ??
             cleanSubagentOneLineText(subagent.progress));
 
+    const projectedStart = isoOrNull(subagent.startedAt) ?? isoOrNull(turnItem?.startedAt);
     const startedAt = useShellState
-      ? isoOrNull(
+      ? (isoOrNull(
           shellLiveStatus !== null
             ? childShell.activityRunStartedAt
             : childShell.latestRunStartedAt,
-        )
-      : (isoOrNull(subagent.startedAt) ??
-        isoOrNull(turnItem?.startedAt) ??
+        ) ?? projectedStart)
+      : (projectedStart ??
         isoOrNull(childShell?.activityRunStartedAt ?? childShell?.latestRunStartedAt));
     const completedAt = useShellState
       ? shellLiveStatus !== null
@@ -566,7 +576,9 @@ export function buildThreadSubagentRows(
         : isoOrNull(childShell.latestRunCompletedAt)
       : isActive
         ? null
-        : (isoOrNull(subagent.completedAt) ?? isoOrNull(turnItem?.completedAt));
+        : (isoOrNull(subagent.completedAt) ??
+          isoOrNull(turnItem?.completedAt) ??
+          isoOrNull(subagent.updatedAt));
 
     const isClaudeWorkflow =
       subagent.workflow !== undefined &&

@@ -9,16 +9,19 @@ export const WINDOWS_TRAY_PREFERENCES_FILE_NAME = "windows-tray-preferences.json
 export interface WindowsTrayPreferences {
   readonly closeToTray: boolean;
   readonly launchHiddenToTray: boolean;
+  readonly preventSleep: boolean;
 }
 
 export interface WindowsTrayPreferencesPatch {
   readonly closeToTray: boolean;
   readonly launchHiddenToTray?: boolean;
+  readonly preventSleep?: boolean;
 }
 
 export const DEFAULT_WINDOWS_TRAY_PREFERENCES: WindowsTrayPreferences = {
   closeToTray: true,
   launchHiddenToTray: false,
+  preventSleep: true,
 };
 
 export interface WindowsTrayPreferencesStore {
@@ -51,12 +54,17 @@ function normalizeWindowsTrayPreferences(value: unknown): WindowsTrayPreferences
   const record = value as {
     readonly closeToTray?: unknown;
     readonly launchHiddenToTray?: unknown;
+    readonly preventSleep?: unknown;
   };
   return {
     closeToTray:
       typeof record.closeToTray === "boolean"
         ? record.closeToTray
         : DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray,
+    preventSleep:
+      typeof record.preventSleep === "boolean"
+        ? record.preventSleep
+        : DEFAULT_WINDOWS_TRAY_PREFERENCES.preventSleep,
     launchHiddenToTray:
       typeof record.launchHiddenToTray === "boolean"
         ? record.launchHiddenToTray
@@ -100,14 +108,7 @@ export function createFileWindowsTrayPreferencesStore(
       tempFileSequence += 1;
       const tempPath = `${filePath}.${process.pid}.${tempFileSequence}.tmp`;
       const normalized = normalizeWindowsTrayPreferences(preferences);
-      const payload = `${JSON.stringify(
-        {
-          closeToTray: normalized.closeToTray,
-          launchHiddenToTray: normalized.launchHiddenToTray,
-        },
-        null,
-        2,
-      )}\n`;
+      const payload = `${JSON.stringify(normalized, null, 2)}\n`;
       try {
         NodeFS.mkdirSync(directory, { recursive: true });
         NodeFS.writeFileSync(tempPath, payload, "utf8");

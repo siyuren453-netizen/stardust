@@ -636,16 +636,20 @@ describe("installRelayTelemetryEnabled", () => {
 describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>
     Effect.gen(function* () {
+      const cancel = vi.fn();
       const mib = new Uint8Array(1024 * 1024);
       const fetch = vi.fn(async (url: string) => {
         if (url.endsWith("/missing.png")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/small.png")) return new Response(new Uint8Array([1, 2]));
         let sent = 0;
-        // 257 MiB from one reused chunk: over the cap without allocating it.
+        // Reuse a chunk to exercise the streaming limit without allocating the payload.
         const huge = new ReadableStream<Uint8Array>({
-          pull: (controller) => (sent++ < 257 ? controller.enqueue(mib) : controller.close()),
+          cancel,
+          pull: (controller) => (sent++ < 70 ? controller.enqueue(mib) : controller.close()),
         });
-        return new Response(huge);
+        return new Response(huge, {
+          headers: url.endsWith("/declared.mp4") ? { "content-length": "200000000" } : {},
+        });
       });
       const main = {
         webContents: { id: 1, session: { fetch } },
@@ -672,11 +676,15 @@ describe("readMedia", () => {
         mimeType: "text/plain;charset=UTF-8",
         data: new Uint8Array(),
       });
+      const declared = yield* read("https://example.com/declared.mp4", 1);
+      assert.deepEqual(declared, { status: 413, mimeType: "", data: new Uint8Array() });
+      assert.equal(cancel.mock.calls.length, 1);
       assert.deepEqual(yield* read("https://example.com/huge.mp4", 1), {
         status: 413,
         mimeType: "",
         data: new Uint8Array(),
       });
+      assert.equal(cancel.mock.calls.length, 2);
     }),
   );
 });

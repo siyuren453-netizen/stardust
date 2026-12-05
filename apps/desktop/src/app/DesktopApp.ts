@@ -304,9 +304,16 @@ const installWindowsTray = Effect.gen(function* () {
     onCopyPairingUrl: () => {
       runTrayEffect(
         resolveDesktopPairingUrl.pipe(
+          Effect.orElseSucceed(() => null),
           Effect.tap((url) =>
             Effect.sync(() => {
-              if (url) writeClipboardText(url);
+              const copied = Boolean(url && writeClipboardText(url));
+              if (Electron.Notification.isSupported()) {
+                new Electron.Notification({
+                  title: environment.displayName,
+                  body: copied ? "配对地址已复制。" : "未能复制配对地址，请在连接设置中查看。",
+                }).show();
+              }
             }),
           ),
           Effect.ignoreCause,
@@ -575,7 +582,6 @@ const startup = Effect.gen(function* () {
       backend: Option.getOrElse(selectedBackend, () => "unknown"),
     });
   }
-  yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;

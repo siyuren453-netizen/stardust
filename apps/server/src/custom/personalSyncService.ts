@@ -39,43 +39,48 @@ const MAX_WATERMARK_KEY_LENGTH = 256;
 const TARGET_LANG_RE = /^[A-Za-z0-9_-]+$/u;
 const MASKED_PLACEHOLDER_RE = /^[•*]{3,}$/u;
 
-export type PersonalSyncThoughtTranslatorMode = "off" | "machine" | "llm";
-export type PersonalSyncThoughtTranslatorView = "immersive" | "bilingual";
+const translatorMode = Schema.Literals(["off", "machine", "llm"]);
+const translatorView = Schema.Literals(["immersive", "bilingual"]);
+export type PersonalSyncThoughtTranslatorMode = typeof translatorMode.Type;
+export type PersonalSyncThoughtTranslatorView = typeof translatorView.Type;
 
-export interface PersonalSyncQuickPrompt {
-  readonly id: string;
-  readonly title: string;
-  readonly tag: string;
-  readonly content: string;
-}
+const quickPrompt = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  tag: Schema.String,
+  content: Schema.String,
+});
+export type PersonalSyncQuickPrompt = typeof quickPrompt.Type;
 
-export interface PersonalSyncThoughtTranslatorStored {
-  readonly mode?: PersonalSyncThoughtTranslatorMode | undefined;
-  readonly view?: PersonalSyncThoughtTranslatorView | undefined;
-  readonly translateTitles?: boolean | undefined;
-  readonly targetLang?: string | undefined;
-  readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
-}
+const translatorSettings = Schema.Struct({
+  mode: Schema.optional(translatorMode),
+  view: Schema.optional(translatorView),
+  translateTitles: Schema.optional(Schema.Boolean),
+  targetLang: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+});
+export type PersonalSyncThoughtTranslatorStored = typeof translatorSettings.Type;
 
-export interface PersonalSyncThoughtTranslatorPublic extends PersonalSyncThoughtTranslatorStored {
-  readonly hasApiKey: boolean;
-}
+const publicTranslator = Schema.Struct({ ...translatorSettings.fields, hasApiKey: Schema.Boolean });
+export type PersonalSyncThoughtTranslatorPublic = typeof publicTranslator.Type;
 
 export interface PersonalSyncThoughtTranslatorPatch extends PersonalSyncThoughtTranslatorStored {
   readonly apiKey?: string | undefined;
   readonly clearApiKey?: boolean | undefined;
 }
 
-export interface PersonalSyncPublicState {
-  readonly version: number;
-  readonly updatedAt: string;
-  readonly quickPrompts?: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
-  readonly thoughtTranslator?: PersonalSyncThoughtTranslatorPublic | undefined;
-  readonly assistantReadWatermarks: Readonly<Record<string, number>>;
-}
+const publicState = Schema.Struct({
+  version: Schema.Number,
+  updatedAt: Schema.String,
+  quickPrompts: Schema.optional(Schema.Array(quickPrompt)),
+  thoughtTranslator: Schema.optional(publicTranslator),
+  assistantReadWatermarks: Schema.Record(Schema.String, Schema.Number),
+});
+export type PersonalSyncPublicState = typeof publicState.Type;
 
 export interface PersonalSyncPatchInput {
+  readonly expectedVersion?: number;
   readonly quickPrompts?: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
   readonly thoughtTranslator?: PersonalSyncThoughtTranslatorPatch | undefined;
   readonly assistantReadWatermarks?: Readonly<Record<string, number>> | undefined;
@@ -101,6 +106,11 @@ export class PersonalSyncValidationError extends Schema.TaggedError<PersonalSync
   {
     message: Schema.String,
   },
+) {}
+
+export class PersonalSyncVersionConflict extends Schema.TaggedError<PersonalSyncVersionConflict>()(
+  "PersonalSyncVersionConflict",
+  { snapshot: publicState },
 ) {}
 
 export class PersonalSyncPersistenceError extends Schema.TaggedError<PersonalSyncPersistenceError>()(
@@ -320,6 +330,15 @@ export function validatePersonalSyncPatch(
     return { ok: false, message: "请求体必须是 JSON 对象。" };
   }
 
+  const { expectedVersion } = raw;
+  if (
+    expectedVersion !== undefined &&
+    (typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 0)
+  ) {
+    return { ok: false, message: "expectedVersion 必须是非负整数。" };
+  }
   let quickPrompts: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
   if (raw.quickPrompts !== undefined) {
     if (!Array.isArray(raw.quickPrompts)) {
@@ -479,6 +498,7 @@ export function validatePersonalSyncPatch(
   return {
     ok: true,
     patch: {
+      ...(expectedVersion === undefined ? {} : { expectedVersion }),
       ...(quickPrompts !== undefined ? { quickPrompts } : {}),
       ...(thoughtTranslator !== undefined ? { thoughtTranslator } : {}),
       ...(assistantReadWatermarks !== undefined ? { assistantReadWatermarks } : {}),
@@ -604,7 +624,7 @@ export class PersonalSyncService extends Context.Service<
       input: PersonalSyncPatchInput,
     ) => Effect.Effect<
       PersonalSyncPublicState,
-      PersonalSyncValidationError | PersonalSyncPersistenceError
+      PersonalSyncValidationError | PersonalSyncPersistenceError | PersonalSyncVersionConflict
     >;
     readonly getThoughtTranslatorCredentials: Effect.Effect<PersonalSyncThoughtTranslatorCredentials>;
   }
@@ -670,6 +690,14 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
 
     return yield* mutationLock.withPermits(1)(
       Effect.gen(function* () {
+        if (
+          patch.expectedVersion !== undefined &&
+          patch.expectedVersion !== currentRecord.version
+        ) {
+          return yield* new PersonalSyncVersionConflict({
+            snapshot: toPublicState(currentRecord, cachedApiKey.length > 0),
+          });
+        }
         let stateChanged = false;
         let nextQuickPrompts = currentRecord.quickPrompts;
         if (patch.quickPrompts !== undefined) {

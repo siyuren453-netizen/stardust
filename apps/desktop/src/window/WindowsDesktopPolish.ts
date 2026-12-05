@@ -415,6 +415,8 @@ export function syncWindowsLoginItemSettings(options: {
 export interface WindowsTrayKeepAliveController {
   readonly isTrayCreated: () => boolean;
   readonly isCloseToTrayEnabled: () => boolean;
+  readonly isPreventSleepEnabled: () => boolean;
+  readonly setPreventSleepEnabled: (enabled: boolean) => void;
   readonly isLaunchHiddenToTrayEnabled: () => boolean;
   readonly isStartHiddenPending: () => boolean;
   readonly isQuitRequested: () => boolean;
@@ -444,6 +446,7 @@ export function createWindowsTrayKeepAliveController(options?: {
     options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
   let launchHiddenToTrayEnabled =
     options?.initialLaunchHiddenToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray;
+  let preventSleep = DEFAULT_WINDOWS_TRAY_PREFERENCES.preventSleep;
   let startHiddenPending = false;
   let quitRequested = false;
   let store: WindowsTrayPreferencesStore | null = options?.preferencesStore ?? null;
@@ -465,6 +468,7 @@ export function createWindowsTrayKeepAliveController(options?: {
       store?.save({
         closeToTray: closeToTrayEnabled,
         launchHiddenToTray: launchHiddenToTrayEnabled,
+        preventSleep,
       });
     } catch {
       // Degrade gracefully when preference persistence is unavailable.
@@ -486,6 +490,11 @@ export function createWindowsTrayKeepAliveController(options?: {
   return {
     isTrayCreated,
     isCloseToTrayEnabled: () => closeToTrayEnabled,
+    isPreventSleepEnabled: () => preventSleep,
+    setPreventSleepEnabled(enabled) {
+      preventSleep = enabled;
+      persistPreferences();
+    },
     isLaunchHiddenToTrayEnabled: () => launchHiddenToTrayEnabled,
     isStartHiddenPending: () => startHiddenPending,
     isQuitRequested: () => quitRequested,
@@ -512,7 +521,9 @@ export function createWindowsTrayKeepAliveController(options?: {
         const loaded = store.load();
         closeToTrayEnabled = loaded.closeToTray;
         launchHiddenToTrayEnabled = loaded.launchHiddenToTray;
+        preventSleep = loaded.preventSleep;
       } catch {
+        preventSleep = DEFAULT_WINDOWS_TRAY_PREFERENCES.preventSleep;
         closeToTrayEnabled = DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
         launchHiddenToTrayEnabled = DEFAULT_WINDOWS_TRAY_PREFERENCES.launchHiddenToTray;
       }
@@ -535,6 +546,7 @@ export function createWindowsTrayKeepAliveController(options?: {
     },
     reset() {
       activeTrayChecks.clear();
+      preventSleep = DEFAULT_WINDOWS_TRAY_PREFERENCES.preventSleep;
       closeToTrayEnabled =
         options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
       launchHiddenToTrayEnabled =
@@ -720,8 +732,22 @@ export function createWindowsTrayController(
   const statusController = options.statusController ?? sharedWindowsTrayStatus;
   if (options.preferencesStore !== undefined || options.keepAliveController === undefined) {
     keepAliveController.loadPreferences(options.preferencesStore);
+    options.powerSaveController.setEnabled(keepAliveController.isPreventSleepEnabled());
   }
 
+  if (options.isPackaged) {
+    try {
+      const openAtLogin = Electron.app?.getLoginItemSettings?.({ args: ["--hidden"] }).openAtLogin;
+      if (
+        typeof openAtLogin === "boolean" &&
+        openAtLogin !== keepAliveController.isLaunchHiddenToTrayEnabled()
+      ) {
+        keepAliveController.setLaunchHiddenToTrayEnabled(openAtLogin);
+      }
+    } catch {
+      // Windows can deny registry access. Keep the saved preference until it can be read.
+    }
+  }
   let disposed = false;
   const detachTray = keepAliveController.attachTray(() => !disposed && !tray.isDestroyed?.());
 
@@ -744,7 +770,7 @@ export function createWindowsTrayController(
       onOpenFileTransfer: options.onOpenFileTransfer,
       onCopyPairingUrl: options.onCopyPairingUrl,
       onTogglePowerSave: () => {
-        options.powerSaveController.toggleEnabled();
+        keepAliveController.setPreventSleepEnabled(options.powerSaveController.toggleEnabled());
         refreshMenu();
       },
       onToggleCloseToTray: () => {

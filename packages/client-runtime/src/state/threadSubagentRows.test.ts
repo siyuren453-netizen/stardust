@@ -288,6 +288,57 @@ describe("threadSubagentRows", () => {
     });
   });
 
+  it("freezes a finished delegation while its parent runs and ignores an idle native shell", () => {
+    const finished = DateTime.makeUnsafe("2026-12-05T08:02:00.000Z");
+    const rows = buildThreadSubagentRows({
+      threadId: THREAD_ID,
+      subagents: [
+        makeSubagent({ id: "owned" }),
+        makeSubagent({ id: "native", origin: "provider_native" }),
+        makeSubagent({ id: "finished-native", origin: "provider_native" }),
+        makeSubagent({ id: "resumed", status: "completed", completedAt: finished }),
+        makeSubagent({
+          id: "reported",
+          origin: "provider_native",
+          status: "idle",
+          updatedAt: finished,
+        }),
+      ],
+      runs: [makeRun("run-1", 1, "running")],
+      childShells: [
+        ...["owned", "native"].map((id) =>
+          makeShell(`child-${id}`, { status: "idle", latestRunCompletedAt: finished }),
+        ),
+        makeShell("child-finished-native", {
+          status: "completed",
+          latestRunId: RunId.make("child-run"),
+          latestRunCompletedAt: finished,
+        }),
+        makeShell("child-reported", {
+          activityRunStatus: "running",
+          activityRunStartedAt: DateTime.makeUnsafe("2026-12-05T08:00:00.000Z"),
+        }),
+        makeShell("child-resumed", {
+          activityRunStatus: "running",
+          activityRunStartedAt: DateTime.makeUnsafe("2026-12-05T08:03:00.000Z"),
+        }),
+      ],
+      providers: PROVIDERS,
+      scope: "inline",
+    });
+    for (const id of ["owned", "reported", "finished-native"]) {
+      expect(rows.find((row) => row.id === id)).toMatchObject({
+        statusKind: "completed",
+        elapsedAgent: { completedAt: DateTime.formatIso(finished) },
+      });
+    }
+    expect(rows.find((row) => row.id === "resumed")?.statusKind).toBe("running");
+    expect(rows.find((row) => row.id === "native")).toMatchObject({
+      statusKind: "running",
+      elapsedAgent: { completedAt: null },
+    });
+  });
+
   it("filters rolled-back runs, retains settled rows only for the latest turn in inline scope, and deduplicates by child thread", () => {
     const sharedChild = ThreadId.make("child-shared");
     const subagents: ReadonlyArray<OrchestrationV2Subagent> = [
