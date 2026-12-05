@@ -1,20 +1,28 @@
-import { useUiText } from "~/i18n/useUiText";
-import { useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
-  ThreadId,
-  ServerProvider,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+  ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
-import { deriveThreadTurnSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
-import { useQuietThreadProjection } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
-
-import { accountAlias, quotaSnapshot } from "./runInspectorModel";
-import { Button } from "../ui/button";
 import { useNavigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
+import { useState } from "react";
+
+import { useUiText } from "~/i18n/useUiText";
+import { useQuietThreadProjection, useThreadRelationshipShells } from "../../state/entities";
+import { useEnvironmentProviders } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Button } from "../ui/button";
+import { ThreadSubagentRowItem } from "./ThreadSubagentsBar";
+import { quotaSnapshot } from "./runInspectorModel";
+import { buildThreadSubagentRows, selectEligibleThreadSubagents } from "./threadSubagentRows";
 
 export function RunQuota({
   limits,
@@ -49,49 +57,70 @@ export function RunQuota({
 export function SubtaskList({
   tasks,
   environmentId,
+  threadId,
   providers,
+  runs,
+  turnItems,
+  childShells,
 }: {
   tasks: readonly OrchestrationV2Subagent[];
   environmentId: EnvironmentId;
+  threadId?: ThreadId | undefined;
   providers: readonly ServerProvider[];
+  runs?:
+    | ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "startedAt">>
+    | undefined;
+  turnItems?: ThreadStructure["turnItems"] | undefined;
+  childShells?: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
 }) {
   const uiText = useUiText();
+  const resolveMessages = useMessages();
   const [visible, setVisible] = useState(30);
   const navigate = useNavigate();
-  if (tasks.length === 0) return null;
+  const providersByEnvironment = useEnvironmentProviders();
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+
+  const effectiveThreadId = threadId ?? tasks[0]?.threadId;
+  if (tasks.length === 0 || effectiveThreadId === undefined) return null;
+
+  const parentRef = scopeThreadRef(environmentId, effectiveThreadId);
+  const rows = buildThreadSubagentRows({
+    threadId: effectiveThreadId,
+    subagents: tasks,
+    runs,
+    turnItems,
+    childShells,
+    providers,
+    providersByEnvironment,
+    serverSettings,
+    scope: "all",
+    resolveMessages,
+  });
+
+  if (rows.length === 0) return null;
+
   return (
-    <section aria-label={uiText("Subtask")} className="space-y-3 p-4 text-xs">
-      <ul className="space-y-2">
-        {tasks.slice(0, visible).map((task) => {
-          const provider = providers.find((entry) => entry.instanceId === task.providerInstanceId);
-          const child =
-            task.remoteChild ??
-            (task.childThreadId ? { environmentId, threadId: task.childThreadId } : null);
-          return (
-            <li key={task.id} className="border-b border-border/60 py-2 last:border-0">
-              <button
-                type="button"
-                className="w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
-                disabled={!child}
-                onClick={() => {
-                  if (child)
-                    void navigate({
-                      to: "/$environmentId/$threadId",
-                      params: buildThreadRouteParams(child),
-                    });
-                }}
-              >
-                <p className="wrap-anywhere font-medium">{task.title || task.id}</p>
-                <p className="mt-1 text-muted-foreground">
-                  {accountAlias(provider?.displayName) ?? task.driver} · {uiText(task.status)}
-                  {child ? " ↗" : ""}
-                </p>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {tasks.length > visible ? (
+    <section aria-label={uiText("Subtask")} className="space-y-2 p-2.5 text-xs">
+      <div role="list" className="divide-y divide-border/50">
+        {rows.slice(0, visible).map((row) => (
+          <ThreadSubagentRowItem
+            key={row.id}
+            parentRef={parentRef}
+            row={row}
+            compact
+            onOpenThread={(targetThreadId, targetEnvId) => {
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams({
+                  environmentId: targetEnvId ?? environmentId,
+                  threadId: targetThreadId,
+                }),
+              });
+            }}
+          />
+        ))}
+      </div>
+      {rows.length > visible ? (
         <Button variant="ghost" size="sm" onClick={() => setVisible(visible + 30)}>
           {uiText("Show more")}
         </Button>
@@ -99,6 +128,7 @@ export function SubtaskList({
     </section>
   );
 }
+
 export function RunInspector({
   environmentId,
   threadId,
@@ -106,8 +136,20 @@ export function RunInspector({
   environmentId: EnvironmentId;
   threadId: ThreadId;
 }) {
-  const structure = useQuietThreadProjection({ environmentId, threadId })?.projection ?? null;
+  const ref = scopeThreadRef(environmentId, threadId);
+  const structure = useQuietThreadProjection(ref)?.projection ?? null;
+  const relationshipShells = useThreadRelationshipShells(ref);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
-  const tasks = structure ? (deriveThreadTurnSubagents(structure)?.subagents ?? []) : [];
-  return <SubtaskList tasks={tasks} environmentId={environmentId} providers={providers} />;
+  const tasks = structure ? selectEligibleThreadSubagents(structure.subagents, structure.runs) : [];
+  return (
+    <SubtaskList
+      tasks={tasks}
+      environmentId={environmentId}
+      threadId={threadId}
+      providers={providers}
+      runs={structure?.runs}
+      turnItems={structure?.turnItems}
+      childShells={relationshipShells}
+    />
+  );
 }

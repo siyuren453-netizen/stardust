@@ -1,5 +1,5 @@
 import { DpopProof } from "@t3tools/client-runtime/relay";
-import { WallArtifactList, type EnvironmentId, type WallArtifact } from "@t3tools/contracts";
+import { WallArtifactList, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
@@ -200,21 +200,5 @@ export async function loadWallArtifacts(
     return decodeWallArtifactList(await response.json()).artifacts;
   } catch {
     throw new ArtifactWallError({ message: uiText("Couldn’t read artifact data. Try again.") });
-  }
-}
-export async function fileFromArtifact(
-  environmentId: EnvironmentId,
-  artifact: WallArtifact,
-): Promise<File> {
-  const url = artifactFileUrl(environmentId, artifact.id);
-  if (!url) throw new Error(uiText("This file is unavailable. Refresh artifacts."));
-  // This route authenticates the collected, expiring capability ID (as images do).
-  const response = await wallFetch(url, { credentials: "omit" });
-  if (!response.ok) throw new Error(uiText("This file is unavailable. Refresh artifacts."));
-  try {
-    const blob = await response.blob();
-    return new File([blob], artifact.name, { type: blob.type });
-  } catch {
-    throw new ArtifactWallError({ message: uiText("Couldn’t read the file. Try again.") });
   }
 }

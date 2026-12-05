@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { EnvironmentId, type WallArtifact } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { artifactFileUrl, fileFromArtifact, loadWallArtifacts } from "./artifactWallClient";
+import { artifactFileUrl, loadWallArtifacts } from "./artifactWallClient";
 
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(),
@@ -252,38 +252,5 @@ describe("artifact wall environment authentication", () => {
     });
     expect(artifactFileUrl(environment, artifact.id)).toBeNull();
     expect(mocks.fetch).not.toHaveBeenCalled();
-  });
-  it("downloads capability files without cookies or authorization, matching thumbnails", async () => {
-    using _locale = testUiLocale("zh-CN");
-    mocks.fetch.mockResolvedValue(
-      new Response("png", { headers: { "Content-Type": "image/png" } }),
-    );
-    const file = await fileFromArtifact(environment, artifact);
-    expect(file.name).toBe("示例.png");
-    expect(file.type).toBe("image/png");
-    expect(file.size).toBe(3);
-    expect(mocks.fetch.mock.calls[0]).toEqual([
-      artifactFileUrl(environment, artifact.id),
-      { credentials: "omit" },
-    ]);
-  });
-  it("reports expired file capabilities", async () => {
-    using _locale = testUiLocale("zh-CN");
-    mocks.fetch.mockResolvedValue(new Response(null, { status: 403 }));
-    await expect(fileFromArtifact(environment, artifact)).rejects.toThrow(
-      "文件已失效，请刷新产物墙",
-    );
-  });
-  it("translates file network and body failures", async () => {
-    using _locale = testUiLocale("zh-CN");
-    mocks.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
-    await expect(fileFromArtifact(environment, artifact)).rejects.toThrow(
-      "暂时无法连接产物服务，请重试",
-    );
-    mocks.fetch.mockResolvedValue({
-      ok: true,
-      blob: () => Promise.reject(new Error("stream failed")),
-    });
-    await expect(fileFromArtifact(environment, artifact)).rejects.toThrow("文件读取失败，请重试");
   });
 });

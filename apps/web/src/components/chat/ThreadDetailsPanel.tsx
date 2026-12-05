@@ -8,10 +8,9 @@ import {
   useQuietThreadShell,
   useThreadShells,
 } from "../../state/entities";
-import { deriveThreadTurnSubagents } from "@t3tools/client-runtime/state/thread-subagents";
+import { selectEligibleThreadSubagents } from "./threadSubagentRows";
 import { availableInspectorTabs, hasContinuationRecords } from "./threadDetailsTabs";
 import { ContinuationHistoryPanel } from "./ContinuationHistoryPanel";
-import { ArtifactWall } from "./ArtifactWall";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type {
   EditorId,
@@ -35,10 +34,8 @@ import ProjectScriptsControl, {
   type ProjectScriptActionResult,
 } from "../ProjectScriptsControl";
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { InspectorTabBar } from "./InspectorTabBar";
 import { resolveInspectorTab, useInspectorTab, type InspectorTab } from "../../inspectorTabs";
-import { nextArtifactCount, type ArtifactCountState } from "../../artifactWall";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -83,7 +80,6 @@ interface ThreadDetailsPanelProps extends Pick<
     projection: ThreadStructure | null;
     onQuote: (text: string) => boolean;
   };
-  onAttachArtifactFiles?: (files: File[]) => void;
 
   composerDraftTarget: ComposerThreadTarget;
   activeProjectName: string | undefined;
@@ -130,7 +126,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
-  const artifactRevisionEnabled = useClientSettings((settings) => settings.artifactRevisionEnabled);
   const structure =
     useQuietThreadProjection(!props.draftId ? activeThreadRef : null)?.projection ?? null;
   const linkedIssues = useQuietThreadShell(activeThreadRef)?.issues ?? [];
@@ -152,45 +147,24 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const hasSubtasks =
     !props.draftId &&
     !!structure &&
-    (deriveThreadTurnSubagents(structure)?.subagents.length ?? 0) > 0;
+    selectEligibleThreadSubagents(structure.subagents, structure.runs).length > 0;
   const hasProject =
     !!props.activeProjectName ||
     props.isGitRepo ||
     !!props.activeProjectScripts?.length ||
     t3File.scripts.length > 0;
-  const hasArtifacts = !props.draftId && props.onAttachArtifactFiles !== undefined;
   const availableTabs = availableInspectorTabs({
-    hasArtifacts,
     hasHistory,
     hasSubtasks,
     hasProject,
   });
   const [storedTab, setStoredTab] = useInspectorTab();
   const tab = resolveInspectorTab(storedTab, availableTabs);
-  const countKey = `${props.environmentId}:${props.threadId}`;
-  const [artifactCount, setArtifactCount] = useState<ArtifactCountState | null>(null);
   const tabLabels: Record<InspectorTab, string> = {
-    artifacts:
-      artifactCount?.key === countKey && artifactCount.count > 0
-        ? uiText("Artifact {count}", { count: artifactCount.count })
-        : uiText("Artifacts"),
     history: uiText("Continuations"),
     subtasks: uiText("Subtask"),
     project: uiText("Project"),
   };
-  const onArtifactCount = useStableCallback((count: number) =>
-    setArtifactCount((previous) => nextArtifactCount(previous, countKey, count)),
-  );
-  const attachArtifactToThread = useStableCallback((targetKey: string, files: File[]) => {
-    // A file read can finish after navigation. Keep the originating thread bound to that read.
-    if (targetKey !== countKey)
-      throw new Error(uiText("Return to the original conversation to reattach the file."));
-    props.onAttachArtifactFiles?.(files);
-  });
-  const onAttachArtifact = (files: File[]) => attachArtifactToThread(countKey, files);
-  const onReviseArtifact = useStableCallback(
-    (prompt: string) => props.continuation?.onQuote(prompt) ?? false,
-  );
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
@@ -282,17 +256,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 environmentId={props.environmentId}
                 emptyLabel={uiText("No continuation history for this conversation")}
                 {...props.continuation}
-              />
-            ) : null}
-            {hasArtifacts && props.onAttachArtifactFiles ? (
-              <ArtifactWall
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                onAttach={onAttachArtifact}
-                revisionEnabled={artifactRevisionEnabled}
-                {...(props.continuation ? { onRevise: onReviseArtifact } : {})}
-                active={tab === "artifacts"}
-                onCount={onArtifactCount}
               />
             ) : null}
             {tab === "subtasks" ? (

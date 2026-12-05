@@ -397,31 +397,6 @@ html:root[data-theme-id="apple"] {
     outline: none;
     box-shadow: none;
   }
-  [data-artifact-attach] {
-    background: var(--primary);
-    color: var(--primary-foreground);
-  }
-  [data-artifact-type="page"] {
-    background: color-mix(in srgb, #9a4306 14%, var(--card));
-    color: #9a4306;
-  }
-  [data-artifact-type="video"] {
-    background: color-mix(in srgb, #8b3bc4 14%, var(--card));
-    color: #8b3bc4;
-  }
-  @variant dark {
-    [data-artifact-type="page"] {
-      background: color-mix(in srgb, #fbbf24 16%, var(--card));
-      color: #fbbf24;
-    }
-    [data-artifact-type="video"] {
-      background: color-mix(in srgb, #c084fc 16%, var(--card));
-      color: #c084fc;
-    }
-  }
-  [data-artifact-id][data-selected="true"] {
-    background: color-mix(in srgb, var(--primary) 14%, transparent);
-  }
 
   [data-inspector-tab-slider] {
     transition: transform 0.32s cubic-bezier(0.3, 0.7, 0.2, 1);
