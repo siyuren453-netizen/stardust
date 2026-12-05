@@ -32,11 +32,10 @@ import { AgentElapsed } from "./AgentElapsed";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import {
   buildThreadSubagentRows,
+  MAX_VISIBLE_INLINE_SUBAGENTS,
   type ThreadSubagentDisplayStatus,
   type ThreadSubagentRowModel,
-} from "./threadSubagentRows";
-
-const MAX_VISIBLE_INLINE_SUBAGENTS = 4;
+} from "@t3tools/client-runtime/state/thread-subagent-rows";
 
 const STATUS_DOT_CLASS: Readonly<Record<ThreadSubagentDisplayStatus, string>> = {
   running: "bg-(--glimmer-ok,var(--success))",

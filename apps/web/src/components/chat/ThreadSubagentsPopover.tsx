@@ -19,7 +19,10 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { AgentStatusMark, AgentStatusRing } from "../shell/AgentStatusMark";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { ThreadSubagentRowItem } from "./ThreadSubagentsBar";
-import { buildThreadSubagentRows, summarizeThreadSubagentRows } from "./threadSubagentRows";
+import {
+  buildThreadSubagentRows,
+  summarizeThreadSubagentRows,
+} from "@t3tools/client-runtime/state/thread-subagent-rows";
 
 export function ThreadSubagentsPopover({
   environmentId,

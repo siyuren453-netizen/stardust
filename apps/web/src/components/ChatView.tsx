@@ -154,7 +154,7 @@ import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ThreadSubagentsBar } from "./chat/ThreadSubagentsBar";
 import { ThreadSubagentsPopover } from "./chat/ThreadSubagentsPopover";
-import { selectEligibleThreadSubagents } from "./chat/threadSubagentRows";
+import { selectEligibleThreadSubagents } from "@t3tools/client-runtime/state/thread-subagent-rows";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,

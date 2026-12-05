@@ -29,6 +29,9 @@ vi.mock("../components/ui/Sheet", () => ({
 vi.mock("../features/layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
+vi.mock("../features/threads/ThreadSubagentsBar", () => ({
+  ThreadSubagentRowCard: () => null,
+}));
 vi.mock("../lib/appState", () => ({
   useAppActive: () => true,
 }));
@@ -305,6 +308,21 @@ describe("ThreadSwarmSheet gating and poller", () => {
       visible: true,
       live: true,
       label: "Boost · 1",
+      runningCount: 1,
+    });
+
+    const sharedRowsPill = resolveThreadSwarmPillSummary({
+      relevantBoard: null,
+      threadSubagents: [],
+      subagentRows: [
+        { isActive: true, origin: "app_owned" },
+        { isActive: false, origin: "provider_native" },
+      ],
+    });
+    expect(sharedRowsPill).toMatchObject({
+      visible: true,
+      live: true,
+      label: "协作 · 1",
       runningCount: 1,
     });
   });
