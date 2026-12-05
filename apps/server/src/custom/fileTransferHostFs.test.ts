@@ -507,40 +507,47 @@ describe("fileTransferHostFs HTTP routes", () => {
     await testApp.dispose();
   });
 
-  it("rejects protected and linked paths before downloads, tickets, or uploads", async () => {
-    const dir = await makeTempDir();
-    const target = await makeTempDir();
-    const linked = NodePath.join(dir, "linked");
-    await NodeFSP.symlink(target, linked, process.platform === "win32" ? "junction" : "dir");
-    await NodeFSP.writeFile(NodePath.join(target, "sample.txt"), "sample");
-    const systemRoot = process.platform === "win32" ? "C:\\Windows\\System32" : "/dev";
-    const protectedDir = NodePath.join(systemRoot, NodePath.basename(dir));
-    const { handler, dispose } = buildHostFsTestHandler("operate");
-    try {
-      for (const directory of [linked, protectedDir]) {
-        const file = NodePath.join(directory, "sample.txt");
-        const url = `http://localhost${HOST_FS_BASE_PATH}`;
-        const download = await handler(
-          new Request(`${url}/download?path=${encodeURIComponent(file)}`),
-        );
-        expect(download.status).toBe(403);
-        expect(await verifyReadableHostFsFileForTicket(file, process.platform)).toMatchObject({
-          ok: false,
-          error: { _tag: "HostFsForbiddenError" },
-        });
-        const upload = await handler(
-          new Request(`${url}/upload?dir=${encodeURIComponent(directory)}&name=rejected.txt`, {
-            method: "POST",
-            body: "blocked",
-          }),
-        );
-        expect(upload.status).toBe(403);
-      }
-      expect(await NodeFSP.readdir(target)).toEqual(["sample.txt"]);
-    } finally {
-      await dispose();
-    }
-  });
+  it.effect("rejects protected and linked paths before downloads, tickets, or uploads", () =>
+    Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      const dir = yield* Effect.promise(() => makeTempDir());
+      const target = yield* Effect.promise(() => makeTempDir());
+      const linked = NodePath.join(dir, "linked");
+      yield* Effect.promise(() =>
+        NodeFSP.symlink(target, linked, platform === "win32" ? "junction" : "dir"),
+      );
+      yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(target, "sample.txt"), "sample"));
+      const systemRoot = platform === "win32" ? "C:\\Windows\\System32" : "/dev";
+      const protectedDir = NodePath.join(systemRoot, NodePath.basename(dir));
+      const { handler, dispose } = buildHostFsTestHandler("operate");
+      yield* Effect.promise(async () => {
+        try {
+          for (const directory of [linked, protectedDir]) {
+            const file = NodePath.join(directory, "sample.txt");
+            const url = `http://localhost${HOST_FS_BASE_PATH}`;
+            const download = await handler(
+              new Request(`${url}/download?path=${encodeURIComponent(file)}`),
+            );
+            expect(download.status).toBe(403);
+            expect(await verifyReadableHostFsFileForTicket(file, platform)).toMatchObject({
+              ok: false,
+              error: { _tag: "HostFsForbiddenError" },
+            });
+            const upload = await handler(
+              new Request(`${url}/upload?dir=${encodeURIComponent(directory)}&name=rejected.txt`, {
+                method: "POST",
+                body: "blocked",
+              }),
+            );
+            expect(upload.status).toBe(403);
+          }
+          expect(await NodeFSP.readdir(target)).toEqual(["sample.txt"]);
+        } finally {
+          await dispose();
+        }
+      });
+    }),
+  );
 
   it("streams downloads with HEAD, Range, 416, RFC 5987 UTF-8 disposition, and raster-only inline", async () => {
     const dir = await makeTempDir();
