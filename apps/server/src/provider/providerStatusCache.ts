@@ -92,6 +92,10 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    // A failed first usage probe keeps the published reading, so restarts show the last quota.
+    ...(fallbackWithoutMessage.usageLimits === undefined && input.cachedProvider.usageLimits
+      ? { usageLimits: input.cachedProvider.usageLimits }
+      : {}),
   };
 
   return input.cachedProvider.message

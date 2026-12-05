@@ -93,6 +93,41 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("restores the cached quota reading so a failed first probe after restart keeps it", () => {
+    const cachedUsage = {
+      checkedAt: "2026-04-10T12:00:00.000Z",
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          windowDurationMins: 300,
+          usedPercent: 11,
+          resetsAt: "2026-04-10T15:00:00.000Z",
+        },
+      ],
+    } satisfies NonNullable<ServerProvider["usageLimits"]>;
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: makeProvider(claude, { usageLimits: cachedUsage }),
+      fallbackProvider: makeProvider(claude),
+    });
+    assert.deepStrictEqual(hydrated.usageLimits, cachedUsage);
+
+    const settingsUsage = {
+      checkedAt: "2026-04-11T00:00:00.000Z",
+      windows: [],
+      unavailable: { reason: "unsupported" as const },
+    };
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(claude, { usageLimits: cachedUsage }),
+        fallbackProvider: makeProvider(claude, { usageLimits: settingsUsage }),
+      }).usageLimits,
+      settingsUsage,
+    );
+  });
+
   it("does not resurrect cached custom models that settings no longer declare", () => {
     const builtIn = {
       slug: "gpt-5.4",
