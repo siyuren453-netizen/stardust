@@ -155,15 +155,21 @@ describe("quotaPanelPresentation", () => {
     expect(quotaRemainingTone(0)).toBe("critical");
     expect(quotaRemainingTone(null)).toBe("unavailable");
 
-    expect(quotaWindowDisplayTitle({ kind: "session", label: "Session" }, undefined, "zh-CN", zhT)).toBe(
-      "5 小时内",
-    );
-    expect(quotaWindowDisplayTitle({ kind: "weekly", label: "Weekly" }, undefined, "zh-CN", zhT)).toBe(
-      "本周",
-    );
-    expect(quotaWindowDisplayTitle({ kind: "session", label: "5-hour" }, undefined, "en", enT)).toBe(
-      "5-hour",
-    );
+    expect(
+      quotaWindowDisplayTitle({ kind: "session", label: "Session" }, undefined, "zh-CN", zhT),
+    ).toBe("5 小时内");
+    expect(
+      quotaWindowDisplayTitle({ kind: "weekly", label: "Weekly" }, undefined, "zh-CN", zhT),
+    ).toBe("本周");
+    expect(
+      quotaWindowDisplayTitle({ kind: "weekly", label: "7 days" }, undefined, "zh-CN", zhT),
+    ).toBe("本周");
+    expect(
+      quotaWindowDisplayTitle({ kind: "other", label: "7 days" }, undefined, "zh-CN", zhT),
+    ).toBe("7 天");
+    expect(
+      quotaWindowDisplayTitle({ kind: "session", label: "5-hour" }, undefined, "en", enT),
+    ).toBe("5-hour");
   });
 
   it("resolves unavailable reasons and moves exhausted or blocked accounts to the bottom", () => {

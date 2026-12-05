@@ -1036,6 +1036,73 @@ function formatSummaryTooltip(input: {
   });
 }
 
+export function summarizeHttpQuotaSource(
+  source: ReturnType<typeof collectHttpQuotaSources>[number],
+  now: number,
+): SidebarHttpQuotaCardItem {
+  const quotaAccountsList = source.quotaAccounts ?? [];
+  const groups = new Map<
+    string,
+    {
+      readonly id: string;
+      readonly kind: ServerProviderUsageWindow["kind"];
+      readonly label: string;
+      readonly percents: number[];
+      soonestResetAt: number;
+      soonestResetsAt?: string | undefined;
+    }
+  >();
+  for (const account of quotaAccountsList) {
+    for (const window of account.windows) {
+      if (!Number.isFinite(window.usedPercent)) continue;
+      const key = `${window.kind}:${window.id}`;
+      const left = remainingPercent(window);
+      const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.POSITIVE_INFINITY;
+      const normalizedReset =
+        Number.isFinite(resetAt) && resetAt > now ? resetAt : Number.POSITIVE_INFINITY;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.percents.push(left);
+        if (normalizedReset < existing.soonestResetAt) {
+          existing.soonestResetAt = normalizedReset;
+          existing.soonestResetsAt = window.resetsAt;
+        }
+      } else {
+        groups.set(key, {
+          id: window.id,
+          kind: window.kind,
+          label: window.label,
+          percents: [left],
+          soonestResetAt: normalizedReset,
+          soonestResetsAt: normalizedReset < Number.POSITIVE_INFINITY ? window.resetsAt : undefined,
+        });
+      }
+    }
+  }
+  const windows: ServerProviderUsageWindow[] = [...groups.values()].map((group) => {
+    const avgRemaining = Math.round(
+      group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
+    );
+    return {
+      id: group.id,
+      kind: group.kind,
+      label: group.label,
+      usedPercent: Math.max(0, Math.min(100, 100 - avgRemaining)),
+      ...(group.soonestResetsAt !== undefined ? { resetsAt: group.soonestResetsAt } : {}),
+    };
+  });
+  const minRemaining =
+    windows.length > 0 ? Math.min(...windows.map((window) => remainingPercent(window))) : null;
+  return {
+    id: `custom:${source.key}`,
+    label: source.label,
+    accountCount: quotaAccountsList.length,
+    error: minRemaining === null ? source.error : undefined,
+    minRemaining,
+    windows,
+  };
+}
+
 export function buildSidebarHttpQuotaCards(
   presentations: QuotaTopbarPresentations | undefined,
   now: number,
@@ -1046,68 +1113,7 @@ export function buildSidebarHttpQuotaCards(
 
   for (const source of collectHttpQuotaSources(presentations)) {
     seenKeys.add(source.key);
-    const quotaAccountsList = source.quotaAccounts ?? [];
-    const groups = new Map<
-      string,
-      {
-        readonly id: string;
-        readonly kind: ServerProviderUsageWindow["kind"];
-        readonly label: string;
-        readonly percents: number[];
-        soonestResetAt: number;
-        soonestResetsAt?: string | undefined;
-      }
-    >();
-    for (const account of quotaAccountsList) {
-      for (const window of account.windows) {
-        if (!Number.isFinite(window.usedPercent)) continue;
-        const key = `${window.kind}:${window.id}`;
-        const left = remainingPercent(window);
-        const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.POSITIVE_INFINITY;
-        const normalizedReset =
-          Number.isFinite(resetAt) && resetAt > now ? resetAt : Number.POSITIVE_INFINITY;
-        const existing = groups.get(key);
-        if (existing) {
-          existing.percents.push(left);
-          if (normalizedReset < existing.soonestResetAt) {
-            existing.soonestResetAt = normalizedReset;
-            existing.soonestResetsAt = window.resetsAt;
-          }
-        } else {
-          groups.set(key, {
-            id: window.id,
-            kind: window.kind,
-            label: window.label,
-            percents: [left],
-            soonestResetAt: normalizedReset,
-            soonestResetsAt:
-              normalizedReset < Number.POSITIVE_INFINITY ? window.resetsAt : undefined,
-          });
-        }
-      }
-    }
-    const windows: ServerProviderUsageWindow[] = [...groups.values()].map((group) => {
-      const avgRemaining = Math.round(
-        group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
-      );
-      return {
-        id: group.id,
-        kind: group.kind,
-        label: group.label,
-        usedPercent: Math.max(0, Math.min(100, 100 - avgRemaining)),
-        ...(group.soonestResetsAt !== undefined ? { resetsAt: group.soonestResetsAt } : {}),
-      };
-    });
-    const minRemaining =
-      windows.length > 0 ? Math.min(...windows.map((window) => remainingPercent(window))) : null;
-    cards.push({
-      id: `custom:${source.key}`,
-      label: source.label,
-      accountCount: quotaAccountsList.length,
-      error: minRemaining === null ? source.error : undefined,
-      minRemaining,
-      windows,
-    });
+    cards.push(summarizeHttpQuotaSource(source, now));
   }
 
   for (const [environmentId, presentation] of presentations) {

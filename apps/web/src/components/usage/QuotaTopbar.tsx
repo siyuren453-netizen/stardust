@@ -25,7 +25,7 @@ import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models
 import { useQuietThreadShell } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { resolveThreadRouteRef } from "../../threadRoutes";
-import { readUiLocale, uiText as copy } from "~/i18n";
+import { readUiLocale, uiText as copy, type UiLocale } from "~/i18n";
 import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { environmentPresentations } from "../../state/presentation";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -66,6 +66,7 @@ import {
   selectQuotaTopbarPrimaryAccount,
   shortQuotaAccountLabel,
   sortQuotaAccounts,
+  summarizeHttpQuotaSource,
   type CodexQuotaPool,
   type CustomApiBalanceProviderEntry,
   type QuotaAccount,
@@ -81,7 +82,6 @@ import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/Cus
 import styles from "./quotaTopbar.module.css";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useIsMobile } from "../../hooks/useMediaQuery";
-import { HttpQuotaSourceCard, HttpQuotaSourceCards } from "./UsageLimitsPooled";
 import { KeepAliveHiddenContext } from "../chat/backgroundThread";
 import { useQuotaRefresh } from "./useQuotaRefresh";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -91,7 +91,11 @@ import {
   quotaWindowLabel,
   summaryQuotaWindowLabel,
 } from "./usageQuotaPresentation";
-import { quotaPanelText, useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
+import {
+  quotaPanelText,
+  useQuotaPanelText,
+  type QuotaPanelTranslator,
+} from "../../custom/i18n/quotaPanelText";
 import {
   formatQuotaAccountIdentity,
   formatQuotaResetCountdown,
@@ -131,6 +135,40 @@ function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact
   )
     return copy("{count}h", { count: window.windowDurationMins / 60 });
   return quotaWindowLabel(window.label, readUiLocale() === "zh-CN");
+}
+
+const COMPACT_SESSION_LABEL_PATTERN = /^(?:session|5h|5[- ]hours?|five[- ]hours?|current window)$/i;
+const COMPACT_WEEKLY_LABEL_PATTERN = /^(?:weekly|week|7d|7[- ]days?)$/i;
+const COMPACT_MONTHLY_LABEL_PATTERN = /^(?:monthly|month|30d)$/i;
+const ANTIGRAVITY_GEMINI_PREFIX_PATTERN = /^Gemini\s*·\s*/i;
+
+function compactQuotaWindowLabel(
+  usageWindow: ServerProviderUsageWindow,
+  driver: string,
+  locale: UiLocale,
+  qt: QuotaPanelTranslator,
+): string {
+  const isAntigravity = driver === "antigravity";
+  const isDefaultGemini =
+    isAntigravity && ANTIGRAVITY_GEMINI_PREFIX_PATTERN.test(usageWindow.label);
+  if (isAntigravity && !isDefaultGemini) {
+    return usageWindow.id.startsWith("3p-")
+      ? windowName(usageWindow, true)
+      : quotaWindowLabel(usageWindow.label, locale === "zh-CN");
+  }
+  const raw = isDefaultGemini
+    ? usageWindow.label.replace(ANTIGRAVITY_GEMINI_PREFIX_PATTERN, "").trim()
+    : usageWindow.label.trim();
+  if (usageWindow.kind === "session" && (COMPACT_SESSION_LABEL_PATTERN.test(raw) || raw === "")) {
+    return summaryQuotaWindowLabel(usageWindow, qt);
+  }
+  if (usageWindow.kind === "weekly" && (COMPACT_WEEKLY_LABEL_PATTERN.test(raw) || raw === "")) {
+    return qt("Weekly");
+  }
+  if (usageWindow.kind === "monthly" && (COMPACT_MONTHLY_LABEL_PATTERN.test(raw) || raw === "")) {
+    return qt("Monthly");
+  }
+  return quotaWindowLabel(raw || usageWindow.label, locale === "zh-CN");
 }
 
 function shortHudWindowTag(window: ServerProviderUsageWindow): string {
@@ -290,16 +328,11 @@ function CodexPoolWindowBar({
     usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
   const tone = poolWindowTone(percent);
-  const label =
-    usageWindow.kind === "session"
-      ? qt("5-hour")
-      : usageWindow.kind === "weekly"
-        ? qt("Weekly")
-        : quotaWindowLabel(usageWindow.label, locale === "zh-CN");
+  const label = compactQuotaWindowLabel(usageWindow, "codex", locale, qt);
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
   return (
     <div className="flex items-center gap-2 text-2xs leading-tight tabular-nums">
-      <span className="w-12 shrink-0 truncate text-muted-foreground">{label}</span>
+      <span className="min-w-12 max-w-28 shrink-0 truncate text-muted-foreground">{label}</span>
       <span
         className="quota-account-track quota-account-track-fluid"
         role="progressbar"
@@ -704,9 +737,11 @@ export function QuotaTopbarView({
   readonly httpSources?: ReturnType<typeof collectHttpQuotaSources>;
   readonly openOnHover?: boolean;
 }) {
+  const messages = useMessages();
   const gt = useGT();
+  const text = useUiText();
   const t = useCodexSwitchText();
-  const { t: qt } = useQuotaPanelText();
+  const { locale, t: qt } = useQuotaPanelText();
   const customBalances = useAutoCustomApiBalances(customApiBalanceProviders);
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
@@ -1216,7 +1251,7 @@ export function QuotaTopbarView({
                                     data-quota-window=""
                                   >
                                     <span className={styles["qh-sub-window-label"]}>
-                                      {windowName(extra, true)}
+                                      {compactQuotaWindowLabel(extra, "codex", locale, qt)}
                                     </span>
                                     <span className={styles["qh-bar-track"]}>
                                       <span
@@ -1355,7 +1390,7 @@ export function QuotaTopbarView({
                                   data-quota-window=""
                                 >
                                   <span className={styles["qh-sub-window-label"]}>
-                                    {windowName(w, true)}
+                                    {compactQuotaWindowLabel(w, account.driver, locale, qt)}
                                   </span>
                                   <span className={styles["qh-bar-track"]}>
                                     <span
@@ -1380,6 +1415,101 @@ export function QuotaTopbarView({
                       </div>
                     );
                   })}
+                  {httpSources.map((rawSource) => {
+                    const source = summarizeHttpQuotaSource(rawSource, now);
+                    const primaryWin = source.windows[0] ?? null;
+                    const primaryRemaining = primaryWin ? remainingPercent(primaryWin) : null;
+                    const primaryTone = resolveQuotaVisualTone({
+                      remaining: primaryRemaining,
+                      hasError: Boolean(source.error),
+                    });
+                    const primaryReset = primaryWin
+                      ? formatQuotaResetCountdown(primaryWin, now, qt, "header")
+                      : null;
+                    const extraWindows = primaryWin ? source.windows.slice(1) : [];
+                    const statText = source.error
+                      ? formatUsageErrorForClient(source.error, messages)
+                      : primaryRemaining !== null
+                        ? `${primaryRemaining}%${primaryReset ? ` · ${primaryReset}` : ""}`
+                        : t("No quota data");
+                    return (
+                      <div
+                        key={source.id}
+                        className={styles["qh-account"]}
+                        role="group"
+                        aria-label={source.label}
+                      >
+                        <div className={styles["qh-row-top"]}>
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <strong className={styles["qh-row-title"]}>{source.label}</strong>
+                            {source.accountCount > 1 ? (
+                              <span className="shrink-0 text-2xs font-medium text-muted-foreground tabular-nums">
+                                {text("{count} accounts", { count: source.accountCount })}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className={styles["qh-row-stat"]} data-tone={primaryTone}>
+                            {statText}
+                          </span>
+                        </div>
+                        {primaryWin && primaryRemaining !== null ? (
+                          <span
+                            className={styles["qh-bar-track"]}
+                            data-quota-window=""
+                            role="progressbar"
+                            aria-label={qt("{percent}% remaining", { percent: primaryRemaining })}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={primaryRemaining}
+                          >
+                            <span
+                              className={styles["qh-bar-fill"]}
+                              data-driver="custom"
+                              data-tone={primaryTone}
+                              style={{
+                                width:
+                                  primaryRemaining > 0 ? `max(3px, ${primaryRemaining}%)` : "0%",
+                              }}
+                            />
+                          </span>
+                        ) : null}
+                        {extraWindows.length > 0 ? (
+                          <div className={styles["qh-sub-windows"]}>
+                            {extraWindows.map((w) => {
+                              const left = remainingPercent(w);
+                              const wTone = resolveQuotaVisualTone({ remaining: left });
+                              const wReset = formatQuotaResetCountdown(w, now, qt, "row");
+                              return (
+                                <div
+                                  className={styles["qh-sub-window"]}
+                                  key={`${w.kind}:${w.id}`}
+                                  data-quota-window=""
+                                >
+                                  <span className={styles["qh-sub-window-label"]}>
+                                    {compactQuotaWindowLabel(w, "custom", locale, qt)}
+                                  </span>
+                                  <span className={styles["qh-bar-track"]}>
+                                    <span
+                                      className={styles["qh-bar-fill"]}
+                                      data-driver="custom"
+                                      data-tone={wTone}
+                                      style={{ width: left > 0 ? `max(3px, ${left}%)` : "0%" }}
+                                    />
+                                  </span>
+                                  <span className={styles["qh-sub-window-pct"]} data-tone={wTone}>
+                                    {left}%
+                                  </span>
+                                  <span className={styles["qh-sub-window-reset"]}>
+                                    {wReset ?? ""}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                   {!displayAccounts.length &&
                   customApiBalanceProviders.length === 0 &&
                   httpSources.length === 0 ? (
@@ -1390,12 +1520,6 @@ export function QuotaTopbarView({
                     </p>
                   ) : null}
                 </div>
-
-                {httpSources.length > 0 ? (
-                  <div className="grid gap-2 p-2">
-                    <HttpQuotaSourceCards sources={httpSources} now={now} />
-                  </div>
-                ) : null}
 
                 {customApiBalanceProviders.length > 0 ? (
                   <div className={styles["qh-relay-section"]} data-quota-relay-footer="">
@@ -1646,20 +1770,19 @@ function SidebarQuotaWindowRow({
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
   const tone = poolWindowTone(percent);
   const barTone = resolveQuotaVisualTone({ remaining: percent });
-  const label =
-    driver === "antigravity"
-      ? windowName(usageWindow, true)
-      : usageWindow.kind === "session"
-        ? qt("5-hour")
-        : usageWindow.kind === "weekly"
-          ? qt("Weekly")
-          : usageWindow.kind === "monthly"
-            ? qt("Monthly")
-            : quotaWindowLabel(usageWindow.label, locale === "zh-CN");
+  const label = compactQuotaWindowLabel(usageWindow, driver, locale, qt);
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
   return (
-    <div className="flex items-center gap-2 text-2xs leading-tight tabular-nums">
-      <span className="w-15 shrink-0 truncate text-muted-foreground">{label}</span>
+    <div
+      data-sidebar-quota-window={`${usageWindow.kind}:${usageWindow.id}`}
+      className="flex items-center gap-2 text-2xs leading-tight tabular-nums"
+    >
+      <span
+        data-sidebar-quota-window-label=""
+        className="min-w-12 max-w-28 shrink-0 truncate text-muted-foreground"
+      >
+        {label}
+      </span>
       <span
         className={cn(styles["qh-bar-track"], "min-w-8 flex-1")}
         role="progressbar"
@@ -1711,7 +1834,6 @@ interface SidebarQuotaSummaryCardViewProps {
   readonly className?: string | undefined;
   readonly variant?: "shell";
   readonly refreshFailed?: boolean;
-  readonly httpSources?: ReturnType<typeof collectHttpQuotaSources>;
 }
 
 export function SidebarQuotaSummaryCardView({
@@ -1733,7 +1855,6 @@ export function SidebarQuotaSummaryCardView({
   className,
   variant,
   refreshFailed,
-  httpSources = [],
 }: SidebarQuotaSummaryCardViewProps) {
   const messages = useMessages();
   const gt = useGT();
@@ -1824,7 +1945,7 @@ export function SidebarQuotaSummaryCardView({
             <>
               <span className="inline-flex shrink-0 items-center gap-1.5">
                 <GaugeIcon aria-hidden="true" size={13} className="shrink-0" />
-                <span>{text("Remaining quota")}</span>
+                <span className="shell-quota-heading-label">{text("Remaining quota")}</span>
               </span>
               {rows.map((row) => {
                 const card = cards.find(({ id }) => id === row.id);
@@ -1837,9 +1958,13 @@ export function SidebarQuotaSummaryCardView({
                   })) ??
                   [];
                 return (
-                  <span key={row.id} className="shell-quota-service">
+                  <span
+                    key={row.id}
+                    data-shell-quota-service={row.id}
+                    className="shell-quota-service"
+                  >
                     {row.provider === "custom" ? (
-                      <GlobeIcon aria-hidden size={12} />
+                      <GlobeIcon aria-hidden size={12} className="shrink-0" />
                     ) : (
                       <ProviderInstanceIcon
                         driverKind={row.provider}
@@ -1849,7 +1974,7 @@ export function SidebarQuotaSummaryCardView({
                         iconClassName="size-3"
                       />
                     )}
-                    <span>{row.shortLabel}</span>
+                    <span className="shell-quota-service-name">{row.shortLabel}</span>
                     {row.health === "error" || windows.length === 0 ? (
                       <span>
                         {row.probeFailed ? text("Quota read failed") : text("Unavailable")}
@@ -1858,16 +1983,14 @@ export function SidebarQuotaSummaryCardView({
                       windows.slice(0, 2).map(({ window, remainingPercent: percent }, index) => (
                         <span
                           key={window.id}
-                          className={cn("shell-quota-window", index > 0 && "max-[1060px]:hidden")}
+                          className="shell-quota-window"
                           data-low={
                             (percent !== null &&
                               percent <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) ||
                             undefined
                           }
                         >
-                          <span className="max-[690px]:hidden">
-                            {summaryQuotaWindowLabel(window, qt)}
-                          </span>
+                          <span>{summaryQuotaWindowLabel(window, qt)}</span>
                           <b>{percent === null ? text("Unavailable") : `${percent}%`}</b>
                           {index === 0 && percent !== null ? (
                             <i aria-hidden="true">
@@ -1986,6 +2109,7 @@ export function SidebarQuotaSummaryCardView({
                     <div
                       key={card.id}
                       data-sidebar-quota-card={card.id}
+                      data-sidebar-quota-layout="compact"
                       className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
                     >
                       <div className="flex items-center gap-1.5">
@@ -2071,62 +2195,53 @@ export function SidebarQuotaSummaryCardView({
                     </span>
                   </div>
                 ))}
-                {httpCards.map((source, sourceIndex) => {
-                  const details = httpSources.find(({ key }) => "custom:" + key === source.id);
-                  if (details) {
-                    return (
-                      <div key={source.id} data-sidebar-quota-card={source.id} className="py-2">
-                        <HttpQuotaSourceCard source={details} now={now} />
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={source.id}
-                      data-sidebar-quota-card={source.id}
-                      className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <GlobeIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                        <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                          {source.label}
+                {httpCards.map((source, sourceIndex) => (
+                  <div
+                    key={source.id}
+                    data-sidebar-quota-card={source.id}
+                    data-sidebar-quota-layout="compact"
+                    className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                        <GlobeIcon aria-hidden className="size-3.5" />
+                      </span>
+                      <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                        {source.label}
+                      </span>
+                      {source.accountCount > 1 ? (
+                        <span
+                          data-sidebar-quota-account-count=""
+                          className={cn(
+                            QUOTA_ROUNDED_NUM_CLASS,
+                            "ml-auto shrink-0 text-2xs font-medium text-muted-foreground",
+                          )}
+                        >
+                          {text("{count} accounts", { count: source.accountCount })}
                         </span>
-                        {source.accountCount > 1 ? (
-                          <span
-                            className={cn(
-                              QUOTA_ROUNDED_NUM_CLASS,
-                              "ml-auto shrink-0 text-xs font-medium text-muted-foreground",
-                            )}
-                          >
-                            {source.accountCount}
-                          </span>
-                        ) : null}
-                      </div>
-                      {source.error ? (
-                        <p className="text-xs font-medium text-destructive-foreground">
-                          {formatUsageErrorForClient(source.error, messages)}
-                        </p>
-                      ) : source.windows.length > 0 ? (
-                        <div className="flex flex-col gap-1">
-                          {source.windows.map((window, windowIndex) => (
-                            <SidebarQuotaWindowRow
-                              key={`${window.kind}:${window.id}`}
-                              window={window}
-                              driver="custom"
-                              now={now}
-                              delayMs={30 + ((cards.length + sourceIndex) * 2 + windowIndex) * 20}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
-                      )}
+                      ) : null}
                     </div>
-                  );
-                })}
+                    {source.error ? (
+                      <p className="text-xs font-medium text-destructive-foreground">
+                        {formatUsageErrorForClient(source.error, messages)}
+                      </p>
+                    ) : source.windows.length > 0 ? (
+                      <div className="flex flex-col gap-1">
+                        {source.windows.map((window, windowIndex) => (
+                          <SidebarQuotaWindowRow
+                            key={`${window.kind}:${window.id}`}
+                            window={window}
+                            driver="custom"
+                            now={now}
+                            delayMs={30 + ((cards.length + sourceIndex) * 2 + windowIndex) * 20}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
+                    )}
+                  </div>
+                ))}
                 {customApiBalanceProviders.length > 0 ? (
                   <div className="py-2.5 first:pt-1 last:pb-1">
                     <CustomApiBalanceList providers={customApiBalanceProviders} bordered={false} />
@@ -2222,7 +2337,6 @@ export function ShellQuotaSummary() {
       rows={rows}
       cards={cards}
       httpCards={httpCards}
-      httpSources={collectHttpQuotaSources(presentations)}
       customApiBalanceProviders={customApiBalanceProviders}
       now={now}
       loading={loading}
