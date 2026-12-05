@@ -3,6 +3,7 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
@@ -46,6 +47,9 @@ export function HomeGlimmerStatusBar(props: {
       <AppText textRole="micro" className="text-foreground-muted" numberOfLines={1}>
         {label}
       </AppText>
+      {onPress !== undefined ? (
+        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
+      ) : null}
     </Pressable>
   );
 }
