@@ -209,7 +209,7 @@ it("macOS shows the storage panel, session data manager card, and usage disk chi
   }
 });
 
-it("Windows shows storage cleanup and session data manager card while omitting the usage disk chip", async () => {
+it("Windows shows storage cleanup, session data manager card, and the usage disk chip", async () => {
   using _locale = testUiLocale("zh-CN");
   hoisted.serverOs = "windows";
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -225,7 +225,12 @@ it("Windows shows storage cleanup and session data manager card while omitting t
     await expect.element(page.getByRole("heading", { name: "会话数据管理" })).toBeVisible();
     await expect.element(page.getByText("数据总占用")).toBeVisible();
     await expect.element(page.getByText("Archived task")).toBeVisible();
-    expect(screen.container.querySelector('[data-testid="usage-disk-chip"]')).toBeNull();
+    const chip = screen.container.querySelector<HTMLAnchorElement>(
+      '[data-testid="usage-disk-chip"]',
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.textContent).toContain("磁盘剩余 40.0 GB");
+    expect(chip.getAttribute("href")).toBe("/settings/storage");
   } finally {
     platform.mockRestore();
   }
