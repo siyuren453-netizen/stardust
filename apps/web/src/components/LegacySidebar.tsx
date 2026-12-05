@@ -1396,6 +1396,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           append(child, depth + 1);
   };
   for (const thread of renderedThreads) append(thread, 0);
+  const hasThreads = shouldShowThreadPanel && rows.length > 0;
   const showMoreButtonRender = (() => <button type="button" />)();
   const showLessButtonRender = (() => <button type="button" />)();
   return (
@@ -1404,15 +1405,17 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
       data-sidebar="menu-sub"
       data-slot="sidebar-menu-sub"
       data-shell-folder-list=""
+      data-empty={hasThreads ? undefined : ""}
       className="my-0 mr-0 flex min-w-0 flex-col gap-0.5 overflow-hidden py-0.5 pr-0 group-data-[collapsible=icon]:hidden"
     >
       {shouldShowThreadPanel && showEmptyThreadState ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
           <div
             data-thread-selection-safe
+            data-shell-folder-empty=""
             className="flex h-8 w-full translate-x-0 items-center px-2 text-left text-xs text-sidebar-muted-foreground/75"
           >
-            <span>{uiText("No conversations yet")}</span>
+            <span className="min-w-0 truncate">{uiText("No conversations yet")}</span>
           </div>
         </SidebarMenuSubItem>
       ) : null}
