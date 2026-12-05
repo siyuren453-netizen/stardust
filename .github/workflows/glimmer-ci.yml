@@ -91,5 +91,8 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
           echo "Comparing against $base"
 
+      - name: Check translations
+        run: vp run i18n:check
+
       - name: Check changed files
         run: vp run check:changed ${{ steps.base.outputs.sha }}

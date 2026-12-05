@@ -107,6 +107,7 @@ export class DesktopShellEnvironment extends Context.Service<
     /** Whether the user's own login shell, not a fallback, gave the PATH a new terminal gets. */
     readonly awaitUserShellDiscovery: Effect.Effect<boolean>;
     /** Whether discovery has settled (the user's shell answered or retries ran out), without waiting. */
+    readonly awaitSettledDiscovery: Effect.Effect<void>;
     readonly discoveryFinished: Effect.Effect<boolean>;
     readonly updates: Stream.Stream<DesktopShellEnvironmentSnapshot>;
   }
@@ -911,6 +912,7 @@ export const make = Effect.gen(function* () {
       Effect.andThen(Deferred.await(discovered)),
       Effect.map(({ fromUserShell }) => fromUserShell),
     ),
+    awaitSettledDiscovery: Deferred.await(settledDiscovery),
     discoveryFinished: Deferred.isDone(settledDiscovery),
     updates,
   });

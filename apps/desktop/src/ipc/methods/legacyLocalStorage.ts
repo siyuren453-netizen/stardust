@@ -5,16 +5,14 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopLegacyLocalStorage from "../../app/DesktopLegacyLocalStorage.ts";
 import * as IpcChannels from "../channels.ts";
-import { makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
+import { makeIpcMethod } from "../DesktopIpc.ts";
 
-export const takeLegacyLocalStorage = makeSyncIpcMethod({
-  channel: IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL,
-  result: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
-  handler: Effect.fn("desktop.ipc.legacyLocalStorage.take")(function* () {
+export const takeLegacyLocalStorage = Effect.fn("desktop.ipc.legacyLocalStorage.take")(
+  function* () {
     const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
     return Option.getOrNull(yield* legacy.take);
-  }),
-});
+  },
+);
 
 export const completeLegacyLocalStorage = makeIpcMethod({
   channel: IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL,

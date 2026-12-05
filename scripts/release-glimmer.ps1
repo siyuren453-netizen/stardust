@@ -4,7 +4,8 @@ param(
     [string]$Version,
     [string[]]$Platforms = @('win', 'android', 'ios'),
     [switch]$DryRun,
-    [switch]$UpdateLocal
+    [switch]$UpdateLocal,
+    [switch]$SkipTests
 )
 
 Set-StrictMode -Version Latest
@@ -150,7 +151,8 @@ try {
         Write-Host "已找到 v$Version 的最新更新记录。将同步版本号，$($ManifestMismatches.Count) 个发布清单需要修改。"
         if ($CurrentBranch -ne $Branch) { Write-Warning "实际发版请在 $Branch 分支运行。当前分支为 $CurrentBranch。" }
         if ($MissingTools.Count) { Write-Warning "实际发版前请准备：$($MissingTools -join '、')。" }
-        Write-Host "将提交版本和更新记录，推送 $Branch，再推送 $Tag 标签。"
+        if (-not $SkipTests) { Write-Host '将运行发版脚本测试。' }
+        Write-Host "将提交版本和更新记录并推送 $Branch。所选安装包核对完成后再推送 $Tag 标签。"
         foreach ($Platform in $Platforms) { Write-Host "将构建或复用 $($Names[$Platform])。" }
         if ('win' -in $Platforms) { Write-Host '将生成 release\custom-win-next，校验安装包上传成功后才设为最新发布。' }
         else { Write-Host '这次只发布手机包；本版发布里已有核对过的 Windows 安装包时保持最新，否则不设为最新。' }
@@ -207,7 +209,15 @@ try {
         throw "$Tag 已标记当前提交。修改已标记的发版内容需要新版本号。"
     }
 
-    $Step = '同步版本、提交并推送分支和标签'
+    if (-not $SkipTests) {
+        $Step = '运行发版脚本测试'
+        Write-Host "[微光] $Step"
+        & (Join-Path $PSScriptRoot 'release-glimmer.test.ps1')
+        Invoke-ReleaseCommand vp @('test', 'run', 'scripts/build-desktop-artifact.test.ts',
+            'scripts/update-release-package-versions.test.ts') | Write-Host
+    }
+
+    $Step = '同步版本、提交并推送分支'
     Write-Host "[微光] $Step"
     if ($Version -ne $CurrentVersion) {
         $Manifest = Get-Content -LiteralPath $VersionFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -223,18 +233,18 @@ try {
         $Head = Invoke-ReleaseCommand git @('rev-parse', 'HEAD')
     }
     $null = Invoke-ReleaseCommand git @('push', 'origin', "HEAD:refs/heads/$Branch")
-    if (-not $LocalTag) { $null = Invoke-ReleaseCommand git @('tag', $Tag, $Head) }
-    if (-not $RemoteTag) { $null = Invoke-ReleaseCommand git @('push', 'origin', "refs/tags/$Tag") }
 
     $StageDir = Join-Path $Root "release\glimmer-$Version-$Head"
     New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
+    (Get-Item -LiteralPath $StageDir).LastWriteTimeUtc = [datetime]::UtcNow
     $Assets = @{}
     $Hashes = @{}
     foreach ($Platform in $Platforms) {
         $Name = $Names[$Platform]
         $Assets[$Platform] = Join-Path $ReleaseDir $Name
         $Receipt = Join-Path $StageDir "$Name.sha256"
-        if ((Test-Path -LiteralPath $Receipt -PathType Leaf) -and (Test-Path -LiteralPath $Assets[$Platform] -PathType Leaf)) {
+        if ((Test-Path -LiteralPath $Receipt -PathType Leaf) -and (Test-Path -LiteralPath $Assets[$Platform] -PathType Leaf) -and
+            (Get-Item -LiteralPath $Assets[$Platform]).Length -gt 0) {
             $Actual = (Get-FileHash -LiteralPath $Assets[$Platform]).Hash
             if ($Actual -ceq (Get-Content -LiteralPath $Receipt -Raw).Trim()) {
                 $Hashes[$Platform] = $Actual
@@ -275,9 +285,8 @@ try {
 
     foreach ($Platform in $Platforms) {
         $Name = $Names[$Platform]
+        $BuiltArtifact = Join-Path $StageDir $Name
         if ($Platform -eq 'win') {
-            $Step = '构建 Windows 便携版'
-            Write-Host "[微光] $Step"
             $NextDir = Join-Path $Root 'release\custom-win-next'
             $NextExe = Join-Path $NextDir 'win-unpacked\Glimmer.exe'
             $LiveExe = Join-Path $Root 'release\custom-win\win-unpacked\Glimmer.exe'
@@ -290,23 +299,22 @@ try {
                         (Get-FileHash -LiteralPath $Exe).Hash -ceq $PortableHash) { $Ready = $true; break }
                 }
             }
-            if (-not $Ready) {
-                & (Join-Path $PSScriptRoot 'build-win-custom.ps1') -Target dir -OutputDir $NextDir
-                if (-not (Test-GlimmerPortableVersion $NextExe $Version)) { throw "便携版版本与 $Tag 不符。" }
-                (Get-FileHash -LiteralPath $NextExe).Hash | Set-Content -LiteralPath $PortableReceipt -Encoding ASCII
-            } else { Write-Host '已核对 Windows 便携版，跳过构建。' }
-        }
-        if ($Hashes.ContainsKey($Platform)) { continue }
+            if ($Ready -and $Hashes.ContainsKey($Platform)) { continue }
 
-        $Step = "构建或下载 $Name"
-        Write-Host "[微光] $Step"
-        $BuiltArtifact = Join-Path $StageDir $Name
+            $Step = '构建 Windows 便携版和安装包'
+            Write-Host "[微光] $Step"
+            & (Join-Path $PSScriptRoot 'build-win-custom.ps1') -Target nsis-with-unpacked -OutputDir $NextDir
+            if (-not (Test-GlimmerPortableVersion $NextExe $Version)) { throw "便携版版本与 $Tag 不符。" }
+            (Get-FileHash -LiteralPath $NextExe).Hash | Set-Content -LiteralPath $PortableReceipt -Encoding ASCII
+            $Installer = Join-Path $NextDir "Stardust-v$Version-Windows-x64-Setup.exe"
+            Move-Item -LiteralPath $Installer -Destination $BuiltArtifact -Force
+        } elseif ($Hashes.ContainsKey($Platform)) { continue }
+
+        if ($Platform -ne 'win') {
+            $Step = "构建或下载 $Name"
+            Write-Host "[微光] $Step"
+        }
         switch ($Platform) {
-            'win' {
-                $NsisDir = Join-Path $StageDir 'nsis'
-                & (Join-Path $PSScriptRoot 'build-win-custom.ps1') -Target nsis -OutputDir $NsisDir
-                $BuiltArtifact = Join-Path $NsisDir "Stardust-v$Version-Windows-x64-Setup.exe"
-            }
             'android' { & (Join-Path $PSScriptRoot 'build-android-custom.ps1') -Version $Version -OutApk $BuiltArtifact }
             'ios' {
                 Write-Host "[微光] 等待 iOS 打包任务 $RunId 完成。"
@@ -320,13 +328,23 @@ try {
                 $BuiltArtifact = Join-Path $DownloadDir $Name
             }
         }
+        $Step = "校验并保存 $Name"
+        Write-Host "[微光] $Step"
         if (-not (Test-Path -LiteralPath $BuiltArtifact -PathType Leaf) -or (Get-Item -LiteralPath $BuiltArtifact).Length -le 0) {
             throw "没有找到有效的安装包：$BuiltArtifact"
         }
         $Hashes[$Platform] = (Get-FileHash -LiteralPath $BuiltArtifact).Hash
-        $Hashes[$Platform] | Set-Content -LiteralPath (Join-Path $StageDir "$Name.sha256") -Encoding ASCII
         Copy-ReleaseArtifact $BuiltArtifact $Assets[$Platform]
+        if ((Get-FileHash -LiteralPath $Assets[$Platform]).Hash -cne $Hashes[$Platform]) {
+            throw "保存后的 $Name 校验值与原产物不符。"
+        }
+        $Hashes[$Platform] | Set-Content -LiteralPath (Join-Path $StageDir "$Name.sha256") -Encoding ASCII
     }
+
+    $Step = '推送已核对产物的发版标签'
+    Write-Host "[微光] $Step"
+    if (-not $LocalTag) { $null = Invoke-ReleaseCommand git @('tag', $Tag, $Head) }
+    if (-not $RemoteTag) { $null = Invoke-ReleaseCommand git @('push', 'origin', "refs/tags/$Tag") }
 
     $Step = '创建 GitHub 发布并校验上传的安装包'
     Write-Host "[微光] $Step"
@@ -423,14 +441,13 @@ try {
     $Prune = Join-Path $PSScriptRoot 'prune-glimmer-old-releases.ps1'
     & $Prune -OldDir (Join-Path $ReleaseDir 'old')
     if ($MobilePlatforms.Count) { & $Prune -OldDir (Join-Path $MobileDir 'old') }
+    Remove-GlimmerOldStageDirectories (Join-Path $Root 'release')
     if ($UpdateLocal) {
         $Step = '更新并重启本机微光'
         Write-Host "[微光] $Step"
         # Run detached: this script usually runs inside Glimmer and is killed with it.
         $UpdateLog = Join-Path $Root 'release\update-local-glimmer.log'
-        $UpdateCommand = "& '$(Join-Path $PSScriptRoot 'update-local-glimmer.ps1')' -ExpectedVersion $Version -Restart *> '$UpdateLog'"
-        Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $UpdateCommand)
+        Start-GlimmerDetachedUpdate (Join-Path $PSScriptRoot 'update-local-glimmer.ps1') $Root $Version $UpdateLog
         Write-Host "已在后台更新本机微光，几秒后会重新打开。出错时看 $UpdateLog。"
     }
     Write-Host "[微光] $Title 发布完成。https://github.com/$Repository/releases/tag/$Tag"
@@ -440,6 +457,7 @@ try {
     $Retry += " -Platforms $($Platforms -join ',')"
     if ($DryRun) { $Retry += ' -DryRun' }
     if ($UpdateLocal) { $Retry += ' -UpdateLocal' }
+    if ($SkipTests) { $Retry += ' -SkipTests' }
     throw "微光发版在「$Step」失败。$($_.Exception.Message) 修好后可原样重跑：$Retry"
 } finally {
     if ($Lock) { $Lock.Dispose() }

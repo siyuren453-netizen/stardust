@@ -37,8 +37,21 @@ $Running = @(Get-LiveGlimmer)
 if ($Running.Count) {
     if ($Restart) {
         Write-Host '正在退出本机微光，所有本机会话将断开。'
-        # Child processes exit with the main one, so some PIDs may already be gone.
-        $Running | Stop-Process -Force -ErrorAction SilentlyContinue
+        $CloseRequested = $false
+        foreach ($Process in $Running) {
+            try {
+                if ($Process.CloseMainWindow()) { $CloseRequested = $true }
+            } catch [InvalidOperationException] {
+                # The process already exited.
+            }
+        }
+        if ($CloseRequested) {
+            $GentleDeadline = (Get-Date).AddSeconds(5)
+            while ((Get-Date) -lt $GentleDeadline -and (Get-LiveGlimmer)) {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        Get-LiveGlimmer | Stop-Process -Force -ErrorAction SilentlyContinue
         $Deadline = (Get-Date).AddSeconds(30)
     } else {
         Write-Host '请从托盘退出本机微光，退出后会继续更新。'

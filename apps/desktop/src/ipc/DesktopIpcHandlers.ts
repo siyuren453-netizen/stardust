@@ -14,7 +14,6 @@ import { getConnectionCatalog, setConnectionCatalog } from "./methods/connection
 import {
   getHostEnvironmentId,
   getQuotaProfileMigration,
-  getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
 import {
@@ -43,17 +42,10 @@ import {
   setUpdateChannel,
 } from "./methods/updates.ts";
 import {
-  getAppBranding,
+  installDesktopBootstrapMeta,
   getDatabaseMigrationProgress,
-  getLocalEnvironmentBootstraps,
   installLocalBootstrapForwarding,
   getLocalEnvironmentBearerToken,
-  installRelayTelemetryEnabled,
-  getSystemLocale,
-  getPreferredSystemLanguages,
-  getPrimaryPasteEnabled,
-  getWindowFullscreenState,
-  getWindowMaximizedState,
   getOnBatteryPower,
   installBatteryPowerForwarding,
   openExternal,
@@ -89,10 +81,7 @@ import {
 import * as PreviewIpc from "./methods/preview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
-import {
-  completeLegacyLocalStorage,
-  takeLegacyLocalStorage,
-} from "./methods/legacyLocalStorage.ts";
+import { completeLegacyLocalStorage } from "./methods/legacyLocalStorage.ts";
 import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./methods/wsl.ts";
 import {
   getCliCommandState,
@@ -110,21 +99,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
 
-  yield* ipc.handleSync(takeLegacyLocalStorage);
+  yield* installDesktopBootstrapMeta();
   yield* ipc.handle(completeLegacyLocalStorage);
-  yield* ipc.handleSync(getAppBranding);
   yield* ipc.handle(getDatabaseMigrationProgress);
-  yield* installRelayTelemetryEnabled();
-  yield* ipc.handleSync(getSystemLocale);
-  yield* ipc.handleSync(getPreferredSystemLanguages);
-  yield* ipc.handleSync(getPrimaryPasteEnabled);
-  yield* ipc.handleSync(getWindowFullscreenState);
-  yield* ipc.handleSync(getWindowMaximizedState);
   yield* ipc.handle(getOnBatteryPower);
   yield* installBatteryPowerForwarding();
-  yield* ipc.handleSync(getLocalEnvironmentBootstraps);
   yield* installLocalBootstrapForwarding();
-  yield* ipc.handleSync(getLocalEnvironmentEnabled);
   yield* ipc.handle(setLocalEnvironmentEnabled);
   yield* ipc.handle(getHostEnvironmentId);
   yield* ipc.handle(getQuotaProfileMigration);

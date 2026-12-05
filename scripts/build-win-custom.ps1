@@ -3,9 +3,9 @@
 .SYNOPSIS
     构建 Windows 版「微光」(Glimmer)，并可选以独立数据目录直接启动。
 .DESCRIPTION
-    默认构建 dir 便携版（速度快、不污染系统安装目录与原版星尘）；也支持 -Target nsis 生成安装包。
+    默认构建 dir 便携版（速度快、不污染系统安装目录与原版星尘）；也支持 -Target nsis 生成安装包，或用 -Target nsis-with-unpacked 同时生成两种产物。
     可选参数：
-      -Target dir|nsis   打包目标，默认 dir
+      -Target dir|nsis|nsis-with-unpacked   打包目标，默认 dir
       -Launch            构建完成后自动以独立数据目录（~/.stardust-custom）启动
       -SkipBuild         跳过前端/服务端编译，复用现有 dist 产物直接打包
       -OutputDir         产物输出目录，默认 release/custom-win
@@ -14,7 +14,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("dir", "nsis")]
+    [ValidateSet("dir", "nsis", "nsis-with-unpacked")]
     [string]$Target = "dir",
 
     [switch]$Launch,
@@ -50,7 +50,11 @@ if ([System.IO.Path]::IsPathRooted($OutputDir)) {
     $ResolvedOutputDir = Join-Path $RepoRoot $OutputDir
 }
 
-$TargetLabel = if ($Target -eq "dir") { "便携版 (dir)" } else { "安装包 (nsis)" }
+$TargetLabel = switch ($Target) {
+    'dir' { '便携版 (dir)' }
+    'nsis' { '安装包 (nsis)' }
+    'nsis-with-unpacked' { '便携版和安装包' }
+}
 Write-Host "[微光] 开始构建 Windows x64 $TargetLabel ..." -ForegroundColor Cyan
 Write-Host "  仓库目录：$RepoRoot"
 Write-Host "  输出目录：$ResolvedOutputDir"
@@ -104,9 +108,10 @@ if (-not (Test-Path -LiteralPath $PortableExe -PathType Leaf)) {
     }
 }
 
-if ($Target -eq "dir" -and (Test-Path -LiteralPath $PortableExe -PathType Leaf)) {
+if ($Target -ne "nsis" -and (Test-Path -LiteralPath $PortableExe -PathType Leaf)) {
     Write-Host "  便携版入口：$PortableExe"
-} elseif ($Target -eq "nsis") {
+}
+if ($Target -ne "dir") {
     $SetupExe = Get-ChildItem -LiteralPath $ResolvedOutputDir -Filter "*Setup*.exe" -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
@@ -116,7 +121,7 @@ if ($Target -eq "dir" -and (Test-Path -LiteralPath $PortableExe -PathType Leaf))
 }
 
 if ($Launch) {
-    if ($Target -ne "dir") {
+    if ($Target -eq "nsis") {
         Write-Warning "当前构建目标为 nsis 安装包，-Launch 仅直接启动 dir 便携版；请手动运行上方安装包，或改用 -Target dir -Launch。"
         exit 0
     }

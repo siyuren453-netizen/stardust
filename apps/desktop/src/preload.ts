@@ -14,10 +14,16 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import { createLocalBootstrapCache } from "./localBootstrapCache.ts";
-const localBootstraps = createLocalBootstrapCache(() => {
-  const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
-  return Array.isArray(result) ? result : [];
-});
+import type { DesktopBootstrapMeta } from "./ipc/methods/window.ts";
+
+let bootstrapMeta: Partial<DesktopBootstrapMeta> | undefined;
+try {
+  bootstrapMeta = ipcRenderer.sendSync(IpcChannels.GET_BOOTSTRAP_META_CHANNEL);
+} catch {}
+
+const localBootstraps = createLocalBootstrapCache(
+  () => bootstrapMeta?.localEnvironmentBootstraps ?? [],
+);
 ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, (_event, entries) => {
   if (Array.isArray(entries)) localBootstraps.update(entries);
 });
@@ -46,7 +52,7 @@ exposeClerkBridge({ passkeys: true });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
-  const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
+  const legacyItems: unknown = bootstrapMeta?.legacyLocalStorage;
   if (typeof legacyItems === "object" && legacyItems !== null) {
     if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
       void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
@@ -81,13 +87,25 @@ const syncHtmlFullscreen = () => {
 syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
-let primaryPasteEnabled = true;
-try {
-  primaryPasteEnabled =
-    ipcRenderer.sendSync(IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL) !== false;
-} catch {}
-// Toggling localEnvironmentEnabled relaunches desktop, so the startup value holds for this preload.
-let localEnvironmentEnabled: boolean | undefined;
+const primaryPasteEnabled = bootstrapMeta?.primaryPasteEnabled !== false;
+let windowFullscreen = bootstrapMeta?.windowFullscreen === true;
+let windowMaximized = bootstrapMeta?.windowMaximized === true;
+ipcRenderer.on(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, (_event, fullscreen) => {
+  if (typeof fullscreen === "boolean") windowFullscreen = fullscreen;
+});
+ipcRenderer.on(IpcChannels.WINDOW_MAXIMIZED_STATE_CHANNEL, (_event, maximized) => {
+  if (typeof maximized === "boolean") windowMaximized = maximized;
+});
+
+let relayTelemetryEnabled = bootstrapMeta?.relayTelemetryEnabled ?? null;
+if (relayTelemetryEnabled === null) {
+  void ipcRenderer.invoke(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL).then(
+    (enabled: unknown) => {
+      if (typeof enabled === "boolean") relayTelemetryEnabled = enabled;
+    },
+    () => undefined,
+  );
+}
 
 if (!primaryPasteEnabled) {
   // Blink pastes the PRIMARY selection on a middle-click mouseup unless it is default-prevented.
@@ -123,17 +141,8 @@ if (process.argv.includes("--stardust-window-mica")) {
 contextBridge.exposeInMainWorld("desktopBridge", {
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
-  getAppBranding: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
-    if (typeof result !== "object" || result === null) {
-      return null;
-    }
-    return result as ReturnType<DesktopBridge["getAppBranding"]>;
-  },
-  getRelayTelemetryEnabled: () => {
-    const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
-    return enabled === null ? null : enabled === true;
-  },
+  getAppBranding: () => bootstrapMeta?.branding ?? null,
+  getRelayTelemetryEnabled: () => relayTelemetryEnabled,
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
@@ -156,23 +165,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
-  getSystemLocale: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
-    return typeof result === "string" ? result : null;
-  },
-  getPreferredSystemLanguages: () => {
-    const result: unknown = ipcRenderer.sendSync(
-      IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
-    );
-    return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
-  },
+  getSystemLocale: () => bootstrapMeta?.systemLocale ?? null,
+  getPreferredSystemLanguages: () => bootstrapMeta?.preferredSystemLanguages ?? [],
   getLocalEnvironmentBootstraps: localBootstraps.read,
   onLocalEnvironmentBootstrapsChanged: localBootstraps.subscribe,
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
-  getLocalEnvironmentEnabled: () =>
-    (localEnvironmentEnabled ??=
-      ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false),
+  getLocalEnvironmentEnabled: () => bootstrapMeta?.localEnvironmentEnabled !== false,
   setLocalEnvironmentEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
   getQuotaProfileMigration: () =>
@@ -344,10 +343,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.ON_BATTERY_POWER_CHANGED_CHANNEL, wrapped);
     return () => ipcRenderer.removeListener(IpcChannels.ON_BATTERY_POWER_CHANGED_CHANNEL, wrapped);
   },
-  getWindowFullscreenState: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
-  getWindowMaximizedState: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_WINDOW_MAXIMIZED_STATE_CHANNEL) === true,
+  getWindowFullscreenState: () => windowFullscreen,
+  getWindowMaximizedState: () => windowMaximized,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),
   onWindowFullscreenStateChange: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {

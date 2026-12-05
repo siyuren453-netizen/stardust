@@ -38,6 +38,7 @@ const layerShellEnvironment = (prepared = true, cached = false) =>
       ? Effect.die("startup waited for shell discovery")
       : Effect.succeed(prepared),
     awaitUserShellDiscovery: Effect.succeed(prepared),
+    awaitSettledDiscovery: Effect.void,
     discoveryFinished: Effect.succeed(true),
     updates: Stream.empty,
   });

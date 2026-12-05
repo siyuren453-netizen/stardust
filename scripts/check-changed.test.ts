@@ -22,6 +22,7 @@ import {
   gitLines,
   ignoredCheckInputs,
   runSteps,
+  siblingTests,
   splitTests,
   type Step,
 } from "./check-changed.ts";
@@ -529,3 +530,22 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+
+it.each(["Service", "Route", "Routes", "Client", "Helpers", "Logic", "Store", "Manager"])(
+  "selects only the matching sibling suites for a %s source",
+  (suffix) => {
+    const direct = `foo${suffix}.test.ts`;
+    expect(
+      siblingTests(`foo${suffix}`, [
+        direct,
+        "foo.test.ts",
+        "foo.browser.test.tsx",
+        "foobar.test.ts",
+        "other/foo.test.ts",
+        "foo.ts",
+        "foo.browser.tsx",
+      ]),
+    ).toEqual([direct, "foo.test.ts", "foo.browser.test.tsx"]);
+    expect(siblingTests(suffix, [".test.ts", `${suffix}.test.ts`])).toEqual([`${suffix}.test.ts`]);
+  },
+);

@@ -94,6 +94,7 @@ describe("DesktopTelemetryPublisher", () => {
                 installIntoProcess: Effect.succeed(true),
                 awaitDiscovery: Effect.succeed(true),
                 awaitUserShellDiscovery: Effect.succeed(true),
+                awaitSettledDiscovery: Effect.void,
                 discoveryFinished: Effect.succeed(true),
                 updates: Stream.make({
                   version: 1,
@@ -162,6 +163,7 @@ describe("DesktopTelemetryPublisher", () => {
                 installIntoProcess: Effect.succeed(true),
                 awaitDiscovery: Effect.succeed(true),
                 awaitUserShellDiscovery: Effect.succeed(true),
+                awaitSettledDiscovery: Effect.void,
                 discoveryFinished: Effect.succeed(true),
                 updates: Stream.empty,
               }),

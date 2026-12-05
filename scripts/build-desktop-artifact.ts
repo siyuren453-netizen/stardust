@@ -1075,16 +1075,16 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
 ] as const;
 
 export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
-  const unusedArch = arch === "arm64" ? "x64" : "arm64";
-  const unusedPrebuild = `**/node_modules/node-pty/prebuilds/win32-${unusedArch}`;
-  const unusedConpty = `**/node_modules/node-pty/third_party/conpty/*/win10-${unusedArch}`;
+  const unusedPrebuilds = ["x64", "arm64", "ia32"]
+    .filter((candidate) => candidate !== arch)
+    .map((candidate) => `**/node_modules/node-pty/prebuilds/win32-${candidate}`);
+  const unusedConpty = ["x64", "arm64", "ia32", "x86"]
+    .filter((candidate) => candidate !== arch)
+    .map((candidate) => `**/node_modules/node-pty/third_party/conpty/*/win10-${candidate}`);
 
   return [
     ...WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
-    unusedPrebuild,
-    `${unusedPrebuild}/**`,
-    unusedConpty,
-    `${unusedConpty}/**`,
+    ...[...unusedPrebuilds, ...unusedConpty].flatMap((directory) => [directory, `${directory}/**`]),
   ];
 }
 
@@ -1900,7 +1900,11 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
+            env: {
+              APP_VERSION: appVersion,
+              T3CODE_DESKTOP_SOURCEMAP: "false",
+              T3CODE_WEB_SOURCEMAP: "false",
+            },
             extendEnv: true,
           }),
           { label: `vp run ${task}`, verbose },
@@ -3134,7 +3138,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       include: "apps/desktop/resources/installer.nsh",
     };
     const winConfig: Record<string, unknown> = {
-      target: [target],
+      target: [target === "nsis-with-unpacked" ? "nsis" : target],
       executableName: STARDUST_WINDOWS_BRAND.executableName,
       icon: "icon.ico",
       // Smart App Control validates unpacked native libraries independently; sign them too.
@@ -3264,32 +3268,33 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   }
 });
 
-export const copyServerDistWithoutSourcemaps = Effect.fn("copyServerDistWithoutSourcemaps")(
-  function* (sourceDir: string, destinationDir: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* fs.makeDirectory(destinationDir, { recursive: true });
-    const pending: Array<{ readonly from: string; readonly to: string }> = [
-      { from: sourceDir, to: destinationDir },
-    ];
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (current === undefined) break;
-      const entries = yield* fs.readDirectory(current.from);
-      for (const entry of entries) {
-        const fromPath = path.join(current.from, entry);
-        const toPath = path.join(current.to, entry);
-        const stat = yield* fs.stat(fromPath);
-        if (stat.type === "Directory") {
-          yield* fs.makeDirectory(toPath, { recursive: true });
-          pending.push({ from: fromPath, to: toPath });
-        } else if (stat.type === "File" && !entry.endsWith(".map")) {
-          yield* fs.copyFile(fromPath, toPath);
-        }
+export const copyDistWithoutSourcemaps = Effect.fn("copyDistWithoutSourcemaps")(function* (
+  sourceDir: string,
+  destinationDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(destinationDir, { recursive: true });
+  const pending: Array<{ readonly from: string; readonly to: string }> = [
+    { from: sourceDir, to: destinationDir },
+  ];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined) break;
+    const entries = yield* fs.readDirectory(current.from);
+    for (const entry of entries) {
+      const fromPath = path.join(current.from, entry);
+      const toPath = path.join(current.to, entry);
+      const stat = yield* fs.stat(fromPath);
+      if (stat.type === "Directory") {
+        yield* fs.makeDirectory(toPath, { recursive: true });
+        pending.push({ from: fromPath, to: toPath });
+      } else if (stat.type === "File" && !entry.endsWith(".map")) {
+        yield* fs.copyFile(fromPath, toPath);
       }
     }
-  },
-);
+  }
+});
 
 // Patches are only consumed during staged pnpm installs, and sourcemaps inflate server.asar.
 export const pruneServerStageBeforePack = Effect.fn("pruneServerStageBeforePack")(function* (
@@ -3336,7 +3341,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   const serverStageDir = path.join(input.stageRoot, "server");
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* copyServerDistWithoutSourcemaps(
+  yield* copyDistWithoutSourcemaps(
     input.serverDistDir,
     path.join(serverStageDir, "apps/server/dist"),
   );
@@ -4033,7 +4038,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   yield* report(50, "准备打包文件");
   yield* Effect.log("[desktop-artifact] Staging release app...");
-  yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
+  yield* copyDistWithoutSourcemaps(
+    distDirs.desktopDist,
+    path.join(stageAppDir, "apps/desktop/dist-electron"),
+  );
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
@@ -4053,7 +4061,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     );
   }
   if (options.platform !== "win") {
-    yield* copyServerDistWithoutSourcemaps(
+    yield* copyDistWithoutSourcemaps(
       distDirs.serverDist,
       path.join(stageAppDir, "apps/server/dist"),
     );
@@ -4402,7 +4410,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
-    options.target === "dir",
+    options.target === "dir" ||
+      (options.platform === "win" && options.target === "nsis-with-unpacked"),
   );
 
   if (copiedArtifacts.length === 0) {

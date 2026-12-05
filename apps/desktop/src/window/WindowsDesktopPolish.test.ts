@@ -402,6 +402,24 @@ describe("WindowsDesktopPolish", () => {
     expect(keepAlive.isQuitRequested()).toBe(true);
     expect(keepAlive.shouldKeepAliveOnClose({ platform: "win32", isQuitting: false })).toBe(false);
 
+    controller.setLocale("en-US");
+    statusController.update({ activeTaskCount: 2, attentionCount: 1, progress: 0.68 });
+    expect(trayMock.setToolTip).toHaveBeenLastCalledWith(
+      "Glimmer · Running 2 · Needs attention 1 · Build 68%",
+    );
+    const englishItems = templates.at(-1)?.filter((item) => item.label);
+    expect(englishItems?.map((item) => item.label)).toEqual([
+      "Show Main Window",
+      "New Thread",
+      "Open Assistant",
+      "Open File Transfer",
+      "Copy Pairing URL",
+      "Prevent Sleep During Long Tasks",
+      "Minimize to Tray on Close",
+      "Launch in Tray at Login",
+      "Quit",
+    ]);
+
     // Dispose destroys tray idempotently and clears tray/quit state.
     controller.dispose();
     controller.dispose();

@@ -13,6 +13,7 @@ const domTests = ["src/preview/PickPreload.test.ts"];
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
+const sourcemap = process.env.T3CODE_DESKTOP_SOURCEMAP !== "false";
 const shouldLaunchElectronAfterPack = process.env.T3CODE_DESKTOP_DEV === "1";
 // tsdown runs onSuccess through a shell. dash forks instead of exec'ing the last command, which
 // would leave an `sh` between `vp pack` and the supervisor and hide `vp pack` dying from it.
@@ -92,7 +93,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
@@ -109,7 +110,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: [
@@ -131,7 +132,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
@@ -143,7 +144,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
@@ -156,7 +157,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
@@ -172,7 +173,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
@@ -181,7 +182,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
     },

@@ -84,7 +84,7 @@ if ((Resolve-GlimmerSafeTempDir 'C:\Users\HP\.stardust-custom\userdata\tmp' 'C:\
     throw '带隐藏目录段的临时路径没有切换到安全回退目录。'
 }
 
-foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimmer-release-common.ps1', 'prune-glimmer-old-releases.ps1')) {
+foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'update-local-glimmer.ps1', 'glimmer-release-common.ps1', 'prune-glimmer-old-releases.ps1')) {
     $ScriptPath = Join-Path $PSScriptRoot $ScriptName
     $ParseErrors = $null
     $null = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$ParseErrors)
@@ -95,6 +95,81 @@ foreach ($ScriptName in @('release-glimmer.ps1', 'build-win-custom.ps1', 'glimme
     if ($RawText -match '(?<!\$)\(if\s*\(') {
         throw "$ScriptName 在参数括号中直接写了 if，PowerShell 5.1 会把 if 当成命令名，请先赋给变量或改用 `$(if (...) ...)。"
     }
+}
+
+$ReleaseScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-glimmer.ps1') -Raw -Encoding UTF8
+$BranchPush = $ReleaseScript.IndexOf('"HEAD:refs/heads/$Branch"')
+$WindowsBuild = $ReleaseScript.IndexOf('-Target nsis-with-unpacked')
+$IosDownload = $ReleaseScript.IndexOf("'run', 'download'")
+$LocalTag = $ReleaseScript.IndexOf("'tag', " + '$Tag, $Head')
+$TagPush = $ReleaseScript.IndexOf('"refs/tags/$Tag") }')
+$Publish = $ReleaseScript.IndexOf("'release', 'create'")
+if (-not (0 -le $BranchPush -and $BranchPush -lt $WindowsBuild -and $BranchPush -lt $IosDownload -and
+    [Math]::Max($WindowsBuild, $IosDownload) -lt $LocalTag -and $LocalTag -lt $TagPush -and $TagPush -lt $Publish)) {
+    throw '发版必须先推送分支，再完成各平台打包，然后才能创建标签和发布。'
+}
+if ([regex]::Matches($ReleaseScript, "'build-win-custom.ps1'").Count -ne 1) {
+    throw 'Windows 便携版和安装包应共用一次构建。'
+}
+
+$UpdateSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'update-local-glimmer.ps1') -Raw -Encoding UTF8
+$GentleClose = $UpdateSource.IndexOf('CloseMainWindow()')
+$ForceClose = $UpdateSource.IndexOf('Stop-Process -Force')
+if ($GentleClose -lt 0 -or $GentleClose -ge $ForceClose) {
+    throw '本机更新必须先尝试正常关闭窗口，再强制关闭未退出的进程。'
+}
+
+$TestStageRoot = Join-Path ([IO.Path]::GetTempPath()) ("glimmer-stage-test-" + [guid]::NewGuid().ToString('N'))
+$Sha = 'f' * 40
+$StageNames = @("glimmer-1.2.1-$Sha", "glimmer-1.2.2-$Sha", "glimmer-1.2.3-$Sha", 'glimmer-unrelated')
+New-Item -ItemType Directory -Path $TestStageRoot | Out-Null
+try {
+    for ($Index = 0; $Index -lt $StageNames.Count; $Index++) {
+        $Stage = New-Item -ItemType Directory -Path (Join-Path $TestStageRoot $StageNames[$Index])
+        $Stage.LastWriteTimeUtc = [datetime]::UtcNow.AddDays($Index)
+    }
+    Remove-GlimmerOldStageDirectories $TestStageRoot
+    if (Test-Path -LiteralPath (Join-Path $TestStageRoot $StageNames[0])) { throw '没有清理过期暂存目录。' }
+    foreach ($StageName in ($StageNames | Select-Object -Skip 1)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $TestStageRoot $StageName))) { throw "误删了 $StageName。" }
+    }
+} finally {
+    foreach ($StageName in $StageNames) {
+        Remove-Item -LiteralPath (Join-Path $TestStageRoot $StageName) -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $TestStageRoot
+}
+
+& {
+    function New-CimInstance {
+        param($ClassName, [switch]$ClientOnly, $Property)
+        if ($ClassName -ne 'Win32_ProcessStartup' -or -not $ClientOnly -or $Property.ShowWindow -ne 0) {
+            throw '后台更新没有隐藏窗口。'
+        }
+        return @{ startup = $true }
+    }
+    function Invoke-CimMethod {
+        param($ClassName, $MethodName, $Arguments)
+        if ($ClassName -ne 'Win32_Process' -or $MethodName -ne 'Create' -or
+            $Arguments.CurrentDirectory -ne 'C:\Glimmer Release' -or -not $Arguments.ProcessStartupInformation.startup) {
+            throw '没有通过 WMI 创建独立的更新进程。'
+        }
+        if ($Arguments.CommandLine -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
+            throw '后台更新命令没有正确编码。'
+        }
+        $Command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+        if ($Command -cne "& 'C:\Glimmer''s Release\update-local-glimmer.ps1' -ExpectedVersion '3.0.0' -Restart *> 'C:\Glimmer Release\update.log'") {
+            throw '后台更新命令丢失了日志重定向或路径转义。'
+        }
+        return @{ ReturnValue = $WmiResult; ProcessId = 123 }
+    }
+    $WmiResult = 0
+    $UpdateScript = "C:\Glimmer's Release\update-local-glimmer.ps1"
+    Start-GlimmerDetachedUpdate $UpdateScript 'C:\Glimmer Release' '3.0.0' 'C:\Glimmer Release\update.log'
+    $WmiResult = 2
+    Assert-Fails {
+        Start-GlimmerDetachedUpdate $UpdateScript 'C:\Glimmer Release' '3.0.0' 'C:\Glimmer Release\update.log'
+    } '没有报告 WMI 启动失败。'
 }
 
 & (Join-Path $PSScriptRoot 'prune-glimmer-old-releases.test.ps1')

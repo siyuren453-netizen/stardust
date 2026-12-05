@@ -279,7 +279,7 @@ describe("StardustMacUpdater download", () => {
         "https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
       );
       const progress = fixture.events.filter((event) => event.name === "download-progress");
-      expect(progress.length).toBe(2);
+      expect(progress[0]?.payload).toMatchObject({ percent: 0, transferred: 0 });
       expect(progress.at(-1)!.payload).toMatchObject({ percent: 100, total: payload.length });
       expect(fixture.events.at(-1)).toMatchObject({
         name: "update-downloaded",

@@ -25,7 +25,7 @@ import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 import {
   buildDesktopBundles,
   copyDesktopBuildArtifacts,
-  copyServerDistWithoutSourcemaps,
+  copyDistWithoutSourcemaps,
   pruneServerStageBeforePack,
   DesktopBuildManifestRestoreError,
   BundleNotSelfContainedError,
@@ -811,6 +811,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const nativeFiles = [
           "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
           "node_modules/node-pty/prebuilds/win32-arm64/conpty/OpenConsole.exe",
+          "node_modules/node-pty/prebuilds/win32-ia32/conpty/conpty.dll",
+          "node_modules/node-pty/third_party/conpty/1.0.0/win10-x86/conpty.dll",
           "node_modules/node-pty/third_party/conpty/1.0.0/win10-x64/OpenConsole.exe",
           "node_modules/node-pty/third_party/conpty/1.0.0/win10-arm64/OpenConsole.exe",
           "node_modules/node-pty/prebuilds/win32-x64/pty.node",
@@ -850,9 +852,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           ).toString(),
           "\x7fELF",
         );
-        assert.isFalse(
-          yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/win32-arm64")),
-        );
+        for (const wrongArch of [
+          "prebuilds/win32-arm64",
+          "prebuilds/win32-ia32",
+          "third_party/conpty/1.0.0/win10-x86",
+        ]) {
+          assert.isFalse(
+            yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty", wrongArch)),
+          );
+        }
         assert.isFalse(
           yield* fs.exists(
             path.join(unpackedRoot, "node_modules/node-pty/third_party/conpty/1.0.0/win10-arm64"),
@@ -1776,31 +1784,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(error.message, secret);
   });
 
-  it.effect("keeps the Windows installer identity consistent across release versions", () =>
-    Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "1.3.0",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      assert.notProperty(config, "afterPack");
-      assert.propertyVal(config, "appId", "com.siyuren.stardust.custom");
-      assert.propertyVal(config, "productName", "微光");
-      assert.propertyVal(
-        config,
-        "artifactName",
-        "Stardust-v${version}-Windows-${arch}-Setup.${ext}",
-      );
-      assert.nestedPropertyVal(config, "win.executableName", "Glimmer");
-      assert.nestedPropertyVal(config, "nsis.shortcutName", "微光");
-      assert.nestedPropertyVal(config, "nsis.uninstallDisplayName", "微光");
-      assert.nestedPropertyVal(config, "nsis.perMachine", false);
-      assert.nestedPropertyVal(config, "nsis.runAfterFinish", false);
-    }),
+  it.effect.each(["nsis", "nsis-with-unpacked"])(
+    "keeps the Windows installer identity with target %s",
+    (target) =>
+      Effect.gen(function* () {
+        const config = yield* createBuildConfig(
+          "win",
+          target,
+          "1.3.0",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.notProperty(config, "afterPack");
+        assert.propertyVal(config, "appId", "com.siyuren.stardust.custom");
+        assert.propertyVal(config, "productName", "微光");
+        assert.propertyVal(
+          config,
+          "artifactName",
+          "Stardust-v${version}-Windows-${arch}-Setup.${ext}",
+        );
+        assert.nestedPropertyVal(config, "win.executableName", "Glimmer");
+        assert.deepEqual((config.win as { target: string[] }).target, ["nsis"]);
+        assert.nestedPropertyVal(config, "nsis.shortcutName", "微光");
+        assert.nestedPropertyVal(config, "nsis.uninstallDisplayName", "微光");
+        assert.nestedPropertyVal(config, "nsis.perMachine", false);
+        assert.nestedPropertyVal(config, "nsis.runAfterFinish", false);
+      }),
   );
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
@@ -2085,7 +2096,7 @@ it.effect("omits sourcemaps when staging server dist and strips patches before p
       yield* fs.writeFileString(target, content);
     }
 
-    yield* copyServerDistWithoutSourcemaps(serverDist, path.join(stageDir, "apps/server/dist"));
+    yield* copyDistWithoutSourcemaps(serverDist, path.join(stageDir, "apps/server/dist"));
     assert.isTrue(yield* fs.exists(path.join(stageDir, "apps/server/dist/bin.mjs")));
     assert.isTrue(yield* fs.exists(path.join(stageDir, "apps/server/dist/client/assets/app.js")));
     assert.isFalse(yield* fs.exists(path.join(stageDir, "apps/server/dist/bin.mjs.map")));

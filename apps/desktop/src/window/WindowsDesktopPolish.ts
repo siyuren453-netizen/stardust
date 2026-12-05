@@ -284,21 +284,24 @@ export interface WindowsTrayStatusSnapshot {
 export function formatWindowsTrayTooltip(
   appName: string,
   status?: Partial<WindowsTrayStatusSnapshot> | null,
+  locale = "zh-CN",
 ): string {
-  const baseName = appName.trim().length > 0 ? appName.trim() : "微光";
+  const chinese = locale.toLowerCase().startsWith("zh");
+  const localizedBrand = chinese ? appName : appName.replace(/^微光(?=\s|$)/, "Glimmer");
+  const baseName = localizedBrand.trim() || (chinese ? "微光" : "Glimmer");
   if (!status) return baseName;
   const parts: string[] = [baseName];
   const activeTaskCount = normalizeCount(status.activeTaskCount ?? 0);
   const attentionCount = normalizeCount(status.attentionCount ?? 0);
   const progress = normalizeProgress(status.progress);
   if (activeTaskCount > 0) {
-    parts.push(`运行中 ${activeTaskCount}`);
+    parts.push(`${chinese ? "运行中" : "Running"} ${activeTaskCount}`);
   }
   if (attentionCount > 0) {
-    parts.push(`待处理 ${attentionCount}`);
+    parts.push(`${chinese ? "待处理" : "Needs attention"} ${attentionCount}`);
   }
   if (progress !== null) {
-    parts.push(`构建 ${Math.round(progress * 100)}%`);
+    parts.push(`${chinese ? "构建" : "Build"} ${Math.round(progress * 100)}%`);
   }
   return parts.join(" · ");
 }
@@ -571,6 +574,7 @@ export interface TrayLike {
 interface WindowsTrayController {
   readonly isCreated: boolean;
   readonly refreshMenu: () => void;
+  readonly setLocale: (locale: string) => void;
   readonly updateStatus: (status: Partial<WindowsTrayStatusSnapshot>) => void;
   readonly dispose: () => void;
 }
@@ -578,6 +582,7 @@ interface WindowsTrayController {
 interface CreateWindowsTrayControllerOptions {
   readonly platform: NodeJS.Platform;
   readonly tooltip: string;
+  readonly locale?: string;
   readonly iconPath: string | null;
   readonly powerSaveController: PowerSaveBlockerController;
   readonly keepAliveController?: WindowsTrayKeepAliveController;
@@ -625,6 +630,7 @@ function defaultCreateTray(iconPath: string): TrayLike | null {
 }
 
 function buildWindowsTrayMenuTemplate(options: {
+  readonly locale: string;
   readonly powerSaveEnabled: boolean;
   readonly closeToTrayEnabled: boolean;
   readonly launchHiddenToTrayEnabled: boolean;
@@ -638,40 +644,41 @@ function buildWindowsTrayMenuTemplate(options: {
   readonly onToggleLaunchHiddenToTray: () => void;
   readonly onQuit: () => void;
 }): Electron.MenuItemConstructorOptions[] {
+  const chinese = options.locale.toLowerCase().startsWith("zh");
   return [
     {
-      label: "显示主窗口",
+      label: chinese ? "显示主窗口" : "Show Main Window",
       click: () => {
         options.onShowMainWindow();
       },
     },
     {
-      label: "新建会话",
+      label: chinese ? "新建会话" : "New Thread",
       click: () => {
         options.onNewThread?.();
       },
     },
     {
-      label: "打开助手",
+      label: chinese ? "打开助手" : "Open Assistant",
       click: () => {
         options.onOpenAssistant?.();
       },
     },
     {
-      label: "打开文件互传",
+      label: chinese ? "打开文件互传" : "Open File Transfer",
       click: () => {
         options.onOpenFileTransfer?.();
       },
     },
     {
-      label: "复制配对地址",
+      label: chinese ? "复制配对地址" : "Copy Pairing URL",
       click: () => {
         options.onCopyPairingUrl?.();
       },
     },
     { type: "separator" },
     {
-      label: "长任务防休眠",
+      label: chinese ? "长任务防休眠" : "Prevent Sleep During Long Tasks",
       type: "checkbox",
       checked: options.powerSaveEnabled,
       click: () => {
@@ -679,7 +686,7 @@ function buildWindowsTrayMenuTemplate(options: {
       },
     },
     {
-      label: "关闭按钮最小化到托盘",
+      label: chinese ? "关闭按钮最小化到托盘" : "Minimize to Tray on Close",
       type: "checkbox",
       checked: options.closeToTrayEnabled,
       click: () => {
@@ -687,7 +694,7 @@ function buildWindowsTrayMenuTemplate(options: {
       },
     },
     {
-      label: "开机静默启动到托盘",
+      label: chinese ? "开机静默启动到托盘" : "Launch in Tray at Login",
       type: "checkbox",
       checked: options.launchHiddenToTrayEnabled,
       click: () => {
@@ -696,7 +703,7 @@ function buildWindowsTrayMenuTemplate(options: {
     },
     { type: "separator" },
     {
-      label: "退出",
+      label: chinese ? "退出" : "Quit",
       click: () => {
         options.onQuit();
       },
@@ -711,6 +718,7 @@ export function createWindowsTrayController(
     return {
       isCreated: false,
       refreshMenu: () => undefined,
+      setLocale: () => undefined,
       updateStatus: () => undefined,
       dispose: () => undefined,
     };
@@ -723,6 +731,7 @@ export function createWindowsTrayController(
     return {
       isCreated: false,
       refreshMenu: () => undefined,
+      setLocale: () => undefined,
       updateStatus: () => undefined,
       dispose: () => undefined,
     };
@@ -751,9 +760,10 @@ export function createWindowsTrayController(
   let disposed = false;
   const detachTray = keepAliveController.attachTray(() => !disposed && !tray.isDestroyed?.());
 
+  let locale = options.locale ?? "zh-CN";
   const applyTooltip = (snapshot: WindowsTrayStatusSnapshot) => {
     if (disposed || tray.isDestroyed?.()) return;
-    tray.setToolTip(formatWindowsTrayTooltip(options.tooltip, snapshot));
+    tray.setToolTip(formatWindowsTrayTooltip(options.tooltip, snapshot, locale));
   };
 
   const unsubscribeStatus = statusController.subscribe(applyTooltip);
@@ -761,6 +771,7 @@ export function createWindowsTrayController(
   const refreshMenu = () => {
     if (disposed || tray.isDestroyed?.()) return;
     const template = buildWindowsTrayMenuTemplate({
+      locale,
       powerSaveEnabled: options.powerSaveController.isEnabled(),
       closeToTrayEnabled: keepAliveController.isCloseToTrayEnabled(),
       launchHiddenToTrayEnabled: keepAliveController.isLaunchHiddenToTrayEnabled(),
@@ -804,6 +815,12 @@ export function createWindowsTrayController(
   return {
     isCreated: true,
     refreshMenu,
+    setLocale(nextLocale) {
+      if (locale === nextLocale) return;
+      locale = nextLocale;
+      applyTooltip(statusController.getSnapshot());
+      refreshMenu();
+    },
     updateStatus(patch) {
       statusController.update(patch);
     },

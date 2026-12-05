@@ -24,6 +24,7 @@ import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import {
   createWindowsTrayController,
+  formatWindowsTrayTooltip,
   sharedWindowsPowerSaveBlocker,
   sharedWindowsTrayKeepAlive,
   shouldStartHiddenToTray,
@@ -52,7 +53,8 @@ import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { msg } from "gt-i18n";
-import { m } from "../i18n/messages.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 
 // Glimmer phones, remote clients and release scripts are saved against 3773; upstream moved to 3774.
 export const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
@@ -269,7 +271,18 @@ const installWindowsTray = Effect.gen(function* () {
     ? yield* assetsOption.value.iconPaths
     : { ico: Option.none<string>(), icns: Option.none<string>(), png: Option.none<string>() };
   const iconPath = Option.getOrNull(Option.orElse(iconPaths.ico, () => iconPaths.png));
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+  const systemLocale = yield* electronApp.systemLocale;
+  const trayLocale = clientSettings.get.pipe(
+    Effect.orElseSucceed(() => Option.none()),
+    Effect.map((saved) => {
+      const language = Option.getOrUndefined(saved)?.language ?? "system";
+      return language === "system" ? systemLocale : language;
+    }),
+  );
+  let locale = yield* trayLocale;
   const tray = createWindowsTrayController({
+    locale,
     platform: environment.platform,
     tooltip: environment.displayName,
     iconPath,
@@ -310,8 +323,14 @@ const installWindowsTray = Effect.gen(function* () {
               const copied = Boolean(url && writeClipboardText(url));
               if (Electron.Notification.isSupported()) {
                 new Electron.Notification({
-                  title: environment.displayName,
-                  body: copied ? "配对地址已复制。" : "未能复制配对地址，请在连接设置中查看。",
+                  title: formatWindowsTrayTooltip(environment.displayName, null, locale),
+                  body: locale.toLowerCase().startsWith("zh")
+                    ? copied
+                      ? "配对地址已复制。"
+                      : "未能复制配对地址，请在连接设置中查看。"
+                    : copied
+                      ? "Pairing URL copied."
+                      : "Could not copy the pairing URL. Check connection settings.",
                 }).show();
               }
             }),
@@ -325,11 +344,24 @@ const installWindowsTray = Effect.gen(function* () {
     },
   });
   if (!tray.isCreated) return false;
+  const unsubscribeLocale = onLocaleChange(() =>
+    runTrayEffect(
+      trayLocale.pipe(
+        Effect.tap((next) =>
+          Effect.sync(() => {
+            locale = next;
+            tray.setLocale(next);
+          }),
+        ),
+      ),
+    ),
+  );
   let disposed = false;
   const disposeTrayAndPowerSave = () => {
     if (disposed) return;
     disposed = true;
     try {
+      unsubscribeLocale();
       tray.dispose();
     } finally {
       sharedWindowsPowerSaveBlocker.dispose();

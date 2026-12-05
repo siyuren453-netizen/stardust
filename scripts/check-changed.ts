@@ -225,6 +225,15 @@ const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
+export const siblingTests = (stem: string, entries: readonly string[]) => {
+  const shortened = stem.replace(/(?:Service|Routes?|Client|Helpers|Logic|Store|Manager)$/, "");
+  return entries.filter(
+    (entry) =>
+      TEST.test(entry) &&
+      (entry.startsWith(`${stem}.`) || (shortened !== "" && entry.startsWith(`${shortened}.`))),
+  );
+};
+
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
   return {
@@ -358,10 +367,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
-    }
+    const stem = path.basename(file).replace(CODE, "");
+    const siblings = siblingTests(stem, yield* fs.readDirectory(inRoot(dir)));
+    for (const entry of siblings) tests.add(path.join(dir, entry));
   }
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.

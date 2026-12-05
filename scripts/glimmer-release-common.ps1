@@ -92,3 +92,35 @@ function Resolve-GlimmerSafeTempDir {
     }
     return $CurrentTemp
 }
+
+function Remove-GlimmerOldStageDirectories {
+    param([string]$ReleaseRoot)
+    $Parent = (Resolve-Path -LiteralPath $ReleaseRoot).ProviderPath.TrimEnd('\') + '\'
+    Get-ChildItem -LiteralPath $Parent -Directory -Filter 'glimmer-*' |
+        Where-Object { $_.Name -cmatch '^glimmer-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{40}$' -and
+            -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object LastWriteTimeUtc -Descending |
+        Select-Object -Skip 2 |
+        ForEach-Object {
+            $Resolved = (Resolve-Path -LiteralPath $_.FullName).ProviderPath
+            if ([IO.Path]::GetDirectoryName($Resolved) -eq $Parent.TrimEnd('\')) {
+                Remove-Item -LiteralPath $Resolved -Recurse -Force
+            }
+        }
+}
+
+function Start-GlimmerDetachedUpdate {
+    param([string]$ScriptPath, [string]$WorkingDirectory, [string]$Version, [string]$LogPath)
+    $Command = "& '$($ScriptPath.Replace("'", "''"))' -ExpectedVersion '$Version' -Restart *> '$($LogPath.Replace("'", "''"))'"
+    $EncodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+    $PowerShell = Join-Path $PSHOME 'powershell.exe'
+    $Startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+    $Process = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = ('"{0}" -NoProfile -ExecutionPolicy Bypass -EncodedCommand {1}' -f $PowerShell, $EncodedCommand)
+        CurrentDirectory = $WorkingDirectory
+        ProcessStartupInformation = $Startup
+    }
+    if ($Process.ReturnValue -ne 0 -or -not $Process.ProcessId) {
+        throw "启动本机更新失败（Windows 返回 $($Process.ReturnValue)）。"
+    }
+}

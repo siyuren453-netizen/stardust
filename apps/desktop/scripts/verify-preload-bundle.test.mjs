@@ -88,6 +88,9 @@ describe("desktop preload bundle verifier", () => {
         report();
         document.addEventListener("fullscreenchange", report);
         window.addEventListener("resize", report);
+        if (process.argv.includes("--stardust-window-mica")) {
+          throw new Error("Unexpected argument in the sandbox");
+        }
       `),
     );
   });

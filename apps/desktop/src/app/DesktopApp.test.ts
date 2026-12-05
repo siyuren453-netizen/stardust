@@ -268,6 +268,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,
+          systemLocale: Effect.succeed("en-US"),
           whenReady: stub.record("ready"),
           on: stub.onAppEvent ?? (() => Effect.void),
           onBeforeQuitForUpdate: () => Effect.void,
@@ -294,6 +295,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           installIntoProcess: Effect.succeed(true),
           awaitDiscovery: Effect.succeed(true),
           awaitUserShellDiscovery: Effect.succeed(true),
+          awaitSettledDiscovery: Effect.void,
           discoveryFinished: Effect.succeed(true),
           updates: Stream.empty,
         }),
@@ -404,7 +406,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopCliCommand.DesktopCliCommand, {
             installOnFirstLaunch: Effect.void,
           }),
-          Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
+          Layer.mock(DesktopClientSettings.DesktopClientSettings, {
+            get: Effect.succeedNone,
+          }),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
           Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
@@ -670,7 +674,7 @@ it.effect(
 
       // First quit attempt is cancelled via before-quit preventDefault + prepareForShutdown(false).
       const initialMenu = electronMock.menuTemplates[0]!;
-      const quitItem = initialMenu.find((item) => item.label === "退出");
+      const quitItem = initialMenu.find((item) => item.label === "Quit");
       assert.isDefined(quitItem);
       quitItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       yield* Deferred.await(cancelLogged);
@@ -747,15 +751,13 @@ it.effect(
       assert.equal(electronMock.activeBlockers.size, 1);
 
       const togglePowerSave = electronMock.menuTemplates[0]!.find(
-        (item) => item.label === "长任务防休眠",
+        (item) => item.label === "Prevent Sleep During Long Tasks",
       )!;
       togglePowerSave.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       assert.equal(electronMock.activeBlockers.size, 0);
-      electronMock.menuTemplates[1]!.find((item) => item.label === "长任务防休眠")!.click?.(
-        {} as Electron.MenuItem,
-        undefined,
-        {} as Electron.KeyboardEvent,
-      );
+      electronMock.menuTemplates[1]!.find(
+        (item) => item.label === "Prevent Sleep During Long Tasks",
+      )!.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       assert.equal(electronMock.activeBlockers.size, 1);
 
       // Genuine will-quit disposes tray and powerSaveBlocker once; repeated will-quit and scope close are idempotent.
@@ -837,13 +839,13 @@ it.effect(
 
       const template = electronMock.menuTemplates[0]!;
       template
-        .find((item) => item.label === "新建会话")
+        .find((item) => item.label === "New Thread")
         ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       template
-        .find((item) => item.label === "打开助手")
+        .find((item) => item.label === "Open Assistant")
         ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       template
-        .find((item) => item.label === "打开文件互传")
+        .find((item) => item.label === "Open File Transfer")
         ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       yield* Deferred.await(allMenuActionsDispatched);
       assert.deepEqual(menuActions, [
@@ -854,13 +856,13 @@ it.effect(
       assert.isFalse(sharedWindowsTrayKeepAlive.isStartHiddenPending());
 
       template
-        .find((item) => item.label === "复制配对地址")
+        .find((item) => item.label === "Copy Pairing URL")
         ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       assert.equal(yield* Deferred.await(clipboardWritten), "http://192.168.1.50:3773");
       assert.deepEqual(electronMock.showNotification.mock.lastCall, [
-        { title: "微光", body: "配对地址已复制。" },
+        { title: "Glimmer", body: "Pairing URL copied." },
       ]);
-      assert.isTrue(template.find((item) => item.label === "开机静默启动到托盘")?.checked);
+      assert.isTrue(template.find((item) => item.label === "Launch in Tray at Login")?.checked);
 
       electronMock.trays[0]!.listeners.get("click")?.();
       yield* Deferred.await(revealCalled);

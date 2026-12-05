@@ -41,11 +41,10 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronPowerMonitor from "../../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
-import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installLocalBootstrapForwarding,
-  installRelayTelemetryEnabled,
+  makeRelayTelemetryEnabled,
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
@@ -110,7 +109,7 @@ const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopB
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
     Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
+      const result = yield* getLocalEnvironmentBootstraps();
 
       assert.deepEqual(result, [
         {
@@ -142,7 +141,7 @@ describe("getLocalEnvironmentBootstraps", () => {
 
   it.effect("includes the token only once the backend has reported ready", () =>
     Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
+      const result = yield* getLocalEnvironmentBootstraps();
 
       assert.deepEqual(result, [
         {
@@ -193,7 +192,7 @@ describe("getLocalEnvironmentBootstraps", () => {
     };
 
     return Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
+      const result = yield* getLocalEnvironmentBootstraps();
       assert.deepEqual(result, [
         {
           id: "wsl:default",
@@ -227,7 +226,7 @@ describe("getLocalEnvironmentBootstraps", () => {
     };
 
     return Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
+      const result = yield* getLocalEnvironmentBootstraps();
       assert.deepEqual(result, []);
     }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
   });
@@ -554,7 +553,7 @@ describe("toLocalBackendPath", () => {
   );
 });
 
-describe("installRelayTelemetryEnabled", () => {
+describe("makeRelayTelemetryEnabled", () => {
   // The renderer reads this over sync IPC, so the answer must not wait on the filesystem.
   const relayTelemetryEnabled = (
     env: NodeJS.ProcessEnv,
@@ -562,37 +561,24 @@ describe("installRelayTelemetryEnabled", () => {
     loginShellEnv: NodeJS.ProcessEnv = {},
   ) =>
     Effect.gen(function* () {
-      const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
-      const ipcMain: DesktopIpc.DesktopIpcMain = {
-        removeHandler: () => undefined,
-        handle: () => undefined,
-        removeAllListeners: (channel) => void listeners.delete(channel),
-        on: (channel, listener) => void listeners.set(channel, listener),
-      };
       let discoveryFinished = false;
-      const ask = () => {
-        const event = { returnValue: undefined as unknown };
-        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
-        return event.returnValue;
-      };
-      yield* installRelayTelemetryEnabled().pipe(
+      const read = yield* makeRelayTelemetryEnabled().pipe(
         Effect.provideService(HostProcess.Environment, env),
         Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
           installIntoProcess: Effect.succeed(true),
           awaitDiscovery: Effect.succeed(true),
           awaitUserShellDiscovery: Effect.succeed(true),
+          awaitSettledDiscovery: Effect.void,
           discoveryFinished: Effect.sync(() => discoveryFinished),
           updates: Stream.empty,
         }),
-        Effect.provide(
-          Layer.mergeAll(DesktopIpc.layerTest(ipcMain), DesktopManagedPolicy.layerTest(policy)),
-        ),
+        Effect.provide(DesktopManagedPolicy.layerTest(policy)),
       );
-      const beforeDiscovery = ask();
+      const beforeDiscovery = yield* read;
       // The login shell's values land in the process env after startup has installed handlers.
       Object.assign(env, loginShellEnv);
       discoveryFinished = true;
-      return { beforeDiscovery, afterDiscovery: ask() };
+      return { beforeDiscovery, afterDiscovery: yield* read };
     }).pipe(Effect.scoped);
 
   it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
