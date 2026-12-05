@@ -710,6 +710,34 @@
     "./customApiBalance": {
       "types": "./src/customApiBalance.ts",
       "import": "./src/customApiBalance.ts"
+    },
+    "./custom/personal-sync": {
+      "types": "./src/custom/personalSync.ts",
+      "default": "./src/custom/personalSync.ts"
+    },
+    "./custom/group-rooms": {
+      "types": "./src/custom/groupRooms.ts",
+      "default": "./src/custom/groupRooms.ts"
+    },
+    "./custom/session-data": {
+      "types": "./src/custom/sessionData.ts",
+      "default": "./src/custom/sessionData.ts"
+    },
+    "./custom/file-transfer": {
+      "types": "./src/custom/fileTransfer.ts",
+      "default": "./src/custom/fileTransfer.ts"
+    },
+    "./custom/bark-push": {
+      "types": "./src/custom/barkPush.ts",
+      "default": "./src/custom/barkPush.ts"
+    },
+    "./custom/custom-streams": {
+      "types": "./src/custom/customStreams.ts",
+      "default": "./src/custom/customStreams.ts"
+    },
+    "./custom/pixel-pet": {
+      "types": "./src/custom/pixelPet.ts",
+      "default": "./src/custom/pixelPet.ts"
     }
   },
   "scripts": {

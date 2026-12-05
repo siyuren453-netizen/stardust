@@ -686,6 +686,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./custom-http": {
+      "types": "./src/customHttp.ts",
+      "default": "./src/customHttp.ts"
     }
   },
   "scripts": {

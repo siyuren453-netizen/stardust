@@ -143,6 +143,67 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   });
 });
 
+export const prepareEnvironmentHttpRequest = Effect.fnUntraced(function* (input: {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly remoteAuthorization:
+    | Option.Option<RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]>
+    | undefined;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly method: HttpMethod.HttpMethod;
+  readonly url: (httpBaseUrl: string) => string;
+  readonly rejectedAccessToken: string | undefined;
+}) {
+  let httpBaseUrl = input.prepared.httpBaseUrl;
+  const { rejectedAccessToken } = input;
+  let authorization = input.prepared.httpAuthorization;
+  if (authorization?._tag === "Dpop") {
+    const remote = input.remoteAuthorization;
+    if (remote === undefined || Option.isNone(remote)) {
+      return yield* new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(
+          msg("No relay authorization service is available for the environment request."),
+        ),
+        cause: input.prepared.target._tag,
+      });
+    }
+    const authFetchError = (cause: unknown) =>
+      new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(msg("Could not authorize the environment request.")),
+        cause,
+      });
+    const direct = authorization.directConnection;
+    if (direct !== undefined) {
+      authorization = yield* remote.value
+        .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+        .pipe(Effect.mapError(authFetchError));
+    } else {
+      const current = yield* remote.value
+        .authorizeDpopHttp({
+          expectedEnvironmentId: input.prepared.environmentId,
+          ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+        })
+        .pipe(Effect.mapError(authFetchError));
+      // A learned direct route keeps its own origin; only the token renews.
+      if (input.prepared.target._tag === "RelayConnectionTarget") {
+        httpBaseUrl = current.httpBaseUrl;
+      }
+      authorization = current.httpAuthorization;
+    }
+  }
+
+  const url = input.url(httpBaseUrl);
+  const headers = yield* buildEnvironmentAuthHeaders(
+    authorization,
+    input.method,
+    url,
+    input.signer,
+  );
+  return { httpBaseUrl, authorization, url, headers };
+});
+
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
 
 const executeEnvironmentRequest = Effect.fnUntraced(function* <
@@ -187,50 +248,17 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
     for (;;) {
-      let authorization = input.prepared.httpAuthorization;
-      if (authorization?._tag === "Dpop") {
-        const remote = input.remoteAuthorization;
-        if (remote === undefined || Option.isNone(remote)) {
-          return yield* new RemoteEnvironmentAuthFetchError({
-            ...translatableMessage(
-              msg("No relay authorization service is available for the environment request."),
-            ),
-            cause: input.prepared.target._tag,
-          });
-        }
-        const authFetchError = (cause: unknown) =>
-          new RemoteEnvironmentAuthFetchError({
-            ...translatableMessage(msg("Could not authorize the environment request.")),
-            cause,
-          });
-        const direct = authorization.directConnection;
-        if (direct !== undefined) {
-          authorization = yield* remote.value
-            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
-            .pipe(Effect.mapError(authFetchError));
-        } else {
-          const current = yield* remote.value
-            .authorizeDpopHttp({
-              expectedEnvironmentId: input.prepared.environmentId,
-              ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
-            })
-            .pipe(Effect.mapError(authFetchError));
-          // A learned direct route keeps its own origin; only the token renews.
-          if (input.prepared.target._tag === "RelayConnectionTarget") {
-            httpBaseUrl = current.httpBaseUrl;
-          }
-          authorization = current.httpAuthorization;
-        }
-      }
-
-      const requestUrl = requestUrlFor(httpBaseUrl);
+      const prepared = yield* prepareEnvironmentHttpRequest({
+        prepared: input.prepared,
+        method: input.method,
+        signer: input.signer,
+        remoteAuthorization: input.remoteAuthorization,
+        url: requestUrlFor,
+        rejectedAccessToken,
+      });
+      httpBaseUrl = prepared.httpBaseUrl;
+      const { url: requestUrl, authorization, headers } = prepared;
       const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
-      const headers = yield* buildEnvironmentAuthHeaders(
-        authorization,
-        input.method,
-        requestUrl,
-        input.signer,
-      );
       const result = yield* executeEnvironmentHttpRequest(
         requestUrl,
         input.timeoutMs,
