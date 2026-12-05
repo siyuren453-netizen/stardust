@@ -98,7 +98,7 @@ function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props)
     <DialogPrimitive.Viewport
       // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
       className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
+        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 wco:pt-(--workspace-topbar-height) [-webkit-app-region:no-drag]",
         className,
       )}
       data-slot="dialog-viewport"
@@ -160,12 +160,13 @@ function DialogPopup({
       <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
       <DialogViewport
         className={cn(
-          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+          bottomStickOnMobile &&
+            "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12 wco:max-sm:pt-[max(--spacing(12),var(--workspace-topbar-height))]",
           variant === "media" &&
-            "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
+            "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(max(var(--media-dialog-titlebar-height,0px),var(--native-titlebar-height,0px))+1.5rem)] [-webkit-app-region:no-drag]",
           variant === "media" &&
             mediaControlsPlacement === "inside" &&
-            "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
+            "pt-[min(calc(max(var(--media-dialog-titlebar-height,0px),var(--native-titlebar-height,0px))+1.5rem),50dvh)]",
         )}
         style={
           variant === "media"

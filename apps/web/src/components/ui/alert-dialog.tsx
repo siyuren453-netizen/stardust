@@ -39,7 +39,7 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
   return (
     <AlertDialogPrimitive.Viewport
       className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4",
+        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 wco:pt-(--workspace-topbar-height)",
         className,
       )}
       data-slot="alert-dialog-viewport"
@@ -82,7 +82,10 @@ function AlertDialogPopup({
     <AlertDialogPortal container={portalContainer}>
       <AlertDialogBackdrop />
       <AlertDialogViewport
-        className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
+        className={cn(
+          bottomStickOnMobile &&
+            "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12 wco:max-sm:pt-[max(--spacing(12),var(--workspace-topbar-height))]",
+        )}
       >
         {popup}
       </AlertDialogViewport>
