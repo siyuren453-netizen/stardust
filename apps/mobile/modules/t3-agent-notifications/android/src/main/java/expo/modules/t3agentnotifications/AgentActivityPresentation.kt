@@ -13,46 +13,46 @@ internal data class ActivityRow(val status: String, val title: String, val proje
 
 internal enum class ActivityPhase(
   val status: String,
-  val heading: String,
-  val chip: String,
-  val action: String,
+  val statusRes: Int,
+  val chip: Int,
+  val action: Int,
   val color: Int
 ) {
-  STARTING("Connecting", "Starting", "Working", "Open", R.color.agent_activity_working),
-  RUNNING("Working", "Working", "Working", "Open", R.color.agent_activity_working),
+  STARTING("Connecting", R.string.agent_notification_connecting, R.string.agent_notification_working, R.string.agent_notification_open, R.color.agent_activity_working),
+  RUNNING("Working", R.string.agent_notification_working, R.string.agent_notification_working, R.string.agent_notification_open, R.color.agent_activity_working),
   APPROVAL(
     "Approval",
-    "Approval needed",
-    "Approve",
-    "Approve",
+    R.string.agent_notification_approval,
+    R.string.agent_notification_approve,
+    R.string.agent_notification_approve,
     R.color.agent_activity_attention
   ),
   INPUT(
     "Input",
-    "Question for you",
-    "Answer",
-    "Answer",
+    R.string.agent_notification_input,
+    R.string.agent_notification_answer,
+    R.string.agent_notification_answer,
     R.color.agent_activity_input
   ),
   STALE(
     "Waiting",
-    "Waiting for an update",
-    "Waiting",
-    "Open",
+    R.string.agent_notification_waiting,
+    R.string.agent_notification_waiting,
+    R.string.agent_notification_open,
     R.color.agent_activity_waiting
   ),
   COMPLETED(
     "Done",
-    "Finished",
-    "Done",
-    "Open",
+    R.string.agent_notification_done,
+    R.string.agent_notification_done,
+    R.string.agent_notification_open,
     R.color.agent_activity_done
   ),
   FAILED(
     "Failed",
-    "Failed",
-    "Failed",
-    "Open",
+    R.string.agent_notification_failed,
+    R.string.agent_notification_failed,
+    R.string.agent_notification_open,
     R.color.agent_activity_failed
   );
 
@@ -86,7 +86,11 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     else -> rows.firstOrNull()?.let { ActivityPhase.forStatus(it.status) }
   }
 
-internal class ActivityPresentation(data: Map<String, String>, private val active: Boolean) {
+internal class ActivityPresentation(
+  data: Map<String, String>,
+  private val active: Boolean,
+  private val copy: Context
+) {
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
@@ -104,25 +108,29 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
 
   val summary = when {
     hero == null -> data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
-      ?: "Agent activity"
+      ?: copy.getString(R.string.agent_notification_activity)
     rows.size == 1 -> hero.title
-    attentionCount == 1 -> "1 needs you"
-    attentionCount > 1 -> "$attentionCount need you"
-    activeCount > 0 && failedCount > 0 -> "$failedCount failed"
-    activeCount > 0 -> "$activeCount working"
-    failedCount > 0 -> "Finished, $failedCount failed"
-    else -> "All finished"
+    attentionCount > 0 -> copy.resources.getQuantityString(
+      R.plurals.agent_notification_needs_you, attentionCount, attentionCount
+    )
+    activeCount > 0 && failedCount > 0 -> copy.getString(R.string.agent_notification_failed_count, failedCount)
+    activeCount > 0 -> copy.getString(R.string.agent_notification_working_count, activeCount)
+    failedCount > 0 -> copy.getString(R.string.agent_notification_finished_failed_count, failedCount)
+    else -> copy.getString(R.string.agent_notification_all_finished)
   }
 
   val chip = when {
-    !active -> if (phase == ActivityPhase.FAILED) "Failed" else "Done"
-    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active"
+    !active -> copy.getString(
+      if (phase == ActivityPhase.FAILED) R.string.agent_notification_failed else R.string.agent_notification_done
+    )
+    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7)
+      ?: copy.getString(R.string.agent_notification_active)
     phase == ActivityPhase.RUNNING && activeCount > 1 ->
-      "${if (activeCount > 9) "9+" else activeCount} live"
-    else -> phase.chip
+      copy.getString(R.string.agent_notification_live_count, if (activeCount > 9) "9+" else activeCount.toString())
+    else -> copy.getString(phase.chip)
   }
 
-  val action = if (active) phase?.action ?: "Open" else null
+  val action = if (active) copy.getString(phase?.action ?: R.string.agent_notification_open) else null
 
   fun applyTo(builder: NotificationCompat.Builder, context: Context) {
     val tint = phase?.let { ContextCompat.getColor(context, it.color) }
@@ -136,7 +144,8 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
       builder.setSubText(
         listOfNotNull(
           hero!!.project.takeIf { singleProject && it.isNotBlank() },
-          if (activeCount > 0) "$activeCount active" else "$threadCount threads"
+          if (activeCount > 0) copy.getString(R.string.agent_notification_active_count, activeCount)
+          else copy.getString(R.string.agent_notification_thread_count, threadCount)
         ).joinToString(" · ")
       )
     }
@@ -164,7 +173,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     SpannableStringBuilder().apply {
       val status = ActivityPhase.forStatus(row.status)
       val color = ContextCompat.getColor(context, status?.color ?: R.color.agent_activity_waiting)
-      append(tinted(row.status, color, bold = true))
+      append(tinted(status?.let { copy.getString(it.statusRes) } ?: row.status, color, bold = true))
       append(" ").append(row.title)
       // Promoted cards drop text color, so the separator has to do the work of the dimming.
       if (trailing.isNotBlank()) {

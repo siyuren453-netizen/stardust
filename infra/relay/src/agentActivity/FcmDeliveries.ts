@@ -64,7 +64,10 @@ export function androidAlertForState(
   nowMs: number,
 ) {
   if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
-  const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
+  const notification = notificationForActivity(
+    { ...state, status: statusForPhase(state.phase) },
+    preferences.locale,
+  );
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
@@ -87,10 +90,10 @@ export function androidAlertForAggregate(input: {
       ? attention
       : terminalTransitionRows({ ...input, includeUnobserved: true });
   const first = activities[0];
-  const alert = alertForActivityRows(activities);
+  const alert = alertForActivityRows(activities, input.preferences.locale);
   if (!first || !alert) return null;
   if (activities.length === 1) {
-    const notification = notificationForActivity(first);
+    const notification = notificationForActivity(first, input.preferences.locale);
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
@@ -288,7 +291,7 @@ const make = Effect.gen(function* () {
         t3_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
-        ...androidActivityData(displayedAggregate),
+        ...androidActivityData(displayedAggregate, preferences.value.locale),
         ...alert,
       };
       if (alert) {

@@ -614,6 +614,16 @@ export default defineConfig({
         rules: { "t3code/no-untranslated-copy": "warn" },
       },
       {
+        files: [
+          "apps/web/src/**/*.{ts,tsx}",
+          "apps/web/public/sw.js",
+          "apps/desktop/src/**/*.ts",
+          "apps/mobile/src/**/*.{ts,tsx}",
+        ],
+        excludeFiles: ["**/*.{test,spec,bench}.{ts,tsx}", "**/{test,testkit,testing,fixtures}/**"],
+        rules: { "t3code/no-untranslated-notification": "error" },
+      },
+      {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],
         rules: {

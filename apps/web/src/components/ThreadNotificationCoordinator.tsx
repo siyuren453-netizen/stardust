@@ -159,8 +159,8 @@ export function startThreadNotifications(
             : status === "failed"
               ? m(msg("Thread failed"))
               : status === "request"
-                ? "Guest request"
-                : "Input needed";
+                ? m(msg("Guest request"))
+                : m(msg("Input needed"));
     if (kind === "waiting") {
       // A light hint: in-app only, never a sound, badge or desktop notification.
       if (
@@ -174,11 +174,11 @@ export function startThreadNotifications(
       const waitingToastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(waitingKey, waitingToastId),
         type: "info",
-        title: "Waiting for background tasks",
+        title: m(msg("Waiting for background tasks")),
         description: stardustDisplayText(thread.title),
         data: { hideCopyButton: true },
         actionProps: {
-          children: "Open thread",
+          children: m(msg("Open thread")),
           onClick: () => {
             toastManager.close(waitingToastId);
             void router.navigate({

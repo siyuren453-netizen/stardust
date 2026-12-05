@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { activityNotificationBody, groupedActivityNotificationCopy } from "./agentActivityCopy.ts";
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -115,26 +116,28 @@ export function terminalTransitionRows(
 
 export function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
+  locale?: string,
 ): AgentActivityAlert | null {
   const first = rows[0];
   if (!first) return null;
   if (rows.length === 1) {
-    return { title: first.threadTitle, body: `${first.status}: ${first.projectTitle}` };
+    return { title: first.threadTitle, body: activityNotificationBody(first, locale) };
   }
-  return {
-    title: `${rows.length} agents ${isAttentionPhase(first.phase) ? "need attention" : "finished"}`,
-    body: rows.map((row) => row.threadTitle).join(", "),
-  };
+  return groupedActivityNotificationCopy(
+    rows.map((row) => row.threadTitle),
+    isAttentionPhase(first.phase),
+    locale,
+  );
 }
 
 export function alertForAttentionTransition(input: TransitionInput): AgentActivityAlert | null {
-  return alertForActivityRows(attentionTransitionRows(input));
+  return alertForActivityRows(attentionTransitionRows(input), input.preferences?.locale);
 }
 
 export function alertForNewlyTerminal(
   input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
 ): AgentActivityAlert | null {
-  return alertForActivityRows(terminalTransitionRows(input));
+  return alertForActivityRows(terminalTransitionRows(input), input.preferences?.locale);
 }
 
 export function alertForTerminalAggregate(input: {
@@ -143,7 +146,9 @@ export function alertForTerminalAggregate(input: {
 }): AgentActivityAlert | null {
   const row = input.aggregate?.activities[0];
   if (!row || (row.phase !== "completed" && row.phase !== "failed")) return null;
-  return alertAllowedForPhase(input.preferences, row.phase) ? alertForActivityRows([row]) : null;
+  return alertAllowedForPhase(input.preferences, row.phase)
+    ? alertForActivityRows([row], input.preferences?.locale)
+    : null;
 }
 
 export function shouldAlertForActivity(input: {

@@ -13,6 +13,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -149,6 +150,7 @@ export function CustomApiAccountsSection({
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly showEnvironmentLabel?: boolean | undefined;
 }) {
+  const gt = useGT();
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [busyInstanceId, setBusyInstanceId] = useState<ProviderInstanceId | null>(null);
   const { commitMutation, pending, error, setError } = useCustomApiSettingsWriter(environment);
@@ -219,12 +221,15 @@ export function CustomApiAccountsSection({
   const handleDelete = (summary: CustomApiInstanceSummary) => {
     if (pending || summary.managedLocked) return;
     Dialog.alert(
-      `删除「${summary.displayName}」？`,
-      `删除后该第三方 API 及其模型会从 ${environment.label} 的模型选择器中移除，历史对话仍会保留。`,
+      gt("Delete {name}?", { name: summary.displayName }),
+      gt(
+        "This custom API and its models will disappear from the model picker on {environment}. Your existing conversations will be kept.",
+        { environment: environment.label },
+      ),
       [
-        { text: "取消", style: "cancel" },
+        { text: gt("Cancel"), style: "cancel" },
         {
-          text: "删除",
+          text: gt("Delete"),
           style: "destructive",
           onPress: () => {
             const plan = planCustomApiInstanceRemove({

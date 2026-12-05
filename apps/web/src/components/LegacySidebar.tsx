@@ -15,7 +15,8 @@ import { TaskBoardDot } from "./TaskBoardPanel";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { hasUnseenCompletion } from "./Sidebar.logic";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { useGT } from "gt-react";
+import { msg, useGT } from "gt-react";
+import { m } from "~/i18n/messages";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { inboxLabel } from "~/i18n/inboxLabel";
@@ -673,7 +674,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         stackedThreadToast({
           type: "error",
           title: uiText("Unable to open preview"),
-          description: error instanceof Error ? error.message : "The preview could not be opened.",
+          description:
+            error instanceof Error ? error.message : m(msg("The preview could not be opened.")),
         }),
       );
     })();
@@ -2010,13 +2012,17 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                         "0": stardustDisplayText(member.title),
                       }),
                       description:
-                        error instanceof Error ? error.message : "Unknown error removing project.",
+                        error instanceof Error
+                          ? error.message
+                          : m(msg("Unknown error removing project.")),
                     }),
                   );
                 }
               })().catch((error) => {
                 const message =
-                  error instanceof Error ? error.message : "Unknown error removing project.";
+                  error instanceof Error
+                    ? error.message
+                    : m(msg("Unknown error removing project."));
                 console.error("Failed to remove project", {
                   projectId: member.id,
                   environmentId: member.environmentId,
@@ -2052,7 +2058,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     const result = await removeProject(member);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      const message = error instanceof Error ? error.message : "Unknown error removing project.";
+      const message =
+        error instanceof Error ? error.message : m(msg("Unknown error removing project."));
       console.error("Failed to remove project", {
         projectId: member.id,
         environmentId: member.environmentId,
@@ -4870,7 +4877,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
             stackedThreadToast({
               type: "error",
               title: uiText("Could not start update download"),
-              description: error instanceof Error ? error.message : "An unexpected error occurred.",
+              description:
+                error instanceof Error ? error.message : m(msg("An unexpected error occurred.")),
             }),
           );
         })
@@ -4889,7 +4897,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
           stackedThreadToast({
             type: "error",
             title: uiText("Could not confirm update"),
-            description: error instanceof Error ? error.message : "Update confirmation failed.",
+            description:
+              error instanceof Error ? error.message : m(msg("Update confirmation failed.")),
           }),
         );
         return;
@@ -4917,7 +4926,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
             stackedThreadToast({
               type: "error",
               title: uiText("Could not install update"),
-              description: error instanceof Error ? error.message : "An unexpected error occurred.",
+              description:
+                error instanceof Error ? error.message : m(msg("An unexpected error occurred.")),
             }),
           );
         })

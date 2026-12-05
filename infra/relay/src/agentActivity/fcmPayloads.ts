@@ -6,6 +6,7 @@ import {
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
 } from "./agentActivityAggregate.ts";
 import { agentActivityExpiresAt } from "./agentActivityPayloads.ts";
+import { activityStatus, usesChineseActivityCopy } from "./agentActivityCopy.ts";
 
 /**
  * Lets the device ignore pushes for an account it no longer has without FCM
@@ -23,7 +24,10 @@ export function androidRecipientData(userId: string, deviceId: string, appVersio
   };
 }
 
-export function androidActivityData(aggregate: RelayAgentActivityAggregateState | null) {
+export function androidActivityData(
+  aggregate: RelayAgentActivityAggregateState | null,
+  locale?: string,
+) {
   const rows = [...(aggregate?.activities ?? [])].sort(
     (a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase),
   );
@@ -35,8 +39,14 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
     [row.status, clean(row.threadTitle), clean(row.projectTitle)].join("\t"),
   );
   const hero = rows[0];
-  const title =
-    activeCount > 0
+  const chinese = usesChineseActivityCopy(locale);
+  const title = chinese
+    ? activeCount > 0
+      ? `${activeCount} 个任务进行中${attentionCount ? ` · ${attentionCount} 个待处理` : ""}`
+      : failed
+        ? "有任务执行失败"
+        : "任务已完成"
+    : activeCount > 0
       ? `${activeCount} active agent${activeCount === 1 ? "" : "s"}${attentionCount ? ` · ${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : ""}`
       : failed
         ? "Agent work failed"
@@ -51,13 +61,22 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
   );
   return {
     active: String(activeCount > 0),
-    activity_chip: activeCount > 0 ? (attentionCount > 0 ? "Review" : "Active") : "",
+    activity_chip:
+      activeCount > 0
+        ? chinese
+          ? attentionCount > 0
+            ? "待处理"
+            : "进行中"
+          : attentionCount > 0
+            ? "Review"
+            : "Active"
+        : "",
     activity_title: title,
     activity_phase: hero?.phase ?? "",
     activity_active_count: String(activeCount),
     activity_attention_count: String(attentionCount),
     activity_body: hero
-      ? `${hero.status}: ${clean(hero.threadTitle)} · ${clean(hero.projectTitle)}`
+      ? `${activityStatus(hero, locale)}${chinese ? "：" : ": "}${clean(hero.threadTitle)} · ${clean(hero.projectTitle)}`
       : "",
     ...Object.fromEntries(lines.map((line, index) => [`activity_line_${index}`, line])),
     activity_path: rows[0]?.deepLink ?? "/",

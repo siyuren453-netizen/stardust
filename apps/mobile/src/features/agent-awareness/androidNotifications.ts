@@ -2,12 +2,20 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
+import { getActiveLocale } from "../../i18n/messages";
+
 interface AndroidAgentNotifications {
-  configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
+  configure(
+    deviceId: string,
+    userId: string,
+    scheme: string,
+    ongoingEnabled: boolean,
+    locale: string,
+  ): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
-  showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
+  showShowcaseActivity?(scheme: string, data: Record<string, string>, locale: string): void;
 }
 
 const native =
@@ -28,13 +36,14 @@ export function configureAndroidAgentNotifications(
   deviceId: string,
   userId: string,
   ongoingEnabled: boolean,
+  locale: string,
 ): void {
-  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled);
+  native?.configure(deviceId, userId, appScheme(), ongoingEnabled, locale);
 }
 
 export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {
   if (!native?.showShowcaseActivity) return false;
-  native.showShowcaseActivity(appScheme(), data);
+  native.showShowcaseActivity(appScheme(), data, getActiveLocale());
   return true;
 }
 

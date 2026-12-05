@@ -31,6 +31,7 @@ export const RelayAgentAwarenessPhase = Schema.Literals([
 export type RelayAgentAwarenessPhase = typeof RelayAgentAwarenessPhase.Type;
 
 export const RelayAgentAwarenessPreferences = Schema.Struct({
+  locale: Schema.optional(TrimmedNonEmptyString),
   liveActivitiesEnabled: Schema.Boolean,
   notificationsEnabled: Schema.Boolean,
   notifyOnApproval: Schema.Boolean,

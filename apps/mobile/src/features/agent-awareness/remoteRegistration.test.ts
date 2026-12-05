@@ -17,8 +17,10 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
+import * as messages from "../../i18n/messages";
 import * as Dpop from "../cloud/dpop";
 import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
+import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import {
   clearAgentAwarenessRegistrationRecord,
   loadAgentAwarenessDeviceId,
@@ -45,6 +47,7 @@ import {
   releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
   subscribeAgentAwarenessRegistrationStatus,
+  syncAgentAwarenessLocale,
   updateAgentAwarenessRegistrationPreferences,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -97,6 +100,31 @@ vi.mock("expo-constants", () => ({
     },
   },
 }));
+
+vi.mock("../cloud/publicConfig", () => ({ resolveCloudPublicConfig: vi.fn() }));
+
+const relayPublicConfig = {
+  clerk: { publishableKey: null, jwtTemplate: null },
+  relay: { url: "https://relay.example.test" },
+  observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
+};
+
+function relayResponse(request: RequestInfo | URL): Promise<Response> {
+  const url = request instanceof Request ? request.url : String(request);
+  return Promise.resolve(
+    Response.json(
+      url.endsWith("/v1/client/dpop-token")
+        ? {
+            access_token: "relay-dpop-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 300,
+            scope: "mobile:registration",
+          }
+        : { ok: true },
+    ),
+  );
+}
 
 vi.mock("expo-widgets", () => ({
   addPushToStartTokenListener: vi.fn(() => ({ remove: vi.fn() })),
@@ -319,6 +347,8 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
     vi.unstubAllGlobals();
     vi.stubGlobal("__DEV__", false);
+    vi.mocked(resolveCloudPublicConfig).mockReturnValue(relayPublicConfig);
+    vi.stubGlobal("fetch", relayResponse);
     secureStore.clear();
     backgroundRuntime.pending.length = 0;
     Constants.expoConfig!.extra = {};
@@ -351,8 +381,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         pushToStartToken: "push-to-start-token",
         notificationsEnabled: true,
         preferences: {},
+        locale: "zh",
       }).preferences,
     ).toMatchObject({
+      locale: "zh",
       liveActivitiesEnabled: false,
       notificationsEnabled: false,
     });
@@ -396,7 +428,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }
       return Response.json({ ok: true });
     });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     let tokenListener: ((event: { readonly pushToken: string }) => void) | undefined;
     const activity = {
@@ -455,7 +486,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }
       return Response.json({ ok: true });
     });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     let tokenListener: ((event: { readonly pushToken: string }) => void) | undefined;
     const activity = {
@@ -522,7 +552,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }
       return Response.json({ ok: true });
     });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     const activity = {
       getId: () => "activity-1",
@@ -573,42 +602,24 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     expect(appStateMock.listeners).toHaveLength(0);
   });
 
-  it.effect("registers the APNs device when cloud auth becomes available", () => {
-    const fetchMock = vi.fn((request: RequestInfo | URL) => {
-      const url = request instanceof Request ? request.url : String(request);
-      return Promise.resolve(
-        Response.json(
-          url.endsWith("/v1/client/dpop-token")
-            ? {
-                access_token: "relay-dpop-token",
-                issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-                token_type: "DPoP",
-                expires_in: 300,
-                scope: "mobile:registration",
-              }
-            : { ok: true },
-        ),
-      );
-    });
+  it.effect("registers the APNs device and refreshes its locale after a language change", () => {
+    const fetchMock =
+      vi.fn<(request: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(relayResponse);
     vi.stubGlobal("fetch", fetchMock);
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
 
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
 
     return Effect.gen(function* () {
       yield* runBackgroundOperations();
 
       const requestUrl = (request: unknown) =>
         request instanceof Request ? request.url : String(request);
-      const deviceCalls = fetchMock.mock.calls.filter(([request]) =>
-        requestUrl(request).endsWith("/v1/mobile/devices"),
-      );
-      expect(deviceCalls).toHaveLength(1);
-      const [request, init] = deviceCalls[0] as unknown as [unknown, RequestInit | undefined];
+      const deviceCalls = () =>
+        fetchMock.mock.calls.filter(([request]) =>
+          requestUrl(request).endsWith("/v1/mobile/devices"),
+        );
+      expect(deviceCalls()).toHaveLength(1);
+      const [request, init] = deviceCalls()[0]!;
       const url = requestUrl(request);
       const method = request instanceof Request ? request.method : init?.method;
       const headers = request instanceof Request ? request.headers : new Headers(init?.headers);
@@ -630,15 +641,23 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         }),
       ).toMatchObject({ ok: true });
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
+
+      vi.spyOn(messages, "getActiveLocale").mockReturnValue("zh");
+      syncAgentAwarenessLocale();
+      yield* runBackgroundOperations();
+      const updatedCalls = deviceCalls();
+      expect(updatedCalls).toHaveLength(2);
+      const [updatedRequest, updatedInit] = updatedCalls[1]!;
+      const body =
+        updatedRequest instanceof Request
+          ? yield* Effect.promise(() => updatedRequest.text())
+          : String(updatedInit?.body);
+      const payload: unknown = JSON.parse(body);
+      expect(payload).toMatchObject({ preferences: { locale: "zh" } });
     }).pipe(Effect.provide(layerRelayTest));
   });
 
   it.effect("keeps a registered status when a later refresh fails", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
 
     return Effect.gen(function* () {
@@ -654,11 +673,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it.effect("leaves the signed-out status alone when an obsolete registration fails", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
     vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValue(new Error("storage failure"));
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     setAgentAwarenessRelayTokenProvider(null);
@@ -670,11 +684,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it.effect("does not re-register the same account when nothing has changed", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
 
     return Effect.gen(function* () {
@@ -691,12 +700,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it.effect("continues queued device registration after a failed auth lookup", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
-
     // Sign-in first reads the widget snapshot, then registers the device; fail
     // both lookups so the queued registration is the one that must recover.
     const tokenProvider = vi
@@ -742,7 +745,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         registrations.push(await request.json());
         return Response.json({ ok: true });
       });
-      Constants.expoConfig!.extra = { relay: { url: "https://permission-relay.example.test" } };
+      vi.mocked(resolveCloudPublicConfig).mockReturnValue({
+        ...relayPublicConfig,
+        relay: { url: "https://permission-relay.example.test" },
+      });
       setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
       return Effect.gen(function* () {
         yield* runBackgroundOperations();
@@ -805,7 +811,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }
       return Response.json({ ok: true });
     });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
     return registrations;
   };
 
@@ -926,7 +931,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         registrations.push(await request.json());
         return Response.json({ ok: true });
       });
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
       setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
       return Effect.gen(function* () {
         yield* runBackgroundOperations();
@@ -978,7 +982,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       Object.defineProperty(response.headers, "getSetCookie", { value: undefined });
       return Promise.resolve(response);
     });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
 
     return Effect.gen(function* () {
@@ -1008,7 +1011,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     () => {
       vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
       vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
       setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
       releaseAgentAwarenessRelayTokenProvider();
       vi.mocked(configureAndroidAgentNotifications).mockClear();
@@ -1054,7 +1056,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         ManagedRelay.ManagedRelayRequestFailedError
       >,
     ) {
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
       const unexpected = () => Effect.die("Unexpected relay request");
       return Layer.succeed(
         ManagedRelay.ManagedRelayClient,

@@ -348,11 +348,21 @@ describe("AgentActivityPublisher", () => {
   });
 
   it.effect.each([
-    { phase: "waiting_for_input", pushToStartToken: null, body: "Input: Project" },
-    { phase: "waiting_for_approval", pushToStartToken: "start-token", body: "Approval: Project" },
+    {
+      phase: "waiting_for_input",
+      pushToStartToken: null,
+      body: "Input: Project",
+      locale: undefined,
+    },
+    {
+      phase: "waiting_for_approval",
+      pushToStartToken: "start-token",
+      body: "待批准：Project",
+      locale: "zh",
+    },
   ] as const)(
     "queues $phase notifications for notification-only links and respects link opt-out",
-    ({ phase, pushToStartToken, body }) => {
+    ({ phase, pushToStartToken, body, locale }) => {
       const publishedState: RelayAgentActivityState = { ...state, phase };
       const queuedJobs: Array<SignedApnsDeliveryJob> = [];
       let notificationsEnabled = true;
@@ -386,6 +396,7 @@ describe("AgentActivityPublisher", () => {
                   push_token: "apns-device-token",
                   push_to_start_token: pushToStartToken,
                   preferences_json: JSON.stringify({
+                    locale,
                     liveActivitiesEnabled: true,
                     notificationsEnabled: true,
                     notifyOnApproval: true,

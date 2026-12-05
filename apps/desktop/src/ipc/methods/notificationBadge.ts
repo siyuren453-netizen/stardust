@@ -3,8 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { DesktopNotificationBadgeSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { msg } from "gt-i18n";
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
+import { m } from "../../i18n/messages.ts";
 import {
   getDesktopActiveTaskCount,
   setDesktopActiveTaskCount,
@@ -44,7 +46,9 @@ function applyNotificationBadge(
         if (!window.isDestroyed()) {
           window.setOverlayIcon(
             overlay?.isEmpty() ? null : overlay,
-            count > 0 ? `${count} threads with new notifications` : "",
+            count > 0
+              ? m(msg("{count} threads with new notifications", { count: String(count) }))
+              : "",
           );
         }
       }

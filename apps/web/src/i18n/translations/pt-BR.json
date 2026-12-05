@@ -12724,5 +12724,11 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "5b9264438cf5dae2": "The preview could not be opened.",
+  "3ab6691a024c5d4d": "Unknown error removing project.",
+  "3af4adc4b7c93bde": "Failed to stop thread",
+  "89b5e8f3887812da": "Guest request",
+  "62e626804919b294": "Input needed",
+  "cb0ed4e852be4ef8": "Waiting for background tasks"
 }

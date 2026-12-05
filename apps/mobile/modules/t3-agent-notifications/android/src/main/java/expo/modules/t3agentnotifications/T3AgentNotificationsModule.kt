@@ -15,10 +15,11 @@ class T3AgentNotificationsModule : Module() {
         deviceId: String,
         userId: String,
         scheme: String,
-        ongoingEnabled: Boolean
+        ongoingEnabled: Boolean,
+        locale: String
       ->
       appContext.reactContext?.let {
-        AgentNotifications.configure(it, deviceId, userId, scheme, ongoingEnabled)
+        AgentNotifications.configure(it, deviceId, userId, scheme, ongoingEnabled, locale)
       }
     }
 
@@ -26,8 +27,8 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.clear(it) }
     }
 
-    Function("showShowcaseActivity") { scheme: String, data: Map<String, String> ->
-      appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data) }
+    Function("showShowcaseActivity") { scheme: String, data: Map<String, String>, locale: String ->
+      appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data, locale) }
     }
 
     Function("setThreadOnScreen") { path: String? ->
