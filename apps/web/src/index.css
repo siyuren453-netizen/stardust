@@ -3065,7 +3065,6 @@ html:not([data-theme-id])
         [data-chat-composer-footer] button,
         [data-assistant-message-meta] button,
         [data-slot="cross-model-turn-footer"],
-        [data-v9-stats-trig],
         [data-codeblock-actions] button,
         [data-sidebar="trigger"],
         [data-project-breadcrumb-trigger]
@@ -3856,7 +3855,6 @@ html[data-stardust-perf="quiet"]
     [data-panel-layout-controls],
     [data-liquid-quota-popup],
     [data-slot="popover-popup"][data-v9-model-picker-popup],
-    [data-slot="popover-popup"][data-session-stats-popup],
     [data-lv9-root] [data-lv9~="compass-glass"],
     [data-lv9-root] [data-lv9~="rc-tray"],
     [data-user-message-bubble],
@@ -3882,7 +3880,6 @@ html[data-window-blurred="true"]
     [data-slot="sheet-popup"][data-sidebar="sidebar"],
     [data-liquid-quota-popup],
     [data-slot="popover-popup"][data-v9-model-picker-popup],
-    [data-slot="popover-popup"][data-session-stats-popup],
     [data-lv9-root] [data-lv9~="compass-glass"],
     [data-lv9-root] [data-lv9~="rc-tray"],
     [data-user-message-bubble],

@@ -1,8 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { memo, useEffect, useState } from "react";
 import { useUiText } from "../../i18n/useUiText";
-import { formatStatDuration } from "./sessionStats";
-import { selectTurnThroughput, throughputReading } from "./turnThroughput";
+import { formatStatDuration, selectTurnThroughput, throughputReading } from "./turnThroughput";
 
 /** Local one-second clock only; no polling requests or updates to the chat timeline. */
 function useVisibleTurnClock(ticking: boolean) {

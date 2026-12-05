@@ -1,8 +1,9 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { latestProviderTurnForAttempt } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import type { uiText } from "../../i18n";
 
-export const terminalRunStatuses = new Set([
+const terminalRunStatuses = new Set([
   "completed",
   "failed",
   "cancelled",
@@ -22,7 +23,7 @@ const tools = new Set([
 /** Same statuses client-runtime treats as owning live provider work (threadExecution.ts). */
 const working = new Set(["preparing", "starting", "running", "waiting"]);
 
-export function selectWorkingRun(runs: ThreadStructure["runs"]) {
+function selectWorkingRun(runs: ThreadStructure["runs"]) {
   return runs.reduce<(typeof runs)[number] | undefined>(
     (latest, run) =>
       working.has(run.status) && (!latest || run.ordinal > latest.ordinal) ? run : latest,
@@ -143,4 +144,13 @@ export function throughputReading(snapshot: TurnThroughputSnapshot, now: number)
     quietMs: Math.max(0, end - snapshot.lastActivityMs),
     reportAgeMs: snapshot.reportMs === null ? null : Math.max(0, end - snapshot.reportMs),
   };
+}
+
+export function formatStatDuration(value: number, text: typeof uiText, compact = false) {
+  const seconds = Math.floor(Math.max(0, value) / 1000);
+  if (seconds < 60) return text("{seconds}s", { seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (compact) return text("{minutes}m", { minutes });
+  if (minutes < 60) return text("{minutes}m {seconds}s", { minutes, seconds: seconds % 60 });
+  return text("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }

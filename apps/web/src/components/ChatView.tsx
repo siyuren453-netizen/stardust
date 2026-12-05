@@ -1,4 +1,3 @@
-import { SessionStatsBar } from "./chat/SessionStatsBar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
 import { HeavyLoadQueueBanner } from "../custom/HeavyLoadQueueBanner";
@@ -4911,19 +4910,6 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
-                        {isServerThread && serverProjection && activeThreadShell ? (
-                          <SessionStatsBar
-                            projection={serverProjection}
-                            environmentId={environmentId}
-                            threadId={threadId}
-                            disconnected={Boolean(activeEnvironmentUnavailable)}
-                            hasComposerContextRing={Boolean(
-                              activeWorkspaceRoot &&
-                              settings.longConversationReminderEnabled &&
-                              activeThread.lineage.relationshipToParent !== "subagent",
-                            )}
-                          />
-                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}

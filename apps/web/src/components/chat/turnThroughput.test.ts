@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
-import { selectTurnThroughput, throughputReading } from "./turnThroughput";
+import { uiText } from "../../i18n";
+import { formatStatDuration, selectTurnThroughput, throughputReading } from "./turnThroughput";
 const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
 function fixture() {
   return {
@@ -149,5 +150,9 @@ describe("turn throughput", () => {
     })!;
     expect(s.key).toBe("run:turn");
     expect(s.outputTokens).toBe(200);
+  });
+  it("formats elapsed durations for throughput details", () => {
+    expect(formatStatDuration(42_000, uiText)).toBe("42s");
+    expect(formatStatDuration(252_000, uiText)).toBe("4m 12s");
   });
 });
