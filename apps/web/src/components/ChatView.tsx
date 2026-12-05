@@ -102,7 +102,11 @@ import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
-import { cancelHeldComposerSend, useComposerSendHeld } from "./chat/preparingComposerImages";
+import {
+  cancelHeldComposerSend,
+  countPreparingComposerImages,
+  useComposerSendHeld,
+} from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
@@ -3105,12 +3109,15 @@ export default function ChatView(props: ChatViewProps) {
       isInSideChatPane(document.activeElement) === embedded,
     draftThreadRoute: routeKind === "draft",
     turnRunning: phase === "running" || phase === "connecting",
-    // A queued-message edit or a question's answer owns the composer even when its text is empty.
+    // Check live attachments so a keypress immediately after paste sees them before React renders.
     composerEmpty:
       !queuedRunEdit.isEditing &&
       pendingUserInputs.length === 0 &&
-      !composerHasNonPromptContent &&
-      promptRef.current.trim().length === 0,
+      promptRef.current.trim().length === 0 &&
+      countPreparingComposerImages(composerDraftTargetKey) === 0 &&
+      !composerDraftHasUserContent(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      ),
     composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
     isWeb: !isElectron,
     isDesktop: isElectron,

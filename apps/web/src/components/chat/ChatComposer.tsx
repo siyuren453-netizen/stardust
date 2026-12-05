@@ -365,6 +365,7 @@ export interface ChatComposerHandle {
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardData?: DataTransfer },
   ) => boolean;
+  pasteAttachments: (clipboardData: DataTransfer, bypassAutoAttachment: boolean) => boolean;
   pasteTextAtEnd: (text: string, options?: { bypassAutoAttachment?: boolean }) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
@@ -2500,8 +2501,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    // An empty draft has nothing to send; Enter does what the Resume thread button does.
-    if (showResumeAction && !activePendingProgress && promptRef.current.trim().length === 0) {
+    // A paste can add attachments before the next render updates the Resume button.
+    if (
+      showResumeAction &&
+      !activePendingProgress &&
+      promptRef.current.trim().length === 0 &&
+      countPreparingComposerImages(attachmentTargetKey) === 0 &&
+      !composerDraftHasUserContent(getComposerDraft(composerDraftTarget))
+    ) {
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
@@ -3174,17 +3181,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
 
-  const onComposerPaste = (event: React.ClipboardEvent<HTMLElement>) => {
-    const { files, folders } = splitTransferredFiles(event.clipboardData);
-    const plainText = event.clipboardData.getData("text/plain");
-    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+  const handleComposerPaste = (
+    clipboardData: DataTransfer,
+    bypassAutoAttachment: boolean,
+    attachmentsOnly = false,
+  ): boolean => {
+    const { files, folders } = splitTransferredFiles(clipboardData);
+    const plainText = clipboardData.getData("text/plain");
     const pastedContext =
       !isLiteralPendingAnswer &&
-      (readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0;
+      (readPastedComposerContext(clipboardData)?.records.length ?? 0) > 0;
     const canAttachFiles = !pastedContext && activeThreadId !== null && files.length > 0;
     const htmlImageContent =
       canAttachFiles && plainText.length > 0
-        ? clipboardHtmlImageContent(event.clipboardData.getData("text/html"))
+        ? clipboardHtmlImageContent(clipboardData.getData("text/html"))
         : "none";
     if (
       folders.length > 0 ||
@@ -3196,16 +3206,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           htmlIsOnlyImage: htmlImageContent === "only-image",
         }))
     ) {
-      event.preventDefault();
-      event.stopPropagation();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
         void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
       }
-      return;
+      return true;
     }
 
-    if (pastedContext) return;
+    if (pastedContext || attachmentsOnly) return false;
     const imagesBesideText = imagesToAttachBesidePastedText({
       files,
       plainText,
@@ -3213,16 +3221,47 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       htmlHasImageAndText: htmlImageContent === "image-and-text",
     });
     if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
-    if (!foldPastedText(plainText, bypassAutoAttachment)) {
-      return;
+    return foldPastedText(plainText, bypassAutoAttachment);
+  };
+  const onComposerPaste = (event: React.ClipboardEvent<HTMLElement>) => {
+    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+    if (handleComposerPaste(event.clipboardData, bypassAutoAttachment)) {
+      event.preventDefault();
+      event.stopPropagation();
     }
-
-    event.preventDefault();
-    event.stopPropagation();
   };
   // The editor is memoized; fresh closures here re-render it on every parent
   // render, which during a stream is every delta.
   const onComposerPasteStable = useStableCallback(onComposerPaste);
+  const focusAfterAttaching = () => {
+    if (isComposerCollapsedMobile) expandMobileComposerStable();
+    else if (!getShortcutContext(document.activeElement).composerFocus) focusComposer();
+  };
+  const addDroppedFiles = (files: File[]) => {
+    void addComposerAttachments(files);
+    focusAfterAttaching();
+  };
+  const addDroppedFilesStable = useStableCallback(addDroppedFiles);
+  const pasteAttachments: ChatComposerHandle["pasteAttachments"] = (
+    clipboardData,
+    bypassAutoAttachment,
+  ) => {
+    if (
+      !canOperateThread ||
+      projectSelectionRequired ||
+      speechInput.freezesEditor ||
+      isRevertingCheckpointRef.current
+    ) {
+      return false;
+    }
+    const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+    if (!handleComposerPaste(clipboardData, bypassAutoAttachment || shortcutArmed, true)) {
+      return false;
+    }
+    focusAfterAttaching();
+    return true;
+  };
+  const pasteAttachmentsStable = useStableCallback(pasteAttachments);
   const insertContextReferencesAtCaret = (
     references: ReadonlyArray<ComposerContextReference>,
   ): boolean =>
@@ -3469,16 +3508,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);
       },
-      addDroppedFiles: (files: File[]) => {
-        void addComposerAttachments(files).then((inserted) => {
-          if (!inserted) focusComposer();
-        });
-      },
+      addDroppedFiles: addDroppedFilesStable,
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
       insertTextAtEnd: insertComposerTextAtEndStable,
+      pasteAttachments: pasteAttachmentsStable,
       pasteTextAtEnd: (text: string, options) => {
         if (speechInput.freezesEditor) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
@@ -3690,8 +3726,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }),
     [
       activeThread,
-      addComposerAttachments,
+      addDroppedFilesStable,
       addComposerFoldersStable,
+      pasteAttachmentsStable,
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,

@@ -18,6 +18,7 @@ import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -876,6 +877,175 @@ it.each(["new", "existing"] as const)(
       }
     });
     launch.release();
+  },
+);
+
+it.each([
+  { phase: "idle", input: "screenshot", send: "Enter while preparing" },
+  { phase: "idle", input: "screenshot", send: "Enter after preparation" },
+  { phase: "idle", input: "screenshot", send: "Send button" },
+  { phase: "running", input: "screenshot", send: "Enter while preparing" },
+  { phase: "running", input: "screenshot", send: "Send button" },
+  { phase: "running", input: "file", send: "Send button" },
+  { phase: "running", input: "drop", send: "Enter while preparing" },
+  { phase: "running", input: "screenshot", send: "Enter bound to Stop on an empty draft" },
+  { phase: "interrupted", input: "screenshot", send: "Enter before Resume updates" },
+] as const)(
+  "sends an image-only $input with $send when the thread is $phase",
+  async ({ phase, input, send }) => {
+    const name = `image-only-${phase}-${input}-${send.replaceAll(" ", "-").toLowerCase()}`;
+    const thread = threadWithHistory(name, 1);
+    const running = phase === "running";
+    const stopShortcut = send === "Enter bound to Stop on an empty draft";
+    const resumeBeforeRender = send === "Enter before Resume updates";
+    using _environment = installFakeEnvironment(
+      [
+        phase === "idle"
+          ? thread
+          : {
+              ...thread,
+              runs: [
+                {
+                  ...runningRun(thread.id, `${name}-run-0`, 1, `${name}-user-0`),
+                  status: phase,
+                },
+              ],
+            },
+      ],
+      {
+        acceptCommands: true,
+        ...(stopShortcut
+          ? {
+              keybindings: mergeWithDefaultKeybindings(
+                compileResolvedKeybindingsConfig([
+                  {
+                    key: "enter",
+                    command: "thread.stop",
+                    when: "composerFocus && turnRunning && composerEmpty",
+                  },
+                ]),
+              ),
+            }
+          : {}),
+      },
+    );
+    await using _settings = await installChatSettings({
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      sendShortcut: "enter",
+      followUpBehavior: input === "file" ? "steer" : "queue",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using screen = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const compressed = Promise.withResolvers<void>();
+    compression.gate = compressed.promise;
+    using _compression = {
+      [Symbol.dispose]: () => {
+        compression.gate = null;
+        compressed.resolve();
+      },
+    };
+    using _uploads = acceptAttachmentUploads();
+    const editor = screen.getByTestId("composer-editor");
+    const timelineMessage = screen.getByText(`Answer 0 for ${thread.id}.`);
+    const pasteWithoutFocus = running && !stopShortcut;
+    const threadCommands = () =>
+      dispatchedCommands().filter(
+        (command) => "threadId" in command && command.threadId === thread.id,
+      );
+    await expect.element(timelineMessage).toBeVisible();
+    await editor.click();
+    if (running) {
+      await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
+    }
+    if (resumeBeforeRender) {
+      await expect.element(screen.getByRole("button", { name: "Resume thread" })).toBeVisible();
+    }
+    if (stopShortcut) {
+      await vi.waitFor(() =>
+        expect(
+          appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))?.keybindings,
+        ).toContainEqual(expect.objectContaining({ command: "thread.stop" })),
+      );
+    }
+    if (pasteWithoutFocus) {
+      await timelineMessage.click();
+      expect(editor.element()).not.toHaveFocus();
+    }
+
+    const fileName = input === "screenshot" ? "image.png" : "saved-screenshot.png";
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([PNG], fileName, { type: input === "file" ? "" : "image/png" }));
+    if (input === "file") transfer.setData("text/plain", fileName);
+    if (input === "drop") {
+      timelineMessage
+        .element()
+        .dispatchEvent(
+          new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }),
+        );
+    } else {
+      (pasteWithoutFocus ? timelineMessage : editor)
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+        );
+    }
+    if (pasteWithoutFocus) expect(editor.element()).toHaveFocus();
+
+    if (send === "Enter after preparation") {
+      compressed.resolve();
+      const draftTarget = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.images).toHaveLength(
+          1,
+        ),
+      );
+    }
+    if (send === "Send button") {
+      const label = running
+        ? input === "file"
+          ? "Steer message"
+          : "Queue message"
+        : "Submit message";
+      await screen.getByRole("button", { name: label }).click();
+    } else if (stopShortcut || resumeBeforeRender) {
+      // Submit before React commits the preparing image's render.
+      editor
+        .element()
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+    } else {
+      await userEvent.keyboard("{Enter}");
+    }
+    if (send !== "Enter after preparation") {
+      await expect.element(screen.getByText("Sending once image is ready")).toBeVisible();
+      expect(threadCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+      compressed.resolve();
+    }
+
+    await vi.waitFor(() => {
+      const commands = threadCommands();
+      expect(commands.filter((command) => command.type === "message.dispatch")).toEqual([
+        expect.objectContaining({
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          attachments: [expect.objectContaining({ type: "image", id: "upload-1", name: fileName })],
+          dispatchMode: {
+            type: running && input !== "file" ? "queue_after_active" : "start_immediately",
+          },
+          ...(input === "file" ? { deliveryIntent: "steer" } : {}),
+        }),
+      ]);
+      expect(commands).not.toContainEqual(expect.objectContaining({ type: "run.interrupt" }));
+      expect(commands).not.toContainEqual(
+        expect.objectContaining({ manualContinuationOfRunId: `${name}-run-0` }),
+      );
+    });
   },
 );
 
