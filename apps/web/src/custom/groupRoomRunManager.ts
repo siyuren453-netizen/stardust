@@ -45,17 +45,24 @@ import { environmentThreadStateAtom, threadEnvironment } from "../state/threads"
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { stopGroupRoomRuns, type ActiveRoomRunSession } from "./groupRoomRuns";
-import { orchestratorRoomsText } from "./i18n/orchestratorRoomsText";
+import {
+  GROUP_ROOM_FATAL_ERROR_LOCALIZED_TOKENS,
+  orchestratorRoomsText,
+} from "./i18n/orchestratorRoomsText";
 import {
   appendGroupRoomMessage,
   bindGroupRoomParticipantThread,
+  buildRoomSummaryPrompt,
   buildRoomTurnPrompt,
   canAdvanceGroupRoomRound,
   clampGroupRoomMaxRounds,
   getGroupRoomsSnapshot,
+  isGroupRoomPassReply,
   updateGroupRoomMessage,
+  updateGroupRoomParticipant,
   type GroupChatRoom,
   type GroupRoomMessage,
+  type GroupRoomMessageAttachment,
   type GroupRoomParticipant,
 } from "./orchestratorRooms";
 
@@ -84,7 +91,34 @@ export interface StartGroupRoomRunInput {
   readonly userMessage: string;
   readonly maxRounds?: number | undefined;
   readonly attachments?: readonly UploadChatImageAttachment[] | undefined;
+  readonly messageAttachments?: readonly GroupRoomMessageAttachment[] | undefined;
   readonly targetParticipants: readonly GroupRoomParticipant[];
+  readonly hostParticipantId?: string | undefined;
+  readonly autoSummary?: boolean | undefined;
+  readonly locale: UiLocale;
+}
+
+export interface ContinueGroupRoomRunInput {
+  readonly room: GroupChatRoom;
+  readonly project: EnvironmentProject;
+  readonly targetParticipants: readonly GroupRoomParticipant[];
+  readonly hostParticipantId?: string | undefined;
+  readonly autoSummary?: boolean | undefined;
+  readonly locale: UiLocale;
+}
+
+export interface RetryGroupRoomMessageInput {
+  readonly room: GroupChatRoom;
+  readonly project: EnvironmentProject;
+  readonly messageId: string;
+  readonly locale: UiLocale;
+}
+
+export interface SummarizeGroupRoomInput {
+  readonly room: GroupChatRoom;
+  readonly project: EnvironmentProject;
+  readonly hostParticipantId?: string | undefined;
+  readonly retryMessageId?: string | undefined;
   readonly locale: UiLocale;
 }
 
@@ -174,6 +208,9 @@ export interface GroupRoomRunManager {
   readonly getRoomSnapshot: (roomId: string | null) => GroupRoomRunSnapshot;
   readonly subscribe: (listener: () => void, roomId?: string | null) => () => void;
   readonly startRoomRun: (input: StartGroupRoomRunInput) => Promise<void>;
+  readonly continueRoomRun: (input: ContinueGroupRoomRunInput) => Promise<void>;
+  readonly retryParticipantMessage: (input: RetryGroupRoomMessageInput) => Promise<void>;
+  readonly summarizeRoom: (input: SummarizeGroupRoomInput) => Promise<void>;
   readonly stopRoom: (roomId: string, options?: StopGroupRoomRunOptions) => Promise<boolean>;
   readonly resetIdleRoom: (roomId: string) => void;
   readonly reconcileRoomAfterReload: (roomId: string, locale: UiLocale) => void;
@@ -186,6 +223,22 @@ interface TurnWaitResult {
   readonly error?: string | undefined;
   readonly reason?: "timeout" | "offline" | undefined;
   readonly timeoutKind?: "idle" | "max-duration" | undefined;
+  readonly threadDeleted?: true | undefined;
+}
+
+interface SingleTurnExecutionResult {
+  readonly message: GroupRoomMessage | null;
+  readonly fatal: boolean;
+}
+
+const FATAL_PARTICIPANT_ERROR_PATTERN =
+  /\b(401|403|429)\b|unauthoriz|unauthenticat|invalid api key|forbidden|permission|operate scope|quota|rate.?limit|usage.?limit|billing|insufficient|credit|thread.*deleted|not found/i;
+
+function isFatalParticipantError(error: string | undefined, threadDeleted = false): boolean {
+  if (threadDeleted) return true;
+  if (!error) return false;
+  if (FATAL_PARTICIPANT_ERROR_PATTERN.test(error)) return true;
+  return GROUP_ROOM_FATAL_ERROR_LOCALIZED_TOKENS.some((token) => error.includes(token));
 }
 
 interface MutableRoomRunEntry {
@@ -678,6 +731,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
             outcome: "error",
             text: latestText,
             error: orchestratorRoomsText("System member deleted error", undefined, input.locale),
+            threadDeleted: true,
           });
           return;
         }
@@ -797,7 +851,10 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     readonly entry: MutableRoomRunEntry;
     readonly session: ActiveRoomRunSession;
     readonly roomId: string;
-    readonly roomSnapshot: Pick<GroupChatRoom, "name" | "mode" | "maxRounds" | "participants">;
+    readonly roomSnapshot: Pick<
+      GroupChatRoom,
+      "name" | "mode" | "executionMode" | "maxRounds" | "participants"
+    >;
     readonly project: EnvironmentProject;
     readonly participant: GroupRoomParticipant;
     readonly userMessage: string;
@@ -805,7 +862,11 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     readonly roundNumber: number;
     readonly recentTranscript: readonly GroupRoomMessage[];
     readonly locale: UiLocale;
-  }): Promise<GroupRoomMessage | null> => {
+    readonly existingMessageId?: string | undefined;
+    readonly isContinueRound?: boolean | undefined;
+    readonly isSummaryTurn?: boolean | undefined;
+    readonly summaryTotalRounds?: number | undefined;
+  }): Promise<SingleTurnExecutionResult> => {
     const {
       entry,
       session,
@@ -818,19 +879,14 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       roundNumber,
       recentTranscript,
       locale,
+      existingMessageId,
+      isContinueRound,
+      isSummaryTurn,
+      summaryTotalRounds,
     } = params;
-    if (session.aborted) return null;
+    if (session.aborted) return { message: null, fatal: false };
 
     const environmentId = project.environmentId;
-    const prompt = buildRoomTurnPrompt({
-      room: roomSnapshot,
-      participant,
-      userMessage,
-      recentTranscript,
-      round: roundNumber,
-      locale,
-    });
-
     const existingBinding = participant.threadRef;
     const existingShell =
       existingBinding && existingBinding.environmentId === environmentId
@@ -841,34 +897,70 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
             ),
           )
         : null;
-    // Only reuse a thread that still belongs to the room's current project.
+    // Only reuse a live thread that still belongs to the room's current project.
     const reusableRef =
-      existingBinding && existingShell !== null && existingShell.projectId === project.id
+      existingBinding &&
+      existingShell !== null &&
+      existingShell.deletedAt == null &&
+      existingShell.projectId === project.id
         ? scopeThreadRef(
             existingBinding.environmentId as EnvironmentId,
             existingBinding.threadId as ThreadId,
           )
         : null;
 
+    const prompt = isSummaryTurn
+      ? buildRoomSummaryPrompt({
+          room: roomSnapshot,
+          host: participant,
+          userMessage,
+          discussionMessages: recentTranscript,
+          totalRounds: summaryTotalRounds ?? roundNumber,
+          reuseThread: reusableRef !== null,
+          lastSeenMessageId: participant.lastSeenMessageId,
+          locale,
+        })
+      : buildRoomTurnPrompt({
+          room: roomSnapshot,
+          participant,
+          userMessage,
+          recentTranscript,
+          round: roundNumber,
+          reuseThread: reusableRef !== null,
+          isContinueRound,
+          lastSeenMessageId: participant.lastSeenMessageId,
+          locale,
+        });
+
     const targetThreadId: ThreadId = reusableRef ? reusableRef.threadId : createThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const threadMapKey = scopedThreadKey(targetThreadRef);
     session.activeThreads.set(threadMapKey, targetThreadRef);
 
-    const placeholder = appendGroupRoomMessage(roomId, {
-      role: "assistant",
-      participantId: participant.id,
-      authorName: participant.name,
-      handle: participant.handle,
-      model: participant.model,
-      text: "",
-      round: roundNumber,
-      status: "streaming",
-      threadRef: targetThreadRef,
-    });
+    const placeholder =
+      existingMessageId !== undefined
+        ? updateGroupRoomMessage(roomId, existingMessageId, {
+            text: "",
+            status: "streaming",
+            error: null,
+            isPass: null,
+            threadRef: targetThreadRef,
+          })
+        : appendGroupRoomMessage(roomId, {
+            role: "assistant",
+            ...(isSummaryTurn ? { kind: "summary" as const } : {}),
+            participantId: participant.id,
+            authorName: participant.name,
+            handle: participant.handle,
+            model: participant.model,
+            text: "",
+            round: roundNumber,
+            status: "streaming",
+            threadRef: targetThreadRef,
+          });
     if (!placeholder) {
       session.activeThreads.delete(threadMapKey);
-      return null;
+      return { message: null, fatal: false };
     }
 
     addInProgressMessage(entry, placeholder.id);
@@ -879,10 +971,31 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       project.id,
       project,
     );
-    const runtimeMode = projectSettings.settings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE;
+    const isReadonlyMode = (roomSnapshot.executionMode ?? "readonly") === "readonly";
+    const runtimeMode =
+      isReadonlyMode || isSummaryTurn
+        ? "approval-required"
+        : (projectSettings.settings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE);
+
+    const assistantShell =
+      participant.assistantRef !== undefined
+        ? readShell(
+            scopeThreadRef(
+              participant.assistantRef.environmentId as EnvironmentId,
+              participant.assistantRef.threadId as ThreadId,
+            ),
+          )
+        : null;
+    const effectiveModelOptions =
+      participant.modelOptions && participant.modelOptions.length > 0
+        ? participant.modelOptions
+        : assistantShell?.modelSelection.options;
     const modelSelection: ModelSelection = {
       instanceId: participant.providerInstanceId as ProviderInstanceId,
       model: participant.model,
+      ...(effectiveModelOptions && effectiveModelOptions.length > 0
+        ? { options: effectiveModelOptions }
+        : {}),
     };
     const userMessageId = createMessageId();
     const createdAt = new Date().toISOString();
@@ -895,7 +1008,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
           messageId: userMessageId,
           role: "user",
           text: prompt,
-          attachments: roundNumber === 1 ? (attachments ?? []) : [],
+          attachments: !isSummaryTurn && roundNumber === 1 ? (attachments ?? []) : [],
         },
         modelSelection,
         titleSeed: `[${roomSnapshot.name}] ${participant.name}`,
@@ -931,7 +1044,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
           status: "aborted",
         });
         clearInProgressMessage(entry, placeholder.id);
-        return updated;
+        return { message: updated, fatal: false };
       }
       const errorText =
         startResult.error ?? orchestratorRoomsText("System run failed fallback", undefined, locale);
@@ -940,7 +1053,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
         error: errorText,
       });
       clearInProgressMessage(entry, placeholder.id);
-      return updated;
+      return { message: updated, fatal: isFatalParticipantError(errorText) };
     }
 
     if (reusableRef === null) {
@@ -955,7 +1068,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
         status: "aborted",
       });
       clearInProgressMessage(entry, placeholder.id);
-      return updated;
+      return { message: updated, fatal: false };
     }
 
     let capturedRunId: string | undefined;
@@ -1007,9 +1120,13 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       }
     }
 
-    const finalText =
-      waitResult.text.trim().length > 0
-        ? waitResult.text.trim()
+    const trimmedReply = waitResult.text.trim();
+    const isPass =
+      waitResult.outcome === "done" && !isSummaryTurn && isGroupRoomPassReply(trimmedReply);
+    const finalText = isPass
+      ? "[PASS]"
+      : trimmedReply.length > 0
+        ? trimmedReply
         : waitResult.outcome === "done"
           ? orchestratorRoomsText("Empty reply fallback", undefined, locale)
           : "";
@@ -1017,13 +1134,51 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     const updated = updateGroupRoomMessage(roomId, placeholder.id, {
       text: finalText,
       status: waitResult.outcome,
-      ...(waitResult.error ? { error: waitResult.error } : {}),
+      ...(waitResult.error ? { error: waitResult.error } : { error: null }),
+      ...(isPass ? { isPass: true } : { isPass: null }),
       ...((waitResult.runId ?? capturedRunId)
         ? { sourceRunId: waitResult.runId ?? capturedRunId }
         : {}),
     });
+
+    if (waitResult.outcome === "done") {
+      let seenCursorId: string | undefined;
+      for (let index = recentTranscript.length - 1; index >= 0; index -= 1) {
+        const candidate = recentTranscript[index];
+        if (candidate && candidate.id !== placeholder.id) {
+          seenCursorId = candidate.id;
+          break;
+        }
+      }
+      updateGroupRoomParticipant(roomId, participant.id, {
+        lastSeenMessageId: seenCursorId ?? placeholder.id,
+      });
+    }
+
     clearInProgressMessage(entry, placeholder.id);
-    return updated;
+    const fatal =
+      waitResult.outcome === "error" &&
+      isFatalParticipantError(waitResult.error, waitResult.threadDeleted);
+    return { message: updated, fatal };
+  };
+
+  const resolveSummaryHost = (
+    room: GroupChatRoom,
+    preferredParticipants: readonly GroupRoomParticipant[],
+    hostParticipantId: string | undefined,
+    fatallyFailedIds: ReadonlySet<string>,
+  ): GroupRoomParticipant | null => {
+    const isEligible = (member: GroupRoomParticipant | undefined): member is GroupRoomParticipant =>
+      member !== undefined && !fatallyFailedIds.has(member.id);
+    if (hostParticipantId) {
+      const preferred = room.participants.find((member) => member.id === hostParticipantId);
+      if (isEligible(preferred)) return preferred;
+    }
+    for (const candidate of preferredParticipants) {
+      const live = room.participants.find((member) => member.id === candidate.id);
+      if (isEligible(live)) return live;
+    }
+    return room.participants.find((member) => isEligible(member)) ?? null;
   };
 
   const finalizeSession = (
@@ -1041,28 +1196,18 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     commitEntry(entry);
   };
 
-  const startRoomRun = (input: StartGroupRoomRunInput): Promise<void> => {
-    const { room, project, userMessage, attachments, targetParticipants, locale } = input;
-    const entry = getOrCreateEntry(room.id);
+  const createSessionForRoom = (
+    roomId: string,
+  ): {
+    readonly entry: MutableRoomRunEntry;
+    readonly session: ActiveRoomRunSession;
+  } | null => {
+    const entry = getOrCreateEntry(roomId);
     if (entry.session !== null || entry.stopping) {
-      return Promise.resolve();
+      return null;
     }
-
-    const latestInitialRoom =
-      getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
-    const userMsg = appendGroupRoomMessage(room.id, {
-      role: "user",
-      authorName: orchestratorRoomsText("You label", undefined, locale),
-      text: userMessage,
-      round: 0,
-      status: "done",
-    });
-
-    const effectiveMaxRounds = clampGroupRoomMaxRounds(
-      input.maxRounds ?? latestInitialRoom.maxRounds,
-    );
     const session: ActiveRoomRunSession = {
-      roomId: room.id,
+      roomId,
       aborted: false,
       offlineNotified: false,
       abortController: new AbortController(),
@@ -1076,123 +1221,463 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     entry.liveReplyByMessageId = {};
     entry.pendingRequestsByMessageId = {};
     commitEntry(entry);
+    return { entry, session };
+  };
 
-    const transcript: GroupRoomMessage[] = [
-      ...latestInitialRoom.messages,
-      ...(userMsg ? [userMsg] : []),
-    ];
+  const sliceCurrentDiscussionMessages = (
+    messages: readonly GroupRoomMessage[],
+  ): { readonly topic: string; readonly messages: readonly GroupRoomMessage[] } => {
+    let lastUserIndex = -1;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.role === "user") {
+        lastUserIndex = index;
+        break;
+      }
+    }
+    if (lastUserIndex < 0) {
+      return { topic: "", messages };
+    }
+    return {
+      topic: messages[lastUserIndex]!.text,
+      messages: messages.slice(lastUserIndex),
+    };
+  };
 
-    let completedRounds = 0;
+  const runRoundsAndSummary = async (params: {
+    readonly entry: MutableRoomRunEntry;
+    readonly session: ActiveRoomRunSession;
+    readonly roomId: string;
+    readonly project: EnvironmentProject;
+    readonly userMessage: string;
+    readonly attachments?: readonly UploadChatImageAttachment[] | undefined;
+    readonly targetParticipants: readonly GroupRoomParticipant[];
+    readonly hostParticipantId?: string | undefined;
+    readonly autoSummary?: boolean | undefined;
+    readonly startRoundOffset: number;
+    readonly roundsToRun: number;
+    readonly effectiveMaxRounds: number;
+    readonly isContinueRound: boolean;
+    readonly initialTranscript: GroupRoomMessage[];
+    readonly locale: UiLocale;
+  }): Promise<number> => {
+    const {
+      entry,
+      session,
+      roomId,
+      project,
+      userMessage,
+      attachments,
+      targetParticipants,
+      hostParticipantId,
+      autoSummary,
+      startRoundOffset,
+      roundsToRun,
+      effectiveMaxRounds,
+      isContinueRound,
+      initialTranscript,
+      locale,
+    } = params;
 
-    const runLoop = async () => {
-      while (
-        canAdvanceGroupRoomRound({
-          currentRound: completedRounds,
-          maxRounds: effectiveMaxRounds,
-          aborted: session.aborted,
-        })
-      ) {
-        const roundNumber = completedRounds + 1;
-        if (entry.session === session) {
-          entry.currentRound = roundNumber;
-          commitEntry(entry);
-        }
+    const transcript = initialTranscript;
+    const fatallyFailedParticipantIds = new Set<string>();
+    let completedSteps = 0;
+    let lastCompletedRound = startRoundOffset;
+    let stoppedByConsensusPass = false;
 
-        // Refresh participant bindings so subsequent rounds reuse threads created in round 1.
-        const latestRoom = getGroupRoomsSnapshot().rooms.find(
-          (candidate) => candidate.id === room.id,
+    while (
+      canAdvanceGroupRoomRound({
+        currentRound: completedSteps,
+        maxRounds: roundsToRun,
+        aborted: session.aborted,
+      })
+    ) {
+      const roundNumber = startRoundOffset + completedSteps + 1;
+      if (entry.session === session) {
+        entry.currentRound = roundNumber;
+        commitEntry(entry);
+      }
+
+      // Refresh live room members without resurrecting removed participants or fatally failed members.
+      const latestRoom = getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === roomId);
+      if (!latestRoom) break;
+
+      const activeParticipants = targetParticipants
+        .map((target) => latestRoom.participants.find((member) => member.id === target.id))
+        .filter(
+          (member): member is GroupRoomParticipant =>
+            member !== undefined && !fatallyFailedParticipantIds.has(member.id),
         );
-        if (!latestRoom) break;
+      if (activeParticipants.length === 0) break;
 
-        const activeParticipants = targetParticipants
-          .map(
-            (target) => latestRoom.participants.find((member) => member.id === target.id) ?? target,
-          )
-          .filter((member): member is GroupRoomParticipant => member !== undefined);
+      const roundRoomSnapshot =
+        isContinueRound && roundNumber > latestRoom.maxRounds
+          ? { ...latestRoom, maxRounds: roundNumber }
+          : latestRoom;
 
-        if (latestRoom.mode === "parallel") {
-          const roundBaselineTranscript = [...transcript];
-          const results = await Promise.all(
-            activeParticipants.map((participant) =>
-              runSingleParticipantTurn({
-                entry,
-                session,
-                roomId: latestRoom.id,
-                roomSnapshot: latestRoom,
-                project,
-                participant,
-                userMessage,
-                attachments,
-                roundNumber,
-                recentTranscript: roundBaselineTranscript,
-                locale,
-              }),
-            ),
-          );
-          for (const reply of results) {
-            if (reply) transcript.push(reply);
-          }
-        } else {
-          for (const participant of activeParticipants) {
-            if (
-              session.aborted ||
-              !canAdvanceGroupRoomRound({
-                currentRound: completedRounds,
-                maxRounds: effectiveMaxRounds,
-                aborted: session.aborted,
-              })
-            ) {
-              break;
-            }
-            const reply = await runSingleParticipantTurn({
+      const roundReplies: GroupRoomMessage[] = [];
+      if (latestRoom.mode === "parallel") {
+        const roundBaselineTranscript = [...transcript];
+        const results = await Promise.all(
+          activeParticipants.map((participant) =>
+            runSingleParticipantTurn({
               entry,
               session,
               roomId: latestRoom.id,
-              roomSnapshot: latestRoom,
+              roomSnapshot: roundRoomSnapshot,
               project,
               participant,
               userMessage,
               attachments,
               roundNumber,
-              recentTranscript: [...transcript],
+              recentTranscript: roundBaselineTranscript,
+              isContinueRound,
               locale,
-            });
-            if (reply) {
-              transcript.push(reply);
-            }
+            }),
+          ),
+        );
+        for (let index = 0; index < results.length; index += 1) {
+          const outcome = results[index];
+          const participant = activeParticipants[index];
+          if (!outcome) continue;
+          if (outcome.fatal && participant) {
+            fatallyFailedParticipantIds.add(participant.id);
+          }
+          if (outcome.message) {
+            transcript.push(outcome.message);
+            roundReplies.push(outcome.message);
           }
         }
-
-        completedRounds = roundNumber;
-        if (session.aborted) break;
-        // Avoid a single targeted model talking to itself across extra rounds.
-        if (activeParticipants.length < 2) break;
+      } else {
+        for (const participant of activeParticipants) {
+          if (
+            session.aborted ||
+            !canAdvanceGroupRoomRound({
+              currentRound: completedSteps,
+              maxRounds: roundsToRun,
+              aborted: session.aborted,
+            })
+          ) {
+            break;
+          }
+          const outcome = await runSingleParticipantTurn({
+            entry,
+            session,
+            roomId: latestRoom.id,
+            roomSnapshot: roundRoomSnapshot,
+            project,
+            participant,
+            userMessage,
+            attachments,
+            roundNumber,
+            recentTranscript: [...transcript],
+            isContinueRound,
+            locale,
+          });
+          if (outcome.fatal) {
+            fatallyFailedParticipantIds.add(participant.id);
+          }
+          if (outcome.message) {
+            transcript.push(outcome.message);
+            roundReplies.push(outcome.message);
+          }
+        }
       }
 
-      const usedRoundBudget =
-        completedRounds >= effectiveMaxRounds && targetParticipants.length >= 2;
-      if (!session.aborted && completedRounds > 0) {
-        appendGroupRoomMessage(room.id, {
+      completedSteps += 1;
+      lastCompletedRound = roundNumber;
+      if (session.aborted) break;
+
+      if (
+        roundReplies.length > 0 &&
+        roundReplies.every((reply) => reply.status === "done" && reply.isPass === true)
+      ) {
+        stoppedByConsensusPass = true;
+        break;
+      }
+
+      // Avoid a single targeted model talking to itself across extra rounds.
+      if (activeParticipants.length < 2) break;
+    }
+
+    if (!session.aborted && completedSteps > 0) {
+      const latestRoomAfterRounds = getGroupRoomsSnapshot().rooms.find(
+        (candidate) => candidate.id === roomId,
+      );
+      if (latestRoomAfterRounds) {
+        const discussion = sliceCurrentDiscussionMessages(latestRoomAfterRounds.messages);
+        const substantiveReplies = discussion.messages.filter(
+          (message) =>
+            message.role === "assistant" &&
+            message.kind !== "summary" &&
+            message.status === "done" &&
+            message.isPass !== true &&
+            message.text.trim().length > 0 &&
+            !isGroupRoomPassReply(message.text),
+        );
+        const distinctSpeakers = new Set(
+          substantiveReplies.map((message) => message.participantId ?? message.authorName),
+        ).size;
+        const shouldSummarize = autoSummary ?? distinctSpeakers >= 2;
+        if (shouldSummarize && substantiveReplies.length > 0) {
+          const host = resolveSummaryHost(
+            latestRoomAfterRounds,
+            targetParticipants,
+            hostParticipantId,
+            fatallyFailedParticipantIds,
+          );
+          if (host) {
+            await runSingleParticipantTurn({
+              entry,
+              session,
+              roomId,
+              roomSnapshot: latestRoomAfterRounds,
+              project,
+              participant: host,
+              userMessage: discussion.topic || userMessage,
+              roundNumber: lastCompletedRound,
+              recentTranscript: discussion.messages,
+              isSummaryTurn: true,
+              summaryTotalRounds: lastCompletedRound,
+              locale,
+            });
+          }
+        }
+      }
+
+      if (!session.aborted) {
+        const usedRoundBudget =
+          !stoppedByConsensusPass &&
+          !isContinueRound &&
+          completedSteps >= effectiveMaxRounds &&
+          targetParticipants.length >= 2;
+        appendGroupRoomMessage(roomId, {
           role: "system",
           authorName: orchestratorRoomsText("System label", undefined, locale),
-          text: usedRoundBudget
-            ? orchestratorRoomsText(
-                "System budget finished notice",
-                { max: effectiveMaxRounds },
-                locale,
-              )
-            : orchestratorRoomsText("System discussion finished notice", undefined, locale),
-          round: completedRounds,
+          text: stoppedByConsensusPass
+            ? orchestratorRoomsText("System pass consensus notice", undefined, locale)
+            : usedRoundBudget
+              ? orchestratorRoomsText(
+                  "System budget finished notice",
+                  { max: effectiveMaxRounds },
+                  locale,
+                )
+              : orchestratorRoomsText("System discussion finished notice", undefined, locale),
+          round: lastCompletedRound,
           status: "done",
           discussionCompleted: true,
         });
       }
-    };
+    }
 
-    return runLoop()
+    return lastCompletedRound;
+  };
+
+  const startRoomRun = (input: StartGroupRoomRunInput): Promise<void> => {
+    const {
+      room,
+      project,
+      userMessage,
+      attachments,
+      messageAttachments,
+      targetParticipants,
+      hostParticipantId,
+      autoSummary,
+      locale,
+    } = input;
+    const started = createSessionForRoom(room.id);
+    if (!started) return Promise.resolve();
+    const { entry, session } = started;
+
+    const latestInitialRoom =
+      getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
+    const userMsg = appendGroupRoomMessage(room.id, {
+      role: "user",
+      authorName: orchestratorRoomsText("You label", undefined, locale),
+      text: userMessage,
+      round: 0,
+      status: "done",
+      ...(messageAttachments && messageAttachments.length > 0
+        ? { attachments: messageAttachments }
+        : {}),
+    });
+
+    const effectiveMaxRounds = clampGroupRoomMaxRounds(
+      input.maxRounds ?? latestInitialRoom.maxRounds,
+    );
+    const initialTranscript: GroupRoomMessage[] = [
+      ...latestInitialRoom.messages,
+      ...(userMsg ? [userMsg] : []),
+    ];
+
+    let finalRound = 0;
+    return runRoundsAndSummary({
+      entry,
+      session,
+      roomId: room.id,
+      project,
+      userMessage,
+      attachments,
+      targetParticipants,
+      hostParticipantId,
+      autoSummary,
+      startRoundOffset: 0,
+      roundsToRun: effectiveMaxRounds,
+      effectiveMaxRounds,
+      isContinueRound: false,
+      initialTranscript,
+      locale,
+    })
+      .then((round) => {
+        finalRound = round;
+      })
       .catch(() => undefined)
       .then(() => {
-        finalizeSession(room.id, session, completedRounds);
+        finalizeSession(room.id, session, finalRound);
+      });
+  };
+
+  const continueRoomRun = (input: ContinueGroupRoomRunInput): Promise<void> => {
+    const { room, project, targetParticipants, hostParticipantId, autoSummary, locale } = input;
+    const latestInitialRoom =
+      getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
+    const discussion = sliceCurrentDiscussionMessages(latestInitialRoom.messages);
+    if (discussion.topic.trim().length === 0) {
+      return Promise.resolve();
+    }
+
+    const started = createSessionForRoom(room.id);
+    if (!started) return Promise.resolve();
+    const { entry, session } = started;
+
+    const previousMaxRound = Math.max(0, ...discussion.messages.map((message) => message.round));
+    const effectiveMaxRounds = Math.max(
+      clampGroupRoomMaxRounds(latestInitialRoom.maxRounds),
+      previousMaxRound + 1,
+    );
+
+    let finalRound = previousMaxRound;
+    return runRoundsAndSummary({
+      entry,
+      session,
+      roomId: room.id,
+      project,
+      userMessage: discussion.topic,
+      targetParticipants,
+      hostParticipantId,
+      autoSummary,
+      startRoundOffset: previousMaxRound,
+      roundsToRun: 1,
+      effectiveMaxRounds,
+      isContinueRound: true,
+      initialTranscript: [...latestInitialRoom.messages],
+      locale,
+    })
+      .then((round) => {
+        finalRound = round;
+      })
+      .catch(() => undefined)
+      .then(() => {
+        finalizeSession(room.id, session, finalRound);
+      });
+  };
+
+  const retryParticipantMessage = (input: RetryGroupRoomMessageInput): Promise<void> => {
+    const { room, project, messageId, locale } = input;
+    const latestRoom =
+      getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
+    const targetIndex = latestRoom.messages.findIndex((message) => message.id === messageId);
+    if (targetIndex < 0) return Promise.resolve();
+    const targetMessage = latestRoom.messages[targetIndex]!;
+    if (
+      targetMessage.role !== "assistant" ||
+      (targetMessage.status !== "error" && targetMessage.status !== "aborted")
+    ) {
+      return Promise.resolve();
+    }
+    const participant = targetMessage.participantId
+      ? latestRoom.participants.find((member) => member.id === targetMessage.participantId)
+      : undefined;
+    if (!participant) return Promise.resolve();
+
+    const started = createSessionForRoom(room.id);
+    if (!started) return Promise.resolve();
+    const { entry, session } = started;
+
+    const priorMessages = latestRoom.messages.slice(0, targetIndex);
+    const discussion = sliceCurrentDiscussionMessages(priorMessages);
+    const retryRound = Math.max(1, targetMessage.round || 1);
+    entry.currentRound = retryRound;
+    commitEntry(entry);
+
+    return runSingleParticipantTurn({
+      entry,
+      session,
+      roomId: latestRoom.id,
+      roomSnapshot: latestRoom,
+      project,
+      participant,
+      userMessage: discussion.topic,
+      roundNumber: retryRound,
+      recentTranscript: targetMessage.kind === "summary" ? discussion.messages : priorMessages,
+      existingMessageId: targetMessage.id,
+      isSummaryTurn: targetMessage.kind === "summary",
+      summaryTotalRounds: retryRound,
+      locale,
+    })
+      .catch(() => undefined)
+      .then(() => {
+        finalizeSession(room.id, session, retryRound);
+      });
+  };
+
+  const summarizeRoom = (input: SummarizeGroupRoomInput): Promise<void> => {
+    const { room, project, hostParticipantId, retryMessageId, locale } = input;
+    const latestRoom =
+      getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
+    const discussion = sliceCurrentDiscussionMessages(latestRoom.messages);
+    const substantiveReplies = discussion.messages.filter(
+      (message) =>
+        message.role === "assistant" &&
+        message.kind !== "summary" &&
+        message.status === "done" &&
+        message.isPass !== true &&
+        message.text.trim().length > 0,
+    );
+    if (substantiveReplies.length === 0) return Promise.resolve();
+    const host = resolveSummaryHost(
+      latestRoom,
+      latestRoom.participants,
+      hostParticipantId,
+      new Set(),
+    );
+    if (!host) return Promise.resolve();
+
+    const started = createSessionForRoom(room.id);
+    if (!started) return Promise.resolve();
+    const { entry, session } = started;
+
+    const totalRounds = Math.max(1, ...discussion.messages.map((message) => message.round));
+    entry.currentRound = totalRounds;
+    commitEntry(entry);
+
+    return runSingleParticipantTurn({
+      entry,
+      session,
+      roomId: latestRoom.id,
+      roomSnapshot: latestRoom,
+      project,
+      participant: host,
+      userMessage: discussion.topic,
+      roundNumber: totalRounds,
+      recentTranscript: discussion.messages,
+      existingMessageId: retryMessageId,
+      isSummaryTurn: true,
+      summaryTotalRounds: totalRounds,
+      locale,
+    })
+      .catch(() => undefined)
+      .then(() => {
+        finalizeSession(room.id, session, totalRounds);
       });
   };
 
@@ -1454,6 +1939,9 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     getRoomSnapshot,
     subscribe,
     startRoomRun,
+    continueRoomRun,
+    retryParticipantMessage,
+    summarizeRoom,
     stopRoom,
     resetIdleRoom,
     reconcileRoomAfterReload,
@@ -1480,6 +1968,18 @@ export function useGroupRoomRunSnapshot(roomId: string | null): GroupRoomRunSnap
 
 export function startGroupRoomRun(input: StartGroupRoomRunInput): Promise<void> {
   return defaultGroupRoomRunManager.startRoomRun(input);
+}
+
+export function continueGroupRoomRun(input: ContinueGroupRoomRunInput): Promise<void> {
+  return defaultGroupRoomRunManager.continueRoomRun(input);
+}
+
+export function retryGroupRoomMessage(input: RetryGroupRoomMessageInput): Promise<void> {
+  return defaultGroupRoomRunManager.retryParticipantMessage(input);
+}
+
+export function summarizeGroupRoom(input: SummarizeGroupRoomInput): Promise<void> {
+  return defaultGroupRoomRunManager.summarizeRoom(input);
 }
 
 export function stopGroupRoomRun(

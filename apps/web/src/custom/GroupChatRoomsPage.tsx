@@ -1,4 +1,3 @@
-import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
@@ -11,7 +10,6 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -20,36 +18,42 @@ import type {
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   AuthOrchestrationOperateScope,
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type UploadChatImageAttachment,
+  type EnvironmentId,
   type ProviderApprovalDecision,
-  type ProviderInstanceId,
+  type ProviderOptionSelection,
   type RuntimeRequestId,
   type ScopedThreadRef,
-  type ServerConfig,
   type ThreadId,
+  type UploadChatImageAttachment,
 } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
+  AtSignIcon,
   CheckIcon,
   Columns2Icon,
-  Settings2Icon,
-  StarIcon,
-  ArrowUpIcon,
-  FolderIcon,
-  AtSignIcon,
-  PaperclipIcon,
+  CopyIcon,
   EraserIcon,
+  FileTextIcon,
+  FolderIcon,
+  ImageIcon,
   ListTodoIcon,
   OctagonXIcon,
+  PaperclipIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
+  Settings2Icon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
+  StarIcon,
   Trash2Icon,
   UnlinkIcon,
   UserPlusIcon,
@@ -57,14 +61,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 
+import type { UiLocale } from "~/i18n";
 import ChatMarkdown from "../components/ChatMarkdown";
-import { PageTopBar } from "../components/shell/PageTopBar";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import { useAssistantText } from "./i18n/assistantText";
 import { ApprovalText } from "../components/chat/ApprovalText";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
+import { TraitsPicker } from "../components/chat/TraitsPicker";
+import { PageTopBar } from "../components/shell/PageTopBar";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import {
   AlertDialog,
@@ -78,6 +81,7 @@ import {
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -91,15 +95,14 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { cn, randomUUID } from "../lib/utils";
 import { readFileAsDataUrl } from "../lib/imageCompression";
-import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
+import { cn, randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadStateAtom, threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -107,172 +110,389 @@ import {
   markActiveComposerTarget,
   registerActiveComposerTarget,
 } from "./activeComposerRegistry";
-import { AssistantAvatar } from "./AssistantAvatar";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
+import { AssistantAvatar } from "./AssistantAvatar";
 import {
+  continueGroupRoomRun,
   isGroupRoomThreadRunning,
   reconcileGroupRoomAfterReload,
   resetIdleGroupRoomRun,
+  retryGroupRoomMessage,
   startGroupRoomRun,
   stopGroupRoomRun,
+  summarizeGroupRoom,
   useGroupRoomRunSnapshot,
   type GroupRoomMessagePendingRequests,
 } from "./groupRoomRunManager";
 import { collectRunningGroupRoomThreads } from "./groupRoomRuns";
 import {
+  buildModelCatalogOptions,
+  createDefaultGroupRoom,
+  GroupRoomDeleteDialog,
+  shortModelName,
+  type ModelCatalogOption,
+} from "./GroupRoomsSidebarList";
+import { assistantPresetText, useAssistantText } from "./i18n/assistantText";
+import {
+  GROUP_ROOM_ALL_MENTION_TOKENS,
   orchestratorRoomsText,
   useOrchestratorRoomsText,
   type OrchestratorRoomsCopyKey,
 } from "./i18n/orchestratorRoomsText";
 import {
   addGroupRoomParticipant,
+  applyMentionSuggestion,
   bindGroupRoomParticipantThread,
+  buildAssistantRoomRolePrompt,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
-  collectOrphanedGroupRoomThreadRefs,
-  createGroupRoom,
-  deleteGroupRoom,
+  clearGroupRoomsStorageError,
+  findActiveMentionQuery,
   getGroupRoomsSnapshot,
   GROUP_ROOM_DEFAULT_ROUNDS,
   GROUP_ROOM_MAX_PARTICIPANTS,
   GROUP_ROOM_MAX_ROUNDS,
   GROUP_ROOM_MIN_ROUNDS,
+  isGroupRoomPassReply,
   normalizeParticipantHandle,
   parseRoomProjectKey,
   removeGroupRoomParticipant,
   resolveMentionedParticipants,
-  setActiveGroupRoom,
+  setGroupRoomParticipantsPanelOpen,
   updateGroupRoom,
   updateGroupRoomParticipant,
   useGroupChatRoomsState,
+  useGroupRoomParticipantsPanelOpen,
+  useGroupRoomsStorageError,
   type GroupChatRoom,
+  type GroupRoomExecutionMode,
   type GroupRoomMessage,
+  type GroupRoomMessageAttachment,
   type GroupRoomMessageStatus,
   type GroupRoomMode,
   type GroupRoomParticipant,
 } from "./orchestratorRooms";
 import { dispatchOpenInSplitEvent } from "./panoramicDashboard.logic";
 
-interface ModelCatalogOption {
-  readonly key: string;
-  readonly providerInstanceId: ProviderInstanceId;
-  readonly providerName: string;
-  readonly model: string;
-  readonly modelName: string;
-  readonly ready: boolean;
+const ROUND_BUDGET_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
+const MAX_INLINE_PREVIEW_DATA_URL_CHARS = 36_000;
+const SCROLL_PIN_THRESHOLD_PX = 48;
+
+const ROOM_TIME_FORMATTERS: Record<UiLocale, Intl.DateTimeFormat> = {
+  "zh-CN": new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }),
+  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
+};
+
+function formatRoomMessageTime(iso: string, locale: UiLocale): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return ROOM_TIME_FORMATTERS[locale].format(parsed);
 }
 
-function roomDiscussionCompletions(messages: readonly GroupRoomMessage[]) {
-  const completions = new Map<string, { topic: string; replies: readonly GroupRoomMessage[] }>();
+function formatBytesShort(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes}B`;
+  if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)}KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+interface RoomDraftImageFile {
+  readonly id: string;
+  readonly file: File;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly signature: string;
+  readonly previewUrl?: string | undefined;
+}
+
+interface RoomComposerDraft {
+  readonly text: string;
+  readonly files: readonly RoomDraftImageFile[];
+}
+
+const EMPTY_COMPOSER_DRAFT: RoomComposerDraft = Object.freeze({
+  text: "",
+  files: Object.freeze([]),
+});
+
+// Keeps high-res in-session previews for large images whose raw dataUrl exceeds localStorage cap.
+const sessionAttachmentPreviewById = new Map<string, string>();
+
+function hashBytesFnv1a(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < bytes.length; index += 1) {
+    hash ^= bytes[index]!;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+async function computeFileContentSignature(file: File): Promise<string> {
+  try {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    return `${file.type}:${file.size}:${hashBytesFnv1a(bytes)}`;
+  } catch {
+    return `${file.type}:${file.size}:${file.lastModified}:${file.name}`;
+  }
+}
+
+async function buildCompactImageThumbnail(dataUrl: string): Promise<string | undefined> {
+  if (!dataUrl.startsWith("data:image/")) return undefined;
+  if (dataUrl.length <= MAX_INLINE_PREVIEW_DATA_URL_CHARS) return dataUrl;
+  if (typeof document === "undefined" || typeof Image === "undefined") return undefined;
+  return new Promise<string | undefined>((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const maxEdge = 220;
+        const scale = Math.min(1, maxEdge / Math.max(image.width || 1, image.height || 1));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          resolve(undefined);
+          return;
+        }
+        context.drawImage(image, 0, 0, width, height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.72);
+        resolve(compressed.length <= MAX_INLINE_PREVIEW_DATA_URL_CHARS ? compressed : undefined);
+      } catch {
+        resolve(undefined);
+      }
+    };
+    image.onerror = () => resolve(undefined);
+    image.src = dataUrl;
+  });
+}
+
+async function prepareDraftImageFiles(rawFiles: readonly File[]): Promise<{
+  readonly accepted: readonly RoomDraftImageFile[];
+  readonly rejectedCount: number;
+}> {
+  const validFiles: File[] = [];
+  let rejectedCount = 0;
+  for (const file of rawFiles) {
+    if (file.type.startsWith("image/") && file.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      validFiles.push(file);
+    } else {
+      rejectedCount += 1;
+    }
+  }
+  const accepted = await Promise.all(
+    validFiles.map(async (file): Promise<RoomDraftImageFile> => {
+      const signature = await computeFileContentSignature(file);
+      const previewUrl = await readFileAsDataUrl(file).catch(() => undefined);
+      return {
+        id: randomUUID(),
+        file,
+        name: file.name || "image.png",
+        mimeType: file.type,
+        sizeBytes: file.size,
+        signature,
+        ...(previewUrl ? { previewUrl } : {}),
+      };
+    }),
+  );
+  return { accepted, rejectedCount };
+}
+
+async function prepareUploadAndTimelineAttachments(
+  draftFiles: readonly RoomDraftImageFile[],
+): Promise<{
+  readonly uploadAttachments: readonly UploadChatImageAttachment[];
+  readonly messageAttachments: readonly GroupRoomMessageAttachment[];
+} | null> {
+  try {
+    const uploadAttachments: UploadChatImageAttachment[] = [];
+    const messageAttachments: GroupRoomMessageAttachment[] = [];
+    for (const item of draftFiles) {
+      const dataUrl = item.previewUrl ?? (await readFileAsDataUrl(item.file));
+      const id = ChatAttachmentId.make(randomUUID());
+      uploadAttachments.push({
+        type: "image",
+        id,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        dataUrl,
+      });
+      sessionAttachmentPreviewById.set(id, dataUrl);
+      const compactPreview = await buildCompactImageThumbnail(dataUrl);
+      messageAttachments.push({
+        id,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        ...(compactPreview ? { previewDataUrl: compactPreview } : {}),
+      });
+    }
+    return { uploadAttachments, messageAttachments };
+  } catch {
+    return null;
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readAssistantDetailRolePrompt(
+  assistant: EnvironmentThreadShell,
+  locale: UiLocale,
+): { readonly rolePrompt: string; readonly hasFullProfile: boolean } {
+  const detailState = appAtomRegistry.get(
+    environmentThreadStateAtom(assistant.environmentId, assistant.id),
+  );
+  if (AsyncResult.isSuccess(detailState)) {
+    const projection = Option.getOrNull(detailState.value.data);
+    const fullProfile = projection?.thread.assistantProfile;
+    if (fullProfile) {
+      return {
+        rolePrompt: buildAssistantRoomRolePrompt(fullProfile, locale),
+        hasFullProfile: true,
+      };
+    }
+  }
+  const summary = assistant.assistantProfile;
+  const presetInstructions = summary?.preset
+    ? assistantPresetText(summary.preset, locale === "zh-CN" ? "zh" : "en").instructions
+    : undefined;
+  return {
+    rolePrompt: buildAssistantRoomRolePrompt(
+      {
+        role: summary?.role,
+        instructions: presetInstructions,
+      },
+      locale,
+    ),
+    hasFullProfile: false,
+  };
+}
+
+function hydrateParticipantAssistantInstructions(params: {
+  readonly roomId: string;
+  readonly participantId: string;
+  readonly initialRolePrompt: string;
+  readonly assistant: EnvironmentThreadShell;
+  readonly locale: UiLocale;
+}): void {
+  const { roomId, participantId, initialRolePrompt, assistant, locale } = params;
+  const stateAtom = environmentThreadStateAtom(assistant.environmentId, assistant.id);
+  let settled = false;
+  let unsubscribe: (() => void) | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanup = () => {
+    if (settled) return;
+    settled = true;
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    unsubscribe?.();
+  };
+
+  unsubscribe = appAtomRegistry.subscribe(stateAtom, (nextState) => {
+    if (settled || !AsyncResult.isSuccess(nextState)) return;
+    const projection = Option.getOrNull(nextState.value.data);
+    const fullProfile = projection?.thread.assistantProfile;
+    if (!fullProfile) return;
+    const richPrompt = buildAssistantRoomRolePrompt(fullProfile, locale);
+    const liveMember = getGroupRoomsSnapshot()
+      .rooms.find((room) => room.id === roomId)
+      ?.participants.find((member) => member.id === participantId);
+    if (
+      liveMember &&
+      liveMember.rolePrompt === initialRolePrompt &&
+      richPrompt.length > 0 &&
+      richPrompt !== liveMember.rolePrompt
+    ) {
+      updateGroupRoomParticipant(roomId, participantId, { rolePrompt: richPrompt });
+    }
+    cleanup();
+  });
+
+  timeoutId = setTimeout(cleanup, 3000);
+}
+
+function formatParticipantEffortLabel(
+  options: readonly ProviderOptionSelection[] | undefined,
+): string | null {
+  if (!options || options.length === 0) return null;
+  const priorityIds = new Set([
+    "reasoningEffort",
+    "effort",
+    "thought_level",
+    "variant",
+    "thinking",
+  ]);
+  const primary = options.find((item) => priorityIds.has(item.id)) ?? options[0];
+  if (!primary) return null;
+  return typeof primary.value === "boolean"
+    ? `${primary.id}: ${primary.value ? "on" : "off"}`
+    : primary.value;
+}
+
+interface DiscussionContextMeta {
+  readonly topic: string;
+  readonly replies: readonly GroupRoomMessage[];
+  readonly hasRealSummary: boolean;
+}
+
+function buildDiscussionMetaMap(messages: readonly GroupRoomMessage[]): {
+  readonly byCompletionId: ReadonlyMap<string, DiscussionContextMeta>;
+  readonly topicBySummaryId: ReadonlyMap<string, string>;
+} {
+  const byCompletionId = new Map<string, DiscussionContextMeta>();
+  const topicBySummaryId = new Map<string, string>();
   let topic = "";
   let replies: GroupRoomMessage[] = [];
+  let hasRealSummary = false;
+
   for (const message of messages) {
     if (message.role === "user") {
       topic = message.text;
       replies = [];
-    } else if (message.role === "assistant" && message.status === "done" && message.text.trim()) {
+      hasRealSummary = false;
+    } else if (message.role === "assistant" && message.kind === "summary") {
+      hasRealSummary = true;
+      topicBySummaryId.set(message.id, topic);
+    } else if (
+      message.role === "assistant" &&
+      message.status === "done" &&
+      message.isPass !== true &&
+      message.text.trim().length > 0 &&
+      !isGroupRoomPassReply(message.text)
+    ) {
       replies.push(message);
     } else if (
       message.role === "system" &&
       (message.discussionCompleted ||
         (["en", "zh-CN"] as const).some(
-          (locale) =>
+          (loc) =>
             message.text ===
-            orchestratorRoomsText("System budget finished notice", { max: message.round }, locale),
+            orchestratorRoomsText("System budget finished notice", { max: message.round }, loc),
         ))
     ) {
       const finalRound = Math.max(0, ...replies.map((reply) => reply.round));
-      completions.set(message.id, {
+      byCompletionId.set(message.id, {
         topic,
         replies: replies.filter((reply) => reply.round === finalRound),
-      });
-      replies = [];
-    }
-  }
-  return completions;
-}
-
-const ROUND_BUDGET_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
-
-function shortModelName(raw: string | null | undefined): string {
-  return humanizeModelSlug(raw) ?? "";
-}
-
-function buildModelCatalogOptions(
-  project: EnvironmentProject | null,
-  serverConfig: ServerConfig | undefined,
-): readonly ModelCatalogOption[] {
-  if (!project || !serverConfig) return [];
-  const entries = providerInstanceEntriesFor(
-    serverConfig.providers,
-    serverConfig.settings ?? DEFAULT_SERVER_SETTINGS,
-    project.id,
-  );
-  const options: ModelCatalogOption[] = [];
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    if (!entry.enabled || !entry.isAvailable) continue;
-    const ready = isProviderInstancePickerReady(entry);
-    for (const model of entry.models) {
-      const key = `${entry.instanceId}::${model.slug}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      options.push({
-        key,
-        providerInstanceId: entry.instanceId,
-        providerName: entry.displayName,
-        model: model.slug,
-        modelName: model.name || shortModelName(model.slug),
-        ready,
+        hasRealSummary,
       });
     }
   }
-  return options;
-}
-
-function suggestInitialParticipants(
-  catalog: readonly ModelCatalogOption[],
-): readonly Omit<GroupRoomParticipant, "id">[] {
-  if (catalog.length === 0) return [];
-  const readyFirst = [
-    ...catalog.filter((item) => item.ready),
-    ...catalog.filter((item) => !item.ready),
-  ];
-  const picked: ModelCatalogOption[] = [];
-  const seenProviders = new Set<string>();
-
-  for (const option of readyFirst) {
-    if (picked.length >= 2) break;
-    if (seenProviders.has(option.providerInstanceId)) continue;
-    seenProviders.add(option.providerInstanceId);
-    picked.push(option);
-  }
-  for (const option of readyFirst) {
-    if (picked.length >= 2) break;
-    if (picked.some((existing) => existing.key === option.key)) continue;
-    picked.push(option);
-  }
-
-  return picked.map((option, index) => {
-    const baseName = option.providerName.trim() || shortModelName(option.model);
-    const name =
-      picked.filter((item) => item.providerName === option.providerName).length > 1
-        ? `${baseName} (${shortModelName(option.model)})`
-        : baseName;
-    const handle = normalizeParticipantHandle(
-      picked.length > 1 && index > 0 && baseName === picked[0]!.providerName
-        ? `${baseName}-${index + 1}`
-        : baseName,
-      `model-${index + 1}`,
-    );
-    return {
-      name,
-      handle,
-      providerInstanceId: option.providerInstanceId,
-      model: option.model,
-      rolePrompt: "",
-    };
-  });
+  return { byCompletionId, topicBySummaryId };
 }
 
 function statusBadgeMeta(status: GroupRoomMessageStatus): {
@@ -508,27 +728,34 @@ function GroupRoomInlinePendingRequests({
   );
 }
 
+interface MentionOptionItem {
+  readonly key: string;
+  readonly token: string;
+  readonly label: string;
+  readonly secondary?: string | undefined;
+  readonly member?: GroupRoomParticipant | undefined;
+}
+
 export function GroupChatRoomsPage() {
   return <GroupChatRoomsContent />;
 }
 
-export function GroupChatRoomsContent({ secondary = false }: { secondary?: boolean } = {}) {
+function GroupChatRoomsContent() {
   const assistantText = useAssistantText();
   const { t, locale } = useOrchestratorRoomsText();
   const navigate = useNavigate();
   const { handleNewThread } = useHandleNewThread();
   const navigateToMainApp = useNavigateToMainApp();
   const roomsState = useGroupChatRoomsState();
+  const showParticipantsPanel = useGroupRoomParticipantsPanelOpen();
+  const storageError = useGroupRoomsStorageError();
   const activeRoomRun = useGroupRoomRunSnapshot(roomsState.activeRoomId);
   const projects = useProjects();
   const threads = useQuietThreadShells();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
 
-  const [showParticipantsPanel, setShowParticipantsPanel] = useState(false);
   const [roomOptionsOpen, setRoomOptionsOpen] = useState(false);
-  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
   const [roomPendingDelete, setRoomPendingDelete] = useState<GroupChatRoom | null>(null);
   const [confirmClearMessages, setConfirmClearMessages] = useState(false);
 
@@ -537,27 +764,27 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
   const [memberName, setMemberName] = useState("");
   const [memberHandle, setMemberHandle] = useState("");
   const [memberModelKey, setMemberModelKey] = useState("");
+  const [memberModelOptions, setMemberModelOptions] = useState<
+    readonly ProviderOptionSelection[] | undefined
+  >(undefined);
   const [memberRolePrompt, setMemberRolePrompt] = useState("");
 
-  // Discussion composer state
-  const [composerDraft, setComposerDraft] = useState({
-    roomId: roomsState.activeRoomId,
-    text: "",
-    files: [] as File[],
-  });
-  if (composerDraft.roomId !== roomsState.activeRoomId)
-    setComposerDraft({ roomId: roomsState.activeRoomId, text: "", files: [] });
-  const composerText = composerDraft.text;
-  const files = composerDraft.files;
-  const setComposerText = (next: string | ((previous: string) => string)) =>
-    setComposerDraft((draft) => ({
-      ...draft,
-      text: typeof next === "function" ? next(draft.text) : next,
-    }));
+  // Per-room composer drafts (survives switching between rooms)
+  const [draftsByRoomId, setDraftsByRoomId] = useState<Record<string, RoomComposerDraft>>({});
   const [preparingFiles, setPreparingFiles] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
-
   const composerContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // @mention autocomplete state
+  const [mentionCaretPos, setMentionCaretPos] = useState<number | null>(null);
+  const [mentionDismissedStart, setMentionDismissedStart] = useState<number | null>(null);
+  const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
+
+  // Smart auto-scroll to bottom
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const isPinnedToBottomRef = useRef(true);
+  const lastScrolledRoomIdRef = useRef<string | null>(null);
+  const [scrollUpRoomId, setScrollUpRoomId] = useState<string | null>(null);
 
   const connectedSet = new Set<EnvironmentId>(connectedEnvironmentIds);
   const liveProjects = projects.filter((project) => project.archivedAt == null);
@@ -580,6 +807,32 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     roomsState.rooms.find((room) => room.id === roomsState.activeRoomId) ??
     roomsState.rooms[0] ??
     null;
+  const activeRoomId = activeRoom?.id ?? null;
+
+  const currentDraft =
+    activeRoomId !== null
+      ? (draftsByRoomId[activeRoomId] ?? EMPTY_COMPOSER_DRAFT)
+      : EMPTY_COMPOSER_DRAFT;
+  const composerText = currentDraft.text;
+  const files = currentDraft.files;
+
+  const updateRoomDraft = (
+    roomId: string | null,
+    updater: (draft: RoomComposerDraft) => RoomComposerDraft,
+  ) => {
+    if (roomId === null) return;
+    setDraftsByRoomId((prev) => ({
+      ...prev,
+      [roomId]: updater(prev[roomId] ?? EMPTY_COMPOSER_DRAFT),
+    }));
+  };
+
+  const setComposerText = (next: string | ((previous: string) => string)) => {
+    updateRoomDraft(activeRoomId, (draft) => ({
+      ...draft,
+      text: typeof next === "function" ? next(draft.text) : next,
+    }));
+  };
 
   const activeProject =
     activeRoom && activeRoom.projectKey.length > 0
@@ -598,6 +851,9 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     memberModelKey.length > 0 && modelCatalog.some((option) => option.key === memberModelKey)
       ? memberModelKey
       : (modelCatalog[0]?.key ?? "");
+  const selectedModelOption: ModelCatalogOption | undefined = modelCatalog.find(
+    (option) => option.key === effectiveSelectedModelKey,
+  );
 
   const isActiveRoomRunning = activeRoom !== null && activeRoomRun.isRunning;
   const speakingParticipants = new Set(
@@ -605,12 +861,12 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
       .filter((message) => message.role === "assistant" && message.status === "streaming")
       .map((message) => message.participantId),
   );
-  const discussionCompletions = roomDiscussionCompletions(activeRoom?.messages ?? []);
+  const discussionMeta = buildDiscussionMetaMap(activeRoom?.messages ?? []);
   const currentRound = activeRoomRun.currentRound;
   const stoppingAll = activeRoomRun.stopping;
   const liveReplyByMessageId = activeRoomRun.liveReplyByMessageId;
   const pendingRequestsByMessageId = activeRoomRun.pendingRequestsByMessageId;
-  const activeRoomId = activeRoom?.id ?? null;
+
   const activeRoomHasStaleInProgress =
     activeRoom !== null &&
     !isActiveRoomRunning &&
@@ -620,29 +876,77 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles stale persisted streaming messages against server thread projections after a page reload
   useEffect(() => {
-    if (secondary || activeRoomId === null || !activeRoomHasStaleInProgress) return;
+    if (activeRoomId === null || !activeRoomHasStaleInProgress) return;
     reconcileGroupRoomAfterReload(activeRoomId, locale);
-  }, [activeRoomHasStaleInProgress, activeRoomId, locale, secondary]);
+  }, [activeRoomHasStaleInProgress, activeRoomId, locale]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the room composer in the unified focused composer registry so quick prompts and references land here
   useEffect(() => {
-    if (secondary || activeRoomId === null) return;
+    if (activeRoomId === null) return;
     const targetId = `rooms:${activeRoomId}`;
     return registerActiveComposerTarget({
       id: targetId,
       kind: "rooms",
       insertText: (snippet) => {
-        setComposerDraft((draft) => ({
-          ...draft,
-          text: appendComposerSnippet(draft.text, snippet),
-        }));
+        setDraftsByRoomId((prev) => {
+          const current = prev[activeRoomId] ?? EMPTY_COMPOSER_DRAFT;
+          return {
+            ...prev,
+            [activeRoomId]: {
+              ...current,
+              text: appendComposerSnippet(current.text, snippet),
+            },
+          };
+        });
         return true;
       },
       focus: () => {
         composerContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
       },
     });
-  }, [activeRoomId, secondary]);
+  }, [activeRoomId]);
+
+  const showScrollToBottom = activeRoomId !== null && scrollUpRoomId === activeRoomId;
+  const timelineMessageCount = activeRoom?.messages.length ?? 0;
+  let streamingCharsTotal = 0;
+  for (const text of Object.values(liveReplyByMessageId)) {
+    streamingCharsTotal += text.length;
+  }
+  const scrollSyncToken = `${activeRoomId ?? ""}:${timelineMessageCount}:${streamingCharsTotal}`;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes DOM scrollTop with incoming messages and room switches when pinned to bottom
+  useEffect(() => {
+    const el = timelineScrollRef.current;
+    if (!el || scrollSyncToken.length === 0) return;
+    if (lastScrolledRoomIdRef.current !== activeRoomId) {
+      lastScrolledRoomIdRef.current = activeRoomId;
+      isPinnedToBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (isPinnedToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeRoomId, scrollSyncToken]);
+
+  const handleTimelineScroll = () => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const pinned = distanceFromBottom <= SCROLL_PIN_THRESHOLD_PX;
+    isPinnedToBottomRef.current = pinned;
+    setScrollUpRoomId(pinned ? null : activeRoomId);
+  };
+
+  const scrollTimelineToBottom = () => {
+    const el = timelineScrollRef.current;
+    isPinnedToBottomRef.current = true;
+    setScrollUpRoomId(null);
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  };
+
   const anyMemberThreadRunning =
     activeRoom !== null &&
     collectRunningGroupRoomThreads(activeRoom, (ref) =>
@@ -675,81 +979,24 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     setMemberName("");
     setMemberHandle("");
     setMemberModelKey("");
+    setMemberModelOptions(undefined);
     setMemberRolePrompt("");
   };
 
   const handleCreateRoom = () => {
-    const project = defaultProject;
-    const projectKey = project ? `${project.environmentId}:${project.id}` : "";
-    const catalog = project
-      ? buildModelCatalogOptions(project, serverConfigsByEnv.get(project.environmentId))
-      : [];
-    const initialMembers = suggestInitialParticipants(catalog);
-    const created = createGroupRoom({
-      name: t("Default room name", { index: roomsState.rooms.length + 1 }),
-      projectKey,
-      mode: "parallel",
-      maxRounds: GROUP_ROOM_DEFAULT_ROUNDS,
-      participants: initialMembers,
+    const created = createDefaultGroupRoom({
+      defaultProject,
+      serverConfigsByEnv,
+      roomName: t("Default room name", { index: roomsState.rooms.length + 1 }),
     });
     if (created) {
-      setShowParticipantsPanel(true);
       resetMemberForm();
     }
   };
 
-  const handleStartRename = (room: GroupChatRoom) => {
-    setRenamingRoomId(room.id);
-    setRenameDraft(room.name);
-  };
-
-  const handleCommitRename = () => {
-    if (!renamingRoomId) return;
-    const trimmed = renameDraft.trim();
-    if (trimmed.length > 0) {
-      updateGroupRoom(renamingRoomId, { name: trimmed });
-    }
-    setRenamingRoomId(null);
-    setRenameDraft("");
-  };
-
-  const handleConfirmDeleteRoom = () => {
-    if (!roomPendingDelete) return;
-    const roomId = roomPendingDelete.id;
-    const orphanedThreadRefs = collectOrphanedGroupRoomThreadRefs(
-      getGroupRoomsSnapshot().rooms,
-      roomId,
-    );
-    void stopGroupRoomRun(roomId, {
-      appendAbortNotice: false,
-      resetAfterStop: true,
-    }).then(() => {
-      for (const ref of orphanedThreadRefs) {
-        const envId = ref.environmentId as EnvironmentId;
-        if (
-          !connectedSet.has(envId) ||
-          !readEnvironmentScope(envId, AuthOrchestrationOperateScope)
-        ) {
-          continue;
-        }
-        void runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.delete,
-          {
-            environmentId: envId,
-            input: { threadId: ref.threadId as ThreadId },
-          },
-          { reportFailure: false },
-        ).catch(() => undefined);
-      }
-    });
-    deleteGroupRoom(roomId);
-    setRoomPendingDelete(null);
-    resetMemberForm();
-  };
-
   const handleSelectModelForMember = (nextKey: string) => {
     setMemberModelKey(nextKey);
+    setMemberModelOptions(undefined);
     const matched = modelCatalog.find((option) => option.key === nextKey);
     if (!matched) return;
     if (memberName.trim().length === 0) {
@@ -765,12 +1012,13 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     setMemberName(member.name);
     setMemberHandle(member.handle);
     setMemberModelKey(`${member.providerInstanceId}::${member.model}`);
+    setMemberModelOptions(member.modelOptions);
     setMemberRolePrompt(member.rolePrompt);
   };
 
   const handleSubmitParticipant = () => {
     if (!activeRoom) return;
-    const picked = modelCatalog.find((option) => option.key === effectiveSelectedModelKey);
+    const picked = selectedModelOption;
     if (!picked) {
       toastManager.add({
         type: "warning",
@@ -787,6 +1035,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
         handle: finalHandle,
         providerInstanceId: picked.providerInstanceId,
         model: picked.model,
+        modelOptions: memberModelOptions ?? null,
         rolePrompt: memberRolePrompt,
       });
       if (updated) {
@@ -813,6 +1062,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
       handle: finalHandle,
       providerInstanceId: picked.providerInstanceId,
       model: picked.model,
+      modelOptions: memberModelOptions,
       rolePrompt: memberRolePrompt,
     });
     if (added) {
@@ -839,12 +1089,68 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     }
   };
 
+  const handleAddAssistantParticipant = (assistant: EnvironmentThreadShell) => {
+    if (!activeRoom) return;
+    const profile = assistant.assistantProfile;
+    if (!profile) return;
+    const { rolePrompt, hasFullProfile } = readAssistantDetailRolePrompt(assistant, locale);
+    const added = addGroupRoomParticipant(activeRoom.id, {
+      name: assistant.title,
+      handle: normalizeParticipantHandle(assistant.title),
+      providerInstanceId: assistant.modelSelection.instanceId,
+      model: assistant.modelSelection.model,
+      modelOptions: assistant.modelSelection.options,
+      assistantRef: {
+        environmentId: assistant.environmentId,
+        threadId: assistant.id,
+      },
+      rolePrompt,
+    });
+    if (added && !hasFullProfile) {
+      hydrateParticipantAssistantInstructions({
+        roomId: activeRoom.id,
+        participantId: added.id,
+        initialRolePrompt: added.rolePrompt,
+        assistant,
+        locale,
+      });
+    }
+  };
+
   const handleInsertMention = (token: string) => {
     setComposerText((prev) => {
       const needsSpace = prev.length > 0 && !/\s$/.test(prev);
       return `${prev}${needsSpace ? " " : ""}@${token} `;
     });
+    setMentionCaretPos(null);
     composerContainerRef.current?.querySelector("textarea")?.focus();
+  };
+
+  const handleAttachFiles = async (rawFiles: readonly File[]) => {
+    if (activeRoomId === null || rawFiles.length === 0) return;
+    const targetRoomId = activeRoomId;
+    setPreparingFiles(true);
+    const { accepted, rejectedCount } = await prepareDraftImageFiles(rawFiles);
+    setPreparingFiles(false);
+    if (rejectedCount > 0) {
+      toastManager.add({ type: "error", title: t("Could not attach images") });
+    }
+    if (accepted.length === 0) return;
+    updateRoomDraft(targetRoomId, (draft) => {
+      const bySignature = new Map<string, RoomDraftImageFile>();
+      for (const existing of draft.files) {
+        bySignature.set(existing.signature, existing);
+      }
+      for (const incoming of accepted) {
+        if (!bySignature.has(incoming.signature)) {
+          bySignature.set(incoming.signature, incoming);
+        }
+      }
+      return {
+        ...draft,
+        files: [...bySignature.values()].slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+      };
+    });
   };
 
   const handleStopAll = async () => {
@@ -860,54 +1166,75 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
     });
   };
 
-  const handleSendRoomMessage = async (repeat?: string) => {
-    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
-    const trimmed = (repeat ?? composerText).trim();
-    if (trimmed.length === 0) return;
+  const assistantForMember = (member: GroupRoomParticipant | undefined) => {
+    const ref = member?.assistantRef;
+    return ref ? threadShellByKey.get(`${ref.environmentId}:${ref.threadId}`) : undefined;
+  };
+  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
+    const profile = assistantForMember(member)?.assistantProfile;
+    return profile?.avatarPreset ?? profile?.preset;
+  };
+  const roomHost = activeRoom?.participants.find(
+    (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
+  );
+  const isRoomHost = (id: string | undefined) => roomHost !== undefined && roomHost.id === id;
 
-    if (activeRoom.participants.length === 0) {
+  const resolveEligibleParticipants = (room: GroupChatRoom): readonly GroupRoomParticipant[] =>
+    room.participants.filter((member) => {
+      if (!member.assistantRef) return true;
+      const assistant = threadShellByKey.get(
+        `${member.assistantRef.environmentId}:${member.assistantRef.threadId}`,
+      );
+      return (
+        assistant?.assistantProfile !== undefined &&
+        assistant.assistantProfile.allowDelegation !== false &&
+        !assistant.archivedAt
+      );
+    });
+
+  const validateRoomDispatchable = (room: GroupChatRoom): EnvironmentProject | null => {
+    if (room.participants.length === 0) {
       toastManager.add({
         type: "warning",
         title: t("At least one participant required"),
       });
-      return;
+      return null;
     }
-
-    const parsedProject = parseRoomProjectKey(activeRoom.projectKey);
-    const project = parsedProject ? (projectByKey.get(activeRoom.projectKey) ?? null) : null;
+    const parsedProject = parseRoomProjectKey(room.projectKey);
+    const project = parsedProject ? (projectByKey.get(room.projectKey) ?? null) : null;
     if (!project) {
       toastManager.add({
         type: "warning",
         title: t("Room project required"),
       });
-      return;
+      return null;
     }
     if (!connectedSet.has(project.environmentId)) {
       toastManager.add({
         type: "warning",
         title: t("Send failed offline"),
       });
-      return;
+      return null;
     }
     if (!readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope)) {
       toastManager.add({
         type: "warning",
         title: t("Room no operate scope"),
       });
-      return;
+      return null;
     }
+    return project;
+  };
 
-    const eligibleParticipants = activeRoom.participants.filter((member) => {
-      if (!member.assistantRef) return true;
-      const assistant = threadShellByKey.get(
-        member.assistantRef.environmentId + ":" + member.assistantRef.threadId,
-      );
-      return (
-        assistant?.assistantProfile &&
-        assistant.assistantProfile.allowDelegation !== false &&
-        !assistant.archivedAt
-      );
-    });
+  const handleSendRoomMessage = async () => {
+    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
+    const trimmed = composerText.trim();
+    if (trimmed.length === 0) return;
+
+    const project = validateRoomDispatchable(activeRoom);
+    if (!project) return;
+
+    const eligibleParticipants = resolveEligibleParticipants(activeRoom);
     const targetParticipants = resolveMentionedParticipants(
       trimmed,
       activeRoom.participants,
@@ -917,38 +1244,172 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
       return;
     }
 
-    let attachments: UploadChatImageAttachment[] = [];
-    if (!repeat && files.length > 0) {
+    let uploadAttachments: readonly UploadChatImageAttachment[] = [];
+    let messageAttachments: readonly GroupRoomMessageAttachment[] = [];
+    if (files.length > 0) {
       setPreparingFiles(true);
-      try {
-        attachments = await Promise.all(
-          files.map(async (file) => ({
-            type: "image",
-            id: ChatAttachmentId.make(randomUUID()),
-            name: file.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            dataUrl: await readFileAsDataUrl(file),
-          })),
-        );
-      } catch {
+      const prepared = await prepareUploadAndTimelineAttachments(files);
+      setPreparingFiles(false);
+      if (prepared === null) {
         toastManager.add({ type: "error", title: t("Could not attach images") });
-        setPreparingFiles(false);
         return;
       }
-      setPreparingFiles(false);
       if (getGroupRoomsSnapshot().activeRoomId !== activeRoom.id) return;
+      uploadAttachments = prepared.uploadAttachments;
+      messageAttachments = prepared.messageAttachments;
     }
-    if (!repeat) setComposerDraft({ roomId: roomsState.activeRoomId, text: "", files: [] });
+
+    updateRoomDraft(activeRoom.id, () => EMPTY_COMPOSER_DRAFT);
+    setMentionCaretPos(null);
+    isPinnedToBottomRef.current = true;
+    setScrollUpRoomId(null);
+
     void startGroupRoomRun({
-      room: repeat ? { ...activeRoom, maxRounds: 1 } : activeRoom,
+      room: activeRoom,
       project,
-      ...(repeat ? { maxRounds: 1 } : {}),
       userMessage: trimmed,
-      attachments,
+      attachments: uploadAttachments,
+      messageAttachments,
       targetParticipants,
+      hostParticipantId: roomHost?.id,
       locale,
     });
+  };
+
+  const handleContinueDiscussion = () => {
+    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
+    const latestTopic = activeRoom.messages.findLast((message) => message.role === "user");
+    if (!latestTopic?.text.trim()) {
+      composerContainerRef.current?.querySelector("textarea")?.focus();
+      return;
+    }
+    const project = validateRoomDispatchable(activeRoom);
+    if (!project) return;
+
+    const eligibleParticipants = resolveEligibleParticipants(activeRoom);
+    const targetParticipants = resolveMentionedParticipants(
+      latestTopic.text,
+      activeRoom.participants,
+    ).filter((member) => eligibleParticipants.includes(member));
+    if (targetParticipants.length === 0) {
+      toastManager.add({ type: "warning", title: t("No available room members") });
+      return;
+    }
+
+    isPinnedToBottomRef.current = true;
+    setScrollUpRoomId(null);
+
+    void continueGroupRoomRun({
+      room: activeRoom,
+      project,
+      targetParticipants,
+      hostParticipantId: roomHost?.id,
+      locale,
+    });
+  };
+
+  const handleRetryMessage = (messageId: string) => {
+    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
+    const project = validateRoomDispatchable(activeRoom);
+    if (!project) return;
+    void retryGroupRoomMessage({
+      room: activeRoom,
+      project,
+      messageId,
+      locale,
+    });
+  };
+
+  const handleGenerateSummary = (retryMessageId?: string) => {
+    if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
+    const project = validateRoomDispatchable(activeRoom);
+    if (!project) return;
+    isPinnedToBottomRef.current = true;
+    setScrollUpRoomId(null);
+    void summarizeGroupRoom({
+      room: activeRoom,
+      project,
+      hostParticipantId: roomHost?.id,
+      retryMessageId,
+      locale,
+    });
+  };
+
+  const handleCopySummaryMarkdown = async (markdown: string) => {
+    const copied = await copyTextToClipboard(markdown);
+    toastManager.add({
+      type: copied ? "success" : "error",
+      title: copied ? t("Summary copied toast") : t("Copy failed"),
+    });
+  };
+
+  const handleCreateTaskFromConclusion = (topic: string, conclusions: string) => {
+    if (!activeRoom || !activeProject) return;
+    void handleNewThread(scopeProjectRef(activeProject.environmentId, activeProject.id), {
+      forceNew: true,
+      prompt: t("Room task prompt", {
+        room: activeRoom.name,
+        topic,
+        conclusions,
+      }),
+    });
+  };
+
+  // @mention autocomplete derivation
+  const activeMentionQuery =
+    !isActiveRoomRunning && mentionCaretPos !== null
+      ? findActiveMentionQuery(composerText, mentionCaretPos)
+      : null;
+  const isMentionDismissed =
+    activeMentionQuery !== null && mentionDismissedStart === activeMentionQuery.start;
+  const mentionOptions: readonly MentionOptionItem[] = (() => {
+    if (!activeRoom || activeMentionQuery === null || isMentionDismissed) return [];
+    const q = activeMentionQuery.query.toLowerCase();
+    const candidates: MentionOptionItem[] = [];
+    if (q.length === 0 || GROUP_ROOM_ALL_MENTION_TOKENS.some((token) => token.includes(q))) {
+      candidates.push({
+        key: "__all__",
+        token: "all",
+        label: t("Mention all"),
+      });
+    }
+    for (const member of activeRoom.participants) {
+      if (
+        q.length === 0 ||
+        member.handle.toLowerCase().includes(q) ||
+        member.name.toLowerCase().includes(q)
+      ) {
+        candidates.push({
+          key: member.id,
+          token: member.handle,
+          label: member.name,
+          secondary: `@${member.handle}`,
+          member,
+        });
+      }
+    }
+    return candidates;
+  })();
+  const clampedMentionIndex =
+    mentionOptions.length > 0
+      ? ((mentionSelectedIndex % mentionOptions.length) + mentionOptions.length) %
+        mentionOptions.length
+      : 0;
+
+  const applyMentionOption = (option: MentionOptionItem) => {
+    if (!activeMentionQuery) return;
+    const applied = applyMentionSuggestion(composerText, activeMentionQuery, option.token);
+    setComposerText(applied.text);
+    setMentionCaretPos(null);
+    setMentionDismissedStart(null);
+    setMentionSelectedIndex(0);
+    const textarea = composerContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+    if (textarea) {
+      textarea.focus();
+      requestAnimationFrame(() => {
+        textarea.setSelectionRange(applied.caretPosition, applied.caretPosition);
+      });
+    }
   };
 
   const effectiveMaxRounds = activeRoom
@@ -969,193 +1430,18 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
             ),
         )
       : [];
-  const assistantForMember = (member: GroupRoomParticipant | undefined) => {
-    const ref = member?.assistantRef;
-    return ref ? threadShellByKey.get(ref.environmentId + ":" + ref.threadId) : undefined;
-  };
-  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
-    const profile = assistantForMember(member)?.assistantProfile;
-    return profile?.avatarPreset ?? profile?.preset;
-  };
-  const roomHost = activeRoom?.participants.find(
-    (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
-  );
-  const isRoomHost = (id: string | undefined) => roomHost !== undefined && roomHost.id === id;
 
   const latestDiscussion = activeRoom?.messages.findLast((message) => message.role === "user");
   const lastCompletion = activeRoom?.messages.findLast((message) =>
-    discussionCompletions.has(message.id),
+    discussionMeta.byCompletionId.has(message.id),
   );
   const summarized =
     !isActiveRoomRunning &&
     lastCompletion !== undefined &&
     lastCompletion.createdAt >= (latestDiscussion?.createdAt ?? "");
   const roundsRun = isActiveRoomRunning ? currentRound : (lastCompletion?.round ?? 0);
-  const roomsList = (
-    <aside
-      aria-label={t("Rooms sidebar title")}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
-        <span className="text-xs font-semibold text-foreground">
-          {t("Rooms sidebar title")}{" "}
-          <span className="font-normal text-muted-foreground">{roomsState.rooms.length}</span>
-        </span>
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={t("New room")}
-          onClick={handleCreateRoom}
-        >
-          <PlusIcon />
-        </Button>
-      </div>
+  const activeExecutionMode: GroupRoomExecutionMode = activeRoom?.executionMode ?? "readonly";
 
-      {roomsState.rooms.length > 0 ? (
-        <ul className="grid gap-0.5 px-2">
-          {roomsState.rooms.map((room) => {
-            const selected = activeRoom?.id === room.id;
-            const isRenaming = renamingRoomId === room.id;
-            const roomProject = projectByKey.get(room.projectKey);
-            const completed = room.messages.at(-1)?.discussionCompleted === true;
-            const running = room.messages.some((message) => message.status === "streaming");
-            return (
-              <li
-                key={room.id}
-                className={cn(
-                  "group flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1.25 transition-colors",
-                  selected
-                    ? "border-border bg-accent/70 text-foreground"
-                    : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
-                )}
-              >
-                {isRenaming ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1">
-                    <Input
-                      size="compact"
-                      value={renameDraft}
-                      onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") handleCommitRename();
-                        if (event.key === "Escape") setRenamingRoomId(null);
-                      }}
-                      aria-label={t("Room name")}
-                    />
-                    <Button
-                      size="icon-micro"
-                      variant="ghost"
-                      aria-label={t("Save")}
-                      onClick={handleCommitRename}
-                    >
-                      <CheckIcon aria-hidden />
-                    </Button>
-                    <Button
-                      size="icon-micro"
-                      variant="ghost-muted"
-                      aria-label={t("Cancel")}
-                      onClick={() => setRenamingRoomId(null)}
-                    >
-                      <XIcon aria-hidden />
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <span className="relative grid size-5.5 shrink-0 place-items-center rounded-full">
-                      <StarIcon className="size-3.5 text-warning-foreground" aria-hidden />
-                      <AgentStatusRing status={running ? "running" : "idle"} />
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveGroupRoom(room.id);
-                        resetMemberForm();
-                      }}
-                      className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
-                    >
-                      <span className="block truncate text-xs font-semibold text-foreground">
-                        {room.name}
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        {t("Participants count", { count: room.participants.length })} ·{" "}
-                        {completed
-                          ? assistantText("Summarized")
-                          : (roomProject?.title ?? t("Select project"))}
-                      </span>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                      <SharedTooltipTrigger
-                        label={t("Rename room")}
-                        render={
-                          <Button
-                            size="icon-micro"
-                            variant="ghost-muted"
-                            aria-label={t("Rename room")}
-                            onClick={() => handleStartRename(room)}
-                          >
-                            <PencilIcon aria-hidden />
-                          </Button>
-                        }
-                      />
-                      <SharedTooltipTrigger
-                        label={t("Delete room")}
-                        render={
-                          <Button
-                            size="icon-micro"
-                            variant="ghost-destructive"
-                            aria-label={t("Delete room")}
-                            onClick={() => setRoomPendingDelete(room)}
-                          >
-                            <Trash2Icon aria-hidden />
-                          </Button>
-                        }
-                      />
-                    </div>
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {activeRoom ? (
-        <div className="px-2 pt-2">
-          <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-            {t("Room members count", { count: activeRoom.participants.length })}
-          </h2>
-          {activeRoom.participants.map((member) => (
-            <div key={member.id} className="flex items-center gap-2.5 px-2 py-1.25">
-              <AssistantAvatar
-                preset={roomMemberAvatar(member)}
-                seed={member.id}
-                size="sm"
-                statusRing={speakingParticipants.has(member.id) ? "running" : "idle"}
-                className="size-5.5"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex justify-between gap-1">
-                  <span className="truncate text-stardust-body font-medium">{member.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {t(
-                      speakingParticipants.has(member.id)
-                        ? "Member speaking"
-                        : isRoomHost(member.id)
-                          ? "Room host"
-                          : "Member idle",
-                    )}
-                  </span>
-                </div>
-                <p className="truncate text-xs text-muted-foreground">
-                  {shortModelName(member.model)}
-                  {member.rolePrompt ? " · " + member.rolePrompt : ""}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </aside>
-  );
   const roundPicker = activeRoom ? (
     <Select
       value={String(effectiveMaxRounds)}
@@ -1178,88 +1464,6 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
       </SelectPopup>
     </Select>
   ) : null;
-  const confirmations = (
-    <>
-      {/* Delete room confirmation dialog */}
-      <AlertDialog
-        open={roomPendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setRoomPendingDelete(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete room confirm title", { name: roomPendingDelete?.name ?? "" })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{t("Delete room confirm description")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
-            <Button variant="destructive" onClick={handleConfirmDeleteRoom}>
-              {t("Confirm delete")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-
-      {/* Clear timeline confirmation dialog */}
-      <AlertDialog open={confirmClearMessages} onOpenChange={setConfirmClearMessages}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Clear timeline confirm title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("Clear timeline confirm description")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
-            <Button
-              variant="destructive"
-              onClick={() => {
-                if (activeRoom) {
-                  clearGroupRoomMessages(activeRoom.id);
-                  resetIdleGroupRoomRun(activeRoom.id);
-                }
-                setConfirmClearMessages(false);
-              }}
-            >
-              {t("Clear timeline")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-    </>
-  );
-  if (secondary)
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
-          <Link to="/bots" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
-            {assistantText("All")}
-          </Link>
-          <Link
-            to="/bots"
-            search={{ assistantOnly: true }}
-            className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
-          >
-            {assistantText("Assistant")}
-          </Link>
-          <span aria-current="page" className="rounded-full bg-muted px-2 py-1 font-medium">
-            {assistantText("Rooms filter")}
-          </span>
-          <Link
-            to="/bots"
-            search={{ delegated: true }}
-            className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
-          >
-            {assistantText("Tasks filter")}
-          </Link>
-        </div>
-        {roomsList}
-        {confirmations}
-      </div>
-    );
 
   return (
     <SidebarInset className="h-full min-h-0 overflow-hidden overscroll-y-none">
@@ -1274,6 +1478,24 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
           tags={
             activeRoom ? (
               <>
+                <SharedTooltipTrigger
+                  label={
+                    activeExecutionMode === "readonly"
+                      ? t("Execution mode readonly hint")
+                      : t("Execution mode collaborative hint")
+                  }
+                  render={
+                    <Badge
+                      size="sm"
+                      variant={activeExecutionMode === "readonly" ? "secondary" : "warning"}
+                    >
+                      <ShieldCheckIcon aria-hidden className="size-3" />
+                      {activeExecutionMode === "readonly"
+                        ? t("Execution mode readonly")
+                        : t("Execution mode collaborative")}
+                    </Badge>
+                  }
+                />
                 {summarized ? (
                   <Badge size="sm" variant="success">
                     {assistantText("Summarized")}
@@ -1302,14 +1524,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                     {t(stoppingAll ? "Stopping all" : "Stop all")}
                   </Button>
                 ) : (
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    onClick={() => {
-                      if (latestDiscussion?.text) void handleSendRoomMessage(latestDiscussion.text);
-                      else composerContainerRef.current?.querySelector("textarea")?.focus();
-                    }}
-                  >
+                  <Button size="xs" variant="ghost-muted" onClick={handleContinueDiscussion}>
                     {t("Continue discussion")}
                   </Button>
                 )}
@@ -1317,7 +1532,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                   size="xs"
                   variant="ghost-muted"
                   aria-expanded={showParticipantsPanel}
-                  onClick={() => setShowParticipantsPanel(!showParticipantsPanel)}
+                  onClick={() => setGroupRoomParticipantsPanelOpen(!showParticipantsPanel)}
                 >
                   {t(showParticipantsPanel ? "Hide participants" : "Add participant")}
                 </Button>
@@ -1330,93 +1545,149 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                     <Settings2Icon />
                   </PopoverTrigger>
                   <PopoverPopup align="end" width="sm" padding="compact">
-                    {/* Project selector */}
-                    <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
-                      <Select
-                        value={activeRoom.projectKey}
-                        onValueChange={(value) => {
-                          if (typeof value === "string") {
-                            updateGroupRoom(activeRoom.id, { projectKey: value });
-                            resetMemberForm();
-                          }
-                        }}
-                        disabled={isActiveRoomRunning || liveProjects.length === 0}
-                      >
-                        <SelectTrigger
-                          size="compact"
-                          className="w-full min-w-0"
-                          aria-label={t("Room project")}
+                    <div className="flex flex-col gap-2">
+                      {/* Project selector */}
+                      <div className="min-w-0">
+                        <Select
+                          value={activeRoom.projectKey}
+                          onValueChange={(value) => {
+                            if (typeof value === "string") {
+                              updateGroupRoom(activeRoom.id, { projectKey: value });
+                              resetMemberForm();
+                            }
+                          }}
+                          disabled={isActiveRoomRunning || liveProjects.length === 0}
                         >
-                          <SelectValue>
-                            {activeProject ? activeProject.title : t("Select project")}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          {liveProjects.map((project) => {
-                            const key = `${project.environmentId}:${project.id}`;
-                            return (
-                              <SelectItem key={key} value={key}>
-                                {project.title}
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectPopup>
-                      </Select>
-                    </div>
+                          <SelectTrigger
+                            size="compact"
+                            className="w-full min-w-0"
+                            aria-label={t("Room project")}
+                          >
+                            <SelectValue>
+                              {activeProject ? activeProject.title : t("Select project")}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            {liveProjects.map((project) => {
+                              const key = `${project.environmentId}:${project.id}`;
+                              return (
+                                <SelectItem key={key} value={key}>
+                                  {project.title}
+                                </SelectItem>
+                              );
+                            })}
+                          </SelectPopup>
+                        </Select>
+                      </div>
 
-                    {/* Mode switch */}
-                    <div
-                      role="group"
-                      aria-label={t("Mode parallel")}
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
-                    >
-                      {(["parallel", "turn-based"] as readonly GroupRoomMode[]).map((mode) => {
-                        const active = activeRoom.mode === mode;
-                        return (
-                          <SharedTooltipTrigger
-                            key={mode}
-                            label={
-                              mode === "parallel"
-                                ? t("Mode parallel hint")
-                                : t("Mode turn-based hint")
-                            }
-                            render={
-                              <button
-                                type="button"
-                                disabled={isActiveRoomRunning}
-                                onClick={() => updateGroupRoom(activeRoom.id, { mode })}
-                                className={cn(
-                                  "min-h-7 min-w-0 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
-                                  active
-                                    ? "bg-accent text-foreground"
-                                    : "text-muted-foreground hover:text-foreground",
-                                )}
-                              >
-                                {mode === "parallel" ? t("Mode parallel") : t("Mode turn-based")}
-                              </button>
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      <Button size="xs" variant="ghost-muted" onClick={handleCreateRoom}>
-                        <PlusIcon />
-                        {t("New room")}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost-muted"
-                        disabled={!activeRoom.messages.length || isActiveRoomRunning}
-                        onClick={() => {
-                          setRoomOptionsOpen(false);
-                          setConfirmClearMessages(true);
-                        }}
+                      {/* Discussion mode switch */}
+                      <div
+                        role="group"
+                        aria-label={t("Mode parallel")}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
                       >
-                        <EraserIcon />
-                        {t("Clear timeline")}
-                      </Button>
+                        {(["parallel", "turn-based"] as readonly GroupRoomMode[]).map((mode) => {
+                          const active = activeRoom.mode === mode;
+                          return (
+                            <SharedTooltipTrigger
+                              key={mode}
+                              label={
+                                mode === "parallel"
+                                  ? t("Mode parallel hint")
+                                  : t("Mode turn-based hint")
+                              }
+                              render={
+                                <button
+                                  type="button"
+                                  disabled={isActiveRoomRunning}
+                                  onClick={() => updateGroupRoom(activeRoom.id, { mode })}
+                                  className={cn(
+                                    "min-h-7 flex-1 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
+                                    active
+                                      ? "bg-accent text-foreground"
+                                      : "text-muted-foreground hover:text-foreground",
+                                  )}
+                                >
+                                  {mode === "parallel" ? t("Mode parallel") : t("Mode turn-based")}
+                                </button>
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+
+                      {/* Safety / execution mode switch */}
+                      <div
+                        role="group"
+                        aria-label={t("Execution mode")}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
+                      >
+                        {(["readonly", "collaborative"] as readonly GroupRoomExecutionMode[]).map(
+                          (execMode) => {
+                            const active = activeExecutionMode === execMode;
+                            return (
+                              <SharedTooltipTrigger
+                                key={execMode}
+                                label={
+                                  execMode === "readonly"
+                                    ? t("Execution mode readonly hint")
+                                    : t("Execution mode collaborative hint")
+                                }
+                                render={
+                                  <button
+                                    type="button"
+                                    disabled={isActiveRoomRunning}
+                                    onClick={() =>
+                                      updateGroupRoom(activeRoom.id, { executionMode: execMode })
+                                    }
+                                    className={cn(
+                                      "min-h-7 flex-1 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
+                                      active
+                                        ? "bg-accent text-foreground"
+                                        : "text-muted-foreground hover:text-foreground",
+                                    )}
+                                  >
+                                    {execMode === "readonly"
+                                      ? t("Execution mode readonly")
+                                      : t("Execution mode collaborative")}
+                                  </button>
+                                }
+                              />
+                            );
+                          },
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        <Button size="xs" variant="ghost-muted" onClick={handleCreateRoom}>
+                          <PlusIcon />
+                          {t("New room")}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={!activeRoom.messages.length || isActiveRoomRunning}
+                          onClick={() => {
+                            setRoomOptionsOpen(false);
+                            setConfirmClearMessages(true);
+                          }}
+                        >
+                          <EraserIcon />
+                          {t("Clear timeline")}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="ghost-destructive"
+                          disabled={isActiveRoomRunning}
+                          onClick={() => {
+                            setRoomOptionsOpen(false);
+                            setRoomPendingDelete(activeRoom);
+                          }}
+                        >
+                          <Trash2Icon />
+                          {t("Delete room")}
+                        </Button>
+                      </div>
                     </div>
                   </PopoverPopup>
                 </Popover>
@@ -1437,7 +1708,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
               </div>
             </div>
           ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {activeRoom.participants.length > 0 ? (
                 <div
                   role="group"
@@ -1474,8 +1745,8 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                                 : "Member idle",
                           )}
                         </span>
-                        <span aria-hidden className="max-w-24 truncate">
-                          @
+                        <span aria-hidden className="max-w-24 truncate font-mono">
+                          @{member.handle}
                         </span>
                       </button>
                     );
@@ -1483,6 +1754,24 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                   <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground">
                     {t("Round progress", { max: effectiveMaxRounds, current: roundsRun })}
                   </span>
+                </div>
+              ) : null}
+
+              {/* Storage quota error notice */}
+              {storageError !== null ? (
+                <div
+                  role="alert"
+                  className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive sm:px-4"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {t("Storage quota exceeded title")} · {t("Storage quota exceeded hint")}
+                    </span>
+                  </div>
+                  <Button size="xs" variant="ghost" onClick={() => clearGroupRoomsStorageError()}>
+                    {t("Dismiss notice")}
+                  </Button>
                 </div>
               ) : null}
 
@@ -1535,6 +1824,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                         const activeStatus = boundShell
                           ? classifyPersonalActiveThread(boundShell)
                           : null;
+                        const effortLabel = formatParticipantEffortLabel(member.modelOptions);
                         return (
                           <div
                             key={member.id}
@@ -1554,11 +1844,16 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                                       {member.name}
                                     </span>
                                     <span className="truncate font-mono text-2xs text-muted-foreground">
-                                      @
+                                      @{member.handle}
                                     </span>
                                   </div>
-                                  <div className="truncate font-mono text-2xs text-muted-foreground">
-                                    {shortModelName(member.model)}
+                                  <div className="flex items-center gap-1.5 truncate font-mono text-2xs text-muted-foreground">
+                                    <span className="truncate">{shortModelName(member.model)}</span>
+                                    {effortLabel ? (
+                                      <Badge size="sm" variant="secondary">
+                                        {effortLabel}
+                                      </Badge>
+                                    ) : null}
                                   </div>
                                 </div>
                               </div>
@@ -1683,20 +1978,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                               key={assistant.id}
                               size="xs"
                               variant="outline"
-                              onClick={() => {
-                                const profile = assistant.assistantProfile;
-                                if (!profile) return;
-                                addGroupRoomParticipant(activeRoom.id, {
-                                  name: assistant.title,
-                                  providerInstanceId: assistant.modelSelection.instanceId,
-                                  model: assistant.modelSelection.model,
-                                  assistantRef: {
-                                    environmentId: assistant.environmentId,
-                                    threadId: assistant.id,
-                                  },
-                                  rolePrompt: profile.role,
-                                });
-                              }}
+                              onClick={() => handleAddAssistantParticipant(assistant)}
                             >
                               <PlusIcon />
                               {assistant.title}
@@ -1711,35 +1993,51 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                       ) : (
                         <>
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                            <div className="min-w-0">
-                              <Select
-                                value={effectiveSelectedModelKey}
-                                onValueChange={(value) => {
-                                  if (typeof value === "string") handleSelectModelForMember(value);
-                                }}
-                                disabled={isActiveRoomRunning}
-                              >
-                                <SelectTrigger
-                                  size="compact"
-                                  className="w-full min-w-0"
-                                  aria-label={t("Select model")}
+                            <div className="flex min-w-0 items-center gap-1">
+                              <div className="min-w-0 flex-1">
+                                <Select
+                                  value={effectiveSelectedModelKey}
+                                  onValueChange={(value) => {
+                                    if (typeof value === "string")
+                                      handleSelectModelForMember(value);
+                                  }}
+                                  disabled={isActiveRoomRunning}
                                 >
-                                  <SelectValue>
-                                    {modelCatalog.find(
-                                      (option) => option.key === effectiveSelectedModelKey,
-                                    )
-                                      ? `${modelCatalog.find((option) => option.key === effectiveSelectedModelKey)!.providerName} · ${modelCatalog.find((option) => option.key === effectiveSelectedModelKey)!.modelName}`
-                                      : t("Select model")}
-                                  </SelectValue>
-                                </SelectTrigger>
-                                <SelectPopup>
-                                  {modelCatalog.map((option) => (
-                                    <SelectItem key={option.key} value={option.key}>
-                                      {option.providerName} · {option.modelName}
-                                    </SelectItem>
-                                  ))}
-                                </SelectPopup>
-                              </Select>
+                                  <SelectTrigger
+                                    size="compact"
+                                    className="w-full min-w-0"
+                                    aria-label={t("Select model")}
+                                  >
+                                    <SelectValue>
+                                      {selectedModelOption
+                                        ? `${selectedModelOption.providerName} · ${selectedModelOption.modelName}`
+                                        : t("Select model")}
+                                    </SelectValue>
+                                  </SelectTrigger>
+                                  <SelectPopup>
+                                    {modelCatalog.map((option) => (
+                                      <SelectItem key={option.key} value={option.key}>
+                                        {option.providerName} · {option.modelName}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectPopup>
+                                </Select>
+                              </div>
+                              {selectedModelOption ? (
+                                <TraitsPicker
+                                  size="xs"
+                                  provider={selectedModelOption.driverKind}
+                                  instanceId={selectedModelOption.providerInstanceId}
+                                  models={selectedModelOption.providerModels}
+                                  model={selectedModelOption.model}
+                                  modelOptions={memberModelOptions ?? []}
+                                  disabled={isActiveRoomRunning}
+                                  allowPromptInjectedEffort={false}
+                                  onModelOptionsChange={(nextOptions) =>
+                                    setMemberModelOptions(nextOptions)
+                                  }
+                                />
+                              ) : null}
                             </div>
                             <Input
                               size="compact"
@@ -1803,7 +2101,11 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
               ) : null}
 
               {/* Unified room message timeline */}
-              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 py-4 scrollbar-gutter-both">
+              <div
+                ref={timelineScrollRef}
+                onScroll={handleTimelineScroll}
+                className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 py-4 scrollbar-gutter-both"
+              >
                 {activeRoom.messages.length === 0 ? (
                   <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-12 text-center">
                     <h3 className="text-sm font-semibold text-foreground">
@@ -1817,70 +2119,89 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                   <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">
                     {activeRoom.messages.map((message) => {
                       if (message.role === "system") {
-                        const completion = discussionCompletions.get(message.id);
+                        const completion = discussionMeta.byCompletionId.get(message.id);
                         if (completion) {
+                          if (completion.hasRealSummary) {
+                            return (
+                              <div
+                                key={message.id}
+                                role="status"
+                                className="flex flex-col items-center gap-1 py-1 text-center"
+                              >
+                                <span className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
+                                  {t("Discussion complete")} ·{" "}
+                                  {t("{count} rounds", { count: message.round })}
+                                </span>
+                                {message.text ? (
+                                  <span className="text-2xs text-muted-foreground">
+                                    {message.text}
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          }
+                          const fallbackConclusionText = completion.replies
+                            .map((reply) => `${reply.authorName}\n${reply.text}`)
+                            .join("\n\n");
                           return (
                             <article key={message.id} className="ml-8 grid gap-2">
                               <div className="mx-auto rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
                                 {t("Discussion complete")}
                               </div>
                               <section className="rounded-lg border border-border bg-background">
-                                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-stardust-body font-medium">
-                                  <h3>{t("Discussion summary")}</h3>
-                                  <span className="text-xs font-normal text-muted-foreground">
-                                    {t("{count} rounds", { count: message.round })}
-                                  </span>
-                                </header>
-                                <div className="grid gap-2 px-3 py-2.5 text-stardust-body">
-                                  {completion.replies.map((reply) => (
-                                    <ChatMarkdown
-                                      key={reply.id}
-                                      text={reply.text}
-                                      cwd={activeProject?.workspaceRoot}
-                                    />
-                                  ))}
-                                  {completion.replies.length === 0 ? message.text : null}
-                                </div>
-                                <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5">
+                                <footer className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                                   <span className="text-xs text-muted-foreground">
                                     {t("Participants count", { count: completion.replies.length })}{" "}
                                     · {t("{count} rounds", { count: message.round })}
                                   </span>
-                                  {completion.replies.length > 0 ? (
-                                    <Button
-                                      size="xs"
-                                      variant="outline"
-                                      disabled={
-                                        !activeProject ||
-                                        !activeEnvironmentOnline ||
-                                        !activeEnvironmentOperable
-                                      }
-                                      onClick={() => {
-                                        if (!activeProject) return;
-                                        void handleNewThread(
-                                          scopeProjectRef(
-                                            activeProject.environmentId,
-                                            activeProject.id,
-                                          ),
-                                          {
-                                            forceNew: true,
-                                            prompt: t("Room task prompt", {
-                                              room: activeRoom.name,
-                                              topic: completion.topic,
-                                              conclusions: completion.replies
-                                                .map(
-                                                  (reply) => `${reply.authorName}\n${reply.text}`,
-                                                )
-                                                .join("\n\n"),
-                                            }),
-                                          },
-                                        );
-                                      }}
-                                    >
-                                      <ListTodoIcon aria-hidden />
-                                      {t("Create task from conclusion")}
-                                    </Button>
-                                  ) : null}
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {completion.replies.length > 0 ? (
+                                      <>
+                                        <Button
+                                          size="xs"
+                                          variant="ghost"
+                                          disabled={
+                                            isActiveRoomRunning ||
+                                            !activeProject ||
+                                            !activeEnvironmentOnline ||
+                                            !activeEnvironmentOperable
+                                          }
+                                          onClick={() => handleGenerateSummary()}
+                                        >
+                                          <FileTextIcon aria-hidden />
+                                          {t("Generate summary")}
+                                        </Button>
+                                        <Button
+                                          size="xs"
+                                          variant="ghost"
+                                          onClick={() =>
+                                            void handleCopySummaryMarkdown(fallbackConclusionText)
+                                          }
+                                        >
+                                          <CopyIcon aria-hidden />
+                                          {t("Copy markdown")}
+                                        </Button>
+                                        <Button
+                                          size="xs"
+                                          variant="outline"
+                                          disabled={
+                                            !activeProject ||
+                                            !activeEnvironmentOnline ||
+                                            !activeEnvironmentOperable
+                                          }
+                                          onClick={() =>
+                                            handleCreateTaskFromConclusion(
+                                              completion.topic,
+                                              fallbackConclusionText,
+                                            )
+                                          }
+                                        >
+                                          <ListTodoIcon aria-hidden />
+                                          {t("Create task from conclusion")}
+                                        </Button>
+                                      </>
+                                    ) : null}
+                                  </div>
                                 </footer>
                               </section>
                             </article>
@@ -1905,10 +2226,44 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                                 <span className="font-semibold text-foreground">
                                   {message.authorName || t("You label")}
                                 </span>
+                                <span>{formatRoomMessageTime(message.createdAt, locale)}</span>
                               </div>
                               <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed">
                                 {message.text}
                               </p>
+                              {message.attachments && message.attachments.length > 0 ? (
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {message.attachments.map((attachment) => {
+                                    const previewSrc =
+                                      attachment.previewDataUrl ??
+                                      sessionAttachmentPreviewById.get(attachment.id);
+                                    return (
+                                      <figure
+                                        key={attachment.id}
+                                        className="flex items-center gap-2 overflow-hidden rounded-md border border-border/70 bg-background/80 p-1.5 text-2xs text-muted-foreground"
+                                      >
+                                        {previewSrc ? (
+                                          <img
+                                            src={previewSrc}
+                                            alt={attachment.name}
+                                            className="size-10 shrink-0 rounded object-cover"
+                                          />
+                                        ) : (
+                                          <span className="grid size-10 shrink-0 place-items-center rounded bg-muted">
+                                            <ImageIcon aria-hidden className="size-4" />
+                                          </span>
+                                        )}
+                                        <figcaption className="min-w-0">
+                                          <span className="block max-w-36 truncate font-medium text-foreground">
+                                            {attachment.name}
+                                          </span>
+                                          <span>{formatBytesShort(attachment.sizeBytes)}</span>
+                                        </figcaption>
+                                      </figure>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
                             </article>
                           </div>
                         );
@@ -1917,6 +2272,205 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                       const badge = statusBadgeMeta(message.status);
                       const displayedText = liveReplyByMessageId[message.id] ?? message.text;
                       const pendingRequests = pendingRequestsByMessageId[message.id];
+                      const participantAlive =
+                        message.participantId !== undefined &&
+                        activeRoom.participants.some(
+                          (member) => member.id === message.participantId,
+                        );
+                      const canRetryThisMessage =
+                        (message.status === "error" || message.status === "aborted") &&
+                        participantAlive &&
+                        !isActiveRoomRunning &&
+                        activeProject !== null &&
+                        activeEnvironmentOnline &&
+                        activeEnvironmentOperable;
+
+                      // Real host structured summary card
+                      if (message.kind === "summary") {
+                        const summaryTopic =
+                          discussionMeta.topicBySummaryId.get(message.id) ??
+                          latestDiscussion?.text ??
+                          "";
+                        return (
+                          <article key={message.id} className="ml-8 grid gap-2">
+                            <section
+                              aria-label={t("Discussion summary")}
+                              className="rounded-lg border border-primary/30 bg-background"
+                            >
+                              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <FileTextIcon
+                                    aria-hidden
+                                    className="size-3.5 shrink-0 text-primary"
+                                  />
+                                  <h3 className="text-stardust-body font-semibold text-foreground">
+                                    {t("Discussion summary")}
+                                  </h3>
+                                  <Badge size="sm" variant="info">
+                                    {t("Host summary badge")}
+                                  </Badge>
+                                  <span className="truncate text-xs text-muted-foreground">
+                                    {message.authorName}
+                                    {message.model ? ` · ${shortModelName(message.model)}` : ""}
+                                  </span>
+                                  {message.status !== "done" ? (
+                                    <Badge size="sm" variant={badge.variant}>
+                                      {t(badge.labelKey)}
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("{count} rounds", { count: message.round })}
+                                  </span>
+                                  {message.threadRef ? (
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        openThreadPrimary(
+                                          message.threadRef!.environmentId as EnvironmentId,
+                                          message.threadRef!.threadId as ThreadId,
+                                        )
+                                      }
+                                    >
+                                      <span>{t("Open source thread")}</span>
+                                      <ArrowUpRightIcon aria-hidden />
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              </header>
+
+                              <div className="grid gap-2 px-3 py-2.5 text-stardust-body">
+                                {displayedText.length > 0 ? (
+                                  <ChatMarkdown
+                                    text={displayedText}
+                                    isStreaming={message.status === "streaming"}
+                                    streamingId={message.id}
+                                    cwd={activeProject?.workspaceRoot}
+                                    {...(activeProject?.environmentId
+                                      ? { environmentId: activeProject.environmentId }
+                                      : {})}
+                                  />
+                                ) : message.status === "streaming" ||
+                                  message.status === "pending" ? (
+                                  <p className="text-xs text-muted-foreground">
+                                    {t("Generating summary")}
+                                  </p>
+                                ) : null}
+                                {pendingRequests ? (
+                                  <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
+                                ) : null}
+                                {message.error ? (
+                                  <p className="break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
+                                    {message.error}
+                                  </p>
+                                ) : null}
+                              </div>
+
+                              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5">
+                                <span className="text-xs text-muted-foreground">
+                                  {formatRoomMessageTime(message.updatedAt, locale)}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {canRetryThisMessage ? (
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      onClick={() => handleGenerateSummary(message.id)}
+                                    >
+                                      <RotateCcwIcon aria-hidden />
+                                      {t("Retry summary")}
+                                    </Button>
+                                  ) : null}
+                                  {displayedText.length > 0 && message.status === "done" ? (
+                                    <>
+                                      <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        onClick={() =>
+                                          void handleCopySummaryMarkdown(displayedText)
+                                        }
+                                      >
+                                        <CopyIcon aria-hidden />
+                                        {t("Copy markdown")}
+                                      </Button>
+                                      <Button
+                                        size="xs"
+                                        variant="outline"
+                                        disabled={
+                                          !activeProject ||
+                                          !activeEnvironmentOnline ||
+                                          !activeEnvironmentOperable
+                                        }
+                                        onClick={() =>
+                                          handleCreateTaskFromConclusion(
+                                            summaryTopic,
+                                            displayedText,
+                                          )
+                                        }
+                                      >
+                                        <ListTodoIcon aria-hidden />
+                                        {t("Create task from conclusion")}
+                                      </Button>
+                                    </>
+                                  ) : null}
+                                </div>
+                              </footer>
+                            </section>
+                          </article>
+                        );
+                      }
+
+                      // Quiet collapsed display for pure [PASS] early-stop responses
+                      const isPassMessage =
+                        message.isPass === true ||
+                        (message.status === "done" && isGroupRoomPassReply(displayedText));
+                      if (isPassMessage) {
+                        return (
+                          <article
+                            key={message.id}
+                            data-group-room-pass-message={message.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <AssistantAvatar
+                                preset={roomMemberAvatar(
+                                  activeRoom.participants.find(
+                                    ({ id }) => id === message.participantId,
+                                  ),
+                                )}
+                                seed={message.participantId ?? message.authorName}
+                                size="sm"
+                                className="size-5"
+                              />
+                              <span className="truncate font-medium text-foreground">
+                                {message.authorName}
+                              </span>
+                              <span>· {t("Pass reply label")}</span>
+                              <span className="text-2xs">
+                                ({t("Round badge", { round: message.round })})
+                              </span>
+                            </div>
+                            {message.threadRef ? (
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                onClick={() =>
+                                  openThreadPrimary(
+                                    message.threadRef!.environmentId as EnvironmentId,
+                                    message.threadRef!.threadId as ThreadId,
+                                  )
+                                }
+                              >
+                                <span>{t("Open source thread")}</span>
+                                <ArrowUpRightIcon aria-hidden />
+                              </Button>
+                            ) : null}
+                          </article>
+                        );
+                      }
+
                       return (
                         <article key={message.id} className="flex min-w-0 flex-col gap-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1947,11 +2501,8 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                                   )}
                                 </span>
                                 <span className="text-xs text-muted-foreground">
-                                  {message.model ? shortModelName(message.model) + " · " : ""}
-                                  {new Intl.DateTimeFormat(locale, {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  }).format(new Date(message.createdAt))}
+                                  {message.model ? `${shortModelName(message.model)} · ` : ""}
+                                  {formatRoomMessageTime(message.createdAt, locale)}
                                 </span>
                                 {message.status !== "done" ? (
                                   <Badge size="sm" variant={badge.variant}>
@@ -1961,44 +2512,56 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                               </div>
                             </div>
 
-                            {message.threadRef ? (
-                              <div className="flex shrink-0 items-center gap-1">
-                                <span className="hidden md:inline-flex">
-                                  <SharedTooltipTrigger
-                                    label={t("Open in split")}
-                                    render={
-                                      <Button
-                                        size="icon-xs"
-                                        variant="ghost-muted"
-                                        aria-label={t("Open in split")}
-                                        onClick={() =>
-                                          openThreadSplit(
-                                            message.threadRef!.environmentId as EnvironmentId,
-                                            message.threadRef!.threadId as ThreadId,
-                                            `[${activeRoom.name}] ${message.authorName}`,
-                                          )
-                                        }
-                                      >
-                                        <Columns2Icon aria-hidden />
-                                      </Button>
-                                    }
-                                  />
-                                </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {canRetryThisMessage ? (
                                 <Button
                                   size="xs"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    openThreadPrimary(
-                                      message.threadRef!.environmentId as EnvironmentId,
-                                      message.threadRef!.threadId as ThreadId,
-                                    )
-                                  }
+                                  variant="outline"
+                                  onClick={() => handleRetryMessage(message.id)}
                                 >
-                                  <span>{t("Open source thread")}</span>
-                                  <ArrowUpRightIcon aria-hidden />
+                                  <RotateCcwIcon aria-hidden />
+                                  {t("Retry member")}
                                 </Button>
-                              </div>
-                            ) : null}
+                              ) : null}
+                              {message.threadRef ? (
+                                <>
+                                  <span className="hidden md:inline-flex">
+                                    <SharedTooltipTrigger
+                                      label={t("Open in split")}
+                                      render={
+                                        <Button
+                                          size="icon-xs"
+                                          variant="ghost-muted"
+                                          aria-label={t("Open in split")}
+                                          onClick={() =>
+                                            openThreadSplit(
+                                              message.threadRef!.environmentId as EnvironmentId,
+                                              message.threadRef!.threadId as ThreadId,
+                                              `[${activeRoom.name}] ${message.authorName}`,
+                                            )
+                                          }
+                                        >
+                                          <Columns2Icon aria-hidden />
+                                        </Button>
+                                      }
+                                    />
+                                  </span>
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      openThreadPrimary(
+                                        message.threadRef!.environmentId as EnvironmentId,
+                                        message.threadRef!.threadId as ThreadId,
+                                      )
+                                    }
+                                  >
+                                    <span>{t("Open source thread")}</span>
+                                    <ArrowUpRightIcon aria-hidden />
+                                  </Button>
+                                </>
+                              ) : null}
+                            </div>
                           </div>
 
                           {displayedText.length > 0 ? (
@@ -2013,7 +2576,9 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                               className="ml-8 max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background px-3 py-2 text-sm leading-relaxed"
                             />
                           ) : message.status === "streaming" || message.status === "pending" ? (
-                            <p className="text-2xs text-muted-foreground">{t(badge.labelKey)}…</p>
+                            <p className="ml-8 text-2xs text-muted-foreground">
+                              {t(badge.labelKey)}…
+                            </p>
                           ) : null}
 
                           {pendingRequests ? (
@@ -2021,7 +2586,7 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                           ) : null}
 
                           {message.error ? (
-                            <p className="break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
+                            <p className="ml-8 break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
                               {message.error}
                             </p>
                           ) : null}
@@ -2032,14 +2597,77 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                 )}
               </div>
 
+              {/* Floating scroll-to-bottom button when user scrolls up */}
+              {showScrollToBottom ? (
+                <div className="pointer-events-none absolute right-6 bottom-28 z-10 flex justify-end">
+                  <div className="pointer-events-auto">
+                    <Button size="xs" variant="secondary" onClick={scrollTimelineToBottom}>
+                      <ArrowDownIcon aria-hidden />
+                      {t("Scroll to bottom")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
               <Separator />
 
-              <div className="mx-5.5 mb-4 flex shrink-0 flex-col gap-1 rounded-lg border border-border bg-background/45 px-2 py-1.5">
+              <div className="relative mx-5.5 mb-4 flex shrink-0 flex-col gap-1 rounded-lg border border-border bg-background/45 px-2 py-1.5">
+                {/* Inline @mention autocomplete listbox */}
+                {mentionOptions.length > 0 ? (
+                  <div
+                    role="listbox"
+                    aria-label={t("Mention menu label")}
+                    className="absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md"
+                  >
+                    {mentionOptions.map((option, index) => {
+                      const active = index === clampedMentionIndex;
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            applyMentionOption(option);
+                          }}
+                          onMouseEnter={() => setMentionSelectedIndex(index)}
+                          className={cn(
+                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
+                            active
+                              ? "bg-accent text-accent-foreground"
+                              : "text-popover-foreground hover:bg-accent/60",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            {option.member ? (
+                              <AssistantAvatar
+                                preset={roomMemberAvatar(option.member)}
+                                seed={option.member.id}
+                                size="sm"
+                                className="size-5"
+                              />
+                            ) : (
+                              <AtSignIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                            )}
+                            <span className="truncate font-medium">{option.label}</span>
+                          </span>
+                          {option.secondary ? (
+                            <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                              {option.secondary}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
                 <div
                   ref={composerContainerRef}
                   className="text-stardust-body [&_textarea]:resize-none"
                   onFocusCapture={() => {
-                    if (activeRoomId !== null) markActiveComposerTarget("rooms:" + activeRoomId);
+                    if (activeRoomId !== null) markActiveComposerTarget(`rooms:${activeRoomId}`);
                   }}
                 >
                   <Textarea
@@ -2048,8 +2676,71 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                     rows={2}
                     value={composerText}
                     disabled={isActiveRoomRunning}
-                    onChange={(event) => setComposerText(event.currentTarget.value)}
+                    onChange={(event) => {
+                      const nextValue = event.currentTarget.value;
+                      const nextCaret = event.currentTarget.selectionStart ?? nextValue.length;
+                      setComposerText(nextValue);
+                      setMentionCaretPos(nextCaret);
+                      setMentionSelectedIndex(0);
+                      setMentionDismissedStart(null);
+                    }}
+                    onClick={(event) => {
+                      setMentionCaretPos(event.currentTarget.selectionStart ?? composerText.length);
+                    }}
+                    onKeyUp={(event) => {
+                      if (
+                        event.key === "ArrowDown" ||
+                        event.key === "ArrowUp" ||
+                        event.key === "Enter" ||
+                        event.key === "Tab" ||
+                        event.key === "Escape"
+                      ) {
+                        return;
+                      }
+                      setMentionCaretPos(event.currentTarget.selectionStart ?? composerText.length);
+                    }}
+                    onPaste={(event) => {
+                      const pastedImages: File[] = [];
+                      for (const item of Array.from(event.clipboardData?.items ?? [])) {
+                        if (item.kind === "file" && item.type.startsWith("image/")) {
+                          const file = item.getAsFile();
+                          if (file) pastedImages.push(file);
+                        }
+                      }
+                      if (pastedImages.length > 0) {
+                        event.preventDefault();
+                        void handleAttachFiles(pastedImages);
+                      }
+                    }}
                     onKeyDown={(event) => {
+                      if (mentionOptions.length > 0) {
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          setMentionSelectedIndex((prev) => prev + 1);
+                          return;
+                        }
+                        if (event.key === "ArrowUp") {
+                          event.preventDefault();
+                          setMentionSelectedIndex((prev) => prev - 1);
+                          return;
+                        }
+                        if (
+                          (event.key === "Enter" && !event.ctrlKey && !event.metaKey) ||
+                          event.key === "Tab"
+                        ) {
+                          event.preventDefault();
+                          const chosen = mentionOptions[clampedMentionIndex];
+                          if (chosen) applyMentionOption(chosen);
+                          return;
+                        }
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          if (activeMentionQuery) {
+                            setMentionDismissedStart(activeMentionQuery.start);
+                          }
+                          return;
+                        }
+                      }
                       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                         event.preventDefault();
                         void handleSendRoomMessage();
@@ -2062,24 +2753,35 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                   />
                 </div>
                 {files.length > 0 ? (
-                  <div className="flex flex-wrap gap-1 px-2">
-                    {files.map((file) => (
-                      <Button
-                        key={file.name}
-                        size="xs"
-                        variant="secondary"
-                        aria-label={t("Remove image", { name: file.name })}
-                        disabled={preparingFiles}
-                        onClick={() =>
-                          setComposerDraft((draft) => ({
-                            ...draft,
-                            files: draft.files.filter((item) => item !== file),
-                          }))
-                        }
+                  <div className="flex flex-wrap gap-1.5 px-2">
+                    {files.map((item) => (
+                      <div
+                        key={item.id}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/50 py-0.5 pr-1 pl-1.5 text-2xs"
                       >
-                        {file.name}
-                        <XIcon />
-                      </Button>
+                        {item.previewUrl ? (
+                          <img
+                            src={item.previewUrl}
+                            alt={item.name}
+                            className="size-5 shrink-0 rounded object-cover"
+                          />
+                        ) : null}
+                        <span className="max-w-32 truncate">{item.name}</span>
+                        <Button
+                          size="icon-micro"
+                          variant="ghost-muted"
+                          aria-label={t("Remove image", { name: item.name })}
+                          disabled={preparingFiles}
+                          onClick={() =>
+                            updateRoomDraft(activeRoomId, (draft) => ({
+                              ...draft,
+                              files: draft.files.filter((candidate) => candidate.id !== item.id),
+                            }))
+                          }
+                        >
+                          <XIcon aria-hidden />
+                        </Button>
+                      </div>
                     ))}
                   </div>
                 ) : null}
@@ -2091,22 +2793,9 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
                     multiple
                     hidden
                     onChange={(event) => {
-                      const picked = Array.from(event.currentTarget.files ?? []).filter(
-                        (file) =>
-                          file.type.startsWith("image/") &&
-                          file.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-                      );
-                      if (picked.length !== (event.currentTarget.files?.length ?? 0))
-                        toastManager.add({ type: "error", title: t("Could not attach images") });
+                      const picked = Array.from(event.currentTarget.files ?? []);
                       event.currentTarget.value = "";
-                      setComposerDraft((draft) => ({
-                        ...draft,
-                        files: [
-                          ...new Map(
-                            [...draft.files, ...picked].map((file) => [file.name, file]),
-                          ).values(),
-                        ].slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
-                      }));
+                      void handleAttachFiles(picked);
                     }}
                   />
                   <Button
@@ -2174,7 +2863,48 @@ export function GroupChatRoomsContent({ secondary = false }: { secondary?: boole
         </div>
       </div>
 
-      {confirmations}
+      {/* Delete room confirmation dialog (default preserves underlying threads) */}
+      <GroupRoomDeleteDialog
+        room={roomPendingDelete}
+        connectedSet={connectedSet}
+        onClose={() => setRoomPendingDelete(null)}
+        onDeleted={(deletedRoomId) => {
+          setDraftsByRoomId((prev) => {
+            if (!Object.hasOwn(prev, deletedRoomId)) return prev;
+            const next = { ...prev };
+            delete next[deletedRoomId];
+            return next;
+          });
+          resetMemberForm();
+        }}
+      />
+
+      {/* Clear timeline confirmation dialog */}
+      <AlertDialog open={confirmClearMessages} onOpenChange={setConfirmClearMessages}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Clear timeline confirm title")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Clear timeline confirm description")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (activeRoom) {
+                  clearGroupRoomMessages(activeRoom.id);
+                  resetIdleGroupRoomRun(activeRoom.id);
+                }
+                setConfirmClearMessages(false);
+              }}
+            >
+              {t("Clear timeline")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </SidebarInset>
   );
 }

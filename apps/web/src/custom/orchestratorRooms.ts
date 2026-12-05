@@ -1,3 +1,4 @@
+import type { ProviderOptionSelection } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { readUiLocale, type UiLocale } from "~/i18n";
@@ -37,11 +38,23 @@ export interface MasterOrchestratorState {
 
 export type GroupRoomMode = "parallel" | "turn-based";
 
+export type GroupRoomExecutionMode = "readonly" | "collaborative";
+
 export type GroupRoomMessageStatus = "pending" | "streaming" | "done" | "error" | "aborted";
+
+export type GroupRoomMessageKind = "reply" | "summary" | "notice";
 
 export interface GroupRoomThreadBinding {
   readonly environmentId: string;
   readonly threadId: string;
+}
+
+export interface GroupRoomMessageAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly previewDataUrl?: string | undefined;
 }
 
 export interface GroupRoomParticipant {
@@ -50,14 +63,17 @@ export interface GroupRoomParticipant {
   readonly handle: string;
   readonly providerInstanceId: string;
   readonly model: string;
+  readonly modelOptions?: readonly ProviderOptionSelection[] | undefined;
   readonly rolePrompt: string;
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly assistantRef?: GroupRoomThreadBinding | undefined;
+  readonly lastSeenMessageId?: string | undefined;
 }
 
 export interface GroupRoomMessage {
   readonly id: string;
   readonly role: "user" | "assistant" | "system";
+  readonly kind?: GroupRoomMessageKind | undefined;
   readonly participantId?: string | undefined;
   readonly authorName: string;
   readonly handle?: string | undefined;
@@ -71,6 +87,8 @@ export interface GroupRoomMessage {
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly sourceRunId?: string | undefined;
   readonly discussionCompleted?: true | undefined;
+  readonly isPass?: true | undefined;
+  readonly attachments?: readonly GroupRoomMessageAttachment[] | undefined;
 }
 
 export interface GroupChatRoom {
@@ -78,6 +96,7 @@ export interface GroupChatRoom {
   readonly name: string;
   readonly projectKey: string;
   readonly mode: GroupRoomMode;
+  readonly executionMode: GroupRoomExecutionMode;
   readonly maxRounds: number;
   readonly participants: readonly GroupRoomParticipant[];
   readonly messages: readonly GroupRoomMessage[];
@@ -97,18 +116,57 @@ export interface GroupRoomRoundGuardInput {
 }
 
 export interface BuildRoomTurnPromptInput {
-  readonly room: Pick<GroupChatRoom, "name" | "mode" | "maxRounds" | "participants">;
+  readonly room: Pick<GroupChatRoom, "name" | "mode" | "maxRounds" | "participants"> & {
+    readonly executionMode?: GroupRoomExecutionMode | undefined;
+  };
   readonly participant: Pick<
     GroupRoomParticipant,
     "id" | "name" | "handle" | "model" | "rolePrompt"
-  >;
+  > & {
+    readonly lastSeenMessageId?: string | undefined;
+  };
   readonly userMessage: string;
-  readonly recentTranscript: readonly Pick<
+  readonly recentTranscript: readonly (Pick<
     GroupRoomMessage,
     "role" | "participantId" | "authorName" | "handle" | "model" | "text" | "round" | "status"
-  >[];
+  > & {
+    readonly id?: string | undefined;
+    readonly kind?: GroupRoomMessageKind | undefined;
+    readonly isPass?: true | undefined;
+  })[];
   readonly round: number;
+  readonly reuseThread?: boolean | undefined;
+  readonly isContinueRound?: boolean | undefined;
+  readonly lastSeenMessageId?: string | undefined;
   readonly locale?: UiLocale | undefined;
+}
+
+export interface BuildRoomSummaryPromptInput {
+  readonly room: Pick<GroupChatRoom, "name" | "mode" | "maxRounds" | "participants"> & {
+    readonly executionMode?: GroupRoomExecutionMode | undefined;
+  };
+  readonly host: Pick<GroupRoomParticipant, "id" | "name" | "handle" | "model" | "rolePrompt"> & {
+    readonly lastSeenMessageId?: string | undefined;
+  };
+  readonly userMessage: string;
+  readonly discussionMessages: readonly (Pick<
+    GroupRoomMessage,
+    "role" | "participantId" | "authorName" | "handle" | "model" | "text" | "round" | "status"
+  > & {
+    readonly id?: string | undefined;
+    readonly kind?: GroupRoomMessageKind | undefined;
+    readonly isPass?: true | undefined;
+  })[];
+  readonly totalRounds: number;
+  readonly reuseThread?: boolean | undefined;
+  readonly lastSeenMessageId?: string | undefined;
+  readonly locale?: UiLocale | undefined;
+}
+
+export interface ActiveMentionQuery {
+  readonly start: number;
+  readonly end: number;
+  readonly query: string;
 }
 
 export interface OrchestratorSituationItem {
@@ -147,7 +205,9 @@ const DEFAULT_GROUP_ROOMS_STATE: GroupRoomsState = Object.freeze({
 });
 
 const VALID_MODES = new Set<GroupRoomMode>(["parallel", "turn-based"]);
+const VALID_EXECUTION_MODES = new Set<GroupRoomExecutionMode>(["readonly", "collaborative"]);
 const VALID_MESSAGE_ROLES = new Set<GroupRoomMessage["role"]>(["user", "assistant", "system"]);
+const VALID_MESSAGE_KINDS = new Set<GroupRoomMessageKind>(["reply", "summary", "notice"]);
 const VALID_MESSAGE_STATUSES = new Set<GroupRoomMessageStatus>([
   "pending",
   "streaming",
@@ -155,17 +215,24 @@ const VALID_MESSAGE_STATUSES = new Set<GroupRoomMessageStatus>([
   "error",
   "aborted",
 ]);
+const MAX_PERSISTED_ATTACHMENT_PREVIEW_CHARS = 48_000;
+const MAX_ASSISTANT_ROLE_PROMPT_CHARS = 1600;
 
 const ALL_MENTION_TOKENS = new Set(GROUP_ROOM_ALL_MENTION_TOKENS);
 
 const orchestratorListeners = new Set<() => void>();
 const roomsListeners = new Set<() => void>();
+const storageErrorListeners = new Set<() => void>();
+const uiListeners = new Set<() => void>();
 
 let cachedOrchestrator: MasterOrchestratorState | null = null;
 let cachedOrchestratorRaw: string | null | undefined;
 
 let cachedRooms: GroupRoomsState | null = null;
 let cachedRoomsRaw: string | null | undefined;
+
+let roomsStorageError: string | null = null;
+let participantsPanelOpen = false;
 
 let windowListenerAttached = false;
 let idSequence = 0;
@@ -184,13 +251,40 @@ function readStorageRaw(key: string): string | null {
   }
 }
 
-function writeStorageRaw(key: string, serialized: string): boolean {
-  if (typeof localStorage === "undefined") return false;
+type StorageWriteResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly unavailable: boolean;
+      readonly quotaExceeded: boolean;
+      readonly error: string;
+    };
+
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { name?: unknown; code?: unknown };
+  return (
+    record.name === "QuotaExceededError" ||
+    record.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    record.code === 22 ||
+    record.code === 1014
+  );
+}
+
+function writeStorageRaw(key: string, serialized: string): StorageWriteResult {
+  if (typeof localStorage === "undefined") {
+    return { ok: false, unavailable: true, quotaExceeded: false, error: "" };
+  }
   try {
     localStorage.setItem(key, serialized);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      unavailable: false,
+      quotaExceeded: isQuotaExceededError(error),
+      error: error instanceof Error ? error.message || error.name : String(error),
+    };
   }
 }
 
@@ -202,6 +296,20 @@ function emitOrchestratorChange(): void {
 
 function emitRoomsChange(): void {
   for (const listener of roomsListeners) {
+    listener();
+  }
+}
+
+function setRoomsStorageError(next: string | null): void {
+  if (roomsStorageError === next) return;
+  roomsStorageError = next;
+  for (const listener of storageErrorListeners) {
+    listener();
+  }
+}
+
+function emitUiChange(): void {
+  for (const listener of uiListeners) {
     listener();
   }
 }
@@ -344,6 +452,70 @@ function parseMasterOrchestratorState(raw: string | null): MasterOrchestratorSta
   }
 }
 
+function sanitizeModelOptions(raw: unknown): readonly ProviderOptionSelection[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const normalized: ProviderOptionSelection[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id.trim() : "";
+    if (id.length === 0 || seen.has(id)) continue;
+    if (typeof record.value === "string") {
+      const trimmed = record.value.trim();
+      if (trimmed.length === 0) continue;
+      seen.add(id);
+      normalized.push(Object.freeze({ id, value: trimmed }));
+    } else if (typeof record.value === "boolean") {
+      seen.add(id);
+      normalized.push(Object.freeze({ id, value: record.value }));
+    }
+  }
+  return normalized.length > 0 ? Object.freeze(normalized) : undefined;
+}
+
+function sanitizeMessageAttachments(
+  raw: unknown,
+): readonly GroupRoomMessageAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const normalized: GroupRoomMessageAttachment[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const mimeType = typeof record.mimeType === "string" ? record.mimeType.trim() : "";
+    if (name.length === 0 || mimeType.length === 0) continue;
+    const rawId = typeof record.id === "string" ? record.id.trim() : "";
+    const id = rawId.length > 0 ? rawId : `att-${i + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const sizeBytes =
+      typeof record.sizeBytes === "number" &&
+      Number.isFinite(record.sizeBytes) &&
+      record.sizeBytes >= 0
+        ? Math.floor(record.sizeBytes)
+        : 0;
+    const previewDataUrl =
+      typeof record.previewDataUrl === "string" &&
+      record.previewDataUrl.startsWith("data:image/") &&
+      record.previewDataUrl.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_CHARS
+        ? record.previewDataUrl
+        : undefined;
+    normalized.push(
+      Object.freeze({
+        id,
+        name,
+        mimeType,
+        sizeBytes,
+        ...(previewDataUrl !== undefined ? { previewDataUrl } : {}),
+      }),
+    );
+  }
+  return normalized.length > 0 ? Object.freeze(normalized) : undefined;
+}
+
 function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
@@ -361,8 +533,13 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
   const rawHandle = typeof record.handle === "string" ? record.handle : "";
   const handle = normalizeParticipantHandle(rawHandle, name);
   const rolePrompt = typeof record.rolePrompt === "string" ? record.rolePrompt.trim() : "";
+  const modelOptions = sanitizeModelOptions(record.modelOptions);
   const assistantRef = sanitizeRoomThreadRef(record.assistantRef);
   const threadRef = sanitizeRoomThreadRef(record.threadRef);
+  const lastSeenMessageId =
+    typeof record.lastSeenMessageId === "string" && record.lastSeenMessageId.trim().length > 0
+      ? record.lastSeenMessageId.trim()
+      : undefined;
 
   return Object.freeze({
     id,
@@ -370,9 +547,11 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     handle,
     providerInstanceId,
     model,
+    ...(modelOptions !== undefined ? { modelOptions } : {}),
     rolePrompt,
-    ...(assistantRef === undefined ? {} : { assistantRef }),
+    ...(assistantRef !== undefined ? { assistantRef } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
+    ...(lastSeenMessageId !== undefined ? { lastSeenMessageId } : {}),
   });
 }
 
@@ -390,6 +569,10 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
 
   const rawId = typeof record.id === "string" ? record.id.trim() : "";
   const id = rawId.length > 0 ? rawId : `room-msg-${index + 1}`;
+  const kind =
+    typeof record.kind === "string" && VALID_MESSAGE_KINDS.has(record.kind as GroupRoomMessageKind)
+      ? (record.kind as GroupRoomMessageKind)
+      : undefined;
   const authorName = typeof record.authorName === "string" ? record.authorName.trim() : "";
   const text = typeof record.text === "string" ? record.text : "";
   const round =
@@ -431,10 +614,12 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
       ? record.sourceRunId.trim()
       : undefined;
   const threadRef = sanitizeRoomThreadRef(record.threadRef);
+  const attachments = sanitizeMessageAttachments(record.attachments);
 
   return Object.freeze({
     id,
     role,
+    ...(kind !== undefined ? { kind } : {}),
     ...(participantId !== undefined ? { participantId } : {}),
     authorName,
     ...(handle !== undefined ? { handle } : {}),
@@ -450,6 +635,8 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
     ...(role === "system" && record.discussionCompleted === true
       ? { discussionCompleted: true }
       : {}),
+    ...(role === "assistant" && record.isPass === true ? { isPass: true } : {}),
+    ...(attachments !== undefined ? { attachments } : {}),
   });
 }
 
@@ -468,6 +655,11 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
     typeof record.mode === "string" && VALID_MODES.has(record.mode as GroupRoomMode)
       ? (record.mode as GroupRoomMode)
       : "parallel";
+  const executionMode: GroupRoomExecutionMode =
+    typeof record.executionMode === "string" &&
+    VALID_EXECUTION_MODES.has(record.executionMode as GroupRoomExecutionMode)
+      ? (record.executionMode as GroupRoomExecutionMode)
+      : "readonly";
   const maxRounds = clampGroupRoomMaxRounds(record.maxRounds);
 
   const parsedProject = parseRoomProjectKey(projectKey);
@@ -484,7 +676,7 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
       member.threadRef !== undefined &&
       member.threadRef.environmentId !== parsedProject.environmentId
     ) {
-      const { threadRef: _stale, ...rest } = member;
+      const { threadRef: _stale, lastSeenMessageId: _staleCursor, ...rest } = member;
       participants.push(Object.freeze(rest));
       continue;
     }
@@ -517,6 +709,7 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
     name,
     projectKey,
     mode,
+    executionMode,
     maxRounds,
     participants: Object.freeze(participants),
     messages: Object.freeze(trimmedMessages),
@@ -663,13 +856,91 @@ export function useGroupChatRoomsState(): GroupRoomsState {
   );
 }
 
+export function getGroupRoomsStorageError(): string | null {
+  return roomsStorageError;
+}
+
+export function clearGroupRoomsStorageError(): void {
+  setRoomsStorageError(null);
+}
+
+function subscribeGroupRoomsStorageError(listener: () => void): () => void {
+  storageErrorListeners.add(listener);
+  return () => {
+    storageErrorListeners.delete(listener);
+  };
+}
+
+export function useGroupRoomsStorageError(): string | null {
+  return useSyncExternalStore(
+    subscribeGroupRoomsStorageError,
+    getGroupRoomsStorageError,
+    () => null,
+  );
+}
+
+function getGroupRoomParticipantsPanelOpen(): boolean {
+  return participantsPanelOpen;
+}
+
+export function setGroupRoomParticipantsPanelOpen(open: boolean): void {
+  if (participantsPanelOpen === open) return;
+  participantsPanelOpen = open;
+  emitUiChange();
+}
+
+function subscribeGroupRoomUi(listener: () => void): () => void {
+  uiListeners.add(listener);
+  return () => {
+    uiListeners.delete(listener);
+  };
+}
+
+export function useGroupRoomParticipantsPanelOpen(): boolean {
+  return useSyncExternalStore(subscribeGroupRoomUi, getGroupRoomParticipantsPanelOpen, () => false);
+}
+
+function trimRoomsStateForStorageQuota(state: GroupRoomsState): GroupRoomsState {
+  const trimmedRooms = state.rooms.map((room) => {
+    const keepCount =
+      room.messages.length > 1
+        ? Math.max(1, Math.min(20, Math.floor(room.messages.length / 2)))
+        : room.messages.length;
+    const trimmedMessages = room.messages.slice(-keepCount).map((message) => {
+      if (!message.attachments?.some((item) => item.previewDataUrl !== undefined)) {
+        return message;
+      }
+      const strippedAttachments = message.attachments.map(({ previewDataUrl: _dropped, ...rest }) =>
+        Object.freeze(rest),
+      );
+      return Object.freeze({
+        ...message,
+        attachments: Object.freeze(strippedAttachments),
+      });
+    });
+    return Object.freeze({
+      ...room,
+      messages: Object.freeze(trimmedMessages),
+    });
+  });
+  return Object.freeze({
+    rooms: Object.freeze(trimmedRooms),
+    activeRoomId: state.activeRoomId,
+  });
+}
+
 function commitOrchestratorState(next: MasterOrchestratorState): MasterOrchestratorState {
   const serialized = JSON.stringify(next);
-  if (cachedOrchestrator !== null && serialized === JSON.stringify(cachedOrchestrator)) {
+  if (
+    cachedOrchestrator !== null &&
+    cachedOrchestratorRaw !== undefined &&
+    serialized === cachedOrchestratorRaw
+  ) {
     return cachedOrchestrator;
   }
   cachedOrchestrator = Object.freeze(next);
-  if (writeStorageRaw(MASTER_ORCHESTRATOR_STORAGE_KEY, serialized)) {
+  const written = writeStorageRaw(MASTER_ORCHESTRATOR_STORAGE_KEY, serialized);
+  if (written.ok) {
     cachedOrchestratorRaw = serialized;
   }
   emitOrchestratorChange();
@@ -686,12 +957,39 @@ function commitRoomsState(next: GroupRoomsState): GroupRoomsState {
     activeRoomId,
   });
   const serialized = JSON.stringify(normalized);
-  if (cachedRooms !== null && serialized === JSON.stringify(cachedRooms)) {
+  if (cachedRooms !== null && cachedRoomsRaw !== undefined && serialized === cachedRoomsRaw) {
     return cachedRooms;
   }
-  cachedRooms = normalized;
-  if (writeStorageRaw(GROUP_ROOMS_STORAGE_KEY, serialized)) {
+
+  const written = writeStorageRaw(GROUP_ROOMS_STORAGE_KEY, serialized);
+  if (written.ok) {
+    cachedRooms = normalized;
     cachedRoomsRaw = serialized;
+    setRoomsStorageError(null);
+    emitRoomsChange();
+    return cachedRooms;
+  }
+
+  if (written.quotaExceeded) {
+    const trimmed = trimRoomsStateForStorageQuota(normalized);
+    const trimmedSerialized = JSON.stringify(trimmed);
+    const retried = writeStorageRaw(GROUP_ROOMS_STORAGE_KEY, trimmedSerialized);
+    if (retried.ok) {
+      cachedRooms = trimmed;
+      cachedRoomsRaw = trimmedSerialized;
+      setRoomsStorageError(null);
+      emitRoomsChange();
+      return cachedRooms;
+    }
+    cachedRooms = normalized;
+    setRoomsStorageError(retried.error || written.error || "QuotaExceededError");
+    emitRoomsChange();
+    return cachedRooms;
+  }
+
+  cachedRooms = normalized;
+  if (!written.unavailable && written.error.length > 0) {
+    setRoomsStorageError(written.error);
   }
   emitRoomsChange();
   return cachedRooms;
@@ -908,34 +1206,241 @@ export function resolveMentionedParticipants<
   return matchedOrder.length > 0 ? matchedOrder : participants;
 }
 
+export function isGroupRoomPassReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return false;
+  return /^`?\[PASS\]`?[.。!！\s]*$/i.test(trimmed);
+}
+
+export function buildAssistantRoomRolePrompt(
+  profile: {
+    readonly role?: string | undefined;
+    readonly instructions?: string | undefined;
+    readonly rules?: string | undefined;
+    readonly references?: string | undefined;
+  },
+  locale: UiLocale = readUiLocale(),
+): string {
+  const role = profile.role?.trim() ?? "";
+  const instructions = profile.instructions?.trim() ?? "";
+  const rules = profile.rules?.trim() ?? "";
+  const references = profile.references?.trim() ?? "";
+
+  const parts: string[] = [];
+  if (role.length > 0 && !instructions.startsWith(role)) {
+    parts.push(role);
+  }
+  if (instructions.length > 0) {
+    parts.push(instructions);
+  }
+  if (rules.length > 0) {
+    const label = orchestratorRoomsText("Prompt rules heading", undefined, locale);
+    parts.push(`${label}\n${rules}`);
+  }
+  if (references.length > 0) {
+    const label = orchestratorRoomsText("Prompt references heading", undefined, locale);
+    parts.push(`${label}\n${references}`);
+  }
+  const combined = parts.join("\n\n").trim();
+  if (combined.length <= MAX_ASSISTANT_ROLE_PROMPT_CHARS) {
+    return combined;
+  }
+  return `${combined.slice(0, MAX_ASSISTANT_ROLE_PROMPT_CHARS).trimEnd()}…`;
+}
+
+export function findActiveMentionQuery(
+  text: string,
+  caretPosition: number,
+): ActiveMentionQuery | null {
+  const safeCaret = Math.max(0, Math.min(text.length, Math.floor(caretPosition)));
+  const beforeCaret = text.slice(0, safeCaret);
+  const atIndex = beforeCaret.lastIndexOf("@");
+  if (atIndex < 0) return null;
+  if (atIndex > 0) {
+    const prevChar = beforeCaret.slice(atIndex - 1, atIndex);
+    if (!/[\s,，。:：;；!?！？(（[【]/.test(prevChar)) {
+      return null;
+    }
+  }
+  const query = beforeCaret.slice(atIndex + 1);
+  if (/[\s@,;，。:：;；!?！？)）\]】]/.test(query)) {
+    return null;
+  }
+  return {
+    start: atIndex,
+    end: safeCaret,
+    query,
+  };
+}
+
+export function applyMentionSuggestion(
+  text: string,
+  match: Pick<ActiveMentionQuery, "start" | "end">,
+  token: string,
+): { readonly text: string; readonly caretPosition: number } {
+  const prefix = text.slice(0, match.start);
+  const suffix = text.slice(match.end);
+  const inserted = `@${token} `;
+  const normalizedSuffix = suffix.startsWith(" ") ? suffix.slice(1) : suffix;
+  return {
+    text: `${prefix}${inserted}${normalizedSuffix}`,
+    caretPosition: prefix.length + inserted.length,
+  };
+}
+
 function truncateTranscriptText(text: string, maxChars = MAX_TRANSCRIPT_ENTRY_CHARS): string {
   const normalized = text.trim();
   if (normalized.length <= maxChars) return normalized;
   return `${normalized.slice(0, maxChars).trimEnd()}…`;
 }
 
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function sanitizePeerMessageBody(text: string): string {
+  return text.replace(/<\/peer_message\s*>/gi, "&lt;/peer_message&gt;");
+}
+
+function formatPeerMessageXml(entry: {
+  readonly authorName: string;
+  readonly handle?: string | undefined;
+  readonly round: number;
+  readonly text: string;
+}): string {
+  const speaker = escapeXmlAttr(entry.authorName || "Peer");
+  const handle = escapeXmlAttr(entry.handle ?? "");
+  const round = escapeXmlAttr(String(entry.round));
+  const body = sanitizePeerMessageBody(truncateTranscriptText(entry.text));
+  return `<peer_message speaker="${speaker}" handle="${handle}" round="${round}">\n${body}\n</peer_message>`;
+}
+
+function sliceTranscriptAfterCursor<
+  T extends {
+    readonly id?: string | undefined;
+    readonly role: GroupRoomMessage["role"];
+    readonly participantId?: string | undefined;
+  },
+>(entries: readonly T[], participantId: string, cursorId: string | undefined): readonly T[] {
+  if (cursorId) {
+    const cursorIndex = entries.findIndex((entry) => entry.id === cursorId);
+    if (cursorIndex >= 0) {
+      return entries.slice(cursorIndex + 1);
+    }
+  }
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry && entry.role === "assistant" && entry.participantId === participantId) {
+      return entries.slice(index + 1);
+    }
+  }
+  return entries;
+}
+
 export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
   const locale = input.locale ?? readUiLocale();
-  const effectiveMaxRounds = clampGroupRoomMaxRounds(input.room.maxRounds);
-  const clampedRound = Math.min(effectiveMaxRounds, Math.max(1, Math.floor(input.round)));
+  const baseMaxRounds = clampGroupRoomMaxRounds(input.room.maxRounds);
+  const rawRound = Math.max(1, Math.floor(input.round));
+  const effectiveMaxRounds = input.isContinueRound
+    ? Math.max(baseMaxRounds, rawRound)
+    : baseMaxRounds;
+  const clampedRound = Math.min(effectiveMaxRounds, rawRound);
+  const executionMode: GroupRoomExecutionMode = input.room.executionMode ?? "readonly";
+
+  const isUsablePeerEntry = (
+    entry: BuildRoomTurnPromptInput["recentTranscript"][number],
+  ): boolean =>
+    entry.role === "assistant" &&
+    entry.kind !== "summary" &&
+    entry.participantId !== input.participant.id &&
+    entry.status !== "error" &&
+    entry.status !== "aborted" &&
+    entry.isPass !== true &&
+    entry.text.trim().length > 0 &&
+    !isGroupRoomPassReply(entry.text);
+
+  // Reused threads already have the static identity, role, rules, and self turns in provider history.
+  if (input.reuseThread) {
+    const cursorId = input.lastSeenMessageId ?? input.participant.lastSeenMessageId;
+    const unseen = sliceTranscriptAfterCursor(
+      input.recentTranscript,
+      input.participant.id,
+      cursorId,
+    );
+    const unseenUserMessages = unseen.filter(
+      (entry) => entry.role === "user" && entry.text.trim().length > 0,
+    );
+    const unseenPeers = unseen.filter(isUsablePeerEntry).slice(-MAX_TRANSCRIPT_ITEMS);
+
+    const sections: string[] = [];
+    const latestNewUser = unseenUserMessages.at(-1);
+    if (latestNewUser) {
+      sections.push(
+        orchestratorRoomsText(
+          "Prompt new user topic",
+          { userMessage: latestNewUser.text.trim() },
+          locale,
+        ),
+      );
+    }
+
+    if (unseenPeers.length > 0) {
+      if (sections.length > 0) sections.push("");
+      sections.push(orchestratorRoomsText("Prompt delta heading", undefined, locale));
+      for (const entry of unseenPeers) {
+        sections.push(formatPeerMessageXml(entry));
+      }
+    }
+
+    if (sections.length > 0) sections.push("");
+    sections.push(
+      orchestratorRoomsText(
+        "Prompt round status",
+        { round: clampedRound, maxRounds: effectiveMaxRounds },
+        locale,
+      ),
+    );
+    if (input.isContinueRound) {
+      sections.push(orchestratorRoomsText("Prompt continue cue", { round: clampedRound }, locale));
+    } else if (unseenPeers.length > 0) {
+      sections.push(
+        orchestratorRoomsText("Prompt rule follow up", { round: clampedRound }, locale),
+      );
+    } else {
+      sections.push(orchestratorRoomsText("Prompt rule round 1", undefined, locale));
+    }
+    if (clampedRound >= effectiveMaxRounds) {
+      sections.push(orchestratorRoomsText("Prompt rule final round", undefined, locale));
+    }
+    return sections.join("\n");
+  }
+
   const modeLabel =
     input.room.mode === "parallel"
       ? orchestratorRoomsText("Mode parallel", undefined, locale)
       : orchestratorRoomsText("Mode turn-based", undefined, locale);
+  const executionModeLabel =
+    executionMode === "collaborative"
+      ? orchestratorRoomsText("Execution mode collaborative", undefined, locale)
+      : orchestratorRoomsText("Execution mode readonly", undefined, locale);
 
   const peers = input.room.participants
     .filter((member) => member.id !== input.participant.id)
     .map((member) => `${member.name} (@${member.handle}, ${member.model})`)
     .join(" / ");
 
+  // Layer 1 (Stable): room identity, member identity, role instructions, and static safety/protocol rules.
   const sections: string[] = [
     orchestratorRoomsText(
-      "Prompt header",
+      "Prompt static header",
       {
         roomName: input.room.name,
         mode: modeLabel,
-        round: clampedRound,
-        maxRounds: effectiveMaxRounds,
+        executionMode: executionModeLabel,
       },
       locale,
     ),
@@ -960,42 +1465,46 @@ export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
     );
   }
 
+  sections.push(
+    orchestratorRoomsText(
+      executionMode === "collaborative" ? "Prompt rule collaborative" : "Prompt rule readonly",
+      undefined,
+      locale,
+    ),
+    orchestratorRoomsText("Prompt rule xml isolation", undefined, locale),
+    orchestratorRoomsText("Prompt rule pass protocol", undefined, locale),
+  );
+
+  // Layer 2 (Context): room peer roster and current user topic.
+  sections.push("");
   if (peers.length > 0) {
     sections.push(orchestratorRoomsText("Prompt peers", { peers }, locale));
+  }
+  sections.push(
+    orchestratorRoomsText("Prompt user topic", { userMessage: input.userMessage.trim() }, locale),
+  );
+
+  // Layer 3 (Volatile): latest peer messages wrapped in XML tags and dynamic round cue.
+  const peerEntries = input.recentTranscript.filter(isUsablePeerEntry).slice(-MAX_TRANSCRIPT_ITEMS);
+
+  if (peerEntries.length > 0) {
+    sections.push("", orchestratorRoomsText("Prompt transcript heading", undefined, locale));
+    for (const entry of peerEntries) {
+      sections.push(formatPeerMessageXml(entry));
+    }
   }
 
   sections.push(
     "",
-    orchestratorRoomsText("Prompt user topic", { userMessage: input.userMessage.trim() }, locale),
+    orchestratorRoomsText(
+      "Prompt round status",
+      { round: clampedRound, maxRounds: effectiveMaxRounds },
+      locale,
+    ),
   );
-
-  const usableTranscript = input.recentTranscript
-    .filter(
-      (entry) =>
-        entry.role !== "system" &&
-        entry.status !== "error" &&
-        entry.status !== "aborted" &&
-        entry.text.trim().length > 0,
-    )
-    .slice(-MAX_TRANSCRIPT_ITEMS);
-
-  if (usableTranscript.length > 0) {
-    sections.push("", orchestratorRoomsText("Prompt transcript heading", undefined, locale));
-    const selfTag = orchestratorRoomsText("Prompt transcript self tag", undefined, locale);
-    for (const entry of usableTranscript) {
-      const isSelf = entry.role === "assistant" && entry.participantId === input.participant.id;
-      const roundLabel =
-        entry.round > 0
-          ? `[${orchestratorRoomsText("Round badge", { round: entry.round }, locale)}] `
-          : "";
-      const handleSuffix = entry.handle ? ` (@${entry.handle})` : "";
-      const authorLabel = `${entry.authorName}${handleSuffix}${isSelf ? selfTag : ""}`;
-      sections.push(`${roundLabel}${authorLabel}: ${truncateTranscriptText(entry.text)}`);
-    }
-  }
-
-  sections.push("");
-  if (clampedRound <= 1 && usableTranscript.every((entry) => entry.role === "user")) {
+  if (input.isContinueRound) {
+    sections.push(orchestratorRoomsText("Prompt continue cue", { round: clampedRound }, locale));
+  } else if (clampedRound <= 1 && peerEntries.length === 0) {
     sections.push(orchestratorRoomsText("Prompt rule round 1", undefined, locale));
   } else {
     sections.push(orchestratorRoomsText("Prompt rule follow up", { round: clampedRound }, locale));
@@ -1007,10 +1516,94 @@ export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
   return sections.join("\n");
 }
 
+export function buildRoomSummaryPrompt(input: BuildRoomSummaryPromptInput): string {
+  const locale = input.locale ?? readUiLocale();
+  const rounds = Math.max(1, Math.floor(input.totalRounds));
+  const isUsableDiscussionReply = (
+    entry: BuildRoomSummaryPromptInput["discussionMessages"][number],
+  ): boolean =>
+    entry.role === "assistant" &&
+    entry.kind !== "summary" &&
+    entry.status === "done" &&
+    entry.isPass !== true &&
+    entry.text.trim().length > 0 &&
+    !isGroupRoomPassReply(entry.text);
+
+  if (input.reuseThread) {
+    const cursorId = input.lastSeenMessageId ?? input.host.lastSeenMessageId;
+    const unseen = sliceTranscriptAfterCursor(
+      input.discussionMessages,
+      input.host.id,
+      cursorId,
+    ).filter((entry) => isUsableDiscussionReply(entry) && entry.participantId !== input.host.id);
+
+    const sections: string[] = [];
+    if (unseen.length > 0) {
+      sections.push(orchestratorRoomsText("Prompt delta heading", undefined, locale));
+      for (const entry of unseen.slice(-MAX_TRANSCRIPT_ITEMS)) {
+        sections.push(formatPeerMessageXml(entry));
+      }
+      sections.push("");
+    }
+    sections.push(
+      orchestratorRoomsText("Prompt summary intro", { rounds }, locale),
+      orchestratorRoomsText("Prompt summary template", undefined, locale),
+    );
+    return sections.join("\n");
+  }
+
+  const modeLabel =
+    input.room.mode === "parallel"
+      ? orchestratorRoomsText("Mode parallel", undefined, locale)
+      : orchestratorRoomsText("Mode turn-based", undefined, locale);
+  const executionModeLabel = orchestratorRoomsText("Execution mode readonly", undefined, locale);
+
+  const sections: string[] = [
+    orchestratorRoomsText(
+      "Prompt static header",
+      {
+        roomName: input.room.name,
+        mode: modeLabel,
+        executionMode: executionModeLabel,
+      },
+      locale,
+    ),
+    orchestratorRoomsText(
+      "Prompt identity",
+      {
+        name: input.host.name,
+        handle: input.host.handle,
+        model: input.host.model,
+      },
+      locale,
+    ),
+    orchestratorRoomsText("Prompt rule readonly", undefined, locale),
+    orchestratorRoomsText("Prompt rule xml isolation", undefined, locale),
+    "",
+    orchestratorRoomsText("Prompt user topic", { userMessage: input.userMessage.trim() }, locale),
+  ];
+
+  const replies = input.discussionMessages.filter(isUsableDiscussionReply);
+  if (replies.length > 0) {
+    sections.push("", orchestratorRoomsText("Prompt transcript heading", undefined, locale));
+    for (const entry of replies.slice(-(MAX_TRANSCRIPT_ITEMS * 2))) {
+      sections.push(formatPeerMessageXml(entry));
+    }
+  }
+
+  sections.push(
+    "",
+    orchestratorRoomsText("Prompt summary intro", { rounds }, locale),
+    orchestratorRoomsText("Prompt summary template", undefined, locale),
+  );
+  return sections.join("\n");
+}
+
 export function createGroupRoom(input: {
   readonly name: string;
   readonly projectKey?: string | undefined;
   readonly mode?: GroupRoomMode | undefined;
+  readonly executionMode?: GroupRoomExecutionMode | undefined;
   readonly maxRounds?: number | undefined;
   readonly participants?: readonly Omit<GroupRoomParticipant, "id">[] | undefined;
 }): GroupChatRoom | null {
@@ -1037,6 +1630,10 @@ export function createGroupRoom(input: {
     name,
     projectKey: (input.projectKey ?? "").trim(),
     mode: input.mode && VALID_MODES.has(input.mode) ? input.mode : "parallel",
+    executionMode:
+      input.executionMode && VALID_EXECUTION_MODES.has(input.executionMode)
+        ? input.executionMode
+        : "readonly",
     maxRounds: clampGroupRoomMaxRounds(input.maxRounds),
     participants: Object.freeze(participants),
     messages: Object.freeze([]),
@@ -1058,6 +1655,7 @@ export function updateGroupRoom(
     readonly name?: string | undefined;
     readonly projectKey?: string | undefined;
     readonly mode?: GroupRoomMode | undefined;
+    readonly executionMode?: GroupRoomExecutionMode | undefined;
     readonly maxRounds?: number | undefined;
   },
 ): GroupChatRoom | null {
@@ -1077,13 +1675,17 @@ export function updateGroupRoom(
     name: nextName,
     projectKey: nextProjectKey,
     mode: patch.mode && VALID_MODES.has(patch.mode) ? patch.mode : existing.mode,
+    executionMode:
+      patch.executionMode && VALID_EXECUTION_MODES.has(patch.executionMode)
+        ? patch.executionMode
+        : existing.executionMode,
     maxRounds:
       patch.maxRounds !== undefined ? clampGroupRoomMaxRounds(patch.maxRounds) : existing.maxRounds,
-    // Project change invalidates bound member threads on the old project.
+    // Project change invalidates bound member threads and delta cursors on the old project.
     participants: projectChanged
       ? Object.freeze(
           existing.participants.map((member) => {
-            const { threadRef: _dropped, ...rest } = member;
+            const { threadRef: _dropped, lastSeenMessageId: _droppedCursor, ...rest } = member;
             return Object.freeze(rest);
           }),
         )
@@ -1159,8 +1761,10 @@ export function addGroupRoomParticipant(
     readonly handle?: string | undefined;
     readonly providerInstanceId: string;
     readonly model: string;
+    readonly modelOptions?: readonly ProviderOptionSelection[] | undefined;
     readonly assistantRef?: GroupRoomThreadBinding | undefined;
     readonly rolePrompt?: string | undefined;
+    readonly lastSeenMessageId?: string | undefined;
   },
 ): GroupRoomParticipant | null {
   const current = getGroupRoomsSnapshot();
@@ -1175,8 +1779,10 @@ export function addGroupRoomParticipant(
       handle: input.handle ?? "",
       providerInstanceId: input.providerInstanceId,
       model: input.model,
+      modelOptions: input.modelOptions,
       assistantRef: input.assistantRef,
       rolePrompt: input.rolePrompt ?? "",
+      lastSeenMessageId: input.lastSeenMessageId,
     },
     room.participants.length,
   );
@@ -1202,8 +1808,11 @@ export function updateGroupRoomParticipant(
     readonly handle?: string | undefined;
     readonly providerInstanceId?: string | undefined;
     readonly model?: string | undefined;
+    readonly modelOptions?: readonly ProviderOptionSelection[] | null | undefined;
     readonly rolePrompt?: string | undefined;
     readonly threadRef?: GroupRoomThreadBinding | null | undefined;
+    readonly assistantRef?: GroupRoomThreadBinding | null | undefined;
+    readonly lastSeenMessageId?: string | null | undefined;
   },
 ): GroupRoomParticipant | null {
   const current = getGroupRoomsSnapshot();
@@ -1228,12 +1837,36 @@ export function updateGroupRoomParticipant(
       : existing.handle;
   const nextRolePrompt =
     patch.rolePrompt !== undefined ? patch.rolePrompt.trim() : existing.rolePrompt;
+  const nextModelOptions =
+    patch.modelOptions === null
+      ? undefined
+      : patch.modelOptions !== undefined
+        ? sanitizeModelOptions(patch.modelOptions)
+        : existing.modelOptions;
+  const nextAssistantRef =
+    patch.assistantRef === null
+      ? undefined
+      : patch.assistantRef !== undefined
+        ? sanitizeRoomThreadRef(patch.assistantRef)
+        : existing.assistantRef;
   const nextThreadRef =
     patch.threadRef === null
       ? undefined
       : patch.threadRef !== undefined
         ? sanitizeRoomThreadRef(patch.threadRef)
         : existing.threadRef;
+  const threadChanged =
+    patch.threadRef !== undefined &&
+    (nextThreadRef?.environmentId !== existing.threadRef?.environmentId ||
+      nextThreadRef?.threadId !== existing.threadRef?.threadId);
+  const nextLastSeenMessageId =
+    patch.lastSeenMessageId === null
+      ? undefined
+      : patch.lastSeenMessageId !== undefined
+        ? patch.lastSeenMessageId.trim() || undefined
+        : threadChanged
+          ? undefined
+          : existing.lastSeenMessageId;
 
   const updatedMember: GroupRoomParticipant = Object.freeze({
     id: existing.id,
@@ -1241,8 +1874,11 @@ export function updateGroupRoomParticipant(
     handle: nextHandle,
     providerInstanceId: nextProviderInstanceId,
     model: nextModel,
+    ...(nextModelOptions !== undefined ? { modelOptions: nextModelOptions } : {}),
     rolePrompt: nextRolePrompt,
+    ...(nextAssistantRef !== undefined ? { assistantRef: nextAssistantRef } : {}),
     ...(nextThreadRef !== undefined ? { threadRef: nextThreadRef } : {}),
+    ...(nextLastSeenMessageId !== undefined ? { lastSeenMessageId: nextLastSeenMessageId } : {}),
   });
 
   const updatedRoom: GroupChatRoom = Object.freeze({
@@ -1298,9 +1934,11 @@ export function appendGroupRoomMessage(
   if (!room) return null;
 
   const now = input.createdAt ?? new Date().toISOString();
+  const attachments = sanitizeMessageAttachments(input.attachments);
   const message: GroupRoomMessage = Object.freeze({
     id: input.id ?? nextLocalId("room-msg"),
     role: input.role,
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
     ...(input.participantId !== undefined ? { participantId: input.participantId } : {}),
     authorName: input.authorName,
     ...(input.handle !== undefined ? { handle: input.handle } : {}),
@@ -1314,6 +1952,8 @@ export function appendGroupRoomMessage(
     ...(input.threadRef !== undefined ? { threadRef: input.threadRef } : {}),
     ...(input.sourceRunId !== undefined ? { sourceRunId: input.sourceRunId } : {}),
     ...(input.role === "system" && input.discussionCompleted ? { discussionCompleted: true } : {}),
+    ...(input.role === "assistant" && input.isPass ? { isPass: true } : {}),
+    ...(attachments !== undefined ? { attachments } : {}),
   });
 
   const combined = [...room.messages, message];
@@ -1338,9 +1978,11 @@ export function updateGroupRoomMessage(
   patch: {
     readonly text?: string | undefined;
     readonly status?: GroupRoomMessageStatus | undefined;
-    readonly error?: string | undefined;
+    readonly error?: string | null | undefined;
     readonly threadRef?: GroupRoomThreadBinding | undefined;
     readonly sourceRunId?: string | undefined;
+    readonly isPass?: true | null | undefined;
+    readonly kind?: GroupRoomMessageKind | undefined;
   },
 ): GroupRoomMessage | null {
   const current = getGroupRoomsSnapshot();
@@ -1351,13 +1993,20 @@ export function updateGroupRoomMessage(
   const now = new Date().toISOString();
   const nextMessages = room.messages.map((message) => {
     if (message.id !== messageId) return message;
+    const { error: prevError, isPass: prevIsPass, ...baseMessage } = message;
+    const nextError =
+      patch.error === null ? undefined : patch.error !== undefined ? patch.error : prevError;
+    const nextIsPass =
+      patch.isPass === null ? undefined : patch.isPass !== undefined ? patch.isPass : prevIsPass;
     updatedMessage = Object.freeze({
-      ...message,
+      ...baseMessage,
+      ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
       ...(patch.text !== undefined ? { text: patch.text } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.error !== undefined ? { error: patch.error } : {}),
+      ...(nextError !== undefined ? { error: nextError } : {}),
       ...(patch.threadRef !== undefined ? { threadRef: patch.threadRef } : {}),
       ...(patch.sourceRunId !== undefined ? { sourceRunId: patch.sourceRunId } : {}),
+      ...(message.role === "assistant" && nextIsPass === true ? { isPass: true } : {}),
       updatedAt: now,
     });
     return updatedMessage;
@@ -1384,6 +2033,13 @@ export function clearGroupRoomMessages(roomId: string): boolean {
 
   const updatedRoom: GroupChatRoom = Object.freeze({
     ...room,
+    participants: Object.freeze(
+      room.participants.map((member) => {
+        if (member.lastSeenMessageId === undefined) return member;
+        const { lastSeenMessageId: _cleared, ...rest } = member;
+        return Object.freeze(rest);
+      }),
+    ),
     messages: Object.freeze([]),
     updatedAt: new Date().toISOString(),
   });
@@ -1399,8 +2055,12 @@ export function __resetOrchestratorRoomsForTests(): void {
   cachedOrchestratorRaw = undefined;
   cachedRooms = null;
   cachedRoomsRaw = undefined;
+  roomsStorageError = null;
+  participantsPanelOpen = false;
   orchestratorListeners.clear();
   roomsListeners.clear();
+  storageErrorListeners.clear();
+  uiListeners.clear();
   if (windowListenerAttached && typeof window !== "undefined") {
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("storage", handleStorageEvent);

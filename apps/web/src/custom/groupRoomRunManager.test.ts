@@ -32,6 +32,8 @@ import {
   appendGroupRoomMessage,
   createGroupRoom,
   getGroupRoomsSnapshot,
+  removeGroupRoomParticipant,
+  updateGroupRoom,
 } from "./orchestratorRooms";
 
 const ENV_ID = "env-local" as EnvironmentId;
@@ -111,6 +113,7 @@ function makeProjection(input: {
   readonly updatedAtMs?: number | undefined;
   readonly projectionUpdatedAtMs?: number | undefined;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"] | undefined;
+  readonly sessionLastError?: string | undefined;
 }): OrchestrationV2ThreadProjection {
   const itemUpdatedAt = DateTime.makeUnsafe(input.updatedAtMs ?? 1_700_000_000_000);
   const projectionUpdatedAt = DateTime.makeUnsafe(
@@ -205,7 +208,8 @@ function makeProjection(input: {
     attempts: [],
     nodes: [],
     subagents: [],
-    providerSessions: [],
+    providerSessions:
+      input.sessionLastError !== undefined ? [{ lastError: input.sessionLastError }] : [],
     providerThreads: [],
     providerTurns: [],
     runtimeRequests: input.runtimeRequests ?? [],
@@ -403,6 +407,7 @@ describe("groupRoomRunManager", () => {
       project,
       userMessage: "请分别评估缓存层设计",
       targetParticipants: room.participants,
+      autoSummary: false,
       locale: "zh-CN",
     });
 
@@ -1011,5 +1016,466 @@ describe("groupRoomRunManager", () => {
     expect(recoveredDone.text).toBe("刷新后完整恢复的结论");
     expect(recoveredLost.status).toBe("aborted");
     expect(recoveredLost.text).toBe("半截输出");
+  });
+
+  it("defaults to approval-required readonly mode, forwards modelOptions, and feeds delta-only prompts in round 2", async () => {
+    const harness = createHarness();
+    const room = createGroupRoom({
+      name: "Hermes Delta 测试室",
+      projectKey: `${ENV_ID}:${PROJECT_ID}`,
+      mode: "parallel",
+      maxRounds: 2,
+    })!;
+    addGroupRoomParticipant(room.id, {
+      name: "Claude",
+      handle: "claude",
+      providerInstanceId: "claude-default",
+      model: "claude-opus-4-6",
+      modelOptions: [{ id: "effort", value: "high" }],
+      rolePrompt: "专注架构风险评估",
+    });
+    addGroupRoomParticipant(room.id, {
+      name: "Codex",
+      handle: "codex",
+      providerInstanceId: "codex-default",
+      model: "gpt-6.2-sol",
+      modelOptions: [{ id: "reasoningEffort", value: "high" }],
+      rolePrompt: "专注工程性能分析",
+    });
+    const hydratedRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+
+    const runPromise = harness.manager.startRoomRun({
+      room: hydratedRoom,
+      project: makeProject(),
+      userMessage: "讨论缓存策略",
+      targetParticipants: hydratedRoom.participants,
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(2);
+    const r1Claude = harness.startedTurns[0]!;
+    const r1Codex = harness.startedTurns[1]!;
+
+    // Default readonly executionMode enforces approval-required and forwards modelSelection.options.
+    expect(r1Claude.input.runtimeMode).toBe("approval-required");
+    expect(r1Claude.input.bootstrap?.createThread.runtimeMode).toBe("approval-required");
+    expect(r1Claude.input.modelSelection.options).toEqual([{ id: "effort", value: "high" }]);
+    expect(r1Codex.input.modelSelection.options).toEqual([
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    expect(r1Claude.input.message.text).toContain("专注架构风险评估");
+    expect(r1Claude.input.message.text).toContain("只读讨论");
+
+    harness.emitProjection(
+      r1Claude.input.threadId,
+      makeProjection({
+        threadId: r1Claude.input.threadId,
+        runId: "run-d1",
+        userMessageId: r1Claude.input.message.messageId,
+        status: "completed",
+        assistantText: "Claude 第一轮观点：先做内存 LRU。",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      r1Codex.input.threadId,
+      makeProjection({
+        threadId: r1Codex.input.threadId,
+        runId: "run-d2",
+        userMessageId: r1Codex.input.message.messageId,
+        status: "completed",
+        assistantText: "Codex 第一轮观点：注意多实例一致性。",
+      }),
+      false,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(4);
+    const r2Claude = harness.startedTurns[2]!;
+    const r2Codex = harness.startedTurns[3]!;
+
+    // Round 2 reuses threads and feeds ONLY unseen peer messages wrapped in <peer_message>.
+    expect(r2Claude.input.bootstrap).toBeUndefined();
+    expect(r2Claude.input.message.text).not.toContain("专注架构风险评估");
+    expect(r2Claude.input.message.text).not.toContain("Claude 第一轮观点");
+    expect(r2Claude.input.message.text).toContain(
+      '<peer_message speaker="Codex" handle="codex" round="1">',
+    );
+    expect(r2Claude.input.message.text).toContain("Codex 第一轮观点：注意多实例一致性。");
+
+    expect(r2Codex.input.message.text).not.toContain("专注工程性能分析");
+    expect(r2Codex.input.message.text).not.toContain("Codex 第一轮观点");
+    expect(r2Codex.input.message.text).toContain(
+      '<peer_message speaker="Claude" handle="claude" round="1">',
+    );
+
+    harness.emitProjection(
+      r2Claude.input.threadId,
+      makeProjection({
+        threadId: r2Claude.input.threadId,
+        runId: "run-d3",
+        userMessageId: r2Claude.input.message.messageId,
+        status: "completed",
+        assistantText: "同意预留分布式接口。",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      r2Codex.input.threadId,
+      makeProjection({
+        threadId: r2Codex.input.threadId,
+        runId: "run-d4",
+        userMessageId: r2Codex.input.message.messageId,
+        status: "completed",
+        assistantText: "已收敛。",
+      }),
+      false,
+    );
+
+    await runPromise;
+
+    // Collaborative mode uses project default runtimeMode instead of forcing approval-required.
+    updateGroupRoom(room.id, { executionMode: "collaborative" });
+    const collabRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const collabPromise = harness.manager.startRoomRun({
+      room: collabRoom,
+      project: makeProject(),
+      userMessage: "协作执行验证",
+      maxRounds: 1,
+      targetParticipants: [collabRoom.participants[0]!],
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const collabTurn = harness.startedTurns[4]!;
+    expect(collabTurn.input.runtimeMode).toBe("full-access");
+    harness.emitProjection(
+      collabTurn.input.threadId,
+      makeProjection({
+        threadId: collabTurn.input.threadId,
+        runId: "run-collab-1",
+        userMessageId: collabTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "完成协作检查",
+      }),
+      false,
+    );
+    await collabPromise;
+  });
+
+  it("stops remaining rounds early when all active members reply [PASS] and generates a real host summary", async () => {
+    const harness = createHarness();
+    const room = createTwoMemberRoom(4);
+    const project = makeProject();
+
+    const runPromise = harness.manager.startRoomRun({
+      room,
+      project,
+      userMessage: "评审 API 命名规范",
+      targetParticipants: room.participants,
+      hostParticipantId: room.participants[0]!.id,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    const r1t1 = harness.startedTurns[0]!;
+    const r1t2 = harness.startedTurns[1]!;
+
+    harness.emitProjection(
+      r1t1.input.threadId,
+      makeProjection({
+        threadId: r1t1.input.threadId,
+        runId: "run-p1",
+        userMessageId: r1t1.input.message.messageId,
+        status: "completed",
+        assistantText: "建议统一用 kebab-case 路径。",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      r1t2.input.threadId,
+      makeProjection({
+        threadId: r1t2.input.threadId,
+        runId: "run-p2",
+        userMessageId: r1t2.input.message.messageId,
+        status: "completed",
+        assistantText: "赞同，补充版本前缀 /v1。",
+      }),
+      false,
+    );
+
+    // Round 2: both members return [PASS] -> rounds 3 & 4 must be skipped, followed by 1 real host summary turn!
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(4);
+    const r2t1 = harness.startedTurns[2]!;
+    const r2t2 = harness.startedTurns[3]!;
+
+    harness.emitProjection(
+      r2t1.input.threadId,
+      makeProjection({
+        threadId: r2t1.input.threadId,
+        runId: "run-p3",
+        userMessageId: r2t1.input.message.messageId,
+        status: "completed",
+        assistantText: "[PASS]",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      r2t2.input.threadId,
+      makeProjection({
+        threadId: r2t2.input.threadId,
+        runId: "run-p4",
+        userMessageId: r2t2.input.message.messageId,
+        status: "completed",
+        assistantText: "[PASS]",
+      }),
+      false,
+    );
+
+    // 5th turn is the single real host summary call (not round 3!).
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(5);
+    const summaryTurn = harness.startedTurns[4]!;
+    expect(summaryTurn.input.threadId).toBe(r1t1.input.threadId);
+    expect(summaryTurn.input.message.text).toContain("## 共识");
+    expect(summaryTurn.input.message.text).toContain("## 下一步行动");
+
+    harness.emitProjection(
+      summaryTurn.input.threadId,
+      makeProjection({
+        threadId: summaryTurn.input.threadId,
+        runId: "run-summary",
+        userMessageId: summaryTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "## 共识\n- 路径采用 /v1 + kebab-case\n\n## 下一步行动\n- 更新路由表",
+      }),
+      false,
+    );
+
+    await runPromise;
+
+    expect(harness.startedTurns).toHaveLength(5);
+    const persisted = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const passMessages = persisted.messages.filter((m) => m.isPass === true);
+    expect(passMessages).toHaveLength(2);
+    const summaryMessage = persisted.messages.find((m) => m.kind === "summary")!;
+    expect(summaryMessage.status).toBe("done");
+    expect(summaryMessage.text).toContain("## 共识");
+    expect(persisted.messages.at(-1)?.text).toContain("[PASS]");
+    expect(persisted.messages.at(-1)?.round).toBe(2);
+  });
+
+  it("does not resurrect removed participants and skips fatally failed members in subsequent rounds", async () => {
+    const harness = createHarness();
+    const room = createGroupRoom({
+      name: "故障隔离室",
+      projectKey: `${ENV_ID}:${PROJECT_ID}`,
+      mode: "parallel",
+      maxRounds: 2,
+    })!;
+    const p1 = addGroupRoomParticipant(room.id, {
+      name: "Claude",
+      handle: "claude",
+      providerInstanceId: "claude-default",
+      model: "claude-opus-4-6",
+    })!;
+    const p2 = addGroupRoomParticipant(room.id, {
+      name: "Removed",
+      handle: "removed",
+      providerInstanceId: "codex-default",
+      model: "gpt-6.2-sol",
+    })!;
+    const p3 = addGroupRoomParticipant(room.id, {
+      name: "AuthFailed",
+      handle: "authfailed",
+      providerInstanceId: "gemini-default",
+      model: "gemini-4-neon",
+    })!;
+    const hydratedRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+
+    const runPromise = harness.manager.startRoomRun({
+      room: hydratedRoom,
+      project: makeProject(),
+      userMessage: "排查并发稳定性",
+      targetParticipants: [p1, p2, p3],
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(3);
+    const [t1, t2, t3] = harness.startedTurns;
+
+    // Delete p2 mid-run while round 1 is still executing.
+    removeGroupRoomParticipant(room.id, p2.id);
+
+    harness.emitProjection(
+      t1!.input.threadId,
+      makeProjection({
+        threadId: t1!.input.threadId,
+        runId: "run-f1",
+        userMessageId: t1!.input.message.messageId,
+        status: "completed",
+        assistantText: "Claude 正常完成",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      t2!.input.threadId,
+      makeProjection({
+        threadId: t2!.input.threadId,
+        runId: "run-f2",
+        userMessageId: t2!.input.message.messageId,
+        status: "completed",
+        assistantText: "被删成员完成第一轮",
+      }),
+      false,
+    );
+    // p3 fails with a fatal 401 unauthorized error.
+    harness.emitProjection(
+      t3!.input.threadId,
+      makeProjection({
+        threadId: t3!.input.threadId,
+        runId: "run-f3",
+        userMessageId: t3!.input.message.messageId,
+        status: "failed",
+        sessionLastError: "401 Unauthorized: invalid api key",
+      }),
+      false,
+    );
+
+    // Round 2: ONLY p1 survives; p2 (deleted) and p3 (401 fatal) must NOT run in round 2.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(4);
+    expect(harness.startedTurns[3]!.input.threadId).toBe(t1!.input.threadId);
+
+    harness.emitProjection(
+      harness.startedTurns[3]!.input.threadId,
+      makeProjection({
+        threadId: harness.startedTurns[3]!.input.threadId,
+        runId: "run-f4",
+        userMessageId: harness.startedTurns[3]!.input.message.messageId,
+        status: "completed",
+        assistantText: "Claude 第二轮收尾",
+      }),
+      false,
+    );
+    await runPromise;
+  });
+
+  it("continues a discussion without duplicating user bubbles and retries a failed member in-place", async () => {
+    const harness = createHarness();
+    const room = createTwoMemberRoom(1);
+    const project = makeProject();
+
+    const firstRun = harness.manager.startRoomRun({
+      room,
+      project,
+      userMessage: "原议题：如何拆分前端模块",
+      targetParticipants: room.participants,
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    const [t1, t2] = harness.startedTurns;
+    harness.emitProjection(
+      t1!.input.threadId,
+      makeProjection({
+        threadId: t1!.input.threadId,
+        runId: "run-c1",
+        userMessageId: t1!.input.message.messageId,
+        status: "completed",
+        assistantText: "按页面拆分侧栏与主区",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      t2!.input.threadId,
+      makeProjection({
+        threadId: t2!.input.threadId,
+        runId: "run-c2",
+        userMessageId: t2!.input.message.messageId,
+        status: "failed",
+      }),
+      false,
+    );
+    await firstRun;
+
+    const afterFirstRun = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const failedMsg = afterFirstRun.messages.find((m) => m.status === "error")!;
+    expect(failedMsg).toBeDefined();
+
+    // Retry only the failed member in-place.
+    const retryPromise = harness.manager.retryParticipantMessage({
+      room: afterFirstRun,
+      project,
+      messageId: failedMsg.id,
+      locale: "zh-CN",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const retryTurn = harness.startedTurns[2]!;
+    harness.emitProjection(
+      retryTurn.input.threadId,
+      makeProjection({
+        threadId: retryTurn.input.threadId,
+        runId: "run-retry",
+        userMessageId: retryTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "重试后的完整回复",
+      }),
+      false,
+    );
+    await retryPromise;
+
+    const afterRetry = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    expect(afterRetry.messages.find((m) => m.id === failedMsg.id)?.status).toBe("done");
+    expect(afterRetry.messages.find((m) => m.id === failedMsg.id)?.text).toBe("重试后的完整回复");
+
+    // Continue discussion ("再来一轮") must advance to round 2 without adding a duplicate user bubble.
+    const userCountBefore = afterRetry.messages.filter((m) => m.role === "user").length;
+    const continuePromise = harness.manager.continueRoomRun({
+      room: afterRetry,
+      project,
+      targetParticipants: afterRetry.participants,
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const c1 = harness.startedTurns[3]!;
+    const c2 = harness.startedTurns[4]!;
+    harness.emitProjection(
+      c1.input.threadId,
+      makeProjection({
+        threadId: c1.input.threadId,
+        runId: "run-cont-1",
+        userMessageId: c1.input.message.messageId,
+        status: "completed",
+        assistantText: "第二轮续跑观点 A",
+      }),
+      false,
+    );
+    harness.emitProjection(
+      c2.input.threadId,
+      makeProjection({
+        threadId: c2.input.threadId,
+        runId: "run-cont-2",
+        userMessageId: c2.input.message.messageId,
+        status: "completed",
+        assistantText: "第二轮续跑观点 B",
+      }),
+      false,
+    );
+    await continuePromise;
+
+    const afterContinue = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    expect(afterContinue.messages.filter((m) => m.role === "user")).toHaveLength(userCountBefore);
+    const round2Replies = afterContinue.messages.filter(
+      (m) => m.role === "assistant" && m.round === 2,
+    );
+    expect(round2Replies).toHaveLength(2);
   });
 });

@@ -2,7 +2,7 @@ import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
 import { AssistantAvatar } from "../../../custom/AssistantAvatar";
 import { AssistantHubRouteContent } from "../../../custom/AssistantHubPage";
-import { GroupChatRoomsContent } from "../../../custom/GroupChatRoomsPage";
+import { GroupRoomsSidebarList } from "../../../custom/GroupRoomsSidebarList";
 import { buildAssistantGroups } from "../../../custom/assistantHub.logic";
 import { useAssistantText } from "../../../custom/i18n/assistantText";
 import { useThreadShells } from "../../../state/entities";
@@ -15,7 +15,7 @@ export function AssistantSecondaryNav() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const settings = /^\/bots\/([^/]+)\/settings$/.exec(pathname);
   if (settings) return <BotSettingsNavigation assistantId={settings[1]!} />;
-  if (pathname === "/rooms") return <GroupChatRoomsContent secondary />;
+  if (pathname === "/rooms") return <GroupRoomsSidebarList />;
   return <AssistantHubRouteContent secondary />;
 }
 
