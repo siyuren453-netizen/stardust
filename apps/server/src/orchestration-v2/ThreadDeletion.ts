@@ -26,13 +26,19 @@ type ThreadDeletionProjection = Pick<
 export function threadProjectionHasActiveWork(
   projection: Pick<ThreadDeletionProjection, "runs" | "attempts" | "nodes" | "runtimeRequests">,
 ): boolean {
+  const activeRunIds = new Set(
+    projection.runs.filter((run) => ACTIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
+  );
   return (
-    projection.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status)) ||
+    activeRunIds.size > 0 ||
     projection.attempts.some(
       (attempt) => attempt.status === "pending" || attempt.status === "running",
     ) ||
     projection.nodes.some(
-      (node) => node.status === "pending" || node.status === "running" || node.status === "waiting",
+      (node) =>
+        (node.status === "pending" || node.status === "running" || node.status === "waiting") &&
+        // A todo list stays open after its run ends (ProjectionStore's todoListOfSettledRun).
+        !(node.kind === "todo_list" && node.runId !== null && !activeRunIds.has(node.runId)),
     ) ||
     projection.runtimeRequests.some((request) => request.status === "pending")
   );

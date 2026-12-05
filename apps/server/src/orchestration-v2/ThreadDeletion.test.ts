@@ -427,5 +427,32 @@ it.effect(
       });
       assert.isTrue(allowedPlan.events.some((event) => event.type === "thread.deleted"));
       assert.isAbove(allowedPlan.effects.length, 0);
+
+      // Antigravity leaves its todo list running after the run completes; cleanup must still delete.
+      const completedRun = idleEligible.runs[0]!;
+      const finishedWithOpenTodoList = yield* planThreadDeletion({
+        command: { ...command, cleanupGuard: fullGuard },
+        projection: {
+          ...idleEligible,
+          nodes: [
+            ...idleEligible.nodes,
+            {
+              ...idleEligible.nodes[0]!,
+              id: NodeId.make("node:delete-plan:todo-list"),
+              parentNodeId: completedRun.rootNodeId,
+              kind: "todo_list",
+              status: "running",
+              countsForRun: false,
+              completedAt: null,
+            },
+          ],
+        },
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator,
+      });
+      assert.isTrue(
+        finishedWithOpenTodoList.events.some((event) => event.type === "thread.deleted"),
+      );
     }).pipe(Effect.provide(IdAllocator.layer)),
 );
