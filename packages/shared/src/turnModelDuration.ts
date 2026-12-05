@@ -1,17 +1,7 @@
 /**
- * Shared calculation of a provider turn's model generation duration, excluding
- * overlapping tool execution intervals. Used by both server usage throughput
- * aggregation and frontend session statistics so both report identical figures.
+ * Calculation of a provider turn's model generation duration, excluding
+ * overlapping tool execution intervals, for server usage throughput aggregation.
  */
-
-export const TURN_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
-  "command_execution",
-  "dynamic_tool",
-  "file_change",
-  "file_search",
-  "web_search",
-  "subagent",
-]);
 
 /** Minimum model generation duration (ms) for a turn to count toward throughput. */
 export const MIN_THROUGHPUT_MODEL_MS = 1000;

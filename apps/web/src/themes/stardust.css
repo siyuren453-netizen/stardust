@@ -563,50 +563,6 @@ html:root[data-theme-id="stardust"] {
       opacity 140ms ease;
   }
 
-  [data-session-stats-dock] {
-    position: relative;
-    padding-top: 4px;
-  }
-
-  [data-session-stats-dock]::before {
-    content: "";
-    position: absolute;
-    inset: -20px -16px -8px -16px;
-    pointer-events: none;
-    z-index: -1;
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--background) 0%, transparent) 0%,
-      color-mix(in srgb, var(--background) 78%, transparent) 45%,
-      var(--background) 100%
-    );
-  }
-
-  [data-session-stats] {
-    position: relative;
-    border-top: 0;
-  }
-
-  [data-session-stats-popup] {
-    transform-origin: bottom center;
-    transition:
-      transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
-      opacity 160ms ease;
-  }
-
-  [data-session-stats-popup][data-starting-style] {
-    opacity: 0;
-    transform: translateY(6px) scale(0.94);
-  }
-
-  [data-session-stats-popup][data-ending-style] {
-    opacity: 0;
-    transform: translateY(6px) scale(0.94);
-    transition:
-      transform 140ms var(--apple-ease-exit),
-      opacity 120ms ease;
-  }
-
   [data-panel-layout-controls] {
     gap: 2px;
     background: transparent;
@@ -1072,8 +1028,7 @@ html:root[data-theme-id="stardust"]:not(.dark) {
 @media (prefers-reduced-motion: reduce) {
   html:root[data-theme-id="stardust"] [data-slot="composer-host"],
   html:root[data-theme-id="stardust"] [data-inspector-tab-slider],
-  html:root[data-theme-id="stardust"] [data-liquid-quota-popup],
-  html:root[data-theme-id="stardust"] [data-session-stats-popup] {
+  html:root[data-theme-id="stardust"] [data-liquid-quota-popup] {
     transition: none;
   }
 }
@@ -1107,8 +1062,7 @@ html.wco:root[data-theme-id="stardust"]
   pointer-events: none;
 }
 
-html:root[data-theme-id="stardust"]
-  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
+html:root[data-theme-id="stardust"] :is([data-chat-composer-stack], [data-slot="composer-shell"]) {
   --composer-send-accent: var(--glimmer-accent);
   --v9-ac: var(--glimmer-accent);
   --v9-ac-text: var(--glimmer-lamp-text);
@@ -1164,10 +1118,6 @@ html[data-stardust-wallpaper="on"]
     [data-surface-subheader]
   ) {
   background-color: transparent;
-}
-
-html[data-stardust-wallpaper="on"] [data-session-stats-dock]::before {
-  background: none;
 }
 
 html[data-stardust-wallpaper="on"] .diff-render-surface {

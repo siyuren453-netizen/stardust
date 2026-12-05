@@ -91,7 +91,6 @@ export function ContextHandoffNotice({
   disabled: boolean;
   onCompact?: (() => void) | undefined;
   compactDisabled?: boolean;
-  /** Per-turn throughput now lives in the session statistics under the composer. */
   showThroughput?: boolean;
   disconnected?: boolean;
 }) {
@@ -682,12 +681,9 @@ export function ContextHandoffNotice({
               {error}
             </p>
           ) : null}
-          <div className="border-t border-border pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">
-                {uiText("See session statistics below the composer for rounds, times, and tokens.")}
-              </span>
-              {!state.requestMessageId && !handoffPath && enabled ? (
+          {!state.requestMessageId && !handoffPath && enabled ? (
+            <div className="border-t border-border pt-2">
+              <div className="flex items-center justify-end gap-2">
                 <Button
                   size="xs"
                   variant="ghost-muted"
@@ -704,9 +700,9 @@ export function ContextHandoffNotice({
                     ? uiText("Restore context reminders")
                     : uiText("Mute context reminders")}
                 </Button>
-              ) : null}
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       </PopoverPopup>
     </Popover>

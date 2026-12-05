@@ -1598,3 +1598,53 @@ it("opens a side chat with the selected reply quoted and focuses the draft witho
     });
   }
 });
+
+it("omits the session round stats bar below the composer and leaves no extra bottom gap", async () => {
+  using _style = captureWorkbenchStyle();
+  const root = document.documentElement;
+  const hadDark = root.classList.contains("dark");
+  using _appearance = {
+    [Symbol.dispose]: () => {
+      root.classList.toggle("dark", hadDark);
+    },
+  };
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("no-session-stats", 3);
+  using _environment = installFakeEnvironment([thread]);
+  await using _settings = await installChatSettings({
+    language: "zh",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    persistComposerContextStrip: false,
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(page.getByRole("button", { name: /已对话/ }).query()).toBeNull();
+  expect(document.querySelector("[data-session-stats]")).toBeNull();
+  expect(document.querySelector("[data-session-stats-dock]")).toBeNull();
+
+  const measureBottomGap = () => {
+    const overlay = document.querySelector<HTMLElement>('[data-chat-composer-overlay="true"]')!;
+    const host = overlay.querySelector<HTMLElement>('[data-slot="composer-host"]')!;
+    return Math.round(overlay.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom);
+  };
+
+  root.classList.remove("dark");
+  expect(measureBottomGap()).toBe(14);
+
+  root.classList.add("dark");
+  expect(measureBottomGap()).toBe(14);
+
+  await page.viewport(420, 800);
+  await vi.waitFor(() => {
+    expect(measureBottomGap()).toBe(6);
+  });
+  expect(page.getByRole("button", { name: /已对话/ }).query()).toBeNull();
+});
