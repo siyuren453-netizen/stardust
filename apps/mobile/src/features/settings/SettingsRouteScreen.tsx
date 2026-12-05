@@ -39,6 +39,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -258,24 +259,17 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const focused = useIsFocused();
-  const toolIds = ["FileTransfer", "SettingsScheduledTasks", "SettingsAppearance"];
-  const rows = [...props.connections, ...indexSections.flatMap((section) => section.rows)];
-  const tools = toolIds.flatMap((id) => rows.filter((row) => row.id === id));
   const sections = filterSettingsSections(
-    [
-      { title: gt("Tools and settings"), rows: tools },
-      ...(overflowRows.length ? [{ title: gt("Workspace"), rows: overflowRows }] : []),
-      {
-        title: gt("Connections"),
-        rows: props.connections.filter(
-          (row) => !toolIds.includes(row.id) && row.id !== "SettingsEnvironments",
-        ),
+    buildSettingsListSections({
+      connections: props.connections,
+      overflowRows,
+      indexSections,
+      titles: {
+        tools: gt("Tools and settings"),
+        workspace: gt("Workspace"),
+        connections: gt("Connections"),
       },
-      ...indexSections.map((section) => ({
-        ...section,
-        rows: section.rows.filter((row) => !toolIds.includes(row.id)),
-      })),
-    ].filter((section) => section.rows.length),
+    }),
     query,
     m,
   );
@@ -467,7 +461,9 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const tabs = overflowNavigationTabs(order, hidden).filter((tab) => tab !== "fileTransfer");
+  const tabs = overflowNavigationTabs(order, hidden).filter(
+    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
+  );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,
