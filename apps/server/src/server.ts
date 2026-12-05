@@ -13,6 +13,7 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as RetentionMaintenance from "./custom/retentionMaintenance.ts";
+import * as CustomJsonBodyLimit from "./custom/customJsonBodyLimit.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -990,24 +991,26 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
-    CustomApiBalanceRoute.layerCustomApiBalanceRoute,
-    CustomApiBridgeRoute.layerCustomApiBridgeRoute,
-    CustomApiScanRoute.layerCustomApiScanRoute,
-    SessionDataRoute.layerSessionDataRoute,
-    SubagentArchiveRoute.layerSubagentArchiveRoute,
-    SubagentStatusRoute.layerSubagentStatusRoute,
-    SwarmBoardRoute.layerSwarmBoardRoute,
-    SwarmNativeRoute.layerSwarmNativeRoute,
-    ThoughtTranslateRoute.layerThoughtTranslateRoute,
-    WebPushRoute.layerWebPushRoute,
-    BarkPushRoute.layerBarkPushRoute,
-    BuildProgressRoute.layer,
-    FileTransferRoute.layerFileTransferRoute,
-    HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
-    PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
-    PersonalSyncRoute.layerPersonalSyncRoute,
-    ProfileSubRoute.layerProfileSubRoute,
-    SystemMetricsRoute.layerSystemMetricsRoute,
+    Layer.mergeAll(
+      CustomApiBalanceRoute.layerCustomApiBalanceRoute,
+      CustomApiBridgeRoute.layerCustomApiBridgeRoute,
+      CustomApiScanRoute.layerCustomApiScanRoute,
+      SessionDataRoute.layerSessionDataRoute,
+      SubagentArchiveRoute.layerSubagentArchiveRoute,
+      SubagentStatusRoute.layerSubagentStatusRoute,
+      SwarmBoardRoute.layerSwarmBoardRoute,
+      SwarmNativeRoute.layerSwarmNativeRoute,
+      ThoughtTranslateRoute.layerThoughtTranslateRoute,
+      WebPushRoute.layerWebPushRoute,
+      BarkPushRoute.layerBarkPushRoute,
+      BuildProgressRoute.layer,
+      FileTransferRoute.layerFileTransferRoute,
+      HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
+      PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
+      PersonalSyncRoute.layerPersonalSyncRoute,
+      ProfileSubRoute.layerProfileSubRoute,
+      SystemMetricsRoute.layerSystemMetricsRoute,
+    ).pipe(Layer.provide(CustomJsonBodyLimit.layer)),
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

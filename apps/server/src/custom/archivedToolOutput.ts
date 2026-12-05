@@ -12,7 +12,7 @@ const SCAN_BATCH = 256;
 const WRITE_BATCH = 4;
 const NOTICE = "会话归档超过 30 天后自动精简";
 const noticeEnding = ` 字：${NOTICE}）…\n`;
-const decodeItem = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+const decodeItem = Schema.decodeUnknownOption(OrchestrationV2TurnItemJson);
 const protectedOutputKeys = new Set(["htmlRender", "t3McpApp", "blob"]);
 const binaryContentTypes = new Set(["image", "inputImage", "audio", "resource_link"]);
 
@@ -50,74 +50,86 @@ function trimOutput(value: unknown): unknown {
 }
 
 function trimmedPayload(payload: string, type: string): string | undefined {
-  const decoded = decodeItem(payload);
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(payload);
+  } catch {
+    return;
+  }
+  const decoded = decodeItem(raw);
   if (decoded._tag === "None" || decoded.value.type !== type) return;
   const item = decoded.value;
   if (item.type !== "command_execution" && item.type !== "dynamic_tool") return;
-  const output = trimOutput(item.output);
-  if (output === item.output) return;
+  const output = trimOutput(raw.output);
+  if (output === raw.output) return;
   // Keep persisted fields even when this version's schema does not expose them.
-  const next = JSON.stringify({ ...JSON.parse(payload), output });
-  if (decodeItem(next)._tag === "Some" && Buffer.byteLength(next) < Buffer.byteLength(payload)) {
-    return next;
-  }
+  const next = { ...raw, output };
+  if (decodeItem(next)._tag === "None") return;
+  const encoded = JSON.stringify(next);
+  if (Buffer.byteLength(encoded) < Buffer.byteLength(payload)) return encoded;
 }
 
 export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchivedToolOutput")(
   function* (now: number, reclaim: Effect.Effect<void>) {
     const sql = yield* SqlClient.SqlClient;
     const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - DAYS * 86_400_000));
-    const eligible = sql`item.type IN ('command_execution', 'dynamic_tool')
-      AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')
-      AND EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_threads AS thread
-        WHERE thread.thread_id = item.thread_id
-          AND COALESCE(thread.archived_at, thread.deleted_at) < ${cutoff}
-      )`;
-    let cursor = 0;
+    const threads = yield* sql<{ thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE COALESCE(archived_at, deleted_at) < ${cutoff}
+    `.pipe(NodeSqliteClient.readOnly);
+    const terminalTool = sql`item.type IN ('command_execution', 'dynamic_tool')
+      AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')`;
     let changed = 0;
-    while (true) {
-      const rows: ReadonlyArray<{ rowid: number; candidate: number }> = yield* sql<{
-        rowid: number;
-        candidate: number;
-      }>`
-        SELECT item.rowid, CASE WHEN ${eligible}
-          AND length(CAST(item.payload_json AS BLOB)) > ${MIN_PAYLOAD_BYTES} THEN 1 ELSE 0 END AS candidate
-        FROM orchestration_v2_projection_turn_items AS item
-        WHERE item.rowid > ${cursor}
-        ORDER BY item.rowid LIMIT ${SCAN_BATCH}
-      `.pipe(NodeSqliteClient.readOnly);
-      if (rows.length === 0) return changed;
-      cursor = rows[rows.length - 1]!.rowid;
-      const candidates = rows.filter((row) => row.candidate === 1);
-      for (let offset = 0; offset < candidates.length; offset += WRITE_BATCH) {
-        const ids = candidates.slice(offset, offset + WRITE_BATCH).map((row) => row.rowid);
-        const payloads = yield* sql<{ rowid: number; type: string; payload_json: string }>`
-          SELECT rowid, type, payload_json FROM orchestration_v2_projection_turn_items
-          WHERE rowid IN ${sql.in(ids)}
+    for (const { thread_id: threadId } of threads) {
+      let cursor: { ordinal: number; turn_item_id: string } | undefined;
+      for (;;) {
+        const after = cursor
+          ? sql`AND (item.ordinal, item.turn_item_id) > (${cursor.ordinal}, ${cursor.turn_item_id})`
+          : sql``;
+        const rows = yield* sql<{ rowid: number; ordinal: number; turn_item_id: string }>`
+          SELECT item.rowid, item.ordinal, item.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = ${threadId} ${after}
+            AND ${terminalTool} AND length(CAST(item.payload_json AS BLOB)) > ${MIN_PAYLOAD_BYTES}
+          ORDER BY item.ordinal, item.turn_item_id LIMIT ${SCAN_BATCH}
         `.pipe(NodeSqliteClient.readOnly);
-        const patches = payloads.flatMap((row) => {
-          const payload = trimmedPayload(row.payload_json, row.type);
-          return payload === undefined ? [] : [{ row, payload }];
-        });
-        if (patches.length > 0) {
-          const updates = yield* sql.withTransaction(
-            Effect.forEach(
-              patches,
-              ({ row, payload }) => sql`
-            UPDATE orchestration_v2_projection_turn_items AS item SET payload_json = ${payload}
-            WHERE rowid = ${row.rowid} AND payload_json = ${row.payload_json} AND ${eligible}
-            RETURNING rowid
-          `,
-            ),
-          );
-          const count = updates.reduce((total, rows) => total + rows.length, 0);
-          changed += count;
-          if (count > 0) yield* reclaim;
+        if (rows.length === 0) break;
+        cursor = rows[rows.length - 1];
+        for (let offset = 0; offset < rows.length; offset += WRITE_BATCH) {
+          const ids = rows.slice(offset, offset + WRITE_BATCH).map((row) => row.rowid);
+          const payloads = yield* sql<{ rowid: number; type: string; payload_json: string }>`
+            SELECT rowid, type, payload_json FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND rowid IN ${sql.in(ids)}
+          `.pipe(NodeSqliteClient.readOnly);
+          const patches = payloads.flatMap((row) => {
+            const payload = trimmedPayload(row.payload_json, row.type);
+            return payload === undefined ? [] : [{ row, payload }];
+          });
+          if (patches.length > 0) {
+            const updates = yield* sql.withTransaction(
+              Effect.forEach(
+                patches,
+                ({ row, payload }) => sql`
+                UPDATE orchestration_v2_projection_turn_items AS item SET payload_json = ${payload}
+                WHERE rowid = ${row.rowid} AND thread_id = ${threadId}
+                  AND payload_json = ${row.payload_json} AND ${terminalTool}
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                    WHERE thread.thread_id = ${threadId}
+                      AND COALESCE(thread.archived_at, thread.deleted_at) < ${cutoff}
+                  )
+                RETURNING rowid
+              `,
+              ),
+            );
+            changed += updates.reduce((total, updated) => total + updated.length, 0);
+          }
+          yield* Effect.yieldNow;
         }
-        yield* Effect.yieldNow;
+        if (rows.length < SCAN_BATCH) break;
       }
-      yield* Effect.yieldNow;
     }
+    if (changed > 0) yield* reclaim;
+    return changed;
   },
 );

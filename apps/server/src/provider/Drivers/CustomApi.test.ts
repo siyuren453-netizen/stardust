@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { it as effectIt } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   DEFAULT_SERVER_SETTINGS,
   MessageId,
   NodeId,
@@ -24,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -107,7 +109,10 @@ function makeNdjsonResponse(lines: ReadonlyArray<string>, status = 200): Respons
   });
 }
 
-function makeTestProviderHostLayer(cwd: string): Layer.Layer<ProviderHost.ProviderHost> {
+function makeTestProviderHostLayer(
+  cwd: string,
+  resolveAttachmentPath: ProviderHost.ProviderHost["Service"]["resolveAttachmentPath"] = () => null,
+): Layer.Layer<ProviderHost.ProviderHost> {
   return Layer.succeed(
     ProviderHost.ProviderHost,
     ProviderHost.ProviderHost.of({
@@ -125,7 +130,7 @@ function makeTestProviderHostLayer(cwd: string): Layer.Layer<ProviderHost.Provid
         subscribe: Effect.succeed(Stream.empty),
       },
       shouldRunBackgroundWork: () => Effect.succeed(false),
-      resolveAttachmentPath: () => null,
+      resolveAttachmentPath,
       credentials: (_namespace, bindingId) =>
         Effect.succeed({
           binding: { owner: "t3", key: bindingId },
@@ -964,16 +969,20 @@ describe("CustomApiTools workspace boundary & approval policy", () => {
     const ws = makeTempWorkspace();
     const outside = makeTempWorkspace();
     try {
+      expect((await resolveWorkspacePath({ cwd: ws.dir, targetPath: "../escape.txt" })).ok).toBe(
+        false,
+      );
       expect(
-        resolveWorkspacePath({ cwd: ws.dir, targetPath: "../escape.txt", forWrite: true }).ok,
+        (
+          await resolveWorkspacePath({
+            cwd: ws.dir,
+            targetPath: NodePath.join(outside.dir, "secret.txt"),
+          })
+        ).ok,
       ).toBe(false);
-      expect(
-        resolveWorkspacePath({
-          cwd: ws.dir,
-          targetPath: NodePath.join(outside.dir, "secret.txt"),
-        }).ok,
-      ).toBe(false);
-      expect(resolveWorkspacePath({ cwd: ws.dir, targetPath: "bad\0file.txt" }).ok).toBe(false);
+      expect((await resolveWorkspacePath({ cwd: ws.dir, targetPath: "bad\0file.txt" })).ok).toBe(
+        false,
+      );
 
       const writeRes = await executeCustomApiBuiltinTool(
         "write_file",
@@ -1086,6 +1095,50 @@ describe("CustomApiTools workspace boundary & approval policy", () => {
     expect(customApiApprovalSessionKey("run_command", { command: "git log %TEMP%" })).toBeNull();
     expect(customApiApprovalSessionKey("run_command", { command: "git log a^&del x" })).toBeNull();
     expect(customApiApprovalSessionKey("run_command", { command: "git log !PATH!" })).toBeNull();
+  });
+
+  it("bounds reads of existing files before editing or overwriting them", async () => {
+    const ws = makeTempWorkspace();
+    try {
+      const path = NodePath.join(ws.dir, "large.txt");
+      const content = "old" + "x".repeat(1024 * 1024);
+      NodeFS.writeFileSync(path, content);
+      const result = await executeCustomApiBuiltinTool("read_file", { path }, { cwd: ws.dir });
+      expect(result.output).toContain("256 KB read limit");
+      for (const [tool, args] of [
+        ["edit_file", { old_text: "old", new_text: "new" }],
+        ["write_file", { content: "new" }],
+      ] as const) {
+        expect(
+          await executeCustomApiBuiltinTool(tool, { path, ...args }, { cwd: ws.dir }),
+        ).toMatchObject({ ok: false, output: expect.stringContaining("1 MiB") });
+        expect(NodeFS.readFileSync(path, "utf8")).toBe(content);
+      }
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  it("settles an interrupted command with a cancellation result", async () => {
+    const ws = makeTempWorkspace();
+    const controller = new AbortController();
+    try {
+      const result = await executeCustomApiBuiltinTool(
+        "run_command",
+        { command: "node -e \"console.log('ready'); setInterval(() => {}, 1000)\"" },
+        {
+          cwd: ws.dir,
+          signal: controller.signal,
+          onCommandOutputDelta: (chunk) => {
+            if (chunk.includes("ready")) controller.abort();
+          },
+        },
+      );
+      expect(result).toMatchObject({ ok: false, exitCode: 130 });
+      expect(result.output).toContain("Command cancelled");
+    } finally {
+      ws.cleanup();
+    }
   });
 
   it("decodes streamed multi-byte UTF-8 Chinese command output without corruption and terminates timed-out commands", async () => {
@@ -1283,6 +1336,125 @@ describe("CustomApiTools workspace boundary & approval policy", () => {
 });
 
 describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => {
+  effectIt.effect(
+    "keeps only the last two turns of images and coalesces short streamed replies",
+    () =>
+      Effect.gen(function* () {
+        const ws = yield* Effect.acquireRelease(Effect.sync(makeTempWorkspace), (workspace) =>
+          Effect.sync(workspace.cleanup),
+        );
+        const imageBytes = Buffer.from("test image");
+        const imagePath = NodePath.join(ws.dir, "original.png");
+        NodeFS.writeFileSync(imagePath, imageBytes);
+        const requests: Array<string> = [];
+        const answer = Array.from({ length: 24 }, (_, index) => `line ${index}\n`);
+        const mockFetch = vi.fn<typeof fetch>(async (_input, init) => {
+          requests.push(String(init?.body));
+          return makeSseResponse([
+            ...answer.map(
+              (content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`,
+            ),
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            "data: [DONE]\n\n",
+          ]);
+        });
+        const events = yield* Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("custom-image-history");
+          const threadId = ThreadId.make("custom-image-thread");
+          const model = "test-model";
+          const modelSelection = { instanceId, model };
+          const runtimePolicy = {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: ws.dir,
+          } as const;
+          const adapter = yield* makeCustomApiAdapterV2({
+            instanceId,
+            protocol: "openai-compatible",
+            baseUrl: "https://api.example.com/v1",
+            apiKey: "sk-test",
+            fetchImpl: mockFetch,
+            dnsLookup: ALLOW_PUBLIC_DNS,
+          });
+          const session = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("custom-image-session"),
+            modelSelection,
+            runtimePolicy,
+          });
+          const providerThread = yield* session.ensureThread({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+          const terminals = yield* Queue.unbounded<void>();
+          const events: ProviderAdapter.ProviderAdapterV2Event[] = [];
+          const subscription = yield* session.subscribeEvents!;
+          yield* Stream.runForEach(subscription.events, (event) =>
+            Effect.gen(function* () {
+              events.push(event);
+              if (event.type === "turn.terminal") yield* Queue.offer(terminals, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+          for (const ordinal of [1, 2, 3]) {
+            const turn = makeTestTurnInput({
+              threadId,
+              providerThread,
+              cwd: ws.dir,
+              instanceId,
+              model,
+              text: `Prompt ${ordinal}`,
+              runtimeMode: "full-access",
+            });
+            yield* session.startTurn({
+              ...turn,
+              runId: RunId.make(`custom-image-run-${ordinal}`),
+              runOrdinal: ordinal,
+              providerTurnOrdinal: ordinal,
+              message: {
+                ...turn.message,
+                attachments:
+                  ordinal === 1
+                    ? [
+                        {
+                          type: "image",
+                          id: ChatAttachmentId.make("original-image"),
+                          name: "original.png",
+                          mimeType: "image/png",
+                          sizeBytes: imageBytes.length,
+                        },
+                      ]
+                    : [],
+              },
+            });
+            yield* Queue.take(terminals);
+          }
+          return events;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              makeTestProviderHostLayer(ws.dir, () => imagePath),
+            ),
+          ),
+        );
+        expect(requests).toHaveLength(3);
+        const encodedImage = imageBytes.toString("base64");
+        expect(requests[0]).toContain(encodedImage);
+        expect(requests[1]).toContain(encodedImage);
+        expect(requests[2]).not.toContain(encodedImage);
+        expect(requests[2]).toContain("original.png");
+        const messageUpdates = events.filter((event) => event.type === "message.updated");
+        expect(messageUpdates.length).toBeLessThan(answer.length);
+        expect(messageUpdates.at(-1)?.message).toMatchObject({
+          text: answer.join(""),
+          streaming: false,
+        });
+      }),
+  );
+
   effectIt.effect(
     "requests real approval under approval-required, respects decline, and executes on accept",
     () =>

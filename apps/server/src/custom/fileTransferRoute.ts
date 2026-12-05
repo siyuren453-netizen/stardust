@@ -1,7 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host-fs download ticket issuance verifies target file accessibility via Node fs APIs.
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -23,17 +19,18 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { authenticateRawRouteWithScope, downloadContentDisposition } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { MAX_CLEAR_JSON_BODY_BYTES, MAX_TICKET_JSON_BODY_BYTES } from "./customJsonBodyLimit.ts";
 import {
   HOST_FS_BASE_PATH,
+  hostFsErrorToResponse,
   makeHostFsRoutes,
   validateAndResolveHostPath,
+  verifyReadableHostFsFileForTicket,
 } from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(25);
 const MAX_TEXT_JSON_BODY_BYTES = 6 * 1024 * 1024;
-const MAX_CLEAR_JSON_BODY_BYTES = 16 * 1024;
-const MAX_TICKET_JSON_BODY_BYTES = 16 * 1024;
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 const DOWNLOAD_TICKET_READ_SESSION: EnvironmentAuth.AuthenticatedSession = {
@@ -210,75 +207,6 @@ const storageErrorResponse = (error: FileTransferService.FileTransferStorageErro
       error.operation === "index.load" ? 503 : 500,
     ),
   );
-
-async function verifyReadableHostFsFileForTicket(resolvedPath: string): Promise<
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly errorCode: string;
-      readonly message: string;
-    }
-> {
-  let stat: NodeFS.Stats;
-  try {
-    stat = await NodeFSP.stat(resolvedPath);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { readonly code?: unknown }).code ?? "")
-        : "";
-    if (code === "ENOENT") {
-      return {
-        ok: false,
-        status: 404,
-        errorCode: "not_found",
-        message: "目标文件不存在或已被移动。",
-      };
-    }
-    if (code === "EACCES" || code === "EPERM" || code === "EBUSY") {
-      return {
-        ok: false,
-        status: 403,
-        errorCode: "forbidden",
-        message: "没有权限访问目标文件。",
-      };
-    }
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "invalid_request",
-      message: "无法读取目标文件信息。",
-    };
-  }
-  if (stat.isDirectory()) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "invalid_request",
-      message: "不能直接下载文件夹，请选择具体文件。",
-    };
-  }
-  if (!stat.isFile()) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "invalid_request",
-      message: "目标路径不是可下载的普通文件。",
-    };
-  }
-  try {
-    await NodeFSP.access(resolvedPath, NodeFS.constants.R_OK);
-  } catch {
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "forbidden",
-      message: "没有权限读取目标文件。",
-    };
-  }
-  return { ok: true };
-}
 
 // Request middleware already owns the HTTP route span.
 const handleDeleteItem = Effect.fnUntraced(
@@ -789,38 +717,16 @@ export function makeFileTransferRoutes() {
 
       const rawPath = typeof body.path === "string" ? body.path : "";
       const platform = yield* HostProcess.Platform;
-      const validated = validateAndResolveHostPath(rawPath, platform);
-      if (!validated.ok) {
-        return jsonNoStore(
-          {
-            ok: false,
-            errorCode: "invalid_request",
-            error: validated.message,
-            message: validated.message,
-          },
-          400,
-        );
-      }
       const checked = yield* Effect.promise(() =>
-        verifyReadableHostFsFileForTicket(validated.path),
+        verifyReadableHostFsFileForTicket(rawPath, platform),
       );
-      if (!checked.ok) {
-        return jsonNoStore(
-          {
-            ok: false,
-            errorCode: checked.errorCode,
-            error: checked.message,
-            message: checked.message,
-          },
-          checked.status,
-        );
-      }
+      if (!checked.ok) return hostFsErrorToResponse(checked.error);
       const issued = yield* fileTransfer.issueDownloadTicket({
         kind: "host-fs",
-        path: validated.path,
+        path: checked.filePath,
       });
       const params = new URLSearchParams();
-      params.set("path", validated.path);
+      params.set("path", checked.filePath);
       params.set("ticket", issued.ticket);
       return jsonNoStore({
         ok: true,

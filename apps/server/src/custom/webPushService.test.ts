@@ -382,6 +382,29 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
       }),
   );
 
+  it.effect("evicts the least recently updated browser when subscriptions reach capacity", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() => makeTempStateDir());
+      const fetchImpl: typeof fetch = async () => new Response(null, { status: 201 });
+      const service = yield* makeWebPushServiceForDir(stateDir, { fetchImpl });
+      const keys = makeTestSubscriberKeys().keys;
+      const subscribe = (index: number) =>
+        service.subscribe({
+          endpoint: `https://web.push.apple.com/device-${index}`,
+          keys,
+        });
+      for (let index = 0; index < 64; index++) yield* subscribe(index);
+      yield* subscribe(0);
+      const result = yield* subscribe(64);
+      expect(result.subscriptionCount).toBe(64);
+      const reloaded = yield* makeWebPushServiceForDir(stateDir, { fetchImpl });
+      const endpoints = (yield* reloaded.listSubscriptions).map((entry) => entry.endpoint);
+      expect(endpoints).toContain("https://web.push.apple.com/device-0");
+      expect(endpoints).toContain("https://web.push.apple.com/device-64");
+      expect(endpoints).not.toContain("https://web.push.apple.com/device-1");
+    }),
+  );
+
   it.effect(
     "enforces authentication scopes and handles config/subscribe/test/unsubscribe HTTP routes",
     () =>

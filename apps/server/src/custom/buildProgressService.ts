@@ -172,7 +172,9 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   options?: MakeBuildProgressOptions,
 ) {
   const historyFile = stateDir && NodePath.join(stateDir, "build-progress-history.json");
-  const fallbackFile = stateDir && NodePath.join(stateDir, "build-progress.json");
+  const fallbackDir = stateDir && NodePath.join(stateDir, "build-progress");
+  const fallbackFile = fallbackDir && NodePath.join(fallbackDir, "build-progress.json");
+  const legacyFallbackFile = stateDir && NodePath.join(stateDir, "build-progress.json");
   const stored = historyFile
     ? Option.getOrUndefined(decodeHistory(yield* Effect.promise(() => readJson(historyFile))))
     : undefined;
@@ -364,13 +366,21 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   });
 
   const refresh = Effect.fn("BuildProgressService.refresh")(function* () {
-    const raw = fallbackFile ? yield* Effect.promise(() => readJson(fallbackFile)) : null;
+    const rawReports =
+      fallbackFile && legacyFallbackFile
+        ? yield* Effect.promise(() =>
+            Promise.all([readJson(legacyFallbackFile), readJson(fallbackFile)]),
+          )
+        : [];
+    const reports = rawReports.flatMap((raw) => {
+      const entries = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
+      return Array.isArray(entries) ? entries : [entries];
+    });
     const nowMs = yield* wallClock;
     advanceClock(nowMs);
     let changed = false;
     const newlySettled: Job[] = [];
-    const reports = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
-    for (const entry of Array.isArray(reports) ? reports : [reports]) {
+    for (const entry of reports) {
       const input = Option.getOrUndefined(decodeReport(entry));
       if (!input || input.updatedAtMs === undefined || dismissed.has(input.jobId)) continue;
       const visibleMs =
@@ -446,21 +456,31 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     yield* persistHistory();
   }, gate.withPermit);
 
-  if (stateDir && fallbackFile) {
+  if (fallbackDir && fallbackFile && legacyFallbackFile) {
     // The reporter atomically replaces the file, so watch its parent directory.
     yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
+      Effect.tryPromise({
+        try: async () => {
+          await NodeFSP.mkdir(fallbackDir, { recursive: true });
           const fallbackName = NodePath.basename(fallbackFile);
-          const watcher = NodeFS.watch(stateDir, { persistent: false }, (_, name) => {
+          const watcher = NodeFS.watch(fallbackDir, { persistent: false }, (_, name) => {
             if (name === null || name === fallbackName) Queue.offerUnsafe(wake, undefined);
           });
           watcher.on("error", () => watcher.close());
-          return watcher;
+          const onLegacyChange = () => Queue.offerUnsafe(wake, undefined);
+          NodeFS.watchFile(
+            legacyFallbackFile,
+            { persistent: false, interval: 1_000 },
+            onLegacyChange,
+          );
+          return () => {
+            watcher.close();
+            NodeFS.unwatchFile(legacyFallbackFile, onLegacyChange);
+          };
         },
         catch: (cause) => new BuildProgressWatchError({ cause }),
       }),
-      (watcher) => Effect.sync(() => watcher.close()),
+      (stopWatching) => Effect.sync(stopWatching),
     ).pipe(
       Effect.catch((cause) => Effect.logWarning("Build progress file watch failed", { cause })),
     );

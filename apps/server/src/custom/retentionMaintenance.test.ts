@@ -8,10 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { cleanAntigravityCache } from "./antigravityCacheRetention.ts";
 import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
+import { runArchivedToolOutputRetention } from "./retentionMaintenance.ts";
 
 const now = Date.parse("2026-12-01T00:00:00Z");
 const daysAgo = (days: number) => DateTime.toDateUtc(DateTime.makeUnsafe(now - days * 86_400_000));
@@ -122,7 +124,9 @@ it.effect(
       yield* createThread("current", null);
       yield* createThread("deleted", null, true);
       const big = "begin" + "汉😀".repeat(7000) + "end";
+      const extraIds = ["extra-1", "extra-2", "extra-3"];
       const items = [
+        ...extraIds.map((id) => ({ id, thread: "old", type: "command_execution", output: big })),
         { id: "command", thread: "old", type: "command_execution", output: big },
         {
           id: "tool",
@@ -171,7 +175,7 @@ it.effect(
       const reclaim = Effect.sync(() => {
         reclaims++;
       });
-      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 3);
+      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 6);
       assert.equal(reclaims, 1);
       const rows = sql<{
         turn_item_id: string;
@@ -180,7 +184,7 @@ it.effect(
       FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`;
       const after = yield* rows;
       for (const row of after) {
-        if (["command", "tool", "deleted"].includes(row.turn_item_id)) {
+        if (["command", "tool", "deleted", ...extraIds].includes(row.turn_item_id)) {
           const item = decodeItem(row.payload_json);
           const output =
             item.type === "dynamic_tool"
@@ -207,4 +211,17 @@ it.effect(
       assert.equal(yield* trimArchivedToolOutput(now, reclaim), 0);
       assert.deepEqual(yield* rows, after);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps the daily archive maintenance cadence across runs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    yield* TestClock.setTime(now);
+    assert.equal(yield* runArchivedToolOutputRetention(stateDir, now, Effect.void), 0);
+    yield* TestClock.adjust("3 minutes");
+    assert.isNull(yield* runArchivedToolOutputRetention(stateDir, now + 180_000, Effect.void));
+    yield* TestClock.adjust("24 hours");
+    assert.equal(yield* runArchivedToolOutputRetention(stateDir, now + 86_580_000, Effect.void), 0);
+  }).pipe(Effect.provide(testLayer)),
 );

@@ -22,6 +22,7 @@ import * as Mime from "effect/http/Mime";
 
 import { authenticateRawRouteWithScope, downloadContentDisposition } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { MAX_HOST_FS_JSON_BODY_BYTES } from "./customJsonBodyLimit.ts";
 
 export const HOST_FS_BASE_PATH = "/api/custom/file-transfer/host-fs";
 const HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
@@ -30,7 +31,6 @@ const HOST_FS_SEARCH_DEFAULT_LIMIT = 100;
 const HOST_FS_SEARCH_MAX_LIMIT = 200;
 const HOST_FS_SEARCH_DEFAULT_MAX_DEPTH = 6;
 const HOST_FS_SEARCH_DEFAULT_MAX_SCANNED = 2_000;
-const MAX_HOST_FS_JSON_BODY_BYTES = 16 * 1024;
 const MAX_HOST_FS_ENTRY_NAME_LENGTH = 200;
 const OPEN_READ_NOFOLLOW_FLAGS = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0);
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -1337,18 +1337,17 @@ function parseByteRange(
 }
 
 function createHostFileReadStream(
-  filePath: string,
+  file: string | NodeFSP.FileHandle,
   start: number,
   end: number,
 ): Stream.Stream<Uint8Array, unknown> {
   return NodeStream.fromReadable<Uint8Array>({
-    evaluate: () =>
-      NodeFS.createReadStream(filePath, {
-        start,
-        end,
-        autoClose: true,
-        highWaterMark: 256 * 1024,
-      }),
+    evaluate: () => {
+      const options = { start, end, autoClose: true, highWaterMark: 256 * 1024 };
+      return typeof file === "string"
+        ? NodeFS.createReadStream(file, options)
+        : file.createReadStream(options);
+    },
     closeOnDone: true,
   });
 }
@@ -1362,6 +1361,7 @@ async function resolveDownloadableHostFile(
       readonly filePath: string;
       readonly fileName: string;
       readonly sizeBytes: number;
+      readonly handle: NodeFSP.FileHandle;
     }
   | { readonly ok: false; readonly error: HostFsError }
 > {
@@ -1371,54 +1371,54 @@ async function resolveDownloadableHostFile(
     return { ok: false, error: new HostFsValidationError({ message: validated.message }) };
   }
 
-  const filePath = validated.path;
-  let stat: NodeFS.Stats;
-  try {
-    stat = await NodeFSP.stat(filePath);
-  } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取文件信息。") };
-  }
-
-  if (stat.isDirectory()) {
+  const verified = await verifyHostPathAccess(validated.path, platform, "read");
+  if (!verified.ok) return verified;
+  const { realPath: filePath, lstat } = verified;
+  if (!lstat.isFile()) {
     return {
       ok: false,
-      error: new HostFsValidationError({ message: "不能直接下载文件夹，请选择具体文件。" }),
-    };
-  }
-  if (!stat.isFile()) {
-    return {
-      ok: false,
-      error: new HostFsValidationError({ message: "目标路径不是可下载的普通文件。" }),
+      error: new HostFsValidationError({
+        message: lstat.isDirectory()
+          ? "不能直接下载文件夹，请选择具体文件。"
+          : "目标路径不是可下载的普通文件。",
+      }),
     };
   }
 
-  // Verify the file can actually be opened for reading before emitting response headers.
-  let handle: NodeFSP.FileHandle;
+  let handle: NodeFSP.FileHandle | undefined;
   try {
-    handle = await NodeFSP.open(filePath, NodeFS.constants.O_RDONLY);
-  } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取目标文件。") };
-  }
-
-  try {
+    handle = await NodeFSP.open(
+      filePath,
+      OPEN_READ_NOFOLLOW_FLAGS | (NodeFS.constants.O_NONBLOCK ?? 0),
+    );
     const openedStat = await handle.stat();
-    if (!openedStat.isFile()) {
-      return {
-        ok: false,
-        error: new HostFsValidationError({ message: "目标路径不是可下载的普通文件。" }),
-      };
+    if (!openedStat.isFile() || openedStat.dev !== lstat.dev || openedStat.ino !== lstat.ino) {
+      throw new HostFsForbiddenError({ message: "校验后目标文件已变更。" });
     }
     return {
       ok: true,
       filePath,
       fileName: pathMod.basename(filePath) || "download",
       sizeBytes: openedStat.size,
+      handle,
     };
   } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取文件信息。") };
-  } finally {
-    await handle.close().catch(() => undefined);
+    await handle?.close().catch(() => undefined);
+    return {
+      ok: false,
+      error: isHostFsError(error) ? error : mapFsError(error, "无法读取目标文件。"),
+    };
   }
+}
+
+export async function verifyReadableHostFsFileForTicket(
+  rawPath: string,
+  platform: NodeJS.Platform,
+) {
+  const resolved = await resolveDownloadableHostFile(rawPath, platform);
+  if (!resolved.ok) return resolved;
+  await resolved.handle.close().catch(() => undefined);
+  return { ok: true as const, filePath: resolved.filePath };
 }
 
 function openPartWriteStream(partPath: string): Effect.Effect<NodeFS.WriteStream, HostFsError> {
@@ -1576,6 +1576,9 @@ async function promotePartFileWithoutOverwrite(input: {
     const fullPath = pathMod.join(input.dirPath, name);
     if (pathMod.dirname(fullPath) !== input.dirPath) {
       throw new HostFsValidationError({ message: "上传目标路径校验失败。" });
+    }
+    if (isProtectedSystemPath(fullPath, input.platform, "write")) {
+      throw new HostFsForbiddenError({ message: "拒绝写入受保护的系统路径。" });
     }
     return { name, fullPath };
   };
@@ -2102,6 +2105,21 @@ async function verifyNoSymlinkInPath(
   }
 
   return { ok: true, lstat: targetStat, realPath: realValidated.path };
+}
+
+async function verifyHostPathAccess(
+  path: string,
+  platform: NodeJS.Platform,
+  mode: "read" | "write",
+): ReturnType<typeof verifyNoSymlinkInPath> {
+  const forbidden = {
+    ok: false as const,
+    error: new HostFsForbiddenError({ message: "拒绝访问受保护的系统路径。" }),
+  };
+  if (isProtectedSystemPath(path, platform, mode)) return forbidden;
+  const verified = await verifyNoSymlinkInPath(path, platform);
+  if (!verified.ok) return verified;
+  return isProtectedSystemPath(verified.realPath, platform, mode) ? forbidden : verified;
 }
 
 export async function readBoundedSafeTextFile(input: {
@@ -2818,15 +2836,17 @@ export const uploadToHostFsDirectory = Effect.fn("HostFs.uploadToDirectory")(fun
     });
   }
 
-  const dirPath = validatedDir.path;
+  const checkedDir = yield* Effect.promise(() =>
+    verifyHostPathAccess(validatedDir.path, platform, "write"),
+  );
+  if (!checkedDir.ok) return yield* checkedDir.error;
+  const dirPath = checkedDir.realPath;
   const sanitizedName = validatedName.name;
-
-  const dirStat = yield* Effect.tryPromise({
-    try: () => NodeFSP.stat(dirPath),
-    catch: (error) => mapFsError(error, "无法访问目标目录。"),
-  });
-  if (!dirStat.isDirectory()) {
+  if (!checkedDir.lstat.isDirectory()) {
     return yield* new HostFsValidationError({ message: "目标路径不是文件夹。" });
+  }
+  if (isProtectedSystemPath(pathMod.join(dirPath, sanitizedName), platform, "write")) {
+    return yield* new HostFsForbiddenError({ message: "拒绝写入受保护的系统路径。" });
   }
 
   const partName = `.glimmer-upload-${NodeCrypto.randomBytes(8).toString("hex")}.part`;
@@ -2864,6 +2884,16 @@ export const uploadToHostFsDirectory = Effect.fn("HostFs.uploadToDirectory")(fun
           return writeChunkWithBackpressure(writeStream, chunk);
         });
         yield* finishWriteStream(writeStream);
+        const currentDir = yield* Effect.promise(() =>
+          verifyHostPathAccess(dirPath, platform, "write"),
+        );
+        if (!currentDir.ok) return yield* currentDir.error;
+        if (
+          currentDir.lstat.dev !== checkedDir.lstat.dev ||
+          currentDir.lstat.ino !== checkedDir.lstat.ino
+        ) {
+          return yield* new HostFsForbiddenError({ message: "上传期间目标目录已变更。" });
+        }
         const result = yield* Effect.tryPromise({
           try: () =>
             promotePartFileWithoutOverwrite({
@@ -3021,7 +3051,7 @@ const readJsonRecordBody = Effect.fnUntraced(function* (
   return { ok: true as const, body };
 });
 
-function hostFsErrorToResponse(error: HostFsError, isHead = false) {
+export function hostFsErrorToResponse(error: HostFsError, isHead = false) {
   switch (error._tag) {
     case "HostFsValidationError":
       return isHead
@@ -3193,8 +3223,12 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
         const rawPath = searchParams.get("path");
         const wantsInline = searchParams.get("inline") === "1";
 
-        const resolved = yield* Effect.promise(() =>
-          resolveDownloadableHostFile(rawPath, platform),
+        const resolved = yield* Effect.acquireRelease(
+          Effect.promise(() => resolveDownloadableHostFile(rawPath, platform)),
+          (opened) =>
+            opened.ok
+              ? Effect.promise(() => opened.handle.close().catch(() => undefined))
+              : Effect.void,
         );
         if (!resolved.ok) {
           return hostFsErrorToResponse(resolved.error, isHead);
@@ -3254,7 +3288,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
         }
 
         const end = start + length - 1;
-        const bodyStream = createHostFileReadStream(resolved.filePath, start, end);
+        const bodyStream = createHostFileReadStream(resolved.handle, start, end);
         return HttpServerResponse.stream(bodyStream, { status, headers });
       }).pipe(
         Effect.catchTags({

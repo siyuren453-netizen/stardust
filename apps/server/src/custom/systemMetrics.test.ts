@@ -72,6 +72,13 @@ it("reads fresh OSH temperatures from the override and cached task path", async 
       await NodeFSP.utimes(path, mtime, mtime);
     };
     const discoverTaskDirectories = vi.fn(async () => [taskDir]);
+    const unconfigured = makeOshTemperatureReader({
+      overrideDir: "",
+      defaultDir: root,
+      discoverTaskDirectories,
+    });
+    expect(await unconfigured(FIXED_START_MS)).toBeNull();
+    expect(discoverTaskDirectories).not.toHaveBeenCalled();
     const read = makeOshTemperatureReader({
       overrideDir,
       defaultDir: root,
@@ -486,37 +493,40 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
       }),
   );
 
-  it.effect("serves a Windows sidebar snapshot without starting process sampling", () =>
-    Effect.gen(function* () {
-      const probeOsMetrics = vi.fn(async () => null);
-      const probeGpuMetrics = vi.fn(async (): Promise<GpuProbeResult> => ({
-        status: "missing",
-        gpu: null,
-      }));
-      const service = yield* makeSystemMetricsService({
-        readHostBasicInfo: makeFakeHostReader(),
-        probeOsMetrics,
-        probeGpuMetrics,
-      });
-      const { handler, dispose } = buildTestHandler(service, "read");
-      yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const response = yield* Effect.promise(() =>
-        handler(new Request("http://localhost/api/custom/system-metrics?summary=1")),
-      );
-      const payload = (yield* Effect.promise(() => response.json())) as SystemMetricsPayload;
-      expect(payload.snapshot.platform).toBe("win32");
-      expect(payload.snapshot.memory.usagePercent).toBe(62.5);
-      expect(payload.history).toEqual([]);
+  it.effect.each(["win32", "linux", "darwin"])(
+    "serves a %s sidebar snapshot without starting process sampling",
+    (platform) =>
+      Effect.gen(function* () {
+        const probeOsMetrics = vi.fn(async () => null);
+        const probeGpuMetrics = vi.fn(async (): Promise<GpuProbeResult> => ({
+          status: "missing",
+          gpu: null,
+        }));
+        const read = makeFakeHostReader();
+        const service = yield* makeSystemMetricsService({
+          readHostBasicInfo: () => ({ ...read(), platform }),
+          probeOsMetrics,
+          probeGpuMetrics,
+        });
+        const { handler, dispose } = buildTestHandler(service, "read");
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const response = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/api/custom/system-metrics?summary=1")),
+        );
+        const payload = (yield* Effect.promise(() => response.json())) as SystemMetricsPayload;
+        expect(payload.snapshot.platform).toBe(platform);
+        expect(payload.snapshot.memory.usagePercent).toBe(62.5);
+        expect(payload.history).toEqual([]);
 
-      yield* TestClock.adjust(Duration.seconds(30));
-      expect(probeOsMetrics).not.toHaveBeenCalled();
-      expect(probeGpuMetrics).not.toHaveBeenCalled();
-      expect(yield* service.getRuntimeState).toMatchObject({
-        samplingActive: false,
-        pollLeaseActive: false,
-        sampleCount: 0,
-      });
-    }),
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(probeOsMetrics).not.toHaveBeenCalled();
+        expect(probeGpuMetrics).not.toHaveBeenCalled();
+        expect(yield* service.getRuntimeState).toMatchObject({
+          samplingActive: false,
+          pollLeaseActive: false,
+          sampleCount: 0,
+        });
+      }),
   );
 
   it.effect(

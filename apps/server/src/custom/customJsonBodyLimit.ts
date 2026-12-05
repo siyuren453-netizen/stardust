@@ -1,0 +1,57 @@
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+
+import { API_MAX_BODY_BYTES } from "../http.ts";
+import { requestUrl } from "../requestUrl.ts";
+
+export const MAX_HOST_FS_JSON_BODY_BYTES = 16 * 1024;
+export const MAX_CLEAR_JSON_BODY_BYTES = 16 * 1024;
+export const MAX_TICKET_JSON_BODY_BYTES = 16 * 1024;
+
+const bodyLimits = new Map([
+  ["/api/custom/file-transfer/download-ticket", MAX_TICKET_JSON_BODY_BYTES],
+  ["/api/custom/file-transfer/clear", MAX_CLEAR_JSON_BODY_BYTES],
+  ["/api/custom/file-transfer/host-fs/mkdir", MAX_HOST_FS_JSON_BODY_BYTES],
+  ["/api/custom/file-transfer/host-fs/rename", MAX_HOST_FS_JSON_BODY_BYTES],
+]);
+
+const largeBodyRoutes = new Set([
+  "/api/custom/file-transfer/upload",
+  "/api/custom/file-transfer/host-fs/upload",
+  "/api/custom/file-transfer/text",
+]);
+
+export const layer = HttpRouter.middleware((handle) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (request.method !== "POST" && request.method !== "PUT" && request.method !== "PATCH") {
+      return yield* handle;
+    }
+    const path = Option.getOrUndefined(requestUrl(request))?.pathname.replace(/\/+$/u, "") ?? "";
+    if (largeBodyRoutes.has(path)) return yield* handle;
+
+    const limit = bodyLimits.get(path) ?? API_MAX_BODY_BYTES;
+    const tooLarge = () =>
+      HttpServerResponse.jsonUnsafe(
+        { ok: false, errorCode: "body_too_large", error: "请求内容超过大小上限。" },
+        { status: 413, headers: { "cache-control": "no-store" } },
+      );
+    if (Number(request.headers["content-length"]) > limit) return tooLarge();
+
+    // Both HTTP adapters cache the bounded read for the route's subsequent JSON decode.
+    const read = yield* request.arrayBuffer.pipe(
+      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
+      Effect.result,
+    );
+    if (read._tag === "Failure") {
+      const { reason } = read.failure;
+      return reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
+        ? tooLarge()
+        : HttpServerResponse.empty({ status: 400 });
+    }
+    return yield* handle;
+  }),
+).layer;

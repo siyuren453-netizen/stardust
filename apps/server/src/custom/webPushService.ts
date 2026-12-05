@@ -682,6 +682,17 @@ async function loadOrCreateVapidKeyPair(vapidPath: string): Promise<VapidKeyPair
   }
 }
 
+const MAX_SUBSCRIPTIONS = 64;
+
+function evictOldestSubscriptions(subscriptions: Map<string, StoredWebPushSubscription>) {
+  const excess = subscriptions.size - MAX_SUBSCRIPTIONS;
+  if (excess <= 0) return;
+  const oldest = [...subscriptions.values()]
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    .slice(0, excess);
+  for (const entry of oldest) subscriptions.delete(entry.endpoint);
+}
+
 async function loadStoredSubscriptions(
   subscriptionsPath: string,
 ): Promise<StoredWebPushSubscription[]> {
@@ -805,6 +816,8 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     initialSubscriptions.map((entry) => [entry.endpoint, entry]),
   );
 
+  evictOldestSubscriptions(subscriptions);
+
   let writeQueue: Promise<void> = Promise.resolve();
   const persistSubscriptions = (): Promise<void> => {
     const snapshot = [...subscriptions.values()];
@@ -857,7 +870,9 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
+      subscriptions.delete(next.endpoint);
       subscriptions.set(next.endpoint, next);
+      evictOldestSubscriptions(subscriptions);
       yield* Effect.promise(() => persistSubscriptions()).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to persist Web Push subscriptions.", { cause }),

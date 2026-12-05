@@ -1,6 +1,8 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 
 import * as ServerConfig from "../config.ts";
@@ -12,6 +14,24 @@ import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
 
 const INITIAL_DELAY = "3 minutes";
 const INTERVAL = "24 hours";
+const INTERVAL_MS = 86_400_000;
+
+export const runArchivedToolOutputRetention = Effect.fn(
+  "RetentionMaintenance.runArchivedToolOutputRetention",
+)(function* (stateDir: string, now: number, reclaim: Effect.Effect<void>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stamp = path.join(stateDir, "archived-tool-output-trimmed-at");
+  const lastRun = yield* fs.readFileString(stamp).pipe(
+    Effect.map(Number),
+    Effect.orElseSucceed(() => NaN),
+  );
+  if (lastRun > 0 && lastRun <= now && now - lastRun < INTERVAL_MS) return null;
+  const items = yield* trimArchivedToolOutput(now, reclaim);
+  const completedAt = yield* Clock.currentTimeMillis;
+  yield* fs.writeFileString(stamp, String(completedAt));
+  return items;
+});
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -26,10 +46,11 @@ export const layer = Layer.effectDiscard(
           onSuccess: (summary) => Effect.logInfo("Gemini 缓存自动清理完成", summary),
         }),
       );
-      yield* trimArchivedToolOutput(now, storage.reclaim).pipe(
+      yield* runArchivedToolOutputRetention(stateDir, now, storage.reclaim).pipe(
         Effect.matchEffect({
           onFailure: () => Effect.logWarning("归档会话输出自动精简未完成"),
-          onSuccess: (items) => Effect.logInfo("归档会话输出自动精简完成", { items }),
+          onSuccess: (items) =>
+            items === null ? Effect.void : Effect.logInfo("归档会话输出自动精简完成", { items }),
         }),
       );
     });

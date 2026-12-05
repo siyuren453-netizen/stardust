@@ -8,6 +8,7 @@ import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcp
 import type { CustomApiToolDefinition } from "./CustomApiClient.ts";
 
 const MAX_READ_FILE_BYTES = 256 * 1024;
+const MAX_EDIT_FILE_BYTES = 1024 * 1024;
 const MAX_READ_LINES = 2_000;
 const MAX_LIST_ENTRIES = 200;
 const MAX_LIST_DEPTH = 8;
@@ -21,7 +22,8 @@ const SEARCH_LINE_YIELD_INTERVAL = 512;
 const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_COMMAND_TIMEOUT_MS = 1_800_000;
-const MCP_HTTP_TIMEOUT_MS = 3_000;
+const MCP_DISCOVERY_TIMEOUT_MS = 10_000;
+const MCP_TOOL_TIMEOUT_MS = 120_000;
 
 const IGNORED_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".turbo"]);
 
@@ -313,28 +315,38 @@ function isPathWithinRoot(candidate: string, root: string): boolean {
   return normCandidate.startsWith(prefix);
 }
 
-function canonicalizeExistingPath(target: string): string {
+function isMissingPath(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+async function statIfPresent(target: string) {
   try {
-    return NodeFS.realpathSync.native(target);
-  } catch {
-    return NodePath.resolve(target);
+    return await NodeFSP.stat(target);
+  } catch (error) {
+    if (isMissingPath(error)) return undefined;
+    throw error;
   }
 }
 
-function canonicalizeTargetForWrite(candidate: string): string {
-  if (NodeFS.existsSync(candidate)) {
-    return canonicalizeExistingPath(candidate);
-  }
+async function canonicalizeTarget(candidate: string): Promise<string> {
   const missingSegments: string[] = [];
-  let cursor = NodePath.resolve(candidate);
-  while (!NodeFS.existsSync(cursor)) {
-    const parent = NodePath.dirname(cursor);
-    if (parent === cursor) break;
-    missingSegments.unshift(NodePath.basename(cursor));
-    cursor = parent;
+  let cursor = candidate;
+  for (;;) {
+    try {
+      const realPath = await NodeFSP.realpath(cursor);
+      return NodePath.join(realPath, ...missingSegments);
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
+      const entry = await NodeFSP.lstat(cursor).catch((cause: unknown) => {
+        if (!isMissingPath(cause)) throw cause;
+      });
+      if (entry !== undefined) throw error;
+      const parent = NodePath.dirname(cursor);
+      if (parent === cursor) throw error;
+      missingSegments.unshift(NodePath.basename(cursor));
+      cursor = parent;
+    }
   }
-  const canonicalAncestor = canonicalizeExistingPath(cursor);
-  return NodePath.join(canonicalAncestor, ...missingSegments);
 }
 
 export interface WorkspacePathResolution {
@@ -348,12 +360,11 @@ export interface WorkspacePathError {
   readonly error: string;
 }
 
-export function resolveWorkspacePath(input: {
+export async function resolveWorkspacePath(input: {
   readonly cwd: string;
   readonly extraRoots?: ReadonlyArray<string> | undefined;
   readonly targetPath: string;
-  readonly forWrite?: boolean | undefined;
-}): WorkspacePathResolution | WorkspacePathError {
+}): Promise<WorkspacePathResolution | WorkspacePathError> {
   const raw = input.targetPath.trim();
   if (raw.length === 0) {
     return { ok: false, error: "Path must not be empty." };
@@ -362,20 +373,22 @@ export function resolveWorkspacePath(input: {
     return { ok: false, error: "Path contains an invalid null byte." };
   }
 
-  const primaryRoot = canonicalizeExistingPath(input.cwd);
-  const allowedRoots = [
-    primaryRoot,
-    ...(input.extraRoots ?? []).map((root) => canonicalizeExistingPath(root)),
-  ];
-
-  const candidate = NodePath.isAbsolute(raw)
-    ? NodePath.resolve(raw)
-    : NodePath.resolve(primaryRoot, raw);
-  const canonicalCandidate = input.forWrite
-    ? canonicalizeTargetForWrite(candidate)
-    : NodeFS.existsSync(candidate)
-      ? canonicalizeExistingPath(candidate)
-      : canonicalizeTargetForWrite(candidate);
+  let primaryRoot: string;
+  let extraRoots: string[];
+  let canonicalCandidate: string;
+  try {
+    [primaryRoot, extraRoots] = await Promise.all([
+      canonicalizeTarget(NodePath.resolve(input.cwd)),
+      Promise.all(
+        (input.extraRoots ?? []).map((root) => canonicalizeTarget(NodePath.resolve(root))),
+      ),
+    ]);
+    const candidate = NodePath.resolve(primaryRoot, raw);
+    canonicalCandidate = await canonicalizeTarget(candidate);
+  } catch {
+    return { ok: false, error: `Cannot resolve path "${input.targetPath}".` };
+  }
+  const allowedRoots = [primaryRoot, ...extraRoots];
 
   const contained = allowedRoots.some((root) => isPathWithinRoot(canonicalCandidate, root));
   if (!contained) {
@@ -429,42 +442,56 @@ export interface CustomApiToolExecutionResult {
     | undefined;
 }
 
+async function readFilePrefix(filePath: string, maxBytes: number) {
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDONLY |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("Path is not a regular file.");
+
+    const buffer = Buffer.alloc(Math.min(stat.size, maxBytes + 1));
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return {
+      content: buffer.toString("utf8", 0, Math.min(offset, maxBytes)),
+      truncated: offset > maxBytes,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
 function countLines(text: string): number {
   if (text.length === 0) return 0;
   return text.split(/\r?\n/).length;
 }
 
-function executeReadFile(
+async function executeReadFile(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
-): CustomApiToolExecutionResult {
+): Promise<CustomApiToolExecutionResult> {
   const rawPath = typeof args.path === "string" ? args.path : "";
-  const resolved = resolveWorkspacePath({
+  const resolved = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawPath,
   });
   if (!resolved.ok) return { ok: false, output: resolved.error };
-  if (!NodeFS.existsSync(resolved.absolutePath)) {
-    return { ok: false, output: `File not found: ${rawPath}` };
-  }
-  const stat = NodeFS.statSync(resolved.absolutePath);
-  if (!stat.isFile()) {
-    return { ok: false, output: `Path is not a regular file: ${rawPath}` };
-  }
-
-  const fd = NodeFS.openSync(resolved.absolutePath, "r");
-  let content: string;
-  let byteTruncated = false;
-  try {
-    const readLen = Math.min(stat.size, MAX_READ_FILE_BYTES);
-    const buffer = Buffer.alloc(readLen);
-    NodeFS.readSync(fd, buffer, 0, readLen, 0);
-    byteTruncated = stat.size > MAX_READ_FILE_BYTES;
-    content = buffer.toString("utf8");
-  } finally {
-    NodeFS.closeSync(fd);
-  }
+  const stat = await statIfPresent(resolved.absolutePath);
+  if (!stat) return { ok: false, output: `File not found: ${rawPath}` };
+  if (!stat.isFile()) return { ok: false, output: `Path is not a regular file: ${rawPath}` };
+  const { content, truncated: byteTruncated } = await readFilePrefix(
+    resolved.absolutePath,
+    MAX_READ_FILE_BYTES,
+  );
 
   const lines = content.split(/\r?\n/);
   const startLine =
@@ -491,31 +518,33 @@ function executeReadFile(
   };
 }
 
-function executeWriteFile(
+async function executeWriteFile(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
-): CustomApiToolExecutionResult {
+): Promise<CustomApiToolExecutionResult> {
   const rawPath = typeof args.path === "string" ? args.path : "";
   const content = typeof args.content === "string" ? args.content : undefined;
   if (content === undefined) {
     return { ok: false, output: "write_file requires a string `content` argument." };
   }
-  const resolved = resolveWorkspacePath({
+  const resolved = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawPath,
-    forWrite: true,
   });
   if (!resolved.ok) return { ok: false, output: resolved.error };
 
-  const existed = NodeFS.existsSync(resolved.absolutePath);
-  const previousContent =
-    existed && NodeFS.statSync(resolved.absolutePath).isFile()
-      ? NodeFS.readFileSync(resolved.absolutePath, "utf8")
-      : "";
-
-  NodeFS.mkdirSync(NodePath.dirname(resolved.absolutePath), { recursive: true });
-  NodeFS.writeFileSync(resolved.absolutePath, content, "utf8");
+  const stat = await statIfPresent(resolved.absolutePath);
+  if (stat && !stat.isFile()) {
+    return { ok: false, output: `Path is not a regular file: ${rawPath}` };
+  }
+  const previous = stat ? await readFilePrefix(resolved.absolutePath, MAX_EDIT_FILE_BYTES) : null;
+  if (previous?.truncated) {
+    return { ok: false, output: `Existing file exceeds the 1 MiB edit limit: ${rawPath}` };
+  }
+  const existed = previous !== null;
+  await NodeFSP.mkdir(NodePath.dirname(resolved.absolutePath), { recursive: true });
+  await NodeFSP.writeFile(resolved.absolutePath, content, "utf8");
 
   return {
     ok: true,
@@ -523,14 +552,14 @@ function executeWriteFile(
     filePath: resolved.relativePath,
     fileOperation: existed ? "edit" : "create",
     additions: countLines(content),
-    deletions: existed ? countLines(previousContent) : 0,
+    deletions: previous ? countLines(previous.content) : 0,
   };
 }
 
-function executeEditFile(
+async function executeEditFile(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
-): CustomApiToolExecutionResult {
+): Promise<CustomApiToolExecutionResult> {
   const rawPath = typeof args.path === "string" ? args.path : "";
   const oldText = typeof args.old_text === "string" ? args.old_text : undefined;
   const newText = typeof args.new_text === "string" ? args.new_text : undefined;
@@ -539,21 +568,21 @@ function executeEditFile(
   if (!oldText || newText === undefined) {
     return { ok: false, output: "edit_file requires non-empty `old_text` and string `new_text`." };
   }
-  const resolved = resolveWorkspacePath({
+  const resolved = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawPath,
-    forWrite: true,
   });
   if (!resolved.ok) return { ok: false, output: resolved.error };
-  if (
-    !NodeFS.existsSync(resolved.absolutePath) ||
-    !NodeFS.statSync(resolved.absolutePath).isFile()
-  ) {
-    return { ok: false, output: `File not found: ${rawPath}` };
+  const stat = await statIfPresent(resolved.absolutePath);
+  if (!stat?.isFile()) return { ok: false, output: `File not found: ${rawPath}` };
+  const { content: original, truncated } = await readFilePrefix(
+    resolved.absolutePath,
+    MAX_EDIT_FILE_BYTES,
+  );
+  if (truncated) {
+    return { ok: false, output: `Existing file exceeds the 1 MiB edit limit: ${rawPath}` };
   }
-
-  const original = NodeFS.readFileSync(resolved.absolutePath, "utf8");
   const occurrences = original.split(oldText).length - 1;
   if (occurrences === 0) {
     return { ok: false, output: `Target text not found in ${resolved.relativePath}.` };
@@ -568,7 +597,7 @@ function executeEditFile(
   const updated = replaceAll
     ? original.split(oldText).join(newText)
     : original.replace(oldText, newText);
-  NodeFS.writeFileSync(resolved.absolutePath, updated, "utf8");
+  await NodeFSP.writeFile(resolved.absolutePath, updated, "utf8");
 
   return {
     ok: true,
@@ -580,10 +609,10 @@ function executeEditFile(
   };
 }
 
-function executeListFiles(
+async function executeListFiles(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
-): CustomApiToolExecutionResult {
+): Promise<CustomApiToolExecutionResult> {
   const rawPath = typeof args.path === "string" && args.path.trim().length > 0 ? args.path : ".";
   const maxDepth = Math.min(
     MAX_LIST_DEPTH,
@@ -602,24 +631,24 @@ function executeListFiles(
     ),
   );
 
-  const resolved = resolveWorkspacePath({
+  const resolved = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawPath,
   });
   if (!resolved.ok) return { ok: false, output: resolved.error };
-  if (!NodeFS.existsSync(resolved.absolutePath)) {
+  if (!(await statIfPresent(resolved.absolutePath))) {
     return { ok: false, output: `Directory not found: ${rawPath}` };
   }
 
   const entries: string[] = [];
   let truncated = false;
 
-  const walk = (dir: string, depth: number) => {
+  const walk = async (dir: string, depth: number) => {
     if (depth > maxDepth || truncated) return;
     let items: NodeFS.Dirent[];
     try {
-      items = NodeFS.readdirSync(dir, { withFileTypes: true });
+      items = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -634,12 +663,12 @@ function executeListFiles(
         return;
       }
       if (item.isDirectory() && !item.isSymbolicLink() && depth < maxDepth) {
-        walk(fullPath, depth + 1);
+        await walk(fullPath, depth + 1);
       }
     }
   };
 
-  walk(resolved.absolutePath, 1);
+  await walk(resolved.absolutePath, 1);
   const body = entries.length > 0 ? entries.join("\n") : "(empty directory)";
   return {
     ok: true,
@@ -705,7 +734,7 @@ async function executeSearchFiles(
     return { ok: false, output: "Search cancelled.", searchMatches: [] };
   }
 
-  const resolved = resolveWorkspacePath({
+  const resolved = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawPath,
@@ -945,22 +974,22 @@ async function executeSearchFiles(
   };
 }
 
-function executeRunCommand(
+async function executeRunCommand(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
 ): Promise<CustomApiToolExecutionResult> {
   const command = typeof args.command === "string" ? args.command.trim() : "";
   if (!command) {
-    return Promise.resolve({ ok: false, output: "run_command requires a non-empty `command`." });
+    return { ok: false, output: "run_command requires a non-empty `command`." };
   }
   const rawCwd = typeof args.cwd === "string" && args.cwd.trim().length > 0 ? args.cwd : ".";
-  const resolvedCwd = resolveWorkspacePath({
+  const resolvedCwd = await resolveWorkspacePath({
     cwd: ctx.cwd,
     extraRoots: ctx.extraRoots,
     targetPath: rawCwd,
   });
   if (!resolvedCwd.ok) {
-    return Promise.resolve({ ok: false, output: resolvedCwd.error });
+    return { ok: false, output: resolvedCwd.error };
   }
 
   const timeoutMs = Math.min(
@@ -973,6 +1002,10 @@ function executeRunCommand(
     ),
   );
 
+  if (ctx.signal?.aborted) {
+    return { ok: false, output: "[Command cancelled]", exitCode: 130 };
+  }
+
   return new Promise((resolve) => {
     const isWindows = IS_WINDOWS_PATH;
     const shellBinary = isWindows ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh";
@@ -984,6 +1017,7 @@ function executeRunCommand(
       cwd: resolvedCwd.absolutePath,
       env: ctx.env ?? process.env,
       windowsHide: true,
+      detached: !isWindows,
       windowsVerbatimArguments: isWindows,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1029,20 +1063,23 @@ function executeRunCommand(
       appendText(stderrDecoder.decode(chunk, { stream: true }));
     });
 
-    const resolveTimeout = () => {
+    const resolveTermination = () => {
       if (settled) return;
       flushDecoders();
       settled = true;
+      const reason = timedOut ? `Command timed out after ${timeoutMs} ms` : "Command cancelled";
       resolve({
         ok: false,
-        output: `${collected}${collected ? "\n" : ""}[Command timed out after ${timeoutMs} ms]`,
-        exitCode: 124,
+        output: `${collected}${collected ? "\n" : ""}[${reason}]`,
+        exitCode: timedOut ? 124 : 130,
       });
     };
 
     const terminateChild = () => {
       if (terminated) return;
       terminated = true;
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       const pid = child.pid;
       if (isWindows && typeof pid === "number" && pid > 0) {
         try {
@@ -1064,44 +1101,42 @@ function executeRunCommand(
         }
       }
       try {
-        child.kill("SIGKILL");
+        if (!isWindows && pid !== undefined) {
+          process.kill(-pid, "SIGKILL");
+        } else {
+          child.kill("SIGKILL");
+        }
       } catch {
         // Ignore already-exited process.
       }
     };
 
-    const onAbort = () => {
+    const stop = () => {
+      if (terminated) return;
+      clearTimeout(timer);
+      ctx.signal?.removeEventListener("abort", onAbort);
+      // @effect-diagnostics-next-line globalTimers:off -- Settle cancellation even when Node delays the close event.
+      settleFallbackTimer = setTimeout(() => {
+        cleanup();
+        resolveTermination();
+      }, 2_000);
       terminateChild();
     };
+    const onAbort = () => stop();
 
     const cleanup = () => {
       clearTimeout(timer);
-      if (settleFallbackTimer !== null) {
-        clearTimeout(settleFallbackTimer);
-        settleFallbackTimer = null;
-      }
+      if (settleFallbackTimer !== null) clearTimeout(settleFallbackTimer);
       ctx.signal?.removeEventListener("abort", onAbort);
     };
 
     // @effect-diagnostics-next-line globalTimers:off -- Bound child process lifetime inside raw Node spawn callback.
     const timer = setTimeout(() => {
       timedOut = true;
-      ctx.signal?.removeEventListener("abort", onAbort);
-      // @effect-diagnostics-next-line globalTimers:off -- Ensure timeout settles even if child close event is delayed.
-      settleFallbackTimer = setTimeout(() => {
-        cleanup();
-        resolveTimeout();
-      }, 2_000);
-      terminateChild();
+      stop();
     }, timeoutMs);
-
-    if (ctx.signal) {
-      if (ctx.signal.aborted) {
-        terminateChild();
-      } else {
-        ctx.signal.addEventListener("abort", onAbort, { once: true });
-      }
-    }
+    if (ctx.signal?.aborted) onAbort();
+    else ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
     child.on("error", (err) => {
       cleanup();
@@ -1117,8 +1152,8 @@ function executeRunCommand(
     child.on("close", (code) => {
       cleanup();
       if (settled) return;
-      if (timedOut) {
-        resolveTimeout();
+      if (terminated) {
+        resolveTermination();
         return;
       }
       flushDecoders();
@@ -1173,13 +1208,15 @@ export function isThreadMcpToolName(name: string): boolean {
 
 async function postMcpJsonRpc(
   session: McpProviderSessionConfig,
-  method: string,
+  method: "tools/list" | "tools/call",
   params: Record<string, unknown>,
   signal?: AbortSignal,
   fetchImpl?: typeof fetch,
 ): Promise<unknown> {
   const fetchFn = fetchImpl ?? fetch;
-  const timeoutSignal = AbortSignal.timeout(MCP_HTTP_TIMEOUT_MS);
+  const timeoutSignal = AbortSignal.timeout(
+    method === "tools/list" ? MCP_DISCOVERY_TIMEOUT_MS : MCP_TOOL_TIMEOUT_MS,
+  );
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const response = await fetchFn(session.endpoint, {
     method: "POST",

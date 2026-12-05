@@ -13,6 +13,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -377,7 +378,7 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
         }
         // Refresh active-provider state before touching a session/cache item. Attachments are
         // separately protected by the original owner segment and the recent-file floor.
-        if (id !== "logs") {
+        if (id !== "logs" && id !== "attachments") {
           const current = yield* fileProtection();
           const parent = NodePath.dirname(candidate.path);
           if (
@@ -455,6 +456,7 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
       yield* tryFs(() => scan.return()).pipe(Effect.ignore);
     }
   }
+  yield* invalidateSessionDataOverview;
   return { ok: true as const, removedCount, freedBytes, skippedCount };
 });
 
@@ -549,7 +551,7 @@ async function measureAttachmentBytesBySegment(attachmentsDir: string) {
   return bytesBySegment;
 }
 
-export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(function* (
+const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* (
   config: SessionDataConfig,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -777,6 +779,32 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
   };
 });
 
+const overviewCache = new WeakMap<
+  SqlClient.SqlClient,
+  WeakMap<SessionDataConfig, ReturnType<typeof readSessionDataOverview>>
+>();
+
+const invalidateSessionDataOverview = Effect.gen(function* () {
+  overviewCache.delete(yield* SqlClient.SqlClient);
+});
+
+export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(function* (
+  config: SessionDataConfig,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const cached = overviewCache.get(sql)?.get(config);
+  if (cached) return yield* cached;
+
+  const read = yield* Effect.cachedWithTTL(readSessionDataOverview(config), (exit) =>
+    Exit.isSuccess(exit) ? "15 seconds" : 0,
+  );
+  const byConfig = overviewCache.get(sql) ?? new WeakMap();
+  overviewCache.set(sql, byConfig);
+  const sharedRead = byConfig.get(config) ?? read;
+  byConfig.set(config, sharedRead);
+  return yield* sharedRead;
+});
+
 function matchesArchiveCutoff(
   row: { readonly archived_at: string | null; readonly updated_at: string },
   archiveCutoff: number,
@@ -956,6 +984,7 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
     }
   }
 
+  yield* invalidateSessionDataOverview;
   return {
     ok: true as const,
     deletedCount,
@@ -986,24 +1015,26 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
   const freelistBefore = freelistBeforeRows[0]?.freelist_count ?? 0;
   const autoVacuum = autoVacuumRows[0]?.auto_vacuum ?? 0;
 
-  if (freelistBefore > 0 || deletedEventCount > 0 || pruned.purgedRowCount > 0) {
-    if (autoVacuum !== 2) {
-      yield* sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(Effect.ignore);
+  let freelistAfter = freelistBefore;
+  if (autoVacuum === 2) {
+    const reclaimPage = sql`PRAGMA incremental_vacuum(1)`;
+    while (freelistAfter > 0) {
+      const previous = freelistAfter;
+      // The SQLite driver steps once per PRAGMA, so one transaction batches up to 64 pages.
+      yield* sql.withTransaction(Effect.repeat(reclaimPage, { times: Math.min(previous, 64) - 1 }));
+      const rows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      freelistAfter = rows[0]?.freelist_count ?? previous;
+      if (freelistAfter >= previous) break;
+      yield* Effect.yieldNow;
     }
-    yield* sql`VACUUM`.pipe(
-      Effect.catch(() => sql`PRAGMA incremental_vacuum`),
-      Effect.ignore,
-    );
   }
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.ignore);
-
-  const freelistAfterRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-  const freelistAfter = freelistAfterRows[0]?.freelist_count ?? 0;
 
   const afterBytes =
     (yield* tryFs(() => safeFileSize(config.dbPath))) +
     (yield* tryFs(() => safeFileSize(`${config.dbPath}-wal`)));
 
+  yield* invalidateSessionDataOverview;
   return {
     ok: true as const,
     beforeBytes,

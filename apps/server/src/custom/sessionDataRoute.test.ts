@@ -74,6 +74,7 @@ function makeFileSqliteLayer(dbPath: string) {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`PRAGMA foreign_keys = ON;`;
+        yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
         yield* sql`PRAGMA journal_mode = WAL;`;
         yield* runMigrations();
       }),
@@ -408,6 +409,7 @@ describe("Session Data HTTP routes", () => {
       const fixture = yield* Effect.promise(() => makeTempFixtureDir());
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const maintenanceLockCalls = vi.fn();
+      const overviewSettingsReads = vi.fn();
 
       const dbLayer = makeFileSqliteLayer(fixture.config.dbPath);
       const configLayer = Layer.succeed(
@@ -415,7 +417,10 @@ describe("Session Data HTTP routes", () => {
         fixture.config as unknown as ServerConfig["Service"],
       );
       const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
-        getSettings: Effect.succeed(options.settings ?? DEFAULT_SERVER_SETTINGS),
+        getSettings: Effect.sync(() => {
+          overviewSettingsReads();
+          return options.settings ?? DEFAULT_SERVER_SETTINGS;
+        }),
       } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
       const sessionManagerLayer = Layer.succeed(ProviderSessionManagerV2, {
         isLive: () => Effect.succeed(false),
@@ -467,6 +472,7 @@ describe("Session Data HTTP routes", () => {
         fixture,
         dispatched,
         maintenanceLockCalls,
+        overviewSettingsReads,
         seed,
         startHandler,
       };
@@ -643,6 +649,9 @@ describe("Session Data HTTP routes", () => {
 
             yield* harness.seed((sql) =>
               Effect.gen(function* () {
+                yield* sql`CREATE TABLE compact_test (payload BLOB)`;
+                yield* sql`INSERT INTO compact_test VALUES (zeroblob(524288))`;
+                yield* sql`DELETE FROM compact_test`;
                 yield* sql`
                   INSERT INTO projection_projects (
                     project_id, title, workspace_root, scripts_json, created_at, updated_at
@@ -725,11 +734,15 @@ describe("Session Data HTTP routes", () => {
             yield* Effect.promise(async () => {
               const { handler, dispose } = harness.startHandler();
               try {
-                const overviewRes = await handler(
-                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`, {
-                    method: "GET",
-                  }),
-                );
+                const overviewRequest = () =>
+                  handler(new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`));
+                const [overviewRes, concurrentOverview] = await Promise.all([
+                  overviewRequest(),
+                  overviewRequest(),
+                ]);
+                expect(concurrentOverview.status).toBe(200);
+                expect((await overviewRequest()).status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(1);
                 expect(overviewRes.status).toBe(200);
                 const overview = (await overviewRes.json()) as {
                   readonly database: {
@@ -809,6 +822,9 @@ describe("Session Data HTTP routes", () => {
                   .map((cmd) => cmd.threadId)
                   .sort();
                 expect(deletedIds).toEqual(["thread-archived-old", "thread-idle-explicit"]);
+                const readsAfterDelete = harness.overviewSettingsReads.mock.calls.length;
+                expect((await overviewRequest()).status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(readsAfterDelete + 1);
 
                 const compactRes = await handler(
                   new Request(`http://127.0.0.1:3773${SESSION_DATA_COMPACT_DB_PATH}`, {
@@ -827,7 +843,10 @@ describe("Session Data HTTP routes", () => {
                 expect(compactJson.ok).toBe(true);
                 expect(compactJson.beforeBytes).toBeGreaterThan(0);
                 expect(compactJson.afterBytes).toBeGreaterThan(0);
-                expect(compactJson.reclaimedPages).toBeGreaterThanOrEqual(0);
+                expect(compactJson.reclaimedPages).toBeGreaterThan(0);
+                const settingsReads = harness.overviewSettingsReads.mock.calls.length;
+                expect((await overviewRequest()).status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(settingsReads + 1);
                 expect(harness.maintenanceLockCalls).toHaveBeenCalledTimes(1);
 
                 const badCleanRes = await handler(
@@ -862,6 +881,9 @@ describe("Session Data HTTP routes", () => {
                 expect(cleanJson.skippedCount).toBe(1);
                 expect(await exists(expiredCache)).toBe(false);
                 expect(await exists(transferFile)).toBe(true);
+                const readsAfterClean = harness.overviewSettingsReads.mock.calls.length;
+                expect((await overviewRequest()).status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(readsAfterClean + 1);
               } finally {
                 await dispose();
               }

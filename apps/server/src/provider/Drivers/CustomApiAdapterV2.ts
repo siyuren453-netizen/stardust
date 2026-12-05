@@ -731,6 +731,16 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
         appContext: turnInput.appContext,
       });
 
+      let previousUserTurn = true;
+      for (let index = threadState.history.length - 1; index >= 0; index--) {
+        const message = threadState.history[index]!;
+        if (message.role !== "user") continue;
+        if (!previousUserTurn && message.images) {
+          threadState.history[index] = { role: message.role, content: message.content };
+        }
+        previousUserTurn = false;
+      }
+
       const images =
         options.protocol === "ollama"
           ? []
@@ -1041,7 +1051,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           ...threadState.history,
         ];
 
-        void streamCustomApiChat({
+        const completion = streamCustomApiChat({
           protocol: options.protocol,
           baseUrl: effectiveBaseUrl,
           apiKey: options.apiKey,
@@ -1207,6 +1217,11 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
             );
             continue;
           }
+          if (!finished) {
+            yield* Effect.promise(() => completion).pipe(
+              Effect.timeoutOrElse({ duration: "64 millis", orElse: () => Effect.void }),
+            );
+          }
           const batch = deltas.splice(0, deltas.length);
           let sawReasoning = false;
           let sawText = false;
@@ -1219,10 +1234,10 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
               sawText = true;
             }
           }
-          if (sawReasoning) {
+          if (!finished && sawReasoning) {
             yield* publishReasoning(true, "running");
           }
-          if (sawText) {
+          if (!finished && sawText) {
             yield* publishAssistant(true, "running");
           }
         }

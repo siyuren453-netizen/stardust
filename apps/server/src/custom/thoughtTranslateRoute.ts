@@ -1314,6 +1314,22 @@ const resolveLlmConfig = Effect.fnUntraced(function* (input: {
     personalSyncApiKey = stored.apiKey.trim();
   }
 
+  if (
+    needsApiKeyFallback &&
+    personalSyncApiKey.length > 0 &&
+    (personalSyncBaseUrl.length === 0 ||
+      (trimmedBaseUrl.length > 0 &&
+        resolveLlmEndpoint(trimmedBaseUrl, "openai-compatible").endpointUrl !==
+          resolveLlmEndpoint(personalSyncBaseUrl, "openai-compatible").endpointUrl))
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_request",
+      message: "The saved translation API key requires its saved baseUrl.",
+    };
+  }
+
   const baseUrlAfterSync = needsBaseUrlFallback ? personalSyncBaseUrl : trimmedBaseUrl;
   const modelAfterSync = needsModelFallback ? personalSyncModel : trimmedModel;
   const apiKeyAfterSync = needsApiKeyFallback ? personalSyncApiKey : trimmedApiKey;

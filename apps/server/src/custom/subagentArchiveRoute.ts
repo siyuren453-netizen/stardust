@@ -1043,6 +1043,7 @@ export function createSubagentArchiveRouteLayer(options?: {
     ),
   );
 
+  const archiveMutation = Semaphore.makeUnsafe(1);
   const archiveRoute = HttpRouter.add(
     "POST",
     SUBAGENT_ARCHIVE_ACTION_PATH,
@@ -1081,9 +1082,10 @@ export function createSubagentArchiveRouteLayer(options?: {
           cause instanceof SubagentArchiveRouteError
             ? cause
             : new SubagentArchiveRouteError(500, "archive_failed", "Failed to archive directory."),
-      });
+      }).pipe(Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe({ archive }, { status: 200, headers: JSON_HEADERS });
     }).pipe(
+      archiveMutation.withPermits(1),
       Effect.catchTags({
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
@@ -1100,7 +1102,6 @@ export function createSubagentArchiveRouteLayer(options?: {
     ),
   );
 
-  const archiveMutation = Semaphore.makeUnsafe(1);
   const restoreRoute = HttpRouter.add(
     "POST",
     SUBAGENT_RESTORE_ACTION_PATH,
@@ -1135,7 +1136,7 @@ export function createSubagentArchiveRouteLayer(options?: {
           cause instanceof SubagentArchiveRouteError
             ? cause
             : new SubagentArchiveRouteError(500, "restore_failed", "Failed to restore archive."),
-      });
+      }).pipe(Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe({ restored }, { status: 200, headers: JSON_HEADERS });
     }).pipe(
       archiveMutation.withPermits(1),
@@ -1180,7 +1181,7 @@ export function createSubagentArchiveRouteLayer(options?: {
           cause instanceof SubagentArchiveRouteError
             ? cause
             : new SubagentArchiveRouteError(500, "delete_failed", "Failed to delete archive."),
-      }).pipe(Effect.ensuring(Effect.sync(invalidateScanCache)));
+      }).pipe(Effect.ensuring(Effect.sync(invalidateScanCache)), Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe(
         {
           deleted: archiveId,

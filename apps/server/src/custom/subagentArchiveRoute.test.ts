@@ -709,6 +709,41 @@ describe("subagentArchiveRoute", () => {
     }
   });
 
+  it("serializes concurrent archive requests for the same directory", async () => {
+    const stateDir = await makeTempDir("subagent-concurrent-");
+    const archiveRoot = NodePath.join(stateDir, "subagent-archives");
+    const scratch = NodePath.join(stateDir, "scratch", "old");
+    await writeAgedFile(NodePath.join(scratch, "sample.txt"), "old", 12);
+    await ageTree(scratch, 12);
+    let moves = 0;
+    const harness = makeHarness({
+      auth: "full",
+      scanRoots: [stateDir],
+      archiveRoot,
+      movePath: async (source, destination) => {
+        moves++;
+        await movePathSafely(source, destination);
+      },
+    });
+    try {
+      const url = "http://127.0.0.1:3773";
+      const response = await harness.handler(new Request(url + SUBAGENT_ARCHIVES_PATH));
+      const { candidates } = (await response.json()) as SubagentArchivesResponse;
+      const archive = () =>
+        harness.handler(
+          new Request(url + SUBAGENT_ARCHIVE_ACTION_PATH, {
+            method: "POST",
+            body: JSON.stringify({ candidateId: candidates[0]!.id }),
+          }),
+        );
+      const results = await Promise.all([archive(), archive()]);
+      expect(results.map((result) => result.status).sort()).toEqual([200, 404]);
+      expect(moves).toBe(1);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   it("caches GET listing briefly (5s) and invalidates immediately after archive", async () => {
     const stateDir = await makeTempDir("subagent-cache-");
     const archiveRoot = NodePath.join(stateDir, "subagent-archives");

@@ -892,6 +892,39 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
     );
   }
 
+  it.each([
+    ["https://relay.example.com/v1", "https://other.example.com/v1", 400],
+    ["", "https://other.example.com/v1", 400],
+    ["https://relay.example.com/v1", "https://relay.example.com/v1/chat/completions", 200],
+  ])(
+    "binds the saved translator key to its stored endpoint (%s to %s)",
+    async (baseUrl, requested, status) => {
+      const fetchImpl = vi.fn(async () =>
+        Response.json({ choices: [{ message: { content: "译文" } }] }),
+      );
+      const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+      const { handler, dispose } = buildHandlerWithRelayServices({
+        personalSync: { baseUrl, apiKey: "stored-key", model: "relay-model", hasApiKey: true },
+        options: { fetchImpl, dnsLookup: publicDns },
+      });
+      try {
+        for (const path of ["/api/custom/translate", "/api/custom/translate/diagnose"]) {
+          const response = await handler(
+            postJson(path, {
+              mode: "llm",
+              text: "Test translation",
+              baseUrl: requested,
+            }),
+          );
+          expect(response.status).toBe(status);
+        }
+        expect(fetchImpl).toHaveBeenCalledTimes(status === 200 ? 2 : 0);
+      } finally {
+        await dispose();
+      }
+    },
+  );
+
   it("splits long text along paragraph, line, sentence, and surrogate-safe boundaries losslessly", () => {
     const paragraphs = `${"First paragraph sentence. ".repeat(350)}\n\n${"Second paragraph line.\n".repeat(350)}\n\n${"Third paragraph content. ".repeat(350)}`;
     expect(paragraphs.length).toBeGreaterThan(16_000);

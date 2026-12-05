@@ -951,6 +951,7 @@ interface WindowsProbeWorker {
 
 export function createWindowsProbeWorker(options: {
   readonly timeoutMs: number;
+  readonly startupTimeoutMs?: number | undefined;
   readonly gracefulExitMs?: number | undefined;
   readonly spawnChild?: ((encodedScript: string) => WindowsProbeChildProcessLike) | undefined;
 }): WindowsProbeWorker {
@@ -1123,6 +1124,7 @@ export function createWindowsProbeWorker(options: {
       if (inFlight !== null) {
         return Promise.resolve(null);
       }
+      const previousChild = activeChild;
       const child = ensureChildStarted(serverPid, serverPpid);
       if (child === null || child.stdin === null) {
         return Promise.resolve(null);
@@ -1131,13 +1133,15 @@ export function createWindowsProbeWorker(options: {
       nextSeq += 1;
       const seq = nextSeq;
       const commandLine = `SAMPLE ${seq} ${includeMetadata ? 1 : 0}\n`;
+      const sampleTimeoutMs =
+        child === previousChild ? timeoutMs : (options.startupTimeoutMs ?? timeoutMs);
 
       return new Promise<OsProbeSampleResult | null>((resolve) => {
         // @effect-diagnostics-next-line globalTimers:off -- Per-sample timeout resets a hung PowerShell worker so sampling degrades cleanly and self-heals on the next tick.
         const timer = setTimeout(() => {
           if (inFlight?.seq !== seq) return;
           tearDownChild("force");
-        }, timeoutMs);
+        }, sampleTimeoutMs);
         timer.unref?.();
 
         inFlight = { seq, timer, resolve };
@@ -1203,6 +1207,7 @@ export function makeOshTemperatureReader({
   };
 
   return async (nowMs: number): Promise<number | null> => {
+    if (!overrideDir?.trim()) return null;
     for (const dir of [overrideDir, defaultDir]) {
       if (!dir) continue;
       const temperature = await readSample(NodePath.join(dir, "cpu_temp.txt"), nowMs);
@@ -1864,6 +1869,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   const subscribers = new Set<(payload: SystemMetricsPayload) => void>();
   const windowsProbeWorker = createWindowsProbeWorker({
     timeoutMs: osProbeTimeoutMs,
+    startupTimeoutMs: options.osProbeTimeoutMs === undefined ? 12_000 : osProbeTimeoutMs,
     spawnChild: options.spawnWindowsProbeChild,
   });
 
@@ -2317,73 +2323,71 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     const nowMs = yield* Clock.currentTimeMillis;
     if (getOptions?.summary === true) {
       let info = readHostBasicInfo();
-      if (info.platform === "win32") {
-        if (
-          latestPayload !== null &&
-          lastSampledAtMs !== null &&
-          nowMs - lastSampledAtMs < sampleIntervalMs
-        ) {
-          return { snapshot: latestPayload.snapshot, history: [] };
-        }
-        const previous = previousSummaryCpu;
-        let sampledAtMs = nowMs;
-        let usagePercent: number;
-        if (
-          previous === null ||
-          nowMs < previous.atMs ||
-          nowMs - previous.atMs > SUMMARY_CPU_REUSE_MS ||
-          previous.times.length !== info.cpuTimes.length
-        ) {
-          const baseline = info.cpuTimes;
-          yield* Effect.sleep("100 millis");
-          info = readHostBasicInfo();
-          sampledAtMs = yield* Clock.currentTimeMillis;
-          usagePercent = computeCpuUsagePercent(baseline, info.cpuTimes);
-          previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
-        } else if (nowMs - previous.atMs < 100) {
-          usagePercent = previous.usagePercent;
-        } else {
-          usagePercent = computeCpuUsagePercent(previous.times, info.cpuTimes);
-          previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
-        }
-        const sampledAt = DateTime.makeUnsafe(sampledAtMs);
-        const freeBytes = Math.min(info.totalMemBytes, info.freeMemBytes);
-        const usedBytes = info.totalMemBytes - freeBytes;
-        return {
-          snapshot: {
-            sampledAt: DateTime.formatIso(sampledAt),
-            hostname: info.hostname,
-            platform: info.platform,
-            uptimeSec: info.uptimeSec,
-            cpu: {
-              model: info.cpuModel,
-              logicalCores: Math.max(1, info.cpuTimes.length),
-              physicalCores: null,
-              usagePercent,
-              temperatureC: null,
-              temperatureSource: null,
-            },
-            memory: {
-              totalBytes: info.totalMemBytes,
-              usedBytes,
-              freeBytes,
-              usagePercent: info.totalMemBytes > 0 ? (usedBytes / info.totalMemBytes) * 100 : 0,
-              glimmerBytes: info.selfRssBytes,
-              glimmerProcessCount: 1,
-            },
-            gpu: null,
-            disks: [],
-            network: {
-              rxBytesPerSec: 0,
-              txBytesPerSec: 0,
-              totalRxBytes: 0,
-              totalTxBytes: 0,
-            },
-            topProcesses: [],
-          },
-          history: [],
-        };
+      if (
+        latestPayload !== null &&
+        lastSampledAtMs !== null &&
+        nowMs - lastSampledAtMs < sampleIntervalMs
+      ) {
+        return { snapshot: latestPayload.snapshot, history: [] };
       }
+      const previous = previousSummaryCpu;
+      let sampledAtMs = nowMs;
+      let usagePercent: number;
+      if (
+        previous === null ||
+        nowMs < previous.atMs ||
+        nowMs - previous.atMs > SUMMARY_CPU_REUSE_MS ||
+        previous.times.length !== info.cpuTimes.length
+      ) {
+        const baseline = info.cpuTimes;
+        yield* Effect.sleep("100 millis");
+        info = readHostBasicInfo();
+        sampledAtMs = yield* Clock.currentTimeMillis;
+        usagePercent = computeCpuUsagePercent(baseline, info.cpuTimes);
+        previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
+      } else if (nowMs - previous.atMs < 100) {
+        usagePercent = previous.usagePercent;
+      } else {
+        usagePercent = computeCpuUsagePercent(previous.times, info.cpuTimes);
+        previousSummaryCpu = { atMs: sampledAtMs, times: info.cpuTimes, usagePercent };
+      }
+      const sampledAt = DateTime.makeUnsafe(sampledAtMs);
+      const freeBytes = Math.min(info.totalMemBytes, info.freeMemBytes);
+      const usedBytes = info.totalMemBytes - freeBytes;
+      return {
+        snapshot: {
+          sampledAt: DateTime.formatIso(sampledAt),
+          hostname: info.hostname,
+          platform: info.platform,
+          uptimeSec: info.uptimeSec,
+          cpu: {
+            model: info.cpuModel,
+            logicalCores: Math.max(1, info.cpuTimes.length),
+            physicalCores: null,
+            usagePercent,
+            temperatureC: null,
+            temperatureSource: null,
+          },
+          memory: {
+            totalBytes: info.totalMemBytes,
+            usedBytes,
+            freeBytes,
+            usagePercent: info.totalMemBytes > 0 ? (usedBytes / info.totalMemBytes) * 100 : 0,
+            glimmerBytes: info.selfRssBytes,
+            glimmerProcessCount: 1,
+          },
+          gpu: null,
+          disks: [],
+          network: {
+            rxBytesPerSec: 0,
+            txBytesPerSec: 0,
+            totalRxBytes: 0,
+            totalTxBytes: 0,
+          },
+          topProcesses: [],
+        },
+        history: [],
+      };
     }
     pollLeaseExpiresAtMs = Math.max(pollLeaseExpiresAtMs ?? 0, nowMs + pollLeaseMs);
     yield* cancelGpuIdleShutdown;
