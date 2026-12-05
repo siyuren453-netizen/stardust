@@ -595,6 +595,17 @@ try {
     $SyncWriteHookContent = @'
 const fs = require("node:fs");
 const path = require("node:path");
+const Module = require("node:module");
+// export:embed stops Metro without awaiting it while assets still copy; the Node 24 teardown
+// crash then truncates them. Skip that stop: Expo force-exits once every output is written.
+const origLoad = Module._load;
+Module._load = function patchedLoad(request, parent, isMain) {
+  const loaded = origLoad.apply(this, arguments);
+  if (typeof request === "string" && request.endsWith("/DevServerManager") && loaded && loaded.DevServerManager) {
+    loaded.DevServerManager.prototype.stopAsync = async function deferredStop() {};
+  }
+  return loaded;
+};
 const origWriteFile = fs.promises.writeFile;
 const origCopyFile = fs.promises.copyFile;
 const SYNC_EXTS = new Set([".bundle", ".map", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ttf", ".otf", ".svg", ".json"]);
