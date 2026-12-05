@@ -21,6 +21,7 @@ export function UsageDetailsSheet({
       <SheetPopup
         data-usage-sheet
         data-panel-width={width}
+        className="wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
         style={{ width: `min(${width}px, calc(100vw - 16px))`, maxWidth: width }}
         side="right"
         transitionDurationMs={480}

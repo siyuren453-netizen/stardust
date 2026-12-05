@@ -387,3 +387,77 @@ describe("shared desktop shell", () => {
     expect(getComputedStyle(returnedMain).borderRadius).toBe("0px");
   });
 });
+
+describe("narrow window caption clearance", () => {
+  it.each(["light", "dark"] as const)(
+    "keeps mobile sidebar drawer header buttons clear of Windows caption buttons (%s)",
+    async (theme) => {
+      window.localStorage.removeItem("chat_thread_sidebar_open");
+      const root = document.documentElement;
+      const previousThemeId = root.getAttribute("data-theme-id");
+      const hadWco = root.classList.contains("wco");
+      const hadDark = root.classList.contains("dark");
+      const previousCaptionRight = root.style.getPropertyValue("--wco-caption-right");
+      root.setAttribute("data-theme-id", "stardust");
+      root.classList.add("wco");
+      root.classList.toggle("dark", theme === "dark");
+      root.style.setProperty("--wco-caption-right", "138px");
+      using _restoreRoot = {
+        [Symbol.dispose]: () => {
+          if (previousThemeId === null) root.removeAttribute("data-theme-id");
+          else root.setAttribute("data-theme-id", previousThemeId);
+          root.classList.toggle("wco", hadWco);
+          root.classList.toggle("dark", hadDark);
+          if (previousCaptionRight) {
+            root.style.setProperty("--wco-caption-right", previousCaptionRight);
+          } else {
+            root.style.removeProperty("--wco-caption-right");
+          }
+        },
+      };
+
+      await page.viewport(640, 840);
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      await using screen = await render(
+        <AppSidebarLayout>
+          <SidebarInset className="h-dvh" />
+        </AppSidebarLayout>,
+      );
+
+      const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+      await vi.waitFor(() =>
+        expect(wrapper.querySelector('[data-slot="sidebar-container"]')).toBeNull(),
+      );
+      await userEvent.click(
+        wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+      );
+
+      const mobileSidebar = document.querySelector<HTMLElement>(
+        '[data-sidebar="sidebar"][data-mobile="true"]',
+      )!;
+      const brand = mobileSidebar.querySelector<HTMLElement>(".shell-brand")!;
+      await expect
+        .element(brand.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!)
+        .toBeVisible();
+      for (const animation of document.getAnimations()) animation.finish();
+
+      const headerButtons = Array.from(brand.querySelectorAll<HTMLButtonElement>("button"));
+      expect(headerButtons.length).toBeGreaterThanOrEqual(4);
+      for (const button of headerButtons) {
+        expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth - 138);
+      }
+
+      // Desktop wide sidebar sits on the left and keeps its normal right padding.
+      await page.viewport(1280, 800);
+      await vi.waitFor(() =>
+        expect(
+          wrapper.querySelector('[data-slot="sidebar-container"] .shell-brand'),
+        ).not.toBeNull(),
+      );
+      const desktopBrand = wrapper.querySelector<HTMLElement>(
+        '[data-slot="sidebar-container"] .shell-brand',
+      )!;
+      expect(getComputedStyle(desktopBrand).paddingRight).toBe("12px");
+    },
+  );
+});

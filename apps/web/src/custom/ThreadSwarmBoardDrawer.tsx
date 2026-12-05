@@ -723,7 +723,7 @@ export function ThreadSwarmBoardDrawer({
           variant="inset"
           showCloseButton={false}
           data-slot="thread-swarm-drawer"
-          className="h-full w-[min(96vw,1080px)] max-w-[1080px] overflow-hidden sm:w-[min(92vw,1080px)]"
+          className="h-full w-[min(96vw,1080px)] max-w-[1080px] overflow-hidden sm:w-[min(92vw,1080px)] wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/95 text-foreground">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-card/55 px-4 py-3">

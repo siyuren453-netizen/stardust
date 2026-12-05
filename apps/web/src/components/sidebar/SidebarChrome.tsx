@@ -100,7 +100,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const uiText = useUiText();
   const customT = useCustomText();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { open, toggleSidebar } = useSidebar();
+  const { open, isMobile, toggleSidebar } = useSidebar();
   const isUsage = useLocation({ select: (location) => location.pathname === "/usage" });
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
@@ -122,7 +122,13 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       : uiText("Expand thread sidebar");
   const actionButtonVariant = backdropVariant !== null ? "media-navigation" : "ghost-muted";
   return (
-    <div className={cn("shell-brand", isElectron && "drag-region")}>
+    <div
+      className={cn(
+        "shell-brand",
+        isElectron && "drag-region",
+        isMobile && "wco:[--sidebar-header-right-inset:var(--workspace-native-controls-inset)]",
+      )}
+    >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <SidebarBrand onBackdrop={backdropVariant !== null} showBrandMark={showBrandMark} />
       {pillLabel && (
