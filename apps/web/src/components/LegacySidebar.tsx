@@ -679,7 +679,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     })();
   };
   const presentation = { ...thread, lastVisitedAt };
-  const rowStatus = threadListStatus(thread);
+  const runningSubagents = subagentSummary?.running ?? 0;
+  const rowStatus = threadListStatus(thread, runningSubagents);
   const unread = hasUnseenCompletion(presentation);
   const markStatus = threadMarkStatus(rowStatus, unread);
   const isThreadRunning = !threadRuntimeCanArchive(thread.runtime);
@@ -1038,13 +1039,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ) : null}
         </div>
         <div className="shell-thread-detail">
-          <ThreadStatusLine thread={thread} status={rowStatus} unread={unread} />
-          {props.subtaskControl}
-          {!hasTreeChildren && subagentSummary && subagentSummary.total > 0 ? (
-            <ThreadSubagentBadge total={subagentSummary.total} running={subagentSummary.running} />
-          ) : null}
-          <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 empty:hidden">
+          <div className="shell-thread-detail-main">
+            <ThreadStatusLine
+              thread={thread}
+              status={rowStatus}
+              unread={unread}
+              runningSubagents={runningSubagents}
+            />
+            {props.subtaskControl}
+            {!hasTreeChildren && subagentSummary && subagentSummary.total > 0 ? (
+              <ThreadSubagentBadge
+                total={subagentSummary.total}
+                running={subagentSummary.running}
+              />
+            ) : null}
+            <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1.5 empty:hidden">
             {prStatus && pr && (
               <Tooltip>
                 <TooltipTrigger
@@ -1238,7 +1249,7 @@ function SidebarSubtaskControl({
       {total > 0 ? (
         <button
           type="button"
-          className="inline-flex h-5 min-w-5 cursor-pointer items-center justify-center rounded-md px-1 hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex h-5 min-w-0 cursor-pointer items-center justify-center rounded-md px-0.5 hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           aria-label={uiText("Subtask {count}", { count: total })}
           aria-expanded={expanded}
           onClick={(event) => {

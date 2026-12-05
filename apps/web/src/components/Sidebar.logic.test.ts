@@ -316,6 +316,13 @@ describe("resolveSidebarThreadStatus", () => {
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
     ).toBe("waiting");
+    expect(
+      resolveSidebarThreadStatus({
+        ...idle,
+        runtime: { ...runtime, status: "completed" as const },
+        pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" }],
+      }),
+    ).toBe("waiting");
   });
 
   it("titles the window with live work and requests only", () => {

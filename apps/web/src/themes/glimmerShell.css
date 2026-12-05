@@ -569,15 +569,30 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 .shell-thread-subagents {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--glimmer-t3);
+  gap: 2px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--glimmer-t3, var(--muted-foreground));
+  background: var(--glimmer-seg, var(--muted));
   white-space: nowrap;
   flex-shrink: 0;
 }
 .shell-thread-subagents[data-running="true"] {
-  color: var(--glimmer-ok);
+  color: var(--glimmer-ok, var(--success));
+  background: color-mix(in srgb, var(--glimmer-ok, var(--success)) 12%, transparent);
+}
+.shell-thread-subagents-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.shell-thread-subagents-count {
+  line-height: 1;
 }
 .shell-thread-title-line {
   display: flex;
@@ -595,9 +610,12 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.shell-thread-time {
+  flex-shrink: 0;
+}
 .shell-thread-status {
   min-width: 0;
-  flex-shrink: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -608,6 +626,39 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   align-items: center;
   gap: 6px;
   overflow: hidden;
+  container-type: inline-size;
+  container-name: thread-detail;
+}
+.shell-thread-detail > .shell-thread-time {
+  margin-left: auto;
+}
+.shell-thread-detail-main {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: thread-detail-main;
+}
+@container thread-detail-main (max-width: 116px) {
+  .shell-thread-subagents {
+    gap: 0;
+    padding-inline: 3px;
+  }
+  .shell-thread-subagents-count {
+    display: none;
+  }
+}
+@container thread-detail (max-width: 152px) {
+  .shell-thread-detail > .shell-thread-subagents {
+    gap: 0;
+    padding-inline: 3px;
+  }
+  .shell-thread-detail > .shell-thread-subagents .shell-thread-subagents-count {
+    display: none;
+  }
 }
 [data-shell-thread="running"] .shell-thread-status {
   color: var(--glimmer-ok);
