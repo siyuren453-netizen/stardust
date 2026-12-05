@@ -81,6 +81,8 @@ afterEach(() => {
 
 describe("fileTransferManager", () => {
   it("tracks upload start, progress updates, survives screen unmount, records completion notice, and clears active state", async () => {
+    let now = 1_000_000;
+    __setFileTransferManagerClockForTests(() => now);
     const deferred = createDeferred<MobileFileTransferUploadTransportOutput>();
     let capturedInput: MobileFileTransferUploadTransportInput | null = null;
 
@@ -135,6 +137,7 @@ describe("fileTransferManager", () => {
     });
 
     // Progress updates reflect in snapshot while mounted.
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
     capturedInput!.onProgress?.({
       bytesTransferred: 50 * 1024 * 1024,
       totalBytes: 200 * 1024 * 1024,
@@ -154,6 +157,7 @@ describe("fileTransferManager", () => {
 
     // Transfer is NOT aborted on unmount and keeps advancing in background.
     expect(capturedInput!.signal?.aborted).toBe(false);
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
     capturedInput!.onProgress?.({
       bytesTransferred: 150 * 1024 * 1024,
       totalBytes: 200 * 1024 * 1024,
@@ -209,6 +213,8 @@ describe("fileTransferManager", () => {
   });
 
   it("resumes live download progress after re-entering screen and notifies downloads listener on completion", async () => {
+    let now = 2_000_000;
+    __setFileTransferManagerClockForTests(() => now);
     const deferred = createDeferred<MobileFileTransferDownloadTransportOutput>();
     let capturedInput: MobileFileTransferDownloadTransportInput | null = null;
 
@@ -238,6 +244,7 @@ describe("fileTransferManager", () => {
     unsubFirst();
     expect(capturedInput!.signal?.aborted).toBe(false);
 
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
     capturedInput!.onProgress?.({
       bytesTransferred: 60 * 1024 * 1024,
       totalBytes: 100 * 1024 * 1024,
@@ -546,8 +553,18 @@ describe("fileTransferManager", () => {
     // Lifecycle subscriber is completely insulated from progress ticks.
     expect(lifecycleListener).toHaveBeenCalledTimes(1);
 
-    // A >= 1% jump emits immediately even inside the 120ms window.
+    // Even a >= 1% jump stays throttled while elapsedMs < FILE_TRANSFER_PROGRESS_THROTTLE_MS.
     now += 15;
+    capturedInput!.onProgress?.({
+      bytesTransferred: 20_000,
+      totalBytes: 1_000_000,
+      fraction: 0.02,
+    });
+    expect(snapshotListener).toHaveBeenCalledTimes(2);
+    expect(getFileTransferManagerSnapshot().activeTask?.bytesTransferred).toBe(3_500);
+
+    // Once the throttle window elapses, the updated percentage emits.
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
     capturedInput!.onProgress?.({
       bytesTransferred: 20_000,
       totalBytes: 1_000_000,
@@ -555,6 +572,17 @@ describe("fileTransferManager", () => {
     });
     expect(snapshotListener).toHaveBeenCalledTimes(3);
     expect(getFileTransferManagerSnapshot().activeTask?.percent).toBe(2);
+    expect(lifecycleListener).toHaveBeenCalledTimes(1);
+
+    // Reaching 100% flushes immediately even inside the throttle window.
+    now += 10;
+    capturedInput!.onProgress?.({
+      bytesTransferred: 1_000_000,
+      totalBytes: 1_000_000,
+      fraction: 1,
+    });
+    expect(snapshotListener).toHaveBeenCalledTimes(4);
+    expect(getFileTransferManagerSnapshot().activeTask?.percent).toBe(100);
     expect(lifecycleListener).toHaveBeenCalledTimes(1);
 
     // Completion flushes immediately to both snapshot and lifecycle subscribers.
@@ -579,7 +607,7 @@ describe("fileTransferManager", () => {
     });
 
     await started!.promise;
-    expect(snapshotListener).toHaveBeenCalledTimes(4);
+    expect(snapshotListener).toHaveBeenCalledTimes(5);
     expect(lifecycleListener).toHaveBeenCalledTimes(2);
     expect(getFileTransferLifecycleSnapshot().busy).toBe(false);
     expect(getFileTransferLifecycleSnapshot().lastNotice?.status).toBe("completed");
@@ -589,6 +617,8 @@ describe("fileTransferManager", () => {
   });
 
   it("isolates upload progress, notices, and dropbox list/revision updates by environmentId when switching from host A to host B", async () => {
+    let now = 3_000_000;
+    __setFileTransferManagerClockForTests(() => now);
     const envA = EnvironmentId.make("env-host-a");
     const envB = EnvironmentId.make("env-host-b");
     const connA: CustomServerConnection = {
@@ -685,6 +715,7 @@ describe("fileTransferManager", () => {
     });
 
     // Host A progress updates only notify host A, never host B.
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
     capturedInputA!.onProgress?.({
       bytesTransferred: 5_000,
       totalBytes: 10_000,

@@ -1,4 +1,10 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2RunStatus,
+  type ServerProvider,
+} from "@t3tools/contracts";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board logic intentionally uses concise Chinese status and relative-time labels */
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
@@ -102,12 +108,28 @@ type BoardProviderCatalog = ReadonlyArray<{
   >;
 }>;
 
+export interface BoardSubagentStatusRecord {
+  readonly environmentId: string;
+  readonly subagentId: string;
+  readonly parentThreadId: string;
+  readonly childThreadId: string;
+  readonly origin: string;
+  readonly status: string;
+  readonly title: string | null;
+  readonly role: string | null;
+  readonly providerInstanceId: string | null;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly updatedAt: string;
+}
+
 export interface BuildPanoramicBoardInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly projects: readonly Pick<
     EnvironmentProject,
     "environmentId" | "id" | "title" | "isScratch"
   >[];
+  readonly subagentStatuses?: readonly BoardSubagentStatusRecord[] | undefined;
   readonly providersByEnvironment?: ReadonlyMap<string, BoardProviderCatalog> | undefined;
   readonly range: BoardRange;
   readonly bucket: BoardBucket;
@@ -465,6 +487,133 @@ interface IndexedEntry {
   readonly updatedAtMs: number;
 }
 
+function mapSubagentStatusToRunState(rawStatus: string): {
+  readonly runtimeStatus: OrchestrationV2RunStatus | "idle";
+  readonly latestRunStatus: OrchestrationV2RunStatus;
+} {
+  const normalized = rawStatus.trim().toLowerCase();
+  if (normalized === "pending" || normalized === "starting") {
+    return { runtimeStatus: "starting", latestRunStatus: "starting" };
+  }
+  if (normalized === "running" || normalized === "working") {
+    return { runtimeStatus: "running", latestRunStatus: "running" };
+  }
+  if (normalized === "waiting") {
+    return { runtimeStatus: "waiting", latestRunStatus: "waiting" };
+  }
+  if (normalized === "failed" || normalized === "error") {
+    return { runtimeStatus: "failed", latestRunStatus: "failed" };
+  }
+  if (normalized === "cancelled" || normalized === "interrupted" || normalized === "killed") {
+    return { runtimeStatus: "idle", latestRunStatus: "interrupted" };
+  }
+  return { runtimeStatus: "idle", latestRunStatus: "completed" };
+}
+
+function synthesizeSubagentThreadShell(
+  record: BoardSubagentStatusRecord,
+  anchor: EnvironmentThreadShell,
+): EnvironmentThreadShell {
+  const childId = ThreadId.make(record.childThreadId);
+  const parentId = ThreadId.make(record.parentThreadId);
+  const resolvedProviderInstanceId =
+    record.providerInstanceId && record.providerInstanceId.trim().length > 0
+      ? ProviderInstanceId.make(record.providerInstanceId.trim())
+      : anchor.providerInstanceId;
+  const title = record.title?.trim() || record.role?.trim() || "子任务";
+  const createdAt =
+    record.startedAt && parseTimestampMs(record.startedAt) > 0
+      ? record.startedAt
+      : record.updatedAt && parseTimestampMs(record.updatedAt) > 0
+        ? record.updatedAt
+        : anchor.createdAt;
+  const updatedAt =
+    record.updatedAt && parseTimestampMs(record.updatedAt) > 0
+      ? record.updatedAt
+      : record.completedAt && parseTimestampMs(record.completedAt) > 0
+        ? record.completedAt
+        : createdAt;
+  const { runtimeStatus, latestRunStatus } = mapSubagentStatusToRunState(record.status);
+  const roleHint =
+    record.role && record.role.trim().length > 0 && record.role.trim() !== title
+      ? record.role.trim()
+      : null;
+
+  return {
+    ...anchor,
+    id: childId,
+    title,
+    providerInstanceId: resolvedProviderInstanceId,
+    modelSelection: {
+      instanceId: resolvedProviderInstanceId,
+      model: "",
+    },
+    branch: null,
+    worktreePath: null,
+    lineage: {
+      rootThreadId: anchor.lineage.rootThreadId,
+      parentThreadId: parentId,
+      relationshipToParent: "subagent",
+    },
+    forkedFrom: null,
+    linkOrigin: null,
+    delegatedFrom: null,
+    workflowRun: null,
+    activeProviderThreadId: null,
+    latestRun: {
+      runId: RunId.make(`subagent:${record.subagentId}`),
+      status: latestRunStatus,
+      requestedAt: record.startedAt ?? createdAt,
+      startedAt: record.startedAt ?? createdAt,
+      completedAt: record.completedAt,
+      assistantMessageId: null,
+    },
+    runtime: {
+      status: runtimeStatus,
+      activeRunId: null,
+      activityStartedAt: record.startedAt,
+      providerInstanceId: resolvedProviderInstanceId,
+      providerName: roleHint,
+      lastError: null,
+      updatedAt,
+    },
+    blockedOnThreadWait: false,
+    assistantProfile: undefined,
+    assistantConversationOf: undefined,
+    assistantReply: undefined,
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    pendingRequestCreatedAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingUserInputAt: null,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [resolvedProviderInstanceId],
+    goal: null,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt,
+    updatedAt,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    pullRequests: [],
+    linkedPullRequest: null,
+    branchPullRequest: null,
+    issues: [],
+    deletedAt: null,
+  };
+}
+
 export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicBoardResult {
   const now = input.now ?? Date.now();
   const cutoff = rangeCutoffMs(input.range, now);
@@ -478,9 +627,15 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     );
   }
 
-  const activeThreads = input.threads.filter(
-    (thread) => thread.deletedAt == null && thread.archivedAt == null,
-  );
+  const excludedThreadKeys = new Set<string>();
+  const activeThreads: EnvironmentThreadShell[] = [];
+  for (const thread of input.threads) {
+    if (thread.deletedAt != null || thread.archivedAt != null) {
+      excludedThreadKeys.add(boardThreadKey(thread.environmentId, thread.id));
+    } else {
+      activeThreads.push(thread);
+    }
+  }
   const entriesByKey = new Map<string, IndexedEntry>();
   for (const thread of activeThreads) {
     const threadKey = boardThreadKey(thread.environmentId, thread.id);
@@ -494,6 +649,70 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       parentKey: boardParentKey(thread),
       updatedAtMs: Math.max(parseTimestampMs(thread.updatedAt), parseTimestampMs(thread.createdAt)),
     });
+  }
+
+  // Rehydrate completed/idle subagents omitted by the server shell stream's `omitIdleSubagents` trim
+  // whenever they attach to an active thread present in the current board snapshot.
+  if (input.subagentStatuses && input.subagentStatuses.length > 0) {
+    const missingByKey = new Map<string, BoardSubagentStatusRecord>();
+    for (const record of input.subagentStatuses) {
+      const childId = record.childThreadId.trim();
+      const parentId = record.parentThreadId.trim();
+      if (!childId || !parentId || childId === parentId) continue;
+      const childKey = boardThreadKey(record.environmentId, childId);
+      if (
+        entriesByKey.has(childKey) ||
+        excludedThreadKeys.has(childKey) ||
+        missingByKey.has(childKey)
+      ) {
+        continue;
+      }
+      missingByKey.set(childKey, record);
+    }
+
+    const anchorCache = new Map<string, IndexedEntry | null>();
+    const resolveAnchor = (key: string, visiting: Set<string>): IndexedEntry | null => {
+      if (anchorCache.has(key)) return anchorCache.get(key) ?? null;
+      const direct = entriesByKey.get(key);
+      if (direct) {
+        anchorCache.set(key, direct);
+        return direct;
+      }
+      if (excludedThreadKeys.has(key) || visiting.has(key)) {
+        anchorCache.set(key, null);
+        return null;
+      }
+      const candidate = missingByKey.get(key);
+      if (!candidate) {
+        anchorCache.set(key, null);
+        return null;
+      }
+      visiting.add(key);
+      const parentKey = boardThreadKey(candidate.environmentId, candidate.parentThreadId);
+      const resolved = resolveAnchor(parentKey, visiting);
+      visiting.delete(key);
+      anchorCache.set(key, resolved);
+      return resolved;
+    };
+
+    for (const [childKey, record] of missingByKey.entries()) {
+      const anchor = resolveAnchor(childKey, new Set());
+      if (!anchor) continue;
+      const syntheticThread = synthesizeSubagentThreadShell(record, anchor.thread);
+      const parentKey = boardThreadKey(record.environmentId, record.parentThreadId);
+      entriesByKey.set(childKey, {
+        threadKey: childKey,
+        thread: syntheticThread,
+        ownStatus: classifyBoardStatus(syntheticThread),
+        projectKey: anchor.projectKey,
+        projectName: anchor.projectName,
+        parentKey,
+        updatedAtMs: Math.max(
+          parseTimestampMs(syntheticThread.updatedAt),
+          parseTimestampMs(syntheticThread.createdAt),
+        ),
+      });
+    }
   }
 
   const directChildrenByParent = new Map<string, IndexedEntry[]>();

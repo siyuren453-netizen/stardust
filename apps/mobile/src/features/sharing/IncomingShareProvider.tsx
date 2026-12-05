@@ -240,10 +240,15 @@ let snapshot: IncomingShareSnapshot = { drafts: [], isLoading: true };
 const snapshotListeners = new Set<() => void>();
 let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
 let appendingShareId: string | null = null;
-const shareDestinationAtom = Atom.make<{
+interface IncomingShareDestinationChoice {
   readonly share: IncomingShareDraft;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("mobile:incoming-share-destination"));
+}
+
+const shareDestinationAtom = Atom.make<IncomingShareDestinationChoice | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:incoming-share-destination"),
+);
 
 // A share that arrives while a new-task draft is on screen goes into that draft, by its flow key.
 const handedSharesAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(
@@ -395,6 +400,31 @@ function openNewTaskForShare(shareId: string) {
   );
 }
 
+function appendIncomingShareToThread(
+  choice: IncomingShareDestinationChoice,
+  thread: EnvironmentThreadShell,
+) {
+  if (appendingShareId !== null || appAtomRegistry.get(shareDestinationAtom) !== choice) return;
+  appendingShareId = choice.share.id;
+  appAtomRegistry.set(shareDestinationAtom, null);
+  void incomingShareImports.startThreadImport({
+    flowKey: `incoming-share:${choice.share.id}`,
+    routeKey: rootNavigationRef.getCurrentRoute()?.key ?? "",
+    draftKey: scopedThreadKey(thread.environmentId, thread.id),
+    destination: {
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      threadId: thread.id,
+    },
+    shareId: choice.share.id,
+  });
+}
+
+function dismissIncomingShareDestination(shareId: string) {
+  presentation = { presentedShareId: null, dismissedShareId: shareId };
+  appAtomRegistry.set(shareDestinationAtom, null);
+}
+
 export function IncomingShareDestinationHost() {
   const gt = useGT();
   const messages = useMessages();
@@ -402,26 +432,8 @@ export function IncomingShareDestinationHost() {
   const choice = useAtomValue(shareDestinationAtom);
   if (choice === null) return null;
   const { share, threads } = choice;
-  const append = (thread: EnvironmentThreadShell) => {
-    if (appendingShareId !== null || appAtomRegistry.get(shareDestinationAtom) !== choice) return;
-    appendingShareId = share.id;
-    appAtomRegistry.set(shareDestinationAtom, null);
-    void incomingShareImports.startThreadImport({
-      flowKey: `incoming-share:${share.id}`,
-      routeKey: rootNavigationRef.getCurrentRoute()?.key ?? "",
-      draftKey: scopedThreadKey(thread.environmentId, thread.id),
-      destination: {
-        environmentId: thread.environmentId,
-        projectId: thread.projectId,
-        threadId: thread.id,
-      },
-      shareId: share.id,
-    });
-  };
-  const close = () => {
-    presentation = { presentedShareId: null, dismissedShareId: share.id };
-    appAtomRegistry.set(shareDestinationAtom, null);
-  };
+  const append = (thread: EnvironmentThreadShell) => appendIncomingShareToThread(choice, thread);
+  const close = () => dismissIncomingShareDestination(share.id);
   return (
     <Modal transparent animationType="fade" onRequestClose={close}>
       <View className="flex-1 justify-end bg-black/40">

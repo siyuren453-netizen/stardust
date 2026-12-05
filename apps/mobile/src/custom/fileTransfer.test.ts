@@ -1423,4 +1423,73 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
       expect(missingRes.error).toBe("记录不存在");
     }
   });
+
+  it("reads removedCount with deletedCount fallback when clearing transfer items and extends wait timeout by 10s", async () => {
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "http://127.0.0.1:3773",
+      bearerToken: "tok",
+    };
+
+    const removedRes = await clearMobileFileTransferItems({
+      connection,
+      scope: "all",
+      fetchImpl: vi.fn(async () =>
+        makeJsonResponse({ ok: true, version: 9, removedCount: 5, remainingCount: 0 }),
+      ) as unknown as typeof fetch,
+    });
+    expect(removedRes).toEqual({ ok: true, version: 9, deletedCount: 5, remainingCount: 0 });
+
+    const legacyDeletedRes = await clearMobileFileTransferItems({
+      connection,
+      scope: "expired",
+      fetchImpl: vi.fn(async () =>
+        makeJsonResponse({ ok: true, version: 10, deletedCount: 3, remainingCount: 2 }),
+      ) as unknown as typeof fetch,
+    });
+    expect(legacyDeletedRes).toEqual({
+      ok: true,
+      version: 10,
+      deletedCount: 3,
+      remainingCount: 2,
+    });
+
+    vi.useFakeTimers();
+    try {
+      let observedSignal: AbortSignal | undefined;
+      const hungWaitFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        observedSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          observedSignal?.addEventListener(
+            "abort",
+            () => {
+              reject(observedSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      }) as unknown as typeof fetch;
+
+      const waitPromise = waitForMobileFileTransferChange({
+        connection,
+        sinceVersion: 10,
+        timeoutMs: 25_000,
+        fetchImpl: hungWaitFetch,
+      });
+
+      // Must NOT time out at default 15s or serverTimeoutMs (25s).
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(observedSignal?.aborted).toBe(false);
+
+      // Must abort once serverTimeoutMs + 10_000 (35s) elapses.
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await waitPromise;
+      expect(observedSignal?.aborted).toBe(true);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.aborted).toBe(true);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

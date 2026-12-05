@@ -74,8 +74,14 @@ vi.mock("../../components/ui/Sheet", () => ({
   Sheet: () => null,
 }));
 vi.mock("../../components/ui/useBarInset", () => ({
-  useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
+}));
+vi.mock("../../custom/threadSwarm", () => ({
+  fetchMobileSubagentStatuses: vi.fn(async () => ({
+    ok: true,
+    scannedAt: "",
+    subagents: [],
+  })),
 }));
 vi.mock("../../connection/catalog", () => ({
   environmentCatalog: { retryNow: {} },
@@ -127,6 +133,10 @@ vi.mock("../../state/shell", () => ({
 }));
 vi.mock("../../state/threads", () => ({
   threadEnvironment: { interruptTurn: {} },
+  threadFamilies: {
+    mount: vi.fn(() => () => {}),
+    refresh: vi.fn(),
+  },
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn(async () => ({ _tag: "Success" })),
@@ -183,7 +193,12 @@ import { getMobileThemeVariables } from "../../lib/mobileTheme";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { resolveSwarmMemberToneColors } from "./BoardSwarmDetailSheet";
 import { resolveBoardThreadProviderVisual } from "./BoardTaskCard";
-import { selectMultiHostSwarmState, type BoardSwarmHostSnapshot } from "./boardHelpers";
+import {
+  createMultiHostSubagentController,
+  selectBoardFamilyMountRoots,
+  selectMultiHostSwarmState,
+  type BoardSwarmHostSnapshot,
+} from "./boardHelpers";
 import {
   BOARD_HORIZONTAL_INSET,
   MIN_TOUCH_TARGET_HEIGHT,
@@ -339,9 +354,11 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(screenSource).not.toContain("<Toolbar");
     expect(screenSource).not.toContain('title: ""');
 
-    // iOS scroll container uses NativeScrollView + contentInset (never top padding wrapper clipping Liquid Glass).
+    // iOS scroll containers use NativeScrollView + automatic inset adjustment so the expanded AppBar search bar never covers BoardSegmentedControl.
     expect(screenSource).toContain("<NativeScrollView");
-    expect(screenSource).toContain("contentInset={iosTopContentInset}");
+    expect(screenSource).toContain('contentInsetAdjustmentBehavior="automatic"');
+    expect(screenSource).not.toContain('contentInsetAdjustmentBehavior="never"');
+    expect(screenSource).not.toContain("iosTopContentInset");
     expect(screenSource).not.toContain("headerTopPadding");
 
     // Zero nonsense copy or redundant status filter pill bar.
@@ -920,5 +937,113 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     await succeed(7, "win-after-pause");
     await succeed(8, "win-after-hide");
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("retains subagent snapshots during temporary offline transitions and prioritizes missing/expanded roots for family mounting", async () => {
+    const hostA = makeHostTarget("env-a", "Mac", "https://mac.local");
+    let nowValue = 1_000;
+    let records: ReadonlyArray<{ readonly environmentId: string; readonly childThreadId: string }> =
+      [];
+    const signals: AbortSignal[] = [];
+    const controller = createMultiHostSubagentController({
+      now: () => nowValue,
+      fetchSubagents: async ({ signal }) => {
+        signals.push(signal);
+        return {
+          ok: true,
+          scannedAt: "2026-11-30T10:00:00.000Z",
+          subagents: [
+            {
+              subagentId: "sub-1",
+              parentThreadId: "root-a",
+              childThreadId: "child-omitted",
+              origin: "subagent",
+              status: "completed",
+              title: "后台子任务",
+              role: null,
+              providerInstanceId: "codex",
+              startedAt: null,
+              completedAt: null,
+              updatedAt: "2026-11-30T10:00:00.000Z",
+              depth: 1,
+              parentSubagentId: null,
+            },
+          ],
+        };
+      },
+      onChange: (next) => {
+        records = next;
+      },
+    });
+
+    controller.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set(["env-a"]),
+      mode: "initial",
+    });
+    await Promise.resolve();
+    expect(records.map((entry) => `${entry.environmentId}:${entry.childThreadId}`)).toEqual([
+      "env-a:child-omitted",
+    ]);
+
+    // Host goes offline temporarily (still in knownEnvironmentIds): snapshot stays for offline cache view.
+    controller.load({
+      targets: [],
+      knownEnvironmentIds: new Set(["env-a"]),
+      mode: "initial",
+    });
+    expect(records).toHaveLength(1);
+
+    // Host removed from knownEnvironmentIds: snapshot pruned.
+    controller.load({
+      targets: [],
+      knownEnvironmentIds: new Set(),
+      mode: "initial",
+    });
+    expect(records).toHaveLength(0);
+
+    // Manual refresh bypasses freshness window.
+    nowValue += 500;
+    controller.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set(["env-a"]),
+      mode: "manual",
+    });
+    await Promise.resolve();
+    expect(signals).toHaveLength(2);
+    expect(records).toHaveLength(1);
+
+    const envId = EnvironmentId.make("env-a");
+    const rootA = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("root-a"),
+      updatedAt: "2026-11-30T09:00:00.000Z",
+    });
+    const rootB = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("root-b"),
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    });
+    const roots = selectBoardFamilyMountRoots({
+      threads: [rootA, rootB],
+      subagentStatuses: [
+        {
+          environmentId: envId,
+          subagentId: "sub-1",
+          parentThreadId: rootA.id,
+          childThreadId: "child-omitted",
+          origin: "subagent",
+          status: "completed",
+          title: "补齐子任务",
+          role: null,
+          providerInstanceId: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: "2026-11-30T09:30:00.000Z",
+        },
+      ],
+      expandedThreadKeys: [JSON.stringify([envId, rootB.id])],
+    });
+    expect(roots.map((item) => item.threadId)).toEqual([rootB.id, rootA.id]);
   });
 });

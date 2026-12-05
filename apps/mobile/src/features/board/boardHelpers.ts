@@ -5,11 +5,13 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Platform, StyleSheet, type TextStyle, type ViewStyle } from "react-native";
 
 import type { CustomServerConnection } from "../../custom/customHttp";
 import {
+  boardParentKey,
+  boardThreadKey,
   mergeMultiHostSwarmBoards,
   type BoardBucket,
   type BoardChildItem,
@@ -17,8 +19,10 @@ import {
   type BoardItem,
   type BoardRange,
   type BoardRelationKind,
+  type BoardSubagentStatusRecord,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
+import type { FetchMobileSubagentStatusesResult } from "../../custom/threadSwarm";
 import {
   getGlimmerDepthTokens,
   getGlimmerLargeTitleStyle,
@@ -1095,4 +1099,274 @@ export function createMultiHostSwarmController(
       if (pauseRequests()) publish();
     },
   };
+}
+
+export const BOARD_SUBAGENT_FETCH_LIMIT = 300;
+const BOARD_SUBAGENT_FRESHNESS_MS = 4_000;
+const BOARD_SUBAGENT_REFRESH_MIN_GAP_MS = 1_500;
+
+export interface MultiHostSubagentControllerDeps {
+  readonly fetchSubagents: (input: {
+    readonly connection: CustomServerConnection;
+    readonly limit: number;
+    readonly signal: AbortSignal;
+  }) => Promise<FetchMobileSubagentStatusesResult>;
+  readonly onChange: (records: readonly BoardSubagentStatusRecord[]) => void;
+  readonly now?: (() => number) | undefined;
+}
+
+export interface MultiHostSubagentController {
+  readonly load: (input: {
+    readonly targets: readonly BoardSwarmHostTarget[];
+    readonly knownEnvironmentIds: ReadonlySet<string>;
+    readonly mode: "initial" | "refresh" | "manual" | "paused";
+  }) => void;
+  readonly pause: () => void;
+}
+
+interface SubagentHostState {
+  connectionKey: string;
+  records: readonly BoardSubagentStatusRecord[];
+  refreshedAt: number | null;
+  failed: boolean;
+  request: AbortController | null;
+}
+
+export function createMultiHostSubagentController(
+  deps: MultiHostSubagentControllerDeps,
+): MultiHostSubagentController {
+  const now = deps.now ?? Date.now;
+  const hosts = new Map<string, SubagentHostState>();
+
+  function publish() {
+    const merged: BoardSubagentStatusRecord[] = [];
+    for (const host of hosts.values()) {
+      for (const record of host.records) {
+        merged.push(record);
+      }
+    }
+    deps.onChange(merged);
+  }
+
+  function cancelRequest(host: SubagentHostState) {
+    const request = host.request;
+    host.request = null;
+    request?.abort();
+  }
+
+  function pauseRequests() {
+    for (const host of hosts.values()) {
+      cancelRequest(host);
+    }
+  }
+
+  async function refreshHost(
+    host: SubagentHostState,
+    request: AbortController,
+    target: BoardSwarmHostTarget,
+  ) {
+    let result: FetchMobileSubagentStatusesResult;
+    try {
+      result = await deps.fetchSubagents({
+        connection: target.connection,
+        limit: BOARD_SUBAGENT_FETCH_LIMIT,
+        signal: request.signal,
+      });
+    } catch {
+      result = { ok: false, error: "网络请求失败" };
+    }
+    if (host.request !== request) return;
+    host.request = null;
+    host.failed = !result.ok;
+    if (result.ok) {
+      host.records = result.subagents.map((entry) => ({
+        environmentId: target.environmentId,
+        subagentId: entry.subagentId,
+        parentThreadId: entry.parentThreadId,
+        childThreadId: entry.childThreadId,
+        origin: entry.origin,
+        status: entry.status,
+        title: entry.title,
+        role: entry.role,
+        providerInstanceId: entry.providerInstanceId,
+        startedAt: entry.startedAt,
+        completedAt: entry.completedAt,
+        updatedAt: entry.updatedAt,
+      }));
+      host.refreshedAt = now();
+      publish();
+    }
+  }
+
+  return {
+    load: ({ targets, knownEnvironmentIds, mode }) => {
+      const targetById = new Map(targets.map((target) => [target.environmentId, target]));
+      let pruned = false;
+      for (const [id, host] of hosts) {
+        if (!knownEnvironmentIds.has(id)) {
+          cancelRequest(host);
+          hosts.delete(id);
+          pruned = true;
+          continue;
+        }
+        const nextTarget = targetById.get(id);
+        if (!nextTarget) {
+          cancelRequest(host);
+        } else if (nextTarget.connectionKey !== host.connectionKey) {
+          cancelRequest(host);
+          host.connectionKey = nextTarget.connectionKey;
+          host.refreshedAt = null;
+          host.failed = false;
+        }
+      }
+
+      if (pruned) publish();
+      if (mode === "paused") {
+        pauseRequests();
+        return;
+      }
+
+      const currentNow = now();
+      for (const target of targets) {
+        let host = hosts.get(target.environmentId);
+        if (!host) {
+          host = {
+            connectionKey: target.connectionKey,
+            records: [],
+            refreshedAt: null,
+            failed: false,
+            request: null,
+          };
+          hosts.set(target.environmentId, host);
+        }
+        if (host.request) {
+          if (mode === "manual") {
+            cancelRequest(host);
+          } else {
+            continue;
+          }
+        }
+        const minGap =
+          mode === "manual"
+            ? 0
+            : mode === "refresh"
+              ? BOARD_SUBAGENT_REFRESH_MIN_GAP_MS
+              : BOARD_SUBAGENT_FRESHNESS_MS;
+        if (
+          mode !== "manual" &&
+          !host.failed &&
+          host.refreshedAt !== null &&
+          currentNow - host.refreshedAt < minGap
+        ) {
+          continue;
+        }
+        const controller = new AbortController();
+        host.request = controller;
+        void refreshHost(host, controller, target);
+      }
+    },
+    pause: () => {
+      pauseRequests();
+    },
+  };
+}
+
+export interface BoardFamilyMountRoot {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}
+
+export function selectBoardFamilyMountRoots(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly subagentStatuses: readonly BoardSubagentStatusRecord[];
+  readonly expandedThreadKeys?: readonly string[] | undefined;
+  readonly maxRoots?: number | undefined;
+}): readonly BoardFamilyMountRoot[] {
+  const maxRoots = input.maxRoots ?? 12;
+  if (maxRoots <= 0 || input.threads.length === 0) return [];
+
+  const activeByKey = new Map<string, EnvironmentThreadShell>();
+  const parentKeysWithLoadedChildren = new Set<string>();
+  for (const thread of input.threads) {
+    if (thread.deletedAt != null || thread.archivedAt != null) continue;
+    const key = boardThreadKey(thread.environmentId, thread.id);
+    activeByKey.set(key, thread);
+  }
+
+  for (const thread of activeByKey.values()) {
+    const parentKey = boardParentKey(thread);
+    if (parentKey && activeByKey.has(parentKey)) {
+      parentKeysWithLoadedChildren.add(parentKey);
+    }
+  }
+
+  const missingParentByKey = new Map<string, string>();
+  for (const record of input.subagentStatuses) {
+    const childKey = boardThreadKey(record.environmentId, record.childThreadId);
+    const parentKey = boardThreadKey(record.environmentId, record.parentThreadId);
+    if (!activeByKey.has(childKey) && childKey !== parentKey) {
+      missingParentByKey.set(childKey, parentKey);
+    }
+  }
+
+  const resolveRootForKey = (startKey: string): EnvironmentThreadShell | null => {
+    const visited = new Set<string>();
+    let cursor: string | null = startKey;
+    let lastActive: EnvironmentThreadShell | null = null;
+    while (cursor !== null && !visited.has(cursor)) {
+      visited.add(cursor);
+      const thread = activeByKey.get(cursor);
+      if (thread) {
+        lastActive = thread;
+        const parentKey = boardParentKey(thread);
+        if (parentKey && activeByKey.has(parentKey)) {
+          cursor = parentKey;
+          continue;
+        }
+        return thread;
+      }
+      cursor = missingParentByKey.get(cursor) ?? null;
+    }
+    return lastActive;
+  };
+
+  const expandedSet = new Set(input.expandedThreadKeys ?? []);
+  const scored = new Map<
+    string,
+    { readonly root: EnvironmentThreadShell; priority: number; updatedAtMs: number }
+  >();
+
+  const register = (root: EnvironmentThreadShell | null, priority: number) => {
+    if (!root) return;
+    const key = boardThreadKey(root.environmentId, root.id);
+    const updatedAtMs = Math.max(Date.parse(root.updatedAt) || 0, Date.parse(root.createdAt) || 0);
+    const existing = scored.get(key);
+    if (!existing) {
+      scored.set(key, { root, priority, updatedAtMs });
+    } else if (priority < existing.priority) {
+      existing.priority = priority;
+    }
+  };
+
+  for (const key of expandedSet) {
+    register(resolveRootForKey(key), 0);
+  }
+  for (const parentKey of missingParentByKey.values()) {
+    register(resolveRootForKey(parentKey), 1);
+  }
+  for (const parentKey of parentKeysWithLoadedChildren) {
+    register(resolveRootForKey(parentKey), 2);
+  }
+
+  return [...scored.values()]
+    .sort((left, right) => {
+      if (left.priority !== right.priority) return left.priority - right.priority;
+      if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+      return left.root.id.localeCompare(right.root.id);
+    })
+    .slice(0, maxRoots)
+    .map(({ root }) => ({
+      environmentId: root.environmentId,
+      threadId: root.id,
+    }));
 }

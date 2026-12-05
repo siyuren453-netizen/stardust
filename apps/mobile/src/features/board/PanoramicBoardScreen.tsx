@@ -36,7 +36,7 @@ import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import { useContentBottomInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
 import { BuildProgressBanner } from "../../custom/BuildProgressBanner";
@@ -52,9 +52,11 @@ import {
   type BoardItem,
   type BoardProjectOption,
   type BoardRange,
+  type BoardSubagentStatusRecord,
   type BoardSwarmMember,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
+import { fetchMobileSubagentStatuses } from "../../custom/threadSwarm";
 import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
@@ -65,7 +67,7 @@ import { useProjects, useServerConfigs, useThreadShells } from "../../state/enti
 import { useEnvironments } from "../../state/environments";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { environmentShell, shellCachesReadAtom } from "../../state/shell";
-import { threadEnvironment } from "../../state/threads";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { useThreadListActions } from "../home/useThreadListActions";
@@ -85,6 +87,7 @@ import {
   SWARM_POLL_INTERVAL_MS,
   TABULAR_NUM_TEXT_STYLE,
   TASK_REFRESH_TIMEOUT_MS,
+  createMultiHostSubagentController,
   createMultiHostSwarmController,
   createTaskBoardRefreshController,
   describeActiveBoardFilters,
@@ -100,11 +103,13 @@ import {
   resolveBoardScreenState,
   resolveBoardSurface,
   resolveThreadRunningStartedAt,
+  selectBoardFamilyMountRoots,
   selectBoardKpiTiles,
   selectMultiHostSwarmState,
   selectTaskRefreshEnvironmentIds,
   shouldShowProjectFilterRow,
   splitSearchHighlightSegments,
+  type BoardFamilyMountRoot,
   type BoardKpiTile,
   type BoardScreenState,
   panoramicBoardSegmentAtom,
@@ -113,6 +118,7 @@ import {
   type BoardSwarmHostSnapshot,
   type BoardSwarmHostTarget,
   type BoardTabFilters,
+  type MultiHostSubagentController,
   type MultiHostSwarmController,
   type SwarmSnapshotFetchResult,
   type TaskBoardRefreshController,
@@ -1203,7 +1209,6 @@ export function PanoramicBoardScreen() {
   const screenVisible = isFocused && tabActive && appActive;
   const minuteNowMs = useNowMinuteMs(screenVisible);
   const insets = useSafeAreaInsets();
-  const contentTopInset = useContentTopInset();
   const contentBottomInset = useContentBottomInset();
   const workspace = useWorkspaceTabs();
   const selectDetail = useSelectWorkspaceDetail();
@@ -1315,9 +1320,17 @@ export function PanoramicBoardScreen() {
       }),
     [presentationById],
   );
+  const knownEnvironmentIds = useMemo(
+    () => new Set(environments.map((env) => String(env.environmentId))),
+    [environments],
+  );
+
   const onlineSwarmTargets = useAtomValue(onlineSwarmTargetsAtom);
   const [swarmSnapshots, setSwarmSnapshots] = useState<ReadonlyMap<string, BoardSwarmHostSnapshot>>(
     () => new Map(),
+  );
+  const [subagentStatuses, setSubagentStatuses] = useState<readonly BoardSubagentStatusRecord[]>(
+    () => [],
   );
 
   const taskRefreshControllerRef = useRef<TaskBoardRefreshController | null>(null);
@@ -1327,6 +1340,12 @@ export function PanoramicBoardScreen() {
       onChange: setSwarmSnapshots,
     }),
   );
+  const [subagentController] = useState<MultiHostSubagentController>(() =>
+    createMultiHostSubagentController({
+      fetchSubagents: fetchMobileSubagentStatuses,
+      onChange: setSubagentStatuses,
+    }),
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops requests when Activity hides the tab while preserving its last snapshots
   useEffect(() => {
@@ -1334,8 +1353,70 @@ export function PanoramicBoardScreen() {
       taskRefreshControllerRef.current?.dispose();
       taskRefreshControllerRef.current = null;
       swarmController.pause();
+      subagentController.pause();
     };
-  }, [swarmController]);
+  }, [subagentController, swarmController]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches completed/idle subagent statuses omitted by the shell stream while visible
+  useEffect(() => {
+    if (!screenVisible) {
+      subagentController.load({
+        targets: onlineSwarmTargets,
+        knownEnvironmentIds,
+        mode: "paused",
+      });
+      return;
+    }
+    subagentController.load({
+      targets: onlineSwarmTargets,
+      knownEnvironmentIds,
+      mode: "initial",
+    });
+  }, [knownEnvironmentIds, onlineSwarmTargets, screenVisible, subagentController]);
+
+  const lastSubagentRefreshThreadsRef = useRef(threads);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes subagent records when shell threads change so freshly finished subagents omitted by omitIdleSubagents stay visible
+  useEffect(() => {
+    if (lastSubagentRefreshThreadsRef.current === threads) return;
+    lastSubagentRefreshThreadsRef.current = threads;
+    if (!screenVisible || segment === "collaboration" || onlineSwarmTargets.length === 0) return;
+    subagentController.load({
+      targets: onlineSwarmTargets,
+      knownEnvironmentIds,
+      mode: "refresh",
+    });
+  }, [
+    knownEnvironmentIds,
+    onlineSwarmTargets,
+    screenVisible,
+    segment,
+    subagentController,
+    threads,
+  ]);
+
+  const familyMountRoots = useMemo(
+    () =>
+      selectBoardFamilyMountRoots({
+        threads,
+        subagentStatuses,
+        expandedThreadKeys: expandedTreeKeys,
+      }),
+    [expandedTreeKeys, subagentStatuses, threads],
+  );
+  const familyMountRootsKey = useMemo(() => JSON.stringify(familyMountRoots), [familyMountRoots]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts thread families for active delegation roots so omitted idle subagents hydrate full shells while this screen is visible
+  useEffect(() => {
+    if (!screenVisible || segment === "collaboration") return;
+    const roots = JSON.parse(familyMountRootsKey) as readonly BoardFamilyMountRoot[];
+    if (roots.length === 0) return;
+    const releases = roots.map((ref) =>
+      threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [familyMountRootsKey, screenVisible, segment]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles connected hosts and schedules collaboration snapshot requests
   useEffect(() => {
@@ -1369,6 +1450,7 @@ export function PanoramicBoardScreen() {
       buildPanoramicBoard({
         threads,
         projects,
+        subagentStatuses,
         providersByEnvironment,
         range: overviewFilters.range,
         bucket: overviewFilters.bucket,
@@ -1384,6 +1466,7 @@ export function PanoramicBoardScreen() {
       overviewFilters,
       projects,
       providersByEnvironment,
+      subagentStatuses,
       threads,
     ],
   );
@@ -1393,6 +1476,7 @@ export function PanoramicBoardScreen() {
       buildPanoramicBoard({
         threads,
         projects,
+        subagentStatuses,
         providersByEnvironment,
         range: treesFilters.range,
         bucket: treesFilters.bucket,
@@ -1402,7 +1486,15 @@ export function PanoramicBoardScreen() {
         query: treesFilters.query,
         now: effectiveNowMs,
       }),
-    [effectiveNowMs, environmentLabelById, projects, providersByEnvironment, threads, treesFilters],
+    [
+      effectiveNowMs,
+      environmentLabelById,
+      projects,
+      providersByEnvironment,
+      subagentStatuses,
+      threads,
+      treesFilters,
+    ],
   );
 
   const {
@@ -1629,6 +1721,14 @@ export function PanoramicBoardScreen() {
       environmentIds: selectTaskRefreshEnvironmentIds(environments),
       retryEnvironment,
     });
+    subagentController.load({
+      targets: onlineSwarmTargets,
+      knownEnvironmentIds,
+      mode: "manual",
+    });
+    for (const ref of familyMountRoots) {
+      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    }
   };
 
   const handleSwarmRefresh = () => {
@@ -1781,8 +1881,6 @@ export function PanoramicBoardScreen() {
         ? gt("Try another host or clear the search.")
         : gt("Active members and progress appear here when agents work together.");
 
-  const iosTopContentInset = Platform.OS === "ios" ? { top: contentTopInset } : undefined;
-
   return (
     <View className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}>
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
@@ -1836,10 +1934,9 @@ export function PanoramicBoardScreen() {
         <SwipeableScrollGateProvider enabled={swipeEnabled}>
           <LegendList
             className="flex-1"
-            renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-            contentInsetAdjustmentBehavior="never"
+            renderScrollComponent={NativeScrollView}
+            contentInsetAdjustmentBehavior="automatic"
             automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-            contentInset={iosTopContentInset}
             data={overviewBoard.items}
             extraData={listExtraData}
             keyExtractor={taskKeyExtractor}
@@ -1852,11 +1949,7 @@ export function PanoramicBoardScreen() {
             {...scrollGateHandlers}
             contentContainerStyle={{ paddingBottom: bottomPadding }}
             refreshControl={
-              <RefreshControl
-                refreshing={taskRefreshing}
-                onRefresh={handleTaskRefresh}
-                progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
-              />
+              <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
             }
             ListHeaderComponent={
               <View style={{ paddingBottom: 10 }}>
@@ -2037,10 +2130,9 @@ export function PanoramicBoardScreen() {
         <SwipeableScrollGateProvider enabled={swipeEnabled}>
           <LegendList
             className="flex-1"
-            renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-            contentInsetAdjustmentBehavior="never"
+            renderScrollComponent={NativeScrollView}
+            contentInsetAdjustmentBehavior="automatic"
             automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-            contentInset={iosTopContentInset}
             data={treesItems}
             extraData={listExtraData}
             keyExtractor={taskKeyExtractor}
@@ -2053,11 +2145,7 @@ export function PanoramicBoardScreen() {
             {...scrollGateHandlers}
             contentContainerStyle={{ paddingBottom: bottomPadding }}
             refreshControl={
-              <RefreshControl
-                refreshing={taskRefreshing}
-                onRefresh={handleTaskRefresh}
-                progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
-              />
+              <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
             }
             ListHeaderComponent={
               <View style={{ paddingBottom: 10 }}>
@@ -2243,19 +2331,14 @@ export function PanoramicBoardScreen() {
       ) : (
         <NativeScrollView
           className="flex-1"
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-          contentInset={iosTopContentInset}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: bottomPadding }}
           refreshControl={
-            <RefreshControl
-              refreshing={swarmRefreshing}
-              onRefresh={handleSwarmRefresh}
-              progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
-            />
+            <RefreshControl refreshing={swarmRefreshing} onRefresh={handleSwarmRefresh} />
           }
         >
           <BoardSegmentedControl

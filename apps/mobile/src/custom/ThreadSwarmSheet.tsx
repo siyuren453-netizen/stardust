@@ -14,8 +14,8 @@ import { AppText } from "../components/ui/AppText";
 import { Sheet } from "../components/ui/Sheet";
 import { useSelectWorkspaceDetail } from "../features/layout/workspace/useSelectWorkspaceDetail";
 import { ThreadSubagentRowCard } from "../features/threads/ThreadSubagentsBar";
-import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useThreadShell } from "../state/entities";
 import { usePreparedConnection } from "../state/session";
 import {
@@ -332,7 +332,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const closedRunId = sheetOpen ? null : latestRun?.runId;
   const closedRunStatus = sheetOpen ? null : latestRun?.status;
   const pollerRef = useRef<ThreadSwarmPoller | null>(null);
-  const appActive = useAppActive();
+  const screenActive = useTabScreenActive();
   const [payload, setPayload] = useState<{
     readonly connectionKey: string;
     readonly boards: ReadonlyArray<MobileSwarmBoardSummary>;
@@ -403,7 +403,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const shouldPoll = shouldPollThreadSwarm({
     enabled: props.enabled,
     active: props.active,
-    appActive,
+    appActive: screenActive,
     hasConnection: connection !== null && connectionKey !== null,
   });
 
@@ -444,13 +444,16 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     shouldPoll,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches /boost & ordinary subagent statuses and completed Swarm review entry on demand
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches /boost & ordinary subagent statuses and completed Swarm review entry on demand with screenActive and in-flight guards
   useEffect(() => {
     if (!shouldPoll || connection === null || connectionKey === null) return;
     const controller = new AbortController();
     const reviewKey = `${connectionKey}\0${props.threadId}`;
+    let inFlight = false;
 
-    const fetchAuxiliary = async (includeCompletedReview: boolean) => {
+    const fetchAuxiliary = (includeCompletedReview: boolean) => {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
       const subagentPromise = fetchMobileSubagentStatuses({
         connection,
         limit: 120,
@@ -477,15 +480,17 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
           })
         : Promise.resolve();
 
-      await Promise.allSettled([subagentPromise, reviewPromise]);
+      void Promise.allSettled([subagentPromise, reviewPromise]).finally(() => {
+        inFlight = false;
+      });
     };
 
-    void fetchAuxiliary(!sheetOpen);
+    fetchAuxiliary(!sheetOpen);
     if (!sheetOpen) {
       return () => controller.abort();
     }
     const timer = setInterval(() => {
-      void fetchAuxiliary(false);
+      fetchAuxiliary(false);
     }, SWARM_OPEN_POLL_MS);
     return () => {
       clearInterval(timer);

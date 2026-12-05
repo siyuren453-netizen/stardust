@@ -4,7 +4,9 @@ import {
   cleanupDocumentPickerSandboxFile,
   clearMobileTempCaches,
   inspectMobileTempCacheSummary,
+  isActivePublicDownloadCacheDir,
   isDocumentPickerSandboxUri,
+  registerActivePublicDownloadCacheDir,
   type TempCacheStorageAdapter,
   type TempCacheStorageEntry,
 } from "./localStorageCleanup";
@@ -168,5 +170,46 @@ describe("localStorageCleanup", () => {
       ),
     ).toBe(true);
     expect(harness.hasPath(["DocumentPicker", "big-video.mp4"])).toBe(false);
+  });
+
+  it("scans and clears inactive public-* download staging directories while preserving active ones", async () => {
+    const harness = createMemoryCacheAdapter();
+    harness.putFile(["public-stale-1", "report.pdf"], 15_000);
+    harness.putFile(["public-active-2", "video.mp4"], 80_000);
+    harness.putFile(["public-"], 1_000);
+
+    const releaseActive = registerActivePublicDownloadCacheDir("public-active-2");
+    try {
+      expect(isActivePublicDownloadCacheDir("public-active-2")).toBe(true);
+      expect(isActivePublicDownloadCacheDir("public-stale-1")).toBe(false);
+
+      const summary = await inspectMobileTempCacheSummary({ adapter: harness.adapter });
+      expect(summary).toEqual({ fileCount: 1, totalBytes: 15_000 });
+
+      const cleared = await clearMobileTempCaches({ adapter: harness.adapter });
+      expect(cleared).toEqual({
+        deletedFiles: 1,
+        freedBytes: 15_000,
+        imageCacheCleared: false,
+      });
+      expect(harness.hasPath(["public-stale-1", "report.pdf"])).toBe(false);
+      expect(harness.hasPath(["public-active-2", "video.mp4"])).toBe(true);
+      expect(harness.hasPath(["public-"])).toBe(true);
+    } finally {
+      releaseActive();
+    }
+
+    expect(isActivePublicDownloadCacheDir("public-active-2")).toBe(false);
+    expect(await inspectMobileTempCacheSummary({ adapter: harness.adapter })).toEqual({
+      fileCount: 1,
+      totalBytes: 80_000,
+    });
+    const clearedAfterRelease = await clearMobileTempCaches({ adapter: harness.adapter });
+    expect(clearedAfterRelease).toEqual({
+      deletedFiles: 1,
+      freedBytes: 80_000,
+      imageCacheCleared: false,
+    });
+    expect(harness.hasPath(["public-active-2", "video.mp4"])).toBe(false);
   });
 });

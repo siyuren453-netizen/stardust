@@ -24,7 +24,7 @@ export const MOBILE_PERSONAL_SYNC_PATH = "/api/custom/personal-sync";
 export const MOBILE_ASSISTANT_VISITS_STORAGE_FILE = "mobile-assistant-visits.json";
 
 const MAX_PERSISTED_ASSISTANT_VISITS = 2_000;
-const MAX_SYNC_QUICK_PROMPTS = 60;
+const MAX_SYNC_QUICK_PROMPTS = 200;
 
 export interface PersonalSyncQuickPrompt {
   readonly id: string;
@@ -36,6 +36,7 @@ export interface PersonalSyncQuickPrompt {
 export interface PersonalSyncThoughtTranslatorState {
   readonly mode?: ThoughtTranslatorMode | undefined;
   readonly view?: ThoughtTranslatorView | undefined;
+  readonly translateTitles?: boolean | undefined;
   readonly targetLang?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model?: string | undefined;
@@ -45,6 +46,7 @@ export interface PersonalSyncThoughtTranslatorState {
 export interface PersonalSyncThoughtTranslatorPatch {
   readonly mode?: ThoughtTranslatorMode | undefined;
   readonly view?: ThoughtTranslatorView | undefined;
+  readonly translateTitles?: boolean | undefined;
   readonly targetLang?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model?: string | undefined;
@@ -138,6 +140,8 @@ function sanitizeSyncThoughtTranslator(
     raw.mode === "off" || raw.mode === "machine" || raw.mode === "llm" ? raw.mode : undefined;
   const view: ThoughtTranslatorView | undefined =
     raw.view === "immersive" || raw.view === "bilingual" ? raw.view : undefined;
+  const translateTitles =
+    typeof raw.translateTitles === "boolean" ? raw.translateTitles : undefined;
   const targetLang =
     typeof raw.targetLang === "string" && raw.targetLang.trim().length > 0
       ? raw.targetLang.trim()
@@ -147,6 +151,7 @@ function sanitizeSyncThoughtTranslator(
   return Object.freeze({
     ...(mode !== undefined ? { mode } : {}),
     ...(view !== undefined ? { view } : {}),
+    ...(translateTitles !== undefined ? { translateTitles } : {}),
     ...(targetLang !== undefined ? { targetLang } : {}),
     ...(baseUrl !== undefined ? { baseUrl } : {}),
     ...(model !== undefined ? { model } : {}),
@@ -821,6 +826,7 @@ export async function syncMobileThoughtTranslatorWithServer(input: {
       patch: {
         mode: local.mode,
         view: local.view,
+        translateTitles: local.translateTitles,
         targetLang: local.targetLang,
         baseUrl: local.baseUrl,
         model: local.model,

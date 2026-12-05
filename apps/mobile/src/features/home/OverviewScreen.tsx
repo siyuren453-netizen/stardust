@@ -2,7 +2,7 @@ import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests
 import { PageAction } from "../../components/ui/PageAction";
 import { overviewActivity } from "./overviewActivity";
 import { useAtomValue } from "@effect/atom-react";
-import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import {
   type EnvironmentThreadShell,
   resolveThreadWorkingStartedAt,
@@ -31,6 +31,7 @@ import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { useNowMinuteMs } from "../../lib/clock";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -38,6 +39,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -251,15 +253,17 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const navigation = useNavigation();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const { themeAppearance } = useAppearancePreferences();
-  const focused = useIsFocused();
+  const screenActive = useTabScreenActive();
   const insets = useSafeAreaInsets();
-  const badge = useUnreadFileTransferCount(focused);
+  const badge = useUnreadFileTransferCount(screenActive);
   const { environments, isReady } = useEnvironments();
+  const retryEnvironment = useRetryEnvironment();
+  const [retryingConnections, setRetryingConnections] = useState(false);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
   const workspace = useWorkspaceTabs();
-  const now = useNowMinuteMs(focused);
+  const now = useNowMinuteMs(screenActive);
   const shells = useThreadShells();
   const { waiting, running } = useMemo(() => overviewActivity(shells), [shells]);
   const projects = useProjects();
@@ -270,6 +274,44 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const empty = (label: string) => (
     <Text className="px-3.5 py-3 text-sm text-foreground-muted">{label}</Text>
   );
+  const hasConnectedEnvironment = environments.some((e) => e.connection.phase === "connected");
+  const enabledEnvironments = environments.filter((e) => e.entry.enabled);
+  const isReconnecting = enabledEnvironments.some(
+    (e) => e.connection.phase === "connecting" || e.connection.phase === "reconnecting",
+  );
+  const primaryHostLabel = enabledEnvironments[0]?.label ?? environments[0]?.label ?? "";
+  const offlineTitle =
+    environments.length === 0
+      ? gt("No hosts connected")
+      : enabledEnvironments.length === 0
+        ? gt("Connections paused")
+        : isReconnecting
+          ? gt("Reconnecting…")
+          : gt("All hosts offline");
+  const offlineDescription =
+    environments.length === 0
+      ? gt("Pair a host running T3 Code to start and monitor sessions.")
+      : enabledEnvironments.length === 0
+        ? gt("All configured hosts are paused. Enable a host to reconnect.")
+        : enabledEnvironments.length === 1
+          ? gt("{host} is currently unreachable. Check that the host is awake and online.", {
+              host: primaryHostLabel,
+            })
+          : gt("None of your {count} active hosts are currently reachable.", {
+              count: enabledEnvironments.length,
+            });
+  const handleRetryConnections = () => {
+    if (retryingConnections || enabledEnvironments.length === 0) return;
+    setRetryingConnections(true);
+    void Promise.allSettled(
+      enabledEnvironments.map((env) => retryEnvironment(env.environmentId)),
+    ).finally(() => {
+      setRetryingConnections(false);
+    });
+  };
+  const handleManageConnections = () => {
+    openSettings(navigation, "SettingsEnvironments");
+  };
   return (
     <ScreenScrollView
       className="flex-1 bg-screen"
@@ -296,9 +338,43 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
         />
         <PageAction icon="plus" label={gt("New chat")} onPress={startNewTask} />
       </View>
-      {!isReady || !environments.some((e) => e.connection.phase === "connected")
-        ? empty(!isReady ? gt("Loading…") : gt("Offline"))
-        : null}
+      {!isReady ? (
+        empty(gt("Loading…"))
+      ) : !hasConnectedEnvironment ? (
+        <View
+          accessibilityRole="summary"
+          className="gap-2.5 rounded-2xl border border-border bg-card px-3.5 py-3"
+        >
+          <View className="flex-row items-start gap-2.5">
+            <View className="mt-0.5 size-7 items-center justify-center rounded-full bg-subtle">
+              <SymbolView
+                name={isReconnecting ? "arrow.clockwise" : "wifi.slash"}
+                size={14}
+                tintColorClassName="accent-foreground-muted"
+              />
+            </View>
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="font-t3-semibold text-sm text-foreground">{offlineTitle}</Text>
+              <Text className="text-xs leading-4 text-foreground-muted">{offlineDescription}</Text>
+            </View>
+          </View>
+          <View className="flex-row gap-2">
+            {enabledEnvironments.length > 0 ? (
+              <RowAction
+                label={retryingConnections ? gt("Retrying…") : gt("Retry connection")}
+                primary
+                disabled={retryingConnections}
+                onPress={handleRetryConnections}
+              />
+            ) : null}
+            <RowAction
+              label={gt("Manage connections")}
+              primary={enabledEnvironments.length === 0}
+              onPress={handleManageConnections}
+            />
+          </View>
+        </View>
+      ) : null}
       <Group title={gt("Needs your input")} count={waiting.length}>
         {waiting.length
           ? waiting.map((thread) => (
@@ -395,7 +471,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
       >
         <HomeGlimmerQuotaSummary
           expanded
-          visible={focused}
+          visible={screenActive}
           appearance={themeAppearance}
           selectedEnvironmentId={null}
           onOpenUsage={() => openSettings(navigation, "SettingsUsage")}

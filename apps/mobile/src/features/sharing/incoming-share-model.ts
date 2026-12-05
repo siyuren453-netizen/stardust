@@ -445,6 +445,7 @@ export async function buildIncomingShareDraft(input: {
     const name = resolved?.originalName ?? fallbackName(uri, index, mimeType);
     let persistedImageUri: string | undefined;
     let retainedImageUri: string | undefined;
+    let fittedImageUri: string | undefined;
     try {
       const sharedBase64 = await input.fileReader.readBase64(uri);
       // Use already-read bytes because native image loaders may not read the provider's file.
@@ -453,8 +454,8 @@ export async function buildIncomingShareDraft(input: {
         mimeType,
         base64: sharedBase64,
       });
-      const base64 = fitted?.base64 ?? sharedBase64;
-      const decodedSize = estimateBase64ByteSize(base64);
+      fittedImageUri = fitted?.uri;
+      const decodedSize = fitted ? fitted.sizeBytes : estimateBase64ByteSize(sharedBase64);
       if (decodedSize <= 0 || decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name })));
         continue;
@@ -482,6 +483,7 @@ export async function buildIncomingShareDraft(input: {
         retainedImageUri = persistedImageUri;
         continue;
       }
+      const base64 = fitted ? await input.fileReader.readBase64(fitted.uri) : sharedBase64;
       const dataUrl = `data:${mimeType};base64,${base64}`;
       attachments.push({
         id: `${input.id}-image-${index}`,
@@ -496,6 +498,17 @@ export async function buildIncomingShareDraft(input: {
     } catch {
       warnings.push(m(msg("Could not read ''{name}''.", { name })));
     } finally {
+      if (fittedImageUri) {
+        try {
+          const { File } = await import("expo-file-system");
+          const tempFile = new File(fittedImageUri);
+          if (tempFile.exists) {
+            tempFile.delete();
+          }
+        } catch {
+          // Ignore best-effort cleanup of temporary rendered share images.
+        }
+      }
       await releaseOwnedFiles(
         input.fileReader,
         [uri, payload.value, persistedImageUri].filter(

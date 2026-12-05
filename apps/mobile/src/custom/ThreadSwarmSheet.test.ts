@@ -32,8 +32,8 @@ vi.mock("../features/layout/workspace/useSelectWorkspaceDetail", () => ({
 vi.mock("../features/threads/ThreadSubagentsBar", () => ({
   ThreadSubagentRowCard: () => null,
 }));
-vi.mock("../lib/appState", () => ({
-  useAppActive: () => true,
+vi.mock("../lib/useTabScreenActive", () => ({
+  useTabScreenActive: () => true,
 }));
 vi.mock("../state/entities", () => ({
   useThreadShell: () => null,

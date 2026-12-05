@@ -12,6 +12,7 @@ import type * as Effect from "effect/Effect";
 export type CustomHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export const MOBILE_DPOP_PROACTIVE_REFRESH_SKEW_MS = DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+export const DEFAULT_CUSTOM_API_TIMEOUT_MS = 15_000;
 
 const MAX_SUPERSEDED_DPOP_TOKENS = 16;
 
@@ -42,6 +43,7 @@ export type CustomDpopTokenRefresher = (input: {
   readonly dpop: CustomDpopAuthorizationContext;
   readonly rejectedAccessToken: string;
   readonly reason?: CustomDpopRefreshReason | undefined;
+  readonly signal?: AbortSignal | undefined;
 }) => Promise<CustomDpopRefreshResult | null>;
 
 export type DefaultMobileDpopTokenRefresher = (input: {
@@ -49,6 +51,7 @@ export type DefaultMobileDpopTokenRefresher = (input: {
   readonly rejectedAccessToken: string;
   readonly fallbackHttpBaseUrl: string;
   readonly reason?: CustomDpopRefreshReason | undefined;
+  readonly signal?: AbortSignal | undefined;
 }) => Promise<CustomDpopRefreshResult | null>;
 
 export interface CustomServerConnection {
@@ -425,7 +428,9 @@ async function refreshMobileRuntimeDpopToken(input: {
   readonly rejectedAccessToken: string;
   readonly fallbackHttpBaseUrl: string;
   readonly reason?: CustomDpopRefreshReason | undefined;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<CustomDpopRefreshResult | null> {
+  if (input.signal?.aborted) return null;
   const reason: CustomDpopRefreshReason = input.reason ?? "unauthorized";
   try {
     if (input.dpop.environmentId !== undefined) {
@@ -504,6 +509,7 @@ async function refreshMobileRuntimeDpopToken(input: {
           dpopProof,
         });
       }),
+      input.signal ? { signal: input.signal } : undefined,
     );
 
     const renewedToken = normalizeNonEmpty(access.access_token);
@@ -620,14 +626,109 @@ export function resolveCustomServerConnectionFromPrepared(
   };
 }
 
+function createTimeoutAbortError(timeoutMs: number): Error {
+  const error = new Error(`请求超时（${timeoutMs}ms）`);
+  error.name = "AbortError";
+  return error;
+}
+
+function createAbortErrorFromSignal(signal: AbortSignal | undefined, timeoutMs: number): Error {
+  const reason = signal?.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error(
+    typeof reason === "string" && reason.trim().length > 0
+      ? reason.trim()
+      : `请求已取消或超时（${timeoutMs}ms）`,
+  );
+  error.name = "AbortError";
+  return error;
+}
+
+function createCombinedAbortSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): {
+  readonly signal: AbortSignal | undefined;
+  readonly didTimeout: () => boolean;
+  readonly cleanup: () => void;
+} {
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (externalSignal?.aborted) {
+    return {
+      signal: externalSignal,
+      didTimeout: () => false,
+      cleanup: () => {},
+    };
+  }
+  if (!hasTimeout) {
+    return {
+      signal: externalSignal,
+      didTimeout: () => false,
+      cleanup: () => {},
+    };
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(createTimeoutAbortError(timeoutMs));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
+function racePromiseWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T | null> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve, reject) => {
+    const onAbort = () => {
+      resolve(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(signal.aborted ? null : value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          resolve(null);
+          return;
+        }
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function refreshCustomDpopConnection(
   connection: CustomServerConnection,
   input?: {
     readonly rejectedAccessToken?: string | undefined;
     readonly reason?: CustomDpopRefreshReason | undefined;
+    readonly signal?: AbortSignal | undefined;
     readonly nowMs?: (() => number) | undefined;
   },
 ): Promise<CustomDpopRefreshResult | null> {
+  if (input?.signal?.aborted) return null;
   const dpop = connection.dpop;
   if (!dpop) return null;
 
@@ -671,7 +772,8 @@ export async function refreshCustomDpopConnection(
 
     const existingInFlight = inFlightDpopRefreshes.get(cacheKey);
     if (existingInFlight !== undefined) {
-      const shared = await existingInFlight.promise;
+      const shared = await racePromiseWithAbort(existingInFlight.promise, input?.signal);
+      if (input?.signal?.aborted) return null;
       if (shared !== null && shared.accessToken !== rejectedAccessToken) {
         return shared;
       }
@@ -680,6 +782,8 @@ export async function refreshCustomDpopConnection(
       }
     }
   }
+
+  if (input?.signal?.aborted) return null;
 
   const refreshDpopToken =
     connection.refreshDpopToken ?? createDefaultMobileDpopRefresher(connection.httpBaseUrl);
@@ -690,6 +794,7 @@ export async function refreshCustomDpopConnection(
         dpop,
         rejectedAccessToken,
         reason,
+        ...(input?.signal !== undefined ? { signal: input.signal } : {}),
       });
       if (!renewed) return null;
       const cleanedToken = normalizeNonEmpty(renewed.accessToken);
@@ -729,7 +834,7 @@ export async function refreshCustomDpopConnection(
     });
   }
 
-  return runPromise;
+  return racePromiseWithAbort(runPromise, input?.signal);
 }
 
 export async function resolveCustomDpopRequestTarget(
@@ -764,6 +869,7 @@ export async function resolveCustomDpopRequestTarget(
     const renewed = await refreshCustomDpopConnection(connection, {
       rejectedAccessToken: activeAccessToken,
       reason: "proactive",
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
       nowMs: nowFn,
     });
     if (renewed !== null && !options?.signal?.aborted) {
@@ -924,66 +1030,84 @@ export async function fetchCustomApi(input: {
   readonly includeJsonContentType?: boolean | undefined;
   readonly body?: string | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly timeoutMs?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly nowMs?: (() => number) | undefined;
 }): Promise<Response> {
-  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-    signal: input.signal,
-    nowMs: input.nowMs,
-  });
-  const initialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, input.pathname);
-  if (!initialUrl) {
-    throw new Error("服务端地址无效。");
+  const effectiveTimeoutMs =
+    input.timeoutMs === undefined ? DEFAULT_CUSTOM_API_TIMEOUT_MS : input.timeoutMs;
+  const abortScope = createCombinedAbortSignal(input.signal, effectiveTimeoutMs);
+  const requestSignal = abortScope.signal;
+
+  try {
+    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+      signal: requestSignal,
+      nowMs: input.nowMs,
+    });
+    if (abortScope.didTimeout()) {
+      throw createAbortErrorFromSignal(requestSignal, effectiveTimeoutMs);
+    }
+
+    const initialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, input.pathname);
+    if (!initialUrl) {
+      throw new Error("服务端地址无效。");
+    }
+
+    const fetchImpl = input.fetchImpl ?? globalThis.fetch;
+    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+      method: input.method,
+      url: initialUrl,
+      includeJsonContentType: input.includeJsonContentType,
+      ...(resolvedTarget.accessToken !== null
+        ? { accessTokenOverride: resolvedTarget.accessToken }
+        : {}),
+    });
+
+    const firstResponse = await fetchImpl(initialUrl, {
+      method: input.method,
+      headers: initialHeaders,
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
+    });
+
+    if (firstResponse.status !== 401 || !input.connection.dpop || requestSignal?.aborted) {
+      return firstResponse;
+    }
+
+    const attemptedAccessToken = resolvedTarget.accessToken ?? input.connection.dpop.accessToken;
+    const renewed = await refreshCustomDpopConnection(input.connection, {
+      rejectedAccessToken: attemptedAccessToken,
+      reason: "unauthorized",
+      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
+      nowMs: input.nowMs,
+    });
+    if (abortScope.didTimeout() || requestSignal?.aborted) {
+      throw createAbortErrorFromSignal(requestSignal, effectiveTimeoutMs);
+    }
+    if (!renewed || renewed.accessToken.trim().length === 0) {
+      return firstResponse;
+    }
+
+    const retryAccessToken = renewed.accessToken.trim();
+    const retryBaseUrl =
+      renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
+        ? renewed.httpBaseUrl
+        : resolvedTarget.httpBaseUrl;
+    const retryUrl = buildCustomApiUrl(retryBaseUrl, input.pathname) ?? initialUrl;
+    const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+      method: input.method,
+      url: retryUrl,
+      includeJsonContentType: input.includeJsonContentType,
+      accessTokenOverride: retryAccessToken,
+    });
+
+    return await fetchImpl(retryUrl, {
+      method: input.method,
+      headers: retryHeaders,
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
+    });
+  } finally {
+    abortScope.cleanup();
   }
-
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
-  const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-    method: input.method,
-    url: initialUrl,
-    includeJsonContentType: input.includeJsonContentType,
-    ...(resolvedTarget.accessToken !== null
-      ? { accessTokenOverride: resolvedTarget.accessToken }
-      : {}),
-  });
-
-  const firstResponse = await fetchImpl(initialUrl, {
-    method: input.method,
-    headers: initialHeaders,
-    ...(input.body !== undefined ? { body: input.body } : {}),
-    ...(input.signal !== undefined ? { signal: input.signal } : {}),
-  });
-
-  if (firstResponse.status !== 401 || !input.connection.dpop || input.signal?.aborted) {
-    return firstResponse;
-  }
-
-  const attemptedAccessToken = resolvedTarget.accessToken ?? input.connection.dpop.accessToken;
-  const renewed = await refreshCustomDpopConnection(input.connection, {
-    rejectedAccessToken: attemptedAccessToken,
-    reason: "unauthorized",
-    nowMs: input.nowMs,
-  });
-  if (!renewed || renewed.accessToken.trim().length === 0 || input.signal?.aborted) {
-    return firstResponse;
-  }
-
-  const retryAccessToken = renewed.accessToken.trim();
-  const retryBaseUrl =
-    renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-      ? renewed.httpBaseUrl
-      : resolvedTarget.httpBaseUrl;
-  const retryUrl = buildCustomApiUrl(retryBaseUrl, input.pathname) ?? initialUrl;
-  const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-    method: input.method,
-    url: retryUrl,
-    includeJsonContentType: input.includeJsonContentType,
-    accessTokenOverride: retryAccessToken,
-  });
-
-  return fetchImpl(retryUrl, {
-    method: input.method,
-    headers: retryHeaders,
-    ...(input.body !== undefined ? { body: input.body } : {}),
-    ...(input.signal !== undefined ? { signal: input.signal } : {}),
-  });
 }

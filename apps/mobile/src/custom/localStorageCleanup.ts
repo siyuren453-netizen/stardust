@@ -1,4 +1,5 @@
 export const MOBILE_DOCUMENT_PICKER_CACHE_DIR = "DocumentPicker";
+export const MOBILE_PUBLIC_DOWNLOAD_CACHE_DIR_PREFIX = "public-";
 
 export const MOBILE_TEMP_CACHE_DIRS = [
   "t3-attachment-downloads",
@@ -8,6 +9,20 @@ export const MOBILE_TEMP_CACHE_DIRS = [
 ] as const;
 
 const MOBILE_TEMP_CACHE_FILE_PREFIX = "t3-upload-";
+const activePublicDownloadCacheDirs = new Set<string>();
+
+export function registerActivePublicDownloadCacheDir(dirName: string): () => void {
+  const trimmed = dirName.trim();
+  if (!trimmed) return () => {};
+  activePublicDownloadCacheDirs.add(trimmed);
+  return () => {
+    activePublicDownloadCacheDirs.delete(trimmed);
+  };
+}
+
+export function isActivePublicDownloadCacheDir(dirName: string): boolean {
+  return activePublicDownloadCacheDirs.has(dirName);
+}
 
 export interface TempCacheStorageEntry {
   readonly kind: "file" | "directory";
@@ -50,9 +65,16 @@ function readSafeBytes(value: unknown): number {
 async function createExpoTempCacheStorageAdapter(): Promise<TempCacheStorageAdapter | null> {
   try {
     const { Directory, File, Paths } = await import("expo-file-system");
-    const cacheRoot = new Directory(Paths.cache);
+    const rawCacheRoot = Paths.cache as string | { readonly uri?: string } | undefined;
+    if (!rawCacheRoot) return null;
+    const cacheRootUri =
+      typeof rawCacheRoot === "string"
+        ? rawCacheRoot
+        : typeof rawCacheRoot.uri === "string" && rawCacheRoot.uri.length > 0
+          ? rawCacheRoot.uri
+          : new Directory(Paths.cache).uri;
     return {
-      cacheRootUri: cacheRoot.uri,
+      cacheRootUri,
       directoryExists: (uri) => {
         try {
           return new Directory(uri).exists;
@@ -147,16 +169,53 @@ export function isDocumentPickerSandboxUri(uri: string, cacheRootUri?: string): 
   return /\/(?:cache|caches|tmp|temp)\/DocumentPicker\/[^/]+/iu.test(normalized);
 }
 
+function resolveActivePublicDownloadDirs(
+  extra?: ReadonlySet<string> | ReadonlyArray<string> | undefined,
+): ReadonlySet<string> {
+  if (!extra) return activePublicDownloadCacheDirs;
+  const merged = new Set<string>(activePublicDownloadCacheDirs);
+  for (const name of extra) {
+    const trimmed = name.trim();
+    if (trimmed) merged.add(trimmed);
+  }
+  return merged;
+}
+
+function isStalePublicDownloadCacheEntry(
+  entry: TempCacheStorageEntry,
+  activeDirs: ReadonlySet<string>,
+): boolean {
+  return (
+    entry.kind === "directory" &&
+    entry.exists &&
+    entry.name.startsWith(MOBILE_PUBLIC_DOWNLOAD_CACHE_DIR_PREFIX) &&
+    entry.name.length > MOBILE_PUBLIC_DOWNLOAD_CACHE_DIR_PREFIX.length &&
+    !activeDirs.has(entry.name)
+  );
+}
+
 export async function cleanupDocumentPickerSandboxFile(
   uri: string,
   options?: { readonly adapter?: TempCacheStorageAdapter | undefined },
 ): Promise<boolean> {
   if (!uri || !uri.trim().startsWith("file://")) return false;
   const adapter = options?.adapter ?? (await createExpoTempCacheStorageAdapter());
-  if (!adapter) return false;
-  if (!isDocumentPickerSandboxUri(uri, adapter.cacheRootUri)) return false;
+  if (adapter) {
+    if (!isDocumentPickerSandboxUri(uri, adapter.cacheRootUri)) return false;
+    try {
+      await adapter.deleteFile(uri);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (!isDocumentPickerSandboxUri(uri)) return false;
   try {
-    await adapter.deleteFile(uri);
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
     return true;
   } catch {
     return false;
@@ -165,11 +224,13 @@ export async function cleanupDocumentPickerSandboxFile(
 
 export async function inspectMobileTempCacheSummary(options?: {
   readonly adapter?: TempCacheStorageAdapter | undefined;
+  readonly activePublicDownloadDirs?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
 }): Promise<MobileTempCacheSummary> {
   const adapter = options?.adapter ?? (await createExpoTempCacheStorageAdapter());
   if (!adapter) {
     return { fileCount: 0, totalBytes: 0 };
   }
+  const activePublicDirs = resolveActivePublicDownloadDirs(options?.activePublicDownloadDirs);
   let fileCount = 0;
   let totalBytes = 0;
   for (const dirName of MOBILE_TEMP_CACHE_DIRS) {
@@ -190,6 +251,12 @@ export async function inspectMobileTempCacheSummary(options?: {
       ) {
         fileCount += 1;
         totalBytes += readSafeBytes(entry.sizeBytes);
+        continue;
+      }
+      if (isStalePublicDownloadCacheEntry(entry, activePublicDirs)) {
+        const measured = await measureDirectoryRecursive(adapter, entry.uri);
+        fileCount += measured.fileCount;
+        totalBytes += measured.totalBytes;
       }
     }
   }
@@ -199,8 +266,10 @@ export async function inspectMobileTempCacheSummary(options?: {
 export async function clearMobileTempCaches(options?: {
   readonly adapter?: TempCacheStorageAdapter | undefined;
   readonly clearImageCache?: (() => Promise<void>) | undefined;
+  readonly activePublicDownloadDirs?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
 }): Promise<ClearMobileTempCacheResult> {
   const adapter = options?.adapter ?? (await createExpoTempCacheStorageAdapter());
+  const activePublicDirs = resolveActivePublicDownloadDirs(options?.activePublicDownloadDirs);
   let deletedFiles = 0;
   let freedBytes = 0;
 
@@ -222,18 +291,28 @@ export async function clearMobileTempCaches(options?: {
       const rootEntries = await adapter.listDirectory(adapter.cacheRootUri);
       for (const entry of rootEntries) {
         if (
-          entry.kind !== "file" ||
-          !entry.exists ||
-          !entry.name.startsWith(MOBILE_TEMP_CACHE_FILE_PREFIX)
+          entry.kind === "file" &&
+          entry.exists &&
+          entry.name.startsWith(MOBILE_TEMP_CACHE_FILE_PREFIX)
         ) {
+          try {
+            await adapter.deleteFile(entry.uri);
+            deletedFiles += 1;
+            freedBytes += readSafeBytes(entry.sizeBytes);
+          } catch {
+            // Ignore individual locked temporary upload files.
+          }
           continue;
         }
-        try {
-          await adapter.deleteFile(entry.uri);
-          deletedFiles += 1;
-          freedBytes += readSafeBytes(entry.sizeBytes);
-        } catch {
-          // Ignore individual locked temporary upload files.
+        if (isStalePublicDownloadCacheEntry(entry, activePublicDirs)) {
+          const measured = await measureDirectoryRecursive(adapter, entry.uri);
+          try {
+            await adapter.deleteDirectory(entry.uri);
+            deletedFiles += measured.fileCount;
+            freedBytes += measured.totalBytes;
+          } catch {
+            // Ignore active or locked public download staging directories.
+          }
         }
       }
     }

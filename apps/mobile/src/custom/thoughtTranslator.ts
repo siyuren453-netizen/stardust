@@ -339,6 +339,7 @@ export function hasLocalThoughtTranslatorMutation(): boolean {
 export function applySyncedThoughtTranslatorState(remote: {
   readonly mode?: ThoughtTranslatorMode | undefined;
   readonly view?: ThoughtTranslatorView | undefined;
+  readonly translateTitles?: boolean | undefined;
   readonly targetLang?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly model?: string | undefined;
@@ -350,7 +351,10 @@ export function applySyncedThoughtTranslatorState(remote: {
   const next: ThoughtTranslatorConfig = Object.freeze({
     mode: remote.mode !== undefined ? normalizeMode(remote.mode) : currentConfig.mode,
     view: remote.view !== undefined ? normalizeView(remote.view) : currentConfig.view,
-    translateTitles: currentConfig.translateTitles,
+    translateTitles:
+      remote.translateTitles !== undefined
+        ? Boolean(remote.translateTitles)
+        : currentConfig.translateTitles,
     targetLang:
       remote.targetLang !== undefined
         ? normalizeString(remote.targetLang, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang) ||

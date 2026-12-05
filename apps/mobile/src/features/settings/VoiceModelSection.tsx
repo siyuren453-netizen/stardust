@@ -26,6 +26,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "../../lib/formatBytes";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,
@@ -50,15 +51,17 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   const [requested, setRequested] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const screenActive = useTabScreenActive();
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
   const downloading = requested !== null || models.some(isDownloading);
+  const modelsRefreshWaiting = modelsResult.waiting;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the environment's download progress while one runs
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the environment's download progress only while visible and not already waiting for an in-flight refresh
   useEffect(() => {
-    if (!downloading) return;
+    if (!downloading || !screenActive || modelsRefreshWaiting) return;
     const timer = setInterval(refreshModels, 1_000);
     return () => clearInterval(timer);
-  }, [downloading, refreshModels]);
+  }, [downloading, modelsRefreshWaiting, refreshModels, screenActive]);
 
   const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
     if (downloadId) setRequested(downloadId);

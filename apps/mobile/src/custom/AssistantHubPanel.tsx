@@ -400,6 +400,8 @@ export interface OpenDelegatedTaskPayload<T extends MobileAssistantThread = Mobi
 export interface AssistantHubPanelProps<T extends MobileAssistantThread = MobileAssistantThread> {
   /** 当前环境下的会话列表（兼容 EnvironmentThreadShell）；不传则直接展示内置专长助手预设 */
   readonly threads?: ReadonlyArray<T> | undefined;
+  /** 可选预计算的助手中心快照，避免与外层容器重复执行 buildMobileAssistantCards */
+  readonly precomputedData?: ReturnType<typeof buildMobileAssistantCards<T>> | undefined;
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly selectedThreadId?: string | null | undefined;
   /** 本地已读时间映射（key 为 `${environmentId}:${threadId}`） */
@@ -525,12 +527,14 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   const [query, setQuery] = useState("");
   const [clock] = useState(() => Date.now());
   const now = props.nowMs ?? clock;
-  const data = buildMobileAssistantCards({
-    threads: props.threads ?? [],
-    environmentId: props.environmentId ?? null,
-    localVisitsByKey: props.localVisitsByKey,
-    includeUninstalledPresets: true,
-  });
+  const data =
+    props.precomputedData ??
+    buildMobileAssistantCards({
+      threads: props.threads ?? [],
+      environmentId: props.environmentId ?? null,
+      localVisitsByKey: props.localVisitsByKey,
+      includeUninstalledPresets: true,
+    });
   const filtered = filterMobileAssistantHub({
     ...data,
     filter: "all",

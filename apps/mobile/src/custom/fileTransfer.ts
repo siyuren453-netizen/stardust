@@ -47,6 +47,7 @@ import {
   type DownloadedFileSource,
   type PublicDownloadInfo,
 } from "./downloadedFiles";
+import { registerActivePublicDownloadCacheDir } from "./localStorageCleanup";
 
 export const MOBILE_FILE_TRANSFER_BASE_PATH = FILE_TRANSFER_API_BASE;
 export const MOBILE_FILE_TRANSFER_ITEMS_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/items`;
@@ -747,10 +748,14 @@ export async function clearMobileFileTransferItems(input: {
         error: readServerErrorMessage(payload, response.status, "清理互传记录失败"),
       };
     }
+    const rawRemovedCount =
+      typeof payload.removedCount === "number" && Number.isFinite(payload.removedCount)
+        ? payload.removedCount
+        : payload.deletedCount;
     return {
       ok: true,
       version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
-      deletedCount: Math.max(0, Math.floor(readFiniteNumber(payload.deletedCount, 0))),
+      deletedCount: Math.max(0, Math.floor(readFiniteNumber(rawRemovedCount, 0))),
       remainingCount: Math.max(0, Math.floor(readFiniteNumber(payload.remainingCount, 0))),
     };
   } catch (error) {
@@ -784,6 +789,7 @@ export async function waitForMobileFileTransferChange(input: {
         connection: input.connection,
         pathname,
         method: "GET",
+        timeoutMs: timeoutMs + 10_000,
         fetchImpl: input.fetchImpl,
         signal: input.signal,
       }),
@@ -977,6 +983,9 @@ export async function runFileDownloadWithExpoFs(
   const { rootDirName, bucketId } = buildPersistentDownloadBucketPath(input.itemId);
   const targetDir = new Directory(Paths.document, rootDirName, publicStorage?.id ?? bucketId);
   const stagingDir = publicStorage ? new Directory(Paths.cache, publicStorage.id) : targetDir;
+  const releaseActivePublicCacheDir = publicStorage
+    ? registerActivePublicDownloadCacheDir(publicStorage.id)
+    : null;
   stagingDir.create({ idempotent: true, intermediates: true });
   try {
     const downloaded = await downloadFileWithExpoFs(File, stagingDir, input);
@@ -1045,6 +1054,7 @@ export async function runFileDownloadWithExpoFs(
         // The system can reclaim the temporary download from the cache directory.
       }
     }
+    releaseActivePublicCacheDir?.();
   }
 }
 

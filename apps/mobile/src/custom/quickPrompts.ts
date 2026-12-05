@@ -80,7 +80,7 @@ interface PersistQuickPromptsJob {
   readonly generation: number;
 }
 
-const MAX_CUSTOM_PROMPTS = 60;
+const MAX_CUSTOM_PROMPTS = 200;
 const listeners = new Set<() => void>();
 let cachedPrompts: ReadonlyArray<MobileQuickPrompt> = DEFAULT_MOBILE_QUICK_PROMPTS;
 let storageAdapter: QuickPromptsStorageAdapter | null = null;

@@ -30,12 +30,26 @@ const cached = new Map<EnvironmentId, readonly DiscussionRoom[]>();
 function key(environmentId: EnvironmentId) {
   return `glimmer.discussions.v1.${environmentId}`;
 }
+export function decodeDiscussionRoomsJson(raw: string | null): readonly DiscussionRoom[] {
+  if (!raw) return empty;
+  try {
+    return decode(raw);
+  } catch (error) {
+    console.warn("[discussion-rooms] failed to decode stored rooms; resetting to empty", error);
+    return empty;
+  }
+}
 function read(environmentId: EnvironmentId | null): readonly DiscussionRoom[] {
   if (!environmentId) return empty;
   const saved = cached.get(environmentId);
   if (saved) return saved;
-  const raw = Storage.getItemSync(key(environmentId));
-  const rooms = raw ? decode(raw) : empty;
+  let raw: string | null = null;
+  try {
+    raw = Storage.getItemSync(key(environmentId));
+  } catch (error) {
+    console.warn("[discussion-rooms] failed to read stored rooms", error);
+  }
+  const rooms = decodeDiscussionRoomsJson(raw);
   cached.set(environmentId, rooms);
   return rooms;
 }

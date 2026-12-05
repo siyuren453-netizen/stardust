@@ -322,4 +322,92 @@ describe("mobile personalSyncClient & persistent assistant read watermarks", () 
     });
     expect(rawPut.ok).toBe(true);
   });
+
+  it("syncs translateTitles bidirectionally and preserves up to 200 quick prompts", async () => {
+    const promptStorage = createMemoryStorage();
+    const translatorStorage = createMemoryStorage();
+    configureQuickPromptsStorage(promptStorage.adapter);
+    configureThoughtTranslatorStorage(translatorStorage.adapter);
+
+    const remotePrompts = Array.from({ length: 210 }, (_, idx) => ({
+      id: `prompt-${idx + 1}`,
+      title: `模板 ${idx + 1}`,
+      tag: "批量",
+      content: `内容 ${idx + 1}`,
+    }));
+
+    const remoteFetch = vi.fn(async () =>
+      makeJsonResponse({
+        ok: true,
+        version: 12,
+        updatedAt: "2026-11-30T05:00:00.000Z",
+        quickPrompts: remotePrompts,
+        thoughtTranslator: {
+          mode: "machine",
+          view: "immersive",
+          translateTitles: true,
+          targetLang: "zh-CN",
+          hasApiKey: false,
+        },
+        assistantReadWatermarks: {},
+      }),
+    ) as unknown as typeof fetch;
+
+    const syncedPrompts = await syncMobileQuickPromptsWithServer({
+      connection: CONNECTION,
+      fetchImpl: remoteFetch,
+    });
+    expect(syncedPrompts.ok).toBe(true);
+    expect(syncedPrompts.prompts).toHaveLength(200);
+    expect(getMobileQuickPromptsSnapshot()).toHaveLength(200);
+    expect(syncedPrompts.prompts[199]?.id).toBe("prompt-200");
+
+    const syncedTranslator = await syncMobileThoughtTranslatorWithServer({
+      connection: CONNECTION,
+      fetchImpl: remoteFetch,
+    });
+    expect(syncedTranslator).toEqual({ ok: true, hasApiKey: false });
+    expect(getThoughtTranslatorConfigSnapshot().translateTitles).toBe(true);
+
+    // When server has no thoughtTranslator yet, initial local mutation pushes translateTitles too.
+    __resetThoughtTranslatorStateForTests();
+    configureThoughtTranslatorStorage(translatorStorage.adapter);
+    updateThoughtTranslatorConfig({ mode: "machine", translateTitles: true });
+
+    const pushedBodies: Array<Record<string, unknown>> = [];
+    const emptyServerFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET") {
+        return makeJsonResponse({
+          ok: true,
+          version: 1,
+          updatedAt: "2026-11-30T05:01:00.000Z",
+          assistantReadWatermarks: {},
+        });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      pushedBodies.push(body);
+      return makeJsonResponse({
+        ok: true,
+        version: 2,
+        updatedAt: "2026-11-30T05:02:00.000Z",
+        thoughtTranslator: {
+          ...(body.thoughtTranslator as Record<string, unknown>),
+          hasApiKey: false,
+        },
+        assistantReadWatermarks: {},
+      });
+    }) as unknown as typeof fetch;
+
+    const initialPush = await syncMobileThoughtTranslatorWithServer({
+      connection: CONNECTION,
+      fetchImpl: emptyServerFetch,
+    });
+    expect(initialPush).toEqual({ ok: true, hasApiKey: false });
+    expect(pushedBodies).toHaveLength(1);
+    expect(pushedBodies[0]?.thoughtTranslator).toMatchObject({
+      mode: "machine",
+      translateTitles: true,
+    });
+  });
 });

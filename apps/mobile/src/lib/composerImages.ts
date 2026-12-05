@@ -16,7 +16,7 @@ import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attac
 import type { DocumentPickerResult } from "expo-document-picker";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
-import { estimateBase64ByteSize } from "./base64";
+import { cleanupDocumentPickerSandboxFile } from "../custom/localStorageCleanup";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
@@ -309,6 +309,19 @@ export async function createComposerFileAttachment(input: {
   }
 }
 
+async function deleteTemporaryImageFile(uri: string | null | undefined): Promise<void> {
+  if (!uri) return;
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore best-effort cleanup of temporary rendered image files.
+  }
+}
+
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly maxBytes?: number;
@@ -343,7 +356,13 @@ export async function pickComposerFiles(input: {
   } finally {
     endHandoff();
   }
-  if (result.canceled || input.acceptSelection?.() === false) {
+  if (result.canceled) {
+    return { files: [], error: null };
+  }
+  if (input.acceptSelection?.() === false) {
+    for (const file of result.assets) {
+      await cleanupDocumentPickerSandboxFile(file.uri);
+    }
     return { files: [], error: null };
   }
 
@@ -356,7 +375,8 @@ export async function pickComposerFiles(input: {
   for (const file of result.assets) {
     if (attachments.length >= remainingSlots) {
       exceededAttachmentLimit = true;
-      break;
+      await cleanupDocumentPickerSandboxFile(file.uri);
+      continue;
     }
     // SAF can return blank display names, but the wire contract rejects them; fill before persisting.
     const name = file.name.trim().length > 0 ? file.name : "file";
@@ -374,14 +394,13 @@ export async function pickComposerFiles(input: {
         attachments.push(attachment);
         continue;
       }
-      const { File } = await import("expo-file-system");
       let fileUri = attachment.fileUri;
+      let candidateUri: string | null = null;
       try {
-        const original = await new File(fileUri).base64();
-        const candidate = await fitComposerImage({ uri: fileUri, mimeType, base64: original });
+        const candidate = await fitComposerImage({ uri: fileUri, mimeType });
+        candidateUri = candidate?.uri ?? null;
         const fitted =
-          candidate !== null &&
-          estimateBase64ByteSize(candidate.base64) <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+          candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? candidate
             : null;
         if (fitted !== null) {
@@ -395,10 +414,16 @@ export async function pickComposerFiles(input: {
       } catch (cause) {
         await removePersistedComposerAttachmentFile(attachment.fileUri);
         throw cause;
+      } finally {
+        if (candidateUri && candidateUri !== fileUri && candidateUri !== attachment.fileUri) {
+          await deleteTemporaryImageFile(candidateUri);
+        }
       }
       attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg("Could not read ''{name}''.", { name }));
+    } finally {
+      await cleanupDocumentPickerSandboxFile(file.uri);
     }
   }
   if (exceededAttachmentLimit) {
@@ -499,29 +524,34 @@ async function processImagePickerAssets(input: {
         ? mimeType
         : null;
 
-    let image: { base64: string; mimeType: string; name: string; uri: string };
+    let image: {
+      sizeBytes: number;
+      mimeType: string;
+      name: string;
+      uri: string;
+      temporaryUri: string | null;
+    };
     try {
       if (originalMimeType !== null) {
-        const { File } = await import("expo-file-system");
-        const base64 = await new File(asset.uri).base64();
         const fitted = await fitComposerImage({
           uri: asset.uri,
           mimeType: originalMimeType,
-          base64,
         });
         image = {
-          base64: fitted?.base64 ?? base64,
+          sizeBytes: fitted?.sizeBytes ?? sourceBytes!,
           mimeType: originalMimeType,
           name,
           uri: fitted?.uri ?? asset.uri,
+          temporaryUri: fitted?.uri ?? null,
         };
       } else {
         const rendered = await renderPhoto(asset.uri);
         image = {
-          base64: rendered.base64,
+          sizeBytes: rendered.sizeBytes,
           mimeType: "image/jpeg",
           name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
           uri: rendered.uri,
+          temporaryUri: rendered.uri,
         };
       }
     } catch {
@@ -529,13 +559,12 @@ async function processImagePickerAssets(input: {
       continue;
     }
 
-    const sizeBytes = estimateBase64ByteSize(image.base64);
-    if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name }));
-      continue;
-    }
-
     try {
+      if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        error = m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name }));
+        continue;
+      }
+
       const fileUri = await persistComposerAttachmentFile(
         image.uri,
         image.name,
@@ -546,6 +575,10 @@ async function processImagePickerAssets(input: {
       );
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg("Failed to read ''{name}''.", { name }));
+    } finally {
+      if (image.temporaryUri && image.temporaryUri !== asset.uri) {
+        await deleteTemporaryImageFile(image.temporaryUri);
+      }
     }
   }
 
@@ -872,32 +905,38 @@ export async function convertPastedImagesToAttachments(input: {
         ? sourceMimeType
         : "image/jpeg";
       const rendered = mimeType === sourceMimeType ? null : await renderPhoto(uri);
-      const pastedBase64 = rendered?.base64 ?? (await file.base64());
-      const fitted = rendered ?? (await fitComposerImage({ uri, mimeType, base64: pastedBase64 }));
-      if (fitted !== null) {
-        temporaryUris.push(fitted.uri);
+      if (rendered !== null) {
+        temporaryUris.push(rendered.uri);
       }
-      let base64 = fitted?.base64 ?? pastedBase64;
-      let sourceUri = fitted?.uri ?? uri;
-      if (
-        rendered === null &&
-        estimateBase64ByteSize(base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      ) {
-        const jpeg = await renderPhoto(uri);
-        temporaryUris.push(jpeg.uri);
-        mimeType = "image/jpeg";
-        base64 = jpeg.base64;
-        sourceUri = jpeg.uri;
+      let sourceUri = rendered?.uri ?? uri;
+      let sizeBytes: number | null = rendered?.sizeBytes ?? file.size;
+      if (rendered === null) {
+        if (!file.exists) {
+          throw new Error("missing file");
+        }
+        const fitted = await fitComposerImage({ uri, mimeType });
+        if (fitted !== null) {
+          temporaryUris.push(fitted.uri);
+          sourceUri = fitted.uri;
+          sizeBytes = fitted.sizeBytes;
+        }
+        if (sizeBytes === null || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          const jpeg = await renderPhoto(uri);
+          temporaryUris.push(jpeg.uri);
+          mimeType = "image/jpeg";
+          sourceUri = jpeg.uri;
+          sizeBytes = jpeg.sizeBytes;
+        }
       }
-      const sizeBytes = estimateBase64ByteSize(base64);
-      if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      if (sizeBytes === null || sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         error =
-          sizeBytes > 0
+          sizeBytes !== null && sizeBytes > 0
             ? m(msg("A pasted image exceeds the 10 MB attachment limit."))
             : m(msg("Could not read a pasted image."));
         continue;
       }
       const name = `pasted-image.${mimeType.split("/")[1] ?? "png"}`;
+      const base64 = await new File(sourceUri).base64();
       const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
       const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
       const fileUri = await persistComposerAttachmentFile(

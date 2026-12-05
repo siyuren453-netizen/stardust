@@ -6,6 +6,7 @@ import { verifyDpopProof } from "@t3tools/shared/dpop";
 import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
 
 import {
+  DEFAULT_CUSTOM_API_TIMEOUT_MS,
   MOBILE_DPOP_PROACTIVE_REFRESH_SKEW_MS,
   __resetCustomHttpAuthCacheForTests,
   __setDefaultDpopTokenRefresherForTests,
@@ -566,5 +567,85 @@ describe("customHttp default mobile DPoP refresher", () => {
       "https://desktop.tail.ts.net/api/custom/file-transfer/items",
       "http://10.68.209.53:3773/api/custom/file-transfer/items",
     ]);
+  });
+
+  it("enforces default and custom client timeouts, merges external abort signals, and forwards combined signals to 401 DPoP refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const makeAbortAwareFetch = () =>
+        vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+          return new Promise<Response>((_resolve, reject) => {
+            const signal = init?.signal;
+            if (signal?.aborted) {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+              return;
+            }
+            signal?.addEventListener(
+              "abort",
+              () => {
+                reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+              },
+              { once: true },
+            );
+          });
+        }) as unknown as typeof fetch;
+
+      // 1. Default 15s timeout aborts a hung request.
+      const defaultTimeoutPromise = fetchCustomApi({
+        connection: { httpBaseUrl: "http://127.0.0.1:3773", bearerToken: "tok" },
+        pathname: "/api/custom/ping",
+        method: "GET",
+        fetchImpl: makeAbortAwareFetch(),
+      });
+      const defaultTimeoutAssertion = expect(defaultTimeoutPromise).rejects.toThrow("请求超时");
+      await vi.advanceTimersByTimeAsync(DEFAULT_CUSTOM_API_TIMEOUT_MS);
+      await defaultTimeoutAssertion;
+
+      // 2. External signal aborts even before timeout expires.
+      const external = new AbortController();
+      const externalPromise = fetchCustomApi({
+        connection: { httpBaseUrl: "http://127.0.0.1:3773", bearerToken: "tok" },
+        pathname: "/api/custom/ping",
+        method: "GET",
+        timeoutMs: 30_000,
+        signal: external.signal,
+        fetchImpl: makeAbortAwareFetch(),
+      });
+      const externalAssertion = expect(externalPromise).rejects.toBeDefined();
+      external.abort(new Error("caller-cancelled"));
+      await externalAssertion;
+
+      // 3. 401 refresh receives the combined signal and aborts when timeout expires mid-refresh.
+      const createDpopProof = createTestDpopProofGenerator();
+      let receivedRefreshSignal: AbortSignal | undefined;
+      __setDefaultDpopTokenRefresherForTests(async ({ signal }) => {
+        receivedRefreshSignal = signal;
+        return new Promise((_resolve) => {
+          // Intentionally hung refresh; timeout must unblock caller.
+        });
+      });
+      const dpopConnection: CustomServerConnection = {
+        httpBaseUrl: "https://desktop.tail.ts.net",
+        authorizationHeader: "DPoP expired-tok",
+        dpop: { accessToken: "expired-tok", environmentId: ENV_ID },
+        createDpopProof,
+      };
+      const hungRefreshPromise = fetchCustomApi({
+        connection: dpopConnection,
+        pathname: "/api/custom/system-metrics",
+        method: "GET",
+        timeoutMs: 2_000,
+        fetchImpl: vi.fn(async () =>
+          makeJsonResponse({ ok: false }, 401),
+        ) as unknown as typeof fetch,
+      });
+      const hungRefreshAssertion = expect(hungRefreshPromise).rejects.toThrow("请求超时");
+      await vi.advanceTimersByTimeAsync(2_000);
+      await hungRefreshAssertion;
+      expect(receivedRefreshSignal).toBeDefined();
+      expect(receivedRefreshSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

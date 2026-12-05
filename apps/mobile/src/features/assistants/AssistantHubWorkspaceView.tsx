@@ -45,9 +45,8 @@ import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { Image as ExpoImage } from "expo-image";
-import { use, useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
 import {
-  AppState,
   BackHandler,
   Keyboard,
   Modal,
@@ -108,7 +107,9 @@ import {
 } from "../../custom/personalSyncClient";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { isPdfFile } from "../../lib/filePreview";
 import {
   filePreviewSourceIdentifier,
@@ -125,7 +126,6 @@ import { uuidv4 } from "../../lib/uuid";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
@@ -2988,9 +2988,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const gt = useGT();
 
   const navigation = useNavigation();
-  const isFocused = useIsFocused();
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const viewVisible = isFocused && !headerOnly;
+  const screenActive = useTabScreenActive();
   const { layout } = useAdaptiveWorkspaceLayout();
   const selectDetail = useSelectWorkspaceDetail();
   const workspace = useWorkspaceTabs();
@@ -3020,9 +3018,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [androidLongPressPayload, setAndroidLongPressPayload] =
     useState<OpenAssistantPayload<EnvironmentThreadShell> | null>(null);
   const localVisitsByKey = useMobileAssistantVisits();
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const prevResumeActiveRef = useRef(isFocused && AppState.currentState === "active");
+  const nowMs = useNowMinuteMs(screenActive);
+  const prevResumeActiveRef = useRef(screenActive);
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
@@ -3066,48 +3063,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     localVisitsByKey,
     includeUninstalledPresets: true,
   });
-  const existingButler = hubSnapshot.configured.find((card) => card.isButler) ?? null;
   const familyRootsKey = JSON.stringify(collectMobileAssistantFamilyRoots(hubSnapshot.groups));
-  const butlerRunningStartedAtMs = existingButler
-    ? resolveButlerRunningStartedAtMs(existingButler)
-    : null;
-  const hasLiveRunningClock =
-    butlerRunningStartedAtMs !== null ||
-    hubSnapshot.tasks.some((task) => task.status === "running");
-
-  const clockEnabled = shouldRunAssistantElapsedClock({
-    focused: viewVisible,
-    appActive,
-    hasLiveRunningClock,
-    connectionPhase: activeEnvironment?.connection.phase ?? null,
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates tabular elapsed clocks once per second only while this screen is visible in the foreground with a live connected task
-  useEffect(() => {
-    if (!clockEnabled) {
-      return;
-    }
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1_000);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [clockEnabled]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes AppState foreground transitions to refresh delegated task families on resume
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted assistant read watermarks bidirectionally with /api/custom/personal-sync when focused and connected
   useEffect(() => {
-    if (!viewVisible || !appActive || !activeEnvironmentId || !activeCustomConnectionKey) {
+    if (!screenActive || !activeEnvironmentId || !activeCustomConnectionKey) {
       return;
     }
     const prepared = Option.getOrNull(
@@ -3124,10 +3084,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     return () => {
       controller.abort();
     };
-  }, [activeCustomConnectionKey, activeEnvironmentId, appActive, viewVisible]);
+  }, [activeCustomConnectionKey, activeEnvironmentId, screenActive]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts assistant and conversation thread families so delegated child tasks stay hydrated on mobile
   useEffect(() => {
+    if (!screenActive) return;
     const roots = JSON.parse(familyRootsKey) as ScopedThreadRef[];
     if (roots.length === 0) return;
     const releases = roots.map((ref) =>
@@ -3136,11 +3097,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     return () => {
       for (const release of releases) release();
     };
-  }, [familyRootsKey]);
+  }, [familyRootsKey, screenActive]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes assistant delegated task families whenever this view gains focus or returns to foreground
   useEffect(() => {
-    const activeNow = viewVisible && appActive;
+    const activeNow = screenActive;
     const wasActive = prevResumeActiveRef.current;
     prevResumeActiveRef.current = activeNow;
     if (!activeNow || wasActive) return;
@@ -3148,7 +3109,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     for (const ref of roots) {
       threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
     }
-  }, [appActive, familyRootsKey, viewVisible]);
+  }, [familyRootsKey, screenActive]);
 
   const markVisited = (environmentId: EnvironmentId, threadIds: ReadonlyArray<string>) => {
     const { changedWatermarks } = recordMobileAssistantVisits(
@@ -3568,7 +3529,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   }
 
   const rooms = useDiscussionRooms(activeEnvironmentId);
-  const hasTransfer = useUnreadFileTransferCount(viewVisible);
+  const hasTransfer = useUnreadFileTransferCount(screenActive);
   return (
     <View
       className="flex-1 bg-screen"
@@ -3607,6 +3568,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
+          precomputedData={hubSnapshot}
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
           appearance={themeAppearance}

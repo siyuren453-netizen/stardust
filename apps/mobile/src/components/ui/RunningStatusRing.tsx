@@ -1,5 +1,4 @@
-import { NavigationContext } from "@react-navigation/native";
-import { memo, use, useEffect, useSyncExternalStore } from "react";
+import { memo, useEffect } from "react";
 import { View } from "react-native";
 import Animated, {
   Easing,
@@ -12,8 +11,8 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 
-import { useAppActive } from "../../lib/appState";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
   resolveRunningStatusRingColor,
   shouldAnimateRunningStatusRing,
@@ -30,36 +29,18 @@ export interface RunningStatusRingProps {
   readonly accessibilityLabel?: string;
 }
 
-function useOptionalScreenFocused(): boolean {
-  const navigation = use(NavigationContext);
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (!navigation?.addListener) return () => undefined;
-      const unsubFocus = navigation.addListener("focus", onStoreChange);
-      const unsubBlur = navigation.addListener("blur", onStoreChange);
-      return () => {
-        unsubFocus();
-        unsubBlur();
-      };
-    },
-    () => (navigation?.isFocused ? navigation.isFocused() : true),
-    () => true,
-  );
-}
-
 function RunningStatusRingImpl(props: RunningStatusRingProps) {
   const size = props.size ?? 14;
   const strokeWidth = props.strokeWidth ?? 2;
   const active = props.active ?? true;
   const ringColor = props.color ?? resolveRunningStatusRingColor(props.appearance);
   const reducedMotion = useReducedMotion();
-  const appActive = useAppActive();
-  const focused = useOptionalScreenFocused();
+  const screenActive = useTabScreenActive();
   const animate = shouldAnimateRunningStatusRing({
     active,
     reducedMotion,
-    appActive,
-    focused,
+    appActive: screenActive,
+    focused: screenActive,
   });
 
   const rotation = useSharedValue(0);

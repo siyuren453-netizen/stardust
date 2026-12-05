@@ -11,7 +11,7 @@ import {
   type UsageProviderKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { type RouteProp, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -47,7 +47,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
+import { useReduceMotionEnabled } from "../../lib/appState";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -189,17 +190,13 @@ function UsageScreen(props: {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const screenActive = useTabScreenActive();
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
-    !headerOnly,
+    screenActive,
   );
-  const isFocused = useIsFocused();
-  const appActive = useAppActive();
-  const limits = useRefreshLimits(
-    selectedEnvironmentIds,
-    isFocused && view === "limits" && !headerOnly,
-  );
+  const limits = useRefreshLimits(selectedEnvironmentIds, screenActive && view === "limits");
   const showEnvironmentNames =
     environments.filter((environment) => environment.isConnected).length > 1;
   const sourceMessages = usageSourceMessages(
@@ -337,6 +334,7 @@ function UsageScreen(props: {
     >
       {headerOnly ? null : (
         <ScrollView
+          maxContentWidth={null}
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -538,7 +536,7 @@ function UsageScreen(props: {
             </Animated.View>
             <CustomApiBalancesSection
               selectedEnvironmentIds={selectedEnvironmentIds}
-              active={isFocused && appActive && !headerOnly}
+              active={screenActive}
             />
           </View>
         </ScrollView>

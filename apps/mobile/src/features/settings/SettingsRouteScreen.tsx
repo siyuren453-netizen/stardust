@@ -1,7 +1,7 @@
 import { AppText as Text } from "../../components/ui/AppText";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
 import { openSettings } from "./settings-navigation";
-import { useIsFocused } from "@react-navigation/native";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
   navigationCustomizationAvailable,
   overflowNavigationTabs,
@@ -258,7 +258,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const indexSections = useSettingsIndexSections();
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
-  const focused = useIsFocused();
+  const screenActive = useTabScreenActive();
   const sections = filterSettingsSections(
     buildSettingsListSections({
       connections: props.connections,
@@ -320,7 +320,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               </View>
               <HomeGlimmerQuotaSummary
                 accounts
-                visible={focused}
+                visible={screenActive}
                 appearance={themeAppearance}
                 selectedEnvironmentId={null}
                 onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
@@ -445,8 +445,8 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
-        page("SettingsClientStorage", "internaldrive", "存储", {
-          value: "会话数据管理与清理",
+        page("SettingsClientStorage", "internaldrive", gt("Storage"), {
+          value: gt("Session data management and cleanup"),
           valuePosition: "below",
         }),
         page("SettingsLabs", "flask", gt("Labs")),

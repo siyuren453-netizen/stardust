@@ -123,25 +123,33 @@ export function SessionDataManagementSection(props: {
   const busy = pending !== undefined || scanning;
   const refresh = () => setScanVersion((version) => version + 1);
 
-  async function run(action: CleanupAction, operation: () => Promise<string>) {
+  function run(action: CleanupAction, operation: () => Promise<string>): Promise<void> {
     const lifetime = scanLifetime.current;
-    if (busy || !lifetime || lifetime.signal.aborted || requestInFlight.current) return;
+    if (busy || !lifetime || lifetime.signal.aborted || requestInFlight.current) {
+      return Promise.resolve();
+    }
     requestInFlight.current = true;
     setPending(action);
     setNotice(undefined);
-    try {
-      const message = await operation();
-      if (lifetime.signal.aborted) return;
-      setNotice({ action, message, failed: false });
-      if (action === "threads") setSelectedIds(new Set());
-    } catch (error) {
-      if (!lifetime.signal.aborted)
-        setNotice({ action, message: errorMessage(error), failed: true });
-    } finally {
-      requestInFlight.current = false;
-      setPending(undefined);
-      if (!lifetime.signal.aborted) refresh();
-    }
+    return Promise.resolve()
+      .then(operation)
+      .then(
+        (message) => {
+          if (lifetime.signal.aborted) return;
+          setNotice({ action, message, failed: false });
+          if (action === "threads") setSelectedIds(new Set());
+        },
+        (error: unknown) => {
+          if (!lifetime.signal.aborted) {
+            setNotice({ action, message: errorMessage(error), failed: true });
+          }
+        },
+      )
+      .finally(() => {
+        requestInFlight.current = false;
+        setPending(undefined);
+        if (!lifetime.signal.aborted) refresh();
+      });
   }
 
   function showConfirm(title: string, message: string, onConfirm: () => void) {

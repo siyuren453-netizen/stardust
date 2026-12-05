@@ -124,37 +124,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     handleCopyPreviewText,
   } = actions;
 
-  const hostListExtraData = {
-    activeDownloadHostPath,
-    transferBusy,
-    nowMs,
-    isRainyWindow,
-    appearance: props.appearance,
-    count: visibleHostEntries.length,
-  };
+  const hostListExtraData = `${activeDownloadHostPath ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
 
-  const dropboxListExtraData = {
-    connectionKey,
-    copiedId,
-    loadingTextId,
-    activeDownloadItemId,
-    deletingId,
-    transferBusy,
-    nowMs,
-    isRainyWindow,
-    appearance: props.appearance,
-    count: visibleDropboxItems.length,
-  };
+  const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
 
-  const downloadsListExtraData = {
-    openingDownloadId,
-    deletingDownloadId,
-    downloadsActionBusy,
-    nowMs,
-    isRainyWindow,
-    appearance: props.appearance,
-    count: visibleDownloadedFiles.length,
-  };
+  const downloadsListExtraData = `${openingDownloadId ?? ""}:${deletingDownloadId ?? ""}:${downloadsActionBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDownloadedFiles.length}`;
 
   const groupOf = (item: (typeof visibleDropboxItems)[number]) =>
     item.kind === "text" ? 2 : /\.(apk|ipa|exe|msi|dmg)$/i.test(item.name) ? 0 : 1;

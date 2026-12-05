@@ -11,9 +11,13 @@ import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useThreadShells } from "../../state/entities";
@@ -165,14 +169,18 @@ function Discussion({
 }) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const markdownStyles = useMarkdownPreviewStyles();
   const navigation = useNavigation();
   const threads = useThreadShells();
   const create = useAtomCommand(threadEnvironment.create);
   const start = useAtomCommand(threadEnvironment.startTurn);
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const [prompt, setPrompt] = useState("");
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const known = room.members.filter((m) =>
     threads.some((t) => t.environmentId === environmentId && t.id === m.threadId),
@@ -189,11 +197,51 @@ function Discussion({
         : [];
     })
     .join("\n\n");
-  const active = known.some((m) =>
-    threads.some(
-      (t) => t.environmentId === environmentId && t.id === m.threadId && t.runtime?.activeRunId,
-    ),
-  );
+  const runningMembers = known.flatMap((member) => {
+    const thread = threads.find(
+      (t) => t.environmentId === environmentId && t.id === member.threadId,
+    );
+    const runId = thread?.runtime?.activeRunId;
+    return runId ? [{ threadId: member.threadId, runId }] : [];
+  });
+  const active = runningMembers.length > 0;
+  const stopRunningMembers = () => {
+    if (!canOperate || stopping || runningMembers.length === 0) return;
+    setStopping(true);
+    void Promise.allSettled(
+      runningMembers.map((entry) =>
+        interruptTurn({
+          environmentId,
+          input: { threadId: entry.threadId, runId: entry.runId },
+        }),
+      ),
+    ).finally(() => setStopping(false));
+  };
+  const confirmDeleteRoom = () => {
+    Keyboard.dismiss();
+    Dialog.confirm({
+      title: gt("Delete group chat?"),
+      message: gt("This removes the discussion room from this device."),
+      confirmText: gt("Delete"),
+      destructive: true,
+      onConfirm: () => {
+        if (canOperate && runningMembers.length > 0) {
+          void Promise.allSettled(
+            runningMembers.map((entry) =>
+              interruptTurn({
+                environmentId,
+                input: { threadId: entry.threadId, runId: entry.runId },
+              }),
+            ),
+          );
+        }
+        editDiscussionRooms(environmentId, (rooms) =>
+          rooms.filter((entry) => entry.id !== room.id),
+        );
+        navigation.goBack();
+      },
+    });
+  };
   const conclusion = last?.summaryMessageId ? answers.get(last.summaryMessageId) : undefined;
   const summariesReady = last?.replies.every(
     (reply) => reply.error || answers.has(reply.messageId),
@@ -368,136 +416,207 @@ function Discussion({
         members: room.members.length,
         rounds: room.rounds.length,
       })}
+      actions={
+        active && canOperate
+          ? [
+              {
+                accessibilityLabel: gt("Stop running members"),
+                icon: "stop.fill",
+                destructive: true,
+                loading: stopping,
+                disabled: stopping,
+                onPress: stopRunningMembers,
+              },
+            ]
+          : undefined
+      }
+      menus={[
+        {
+          title: gt("Discussion actions"),
+          icon: "ellipsis.circle",
+          items: [
+            ...(active && canOperate
+              ? [
+                  {
+                    id: "stop-running",
+                    title: gt("Stop running members"),
+                    icon: "stop.fill" as const,
+                    disabled: stopping,
+                    onPress: stopRunningMembers,
+                  },
+                ]
+              : []),
+            {
+              id: "delete-room",
+              title: gt("Delete group chat"),
+              icon: "trash" as const,
+              destructive: true,
+              onPress: confirmDeleteRoom,
+            },
+          ],
+        },
+      ]}
     >
-      <ScreenScrollView
-        keyboardShouldPersistTaps="handled"
-        contentInsetAdjustmentBehavior="automatic"
-        className="flex-1"
-        contentContainerClassName="gap-4 px-4 py-3"
-      >
-        <View className="flex-row flex-wrap gap-1.5">
-          {room.members.map((m) => (
-            <Pressable
-              key={m.assistantId}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selected === m.assistantId }}
-              onPress={() => setSelected(selected === m.assistantId ? null : m.assistantId)}
-              className={`flex-row items-center gap-1 rounded-full border border-border px-2 py-1 ${selected === m.assistantId ? "bg-inline-skill-background" : "bg-subtle-strong"}`}
-            >
-              {avatar(m.assistantId, 16)}
-              <Text className="text-sm text-foreground">{m.name}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {room.rounds.map((round) => (
-          <View key={round.id} className="gap-3">
-            <Text
-              selectable
-              className="max-w-[82%] self-end rounded-2xl bg-subtle-strong px-3 py-2 text-foreground"
-            >
-              {round.prompt}
-            </Text>
-            {round.replies.map((reply) => (
-              <View key={reply.messageId} className="flex-row items-start gap-2.5">
-                {avatar(reply.memberId, 28)}
-                <View className="flex-1 gap-1">
-                  <Text className="font-t3-semibold text-sm text-foreground-secondary">
-                    {room.members.find((m) => m.assistantId === reply.memberId)?.name}
-                  </Text>
-                  <Text
-                    selectable
-                    className={
-                      reply.error
-                        ? "rounded-xl border border-border p-3 text-danger-foreground"
-                        : "rounded-xl border border-border p-3 text-foreground"
-                    }
-                  >
-                    {reply.error ?? answers.get(reply.messageId) ?? gt("Waiting for reply")}
-                  </Text>
-                </View>
-              </View>
+      <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+        <ScreenScrollView
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="automatic"
+          className="flex-1"
+          contentContainerClassName="gap-4 px-4 py-3"
+        >
+          <View className="flex-row flex-wrap gap-1.5">
+            {room.members.map((m) => (
+              <Pressable
+                key={m.assistantId}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selected === m.assistantId }}
+                onPress={() => setSelected(selected === m.assistantId ? null : m.assistantId)}
+                className={`flex-row items-center gap-1 rounded-full border border-border px-2 py-1 ${selected === m.assistantId ? "bg-inline-skill-background" : "bg-subtle-strong"}`}
+              >
+                {avatar(m.assistantId, 16)}
+                <Text className="text-sm text-foreground">{m.name}</Text>
+              </Pressable>
             ))}
           </View>
-        ))}
-        {transcript && !conclusion ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={!canOperate || active || busy || !summariesReady || !summarySource}
-            onPress={() => void summarize()}
-            className="self-start rounded-full bg-inline-skill-background px-3 py-2 disabled:opacity-50"
-          >
-            <Text className="text-sm text-primary-text">
-              {last?.summaryMessageId && active
-                ? gt("Waiting for reply")
-                : gt("Summarize discussion")}
-            </Text>
-          </Pressable>
-        ) : null}
-        {conclusion ? (
-          <SettingsSection title={gt("Discussion summary")}>
-            <Text selectable className="px-3.5 py-3 text-foreground">
-              {conclusion}
-            </Text>
+          {room.rounds.map((round) => (
+            <View key={round.id} className="gap-3">
+              <Text
+                selectable
+                className="max-w-[82%] self-end rounded-2xl bg-subtle-strong px-3 py-2 text-foreground"
+              >
+                {round.prompt}
+              </Text>
+              {round.replies.map((reply) => {
+                const replyMarkdown = answers.get(reply.messageId);
+                return (
+                  <View key={reply.messageId} className="flex-row items-start gap-2.5">
+                    {avatar(reply.memberId, 28)}
+                    <View className="flex-1 gap-1">
+                      <Text className="font-t3-semibold text-sm text-foreground-secondary">
+                        {room.members.find((m) => m.assistantId === reply.memberId)?.name}
+                      </Text>
+                      {reply.error ? (
+                        <Text
+                          selectable
+                          className="rounded-xl border border-border p-3 text-danger-foreground"
+                        >
+                          {reply.error}
+                        </Text>
+                      ) : replyMarkdown ? (
+                        <View className="rounded-xl border border-border p-3">
+                          <SelectableMarkdownText
+                            markdown={replyMarkdown}
+                            textStyle={markdownStyles.nativeTextStyle}
+                            preserveSoftBreaks
+                          />
+                        </View>
+                      ) : (
+                        <Text className="rounded-xl border border-border p-3 text-foreground-muted">
+                          {gt("Waiting for reply")}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+          {transcript && !conclusion ? (
             <Pressable
               accessibilityRole="button"
-              disabled={!project || !canOperate}
-              className="border-t border-border p-3"
-              onPress={async () => {
-                if (!project) return;
-                const draftId = createNewTaskDraft({ environmentId, projectId: project });
-                await mergeComposerDraftContent(draftId, { text: conclusion, attachments: [] });
-                navigation.dispatch(
-                  StackActions.push("Thread", {
-                    draft: { environmentId, projectId: project, draftId },
-                  }),
-                );
-              }}
+              disabled={!canOperate || active || busy || !summariesReady || !summarySource}
+              onPress={() => void summarize()}
+              className="self-start rounded-full bg-inline-skill-background px-3 py-2 disabled:opacity-50"
             >
-              <Text className="text-primary-text">{gt("Create task from discussion")}</Text>
+              <Text className="text-sm text-primary-text">
+                {last?.summaryMessageId && active
+                  ? gt("Waiting for reply")
+                  : gt("Summarize discussion")}
+              </Text>
             </Pressable>
-          </SettingsSection>
+          ) : null}
+          {conclusion ? (
+            <SettingsSection title={gt("Discussion summary")}>
+              <View className="px-3.5 py-3">
+                <SelectableMarkdownText
+                  markdown={conclusion}
+                  textStyle={markdownStyles.nativeTextStyle}
+                  preserveSoftBreaks
+                />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!project || !canOperate}
+                className="border-t border-border p-3"
+                onPress={async () => {
+                  if (!project) return;
+                  const draftId = createNewTaskDraft({ environmentId, projectId: project });
+                  await mergeComposerDraftContent(draftId, { text: conclusion, attachments: [] });
+                  navigation.dispatch(
+                    StackActions.push("Thread", {
+                      draft: { environmentId, projectId: project, draftId },
+                    }),
+                  );
+                }}
+              >
+                <Text className="text-primary-text">{gt("Create task from discussion")}</Text>
+              </Pressable>
+            </SettingsSection>
+          ) : null}
+        </ScreenScrollView>
+        {failure ? (
+          <Text accessibilityRole="alert" className="px-4 text-sm text-danger-foreground">
+            {failure}
+          </Text>
         ) : null}
-      </ScreenScrollView>
-      {failure ? (
-        <Text accessibilityRole="alert" className="px-4 text-sm text-danger-foreground">
-          {failure}
-        </Text>
-      ) : null}
-      <View
-        style={{ marginBottom: Math.max(8, insets.bottom) }}
-        className="mx-3 gap-2 rounded-2xl border border-border bg-card px-3 py-2"
-      >
-        <AppTextInput
-          accessibilityLabel={gt("Follow-up question")}
-          placeholder={
-            selected
-              ? `@${room.members.find((m) => m.assistantId === selected)?.name}`
-              : gt("Ask the group")
-          }
-          value={prompt}
-          onChangeText={setPrompt}
-          multiline
-          className="max-h-28 rounded-xl bg-subtle px-3 py-2 text-foreground"
-        />
-        <View className="flex-row justify-between">
-          {last ? (
+        <View
+          style={{ marginBottom: keyboardVisible ? 8 : Math.max(8, insets.bottom) }}
+          className="mx-3 gap-2 rounded-2xl border border-border bg-card px-3 py-2"
+        >
+          <AppTextInput
+            accessibilityLabel={gt("Follow-up question")}
+            placeholder={
+              selected
+                ? `@${room.members.find((m) => m.assistantId === selected)?.name}`
+                : gt("Ask the group")
+            }
+            value={prompt}
+            onChangeText={setPrompt}
+            multiline
+            className="max-h-28 rounded-xl bg-subtle px-3 py-2 text-foreground"
+          />
+          <View className="flex-row items-center justify-between">
+            {active && canOperate ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={stopping}
+                onPress={stopRunningMembers}
+                className="active:opacity-70 disabled:opacity-50"
+              >
+                <Text className="font-t3-semibold text-sm text-danger-foreground">
+                  {stopping ? gt("Stopping…") : gt("Stop running members")}
+                </Text>
+              </Pressable>
+            ) : last ? (
+              <Pressable
+                disabled={!canOperate || busy || active}
+                onPress={() => void send(last.prompt)}
+              >
+                <Text className="text-sm text-primary-text">{gt("Another round")}</Text>
+              </Pressable>
+            ) : (
+              <View />
+            )}
             <Pressable
-              disabled={!canOperate || busy || active}
-              onPress={() => void send(last.prompt)}
+              disabled={!prompt.trim() || !canOperate || busy || active}
+              onPress={() => void send(prompt)}
             >
-              <Text className="text-sm text-primary-text">{gt("Another round")}</Text>
+              <Text className="font-t3-semibold text-primary-text">{gt("Send")}</Text>
             </Pressable>
-          ) : (
-            <View />
-          )}
-          <Pressable
-            disabled={!prompt.trim() || !canOperate || busy || active}
-            onPress={() => void send(prompt)}
-          >
-            <Text className="font-t3-semibold text-primary-text">{gt("Send")}</Text>
-          </Pressable>
+          </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </SettingsScreen>
   );
 }

@@ -1,7 +1,6 @@
 import {
   takeNextTransfer,
   transferFraction,
-  hasTransferProgressChanged,
   TRANSFER_PROGRESS_THROTTLE_MS,
 } from "@t3tools/client-runtime/file-transfer/queue";
 import {
@@ -461,17 +460,8 @@ function updateActiveTaskProgress(
   }
   const nowMs = managerNowMs();
   const elapsedMs = nowMs - slot.lastProgressEmitAtMs;
-  const percentChanged = hasTransferProgressChanged(
-    slot.lastEmittedProgressPercent,
-    metrics.percent,
-  );
   const reachedCompletion = metrics.percent === 100 || metrics.fraction === 1;
-  if (
-    !reachedCompletion &&
-    !percentChanged &&
-    elapsedMs >= 0 &&
-    elapsedMs < FILE_TRANSFER_PROGRESS_THROTTLE_MS
-  ) {
+  if (!reachedCompletion && elapsedMs >= 0 && elapsedMs < FILE_TRANSFER_PROGRESS_THROTTLE_MS) {
     return;
   }
 

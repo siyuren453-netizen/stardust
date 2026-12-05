@@ -47,16 +47,22 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
     danger: gt("Near limit, compact recommended"),
   };
 
-  const triggerCompact = async () => {
+  const triggerCompact = () => {
     if (!props.onCompact || !compactAvailable) return;
+    const onCompact = props.onCompact;
     void Haptics.selectionAsync();
     setSubmittingCompact(true);
-    try {
-      await props.onCompact();
-      setSheetOpen(false);
-    } finally {
-      setSubmittingCompact(false);
-    }
+    void Promise.resolve()
+      .then(() => onCompact())
+      .then(
+        () => {
+          setSheetOpen(false);
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        setSubmittingCompact(false);
+      });
   };
 
   return (

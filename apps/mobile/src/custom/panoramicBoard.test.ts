@@ -994,3 +994,191 @@ it("uses the full catalog model name on board cards", () => {
   ];
   expect(boardThreadModelName(thread, providers)).toBe("GPT 6.2 Astra");
 });
+
+it("restores completed subagents omitted by shell omitIdleSubagents without duplicating or reviving deleted rows", () => {
+  const envId = EnvironmentId.make("env-1");
+  const projectId = ProjectId.make("proj-1");
+  const rootId = ThreadId.make("root-6");
+  const keptChild1 = ThreadId.make("child-1");
+  const keptChild2 = ThreadId.make("child-2");
+  const deletedChild = ThreadId.make("child-deleted");
+  const archivedParent = ThreadId.make("parent-archived");
+
+  const root = makeThreadShellFixture({
+    environmentId: envId,
+    projectId,
+    id: rootId,
+    title: "重构移动端看板",
+    updatedAt: "2026-11-30T10:00:00.000Z",
+  });
+  const child1 = makeThreadShellFixture({
+    environmentId: envId,
+    projectId,
+    id: keptChild1,
+    title: "保留子任务 1",
+    lineage: {
+      rootThreadId: rootId,
+      parentThreadId: rootId,
+      relationshipToParent: "subagent",
+    },
+    updatedAt: "2026-11-30T09:50:00.000Z",
+  });
+  const child2 = makeThreadShellFixture({
+    environmentId: envId,
+    projectId,
+    id: keptChild2,
+    title: "保留子任务 2",
+    lineage: {
+      rootThreadId: rootId,
+      parentThreadId: rootId,
+      relationshipToParent: "subagent",
+    },
+    updatedAt: "2026-11-30T09:55:00.000Z",
+  });
+  const deleted = makeThreadShellFixture({
+    environmentId: envId,
+    projectId,
+    id: deletedChild,
+    title: "已删子任务",
+    deletedAt: "2026-11-30T09:56:00.000Z",
+    lineage: {
+      rootThreadId: rootId,
+      parentThreadId: rootId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const archived = makeThreadShellFixture({
+    environmentId: envId,
+    projectId,
+    id: archivedParent,
+    title: "已归档父任务",
+    archivedAt: "2026-11-30T08:00:00.000Z",
+  });
+
+  const board = buildPanoramicBoard({
+    threads: [root, child1, child2, deleted, archived],
+    projects: [{ environmentId: envId, id: projectId, title: "stardust" }],
+    subagentStatuses: [
+      // Duplicate of already-present shell child should not be counted twice.
+      {
+        environmentId: envId,
+        subagentId: "sub-1",
+        parentThreadId: rootId,
+        childThreadId: keptChild1,
+        origin: "subagent",
+        status: "completed",
+        title: "覆盖不应生效",
+        role: null,
+        providerInstanceId: "codex",
+        startedAt: "2026-11-30T09:00:00.000Z",
+        completedAt: "2026-11-30T09:10:00.000Z",
+        updatedAt: "2026-11-30T09:10:00.000Z",
+      },
+      // Four completed subagents omitted by omitIdleSubagents (including a depth-2 nested child).
+      {
+        environmentId: envId,
+        subagentId: "sub-3",
+        parentThreadId: rootId,
+        childThreadId: "child-3",
+        origin: "subagent",
+        status: "completed",
+        title: "已完成子任务 3",
+        role: "Researcher",
+        providerInstanceId: "claude",
+        startedAt: "2026-11-30T09:10:00.000Z",
+        completedAt: "2026-11-30T09:20:00.000Z",
+        updatedAt: "2026-11-30T09:20:00.000Z",
+      },
+      {
+        environmentId: envId,
+        subagentId: "sub-4",
+        parentThreadId: rootId,
+        childThreadId: "child-4",
+        origin: "subagent",
+        status: "completed",
+        title: "已完成子任务 4",
+        role: null,
+        providerInstanceId: "codex",
+        startedAt: "2026-11-30T09:20:00.000Z",
+        completedAt: "2026-11-30T09:30:00.000Z",
+        updatedAt: "2026-11-30T09:30:00.000Z",
+      },
+      {
+        environmentId: envId,
+        subagentId: "sub-5",
+        parentThreadId: "child-4",
+        childThreadId: "child-5",
+        origin: "subagent",
+        status: "completed",
+        title: "嵌套子任务 5",
+        role: "Reviewer",
+        providerInstanceId: "gemini",
+        startedAt: "2026-11-30T09:25:00.000Z",
+        completedAt: "2026-11-30T09:28:00.000Z",
+        updatedAt: "2026-11-30T09:28:00.000Z",
+      },
+      {
+        environmentId: envId,
+        subagentId: "sub-6",
+        parentThreadId: rootId,
+        childThreadId: "child-6",
+        origin: "subagent",
+        status: "failed",
+        title: "失败子任务 6",
+        role: null,
+        providerInstanceId: "codex",
+        startedAt: "2026-11-30T09:30:00.000Z",
+        completedAt: "2026-11-30T09:35:00.000Z",
+        updatedAt: "2026-11-30T09:35:00.000Z",
+      },
+      // Deleted child must stay excluded.
+      {
+        environmentId: envId,
+        subagentId: "sub-del",
+        parentThreadId: rootId,
+        childThreadId: deletedChild,
+        origin: "subagent",
+        status: "completed",
+        title: "不应复活",
+        role: null,
+        providerInstanceId: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-11-30T09:40:00.000Z",
+      },
+      // Orphan subagent under archived or unknown parent must not appear as a top-level card.
+      {
+        environmentId: envId,
+        subagentId: "sub-orphan",
+        parentThreadId: archivedParent,
+        childThreadId: "child-orphan",
+        origin: "subagent",
+        status: "completed",
+        title: "归档父任务的子项",
+        role: null,
+        providerInstanceId: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-11-30T09:45:00.000Z",
+      },
+    ],
+    range: "all",
+    bucket: "all",
+    now: Date.parse("2026-11-30T10:05:00.000Z"),
+  });
+
+  expect(board.items).toHaveLength(1);
+  const rootItem = board.items[0]!;
+  expect(rootItem.childItems).toHaveLength(6);
+  expect(rootItem.errorChildren).toBe(1);
+  expect(rootItem.childItems.find((c) => c.thread.id === keptChild1)?.thread.title).toBe(
+    "保留子任务 1",
+  );
+  const nestedChild = rootItem.childItems.find((c) => c.thread.id === "child-5");
+  expect(nestedChild?.depth).toBe(2);
+  expect(nestedChild?.parentKey).toBe(JSON.stringify([envId, "child-4"]));
+  expect(board.delegationTrees).toHaveLength(1);
+  expect(board.delegationTrees[0]?.totalChildren).toBe(6);
+  expect(board.delegationTrees[0]?.doneChildren).toBe(5);
+  expect(board.delegationTrees[0]?.errorChildren).toBe(1);
+});

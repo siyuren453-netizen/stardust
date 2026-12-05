@@ -81,6 +81,23 @@ vi.mock("expo-file-system", () => ({
       return entry.base64;
     }
 
+    open(): { readBytes: (length: number) => Uint8Array; close: () => void } {
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) {
+        throw new Error("missing file");
+      }
+      const bytes = Buffer.from(entry.base64, "base64");
+      let offset = 0;
+      return {
+        readBytes: (length: number) => {
+          const chunk = bytes.subarray(offset, offset + length);
+          offset += chunk.byteLength;
+          return new Uint8Array(chunk);
+        },
+        close: () => {},
+      };
+    }
+
     delete(): void {
       const entry = files.get(this.uri);
       if (entry) {
