@@ -68,7 +68,7 @@ app.api('/api/swarm', (data) => ({
   dataDir: process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR,
   overview: process.env.SWARM_OVERVIEW,
 }), 'GET');
-app.api('/api/swarm/raw', () => new Response('raw-body', { contentType: 'text/plain', status: 202 }), 'GET');
+app.api('/api/swarm/raw', (data) => new Response(data.large ? 'x'.repeat(8 * 1024 * 1024 + 1) : 'raw-body', { contentType: 'text/plain', status: 202 }), 'GET');
 app.run();
 `;
 
@@ -355,6 +355,12 @@ describe("/api/custom/swarm-native", () => {
       );
       expect(raw.status).toBe(202);
       expect(await raw.text()).toBe("raw-body");
+      const oversized = await handler(
+        new Request(`${ORIGIN}${basePath}/api/swarm/raw?large=1`, {
+          headers: { "x-sidecar-token": ticket },
+        }),
+      );
+      expect(oversized.status).toBe(502);
 
       const again = await handler(
         new Request(`${ORIGIN}${basePath}/api/swarm?token=${encodeURIComponent(ticket)}`),

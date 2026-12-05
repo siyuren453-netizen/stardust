@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,7 +13,6 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";
 
-const DEFAULT_RELEASE_DIR = "D:\\ai\\releases\\SurgeVerge";
 const TOKEN_FILENAME = "profile-sub-token.json";
 const SURGE_MANAGED_INTERVAL_SECONDS = 3600;
 const ANDROID_UPDATE_INTERVAL_HOURS = "12";
@@ -91,15 +91,6 @@ function extractSearchParams(request: HttpServerRequest.HttpServerRequest): URLS
   return new URLSearchParams(queryIndex === -1 ? "" : request.url.slice(queryIndex + 1));
 }
 
-function extractPathname(request: HttpServerRequest.HttpServerRequest): string {
-  const parsed = requestUrl(request);
-  if (Option.isSome(parsed)) {
-    return parsed.value.pathname;
-  }
-  const queryIndex = request.url.indexOf("?");
-  return queryIndex === -1 ? request.url : request.url.slice(0, queryIndex);
-}
-
 function extractProvidedToken(request: HttpServerRequest.HttpServerRequest): string | null {
   const queryToken = extractSearchParams(request).get("token")?.trim();
   if (queryToken && queryToken.length > 0) {
@@ -147,40 +138,34 @@ function sanitizeHeaderHost(raw: string | undefined): string | null {
   if (typeof raw !== "string") {
     return null;
   }
-  const first = raw.split(",", 1)[0]?.trim() ?? "";
-  if (!first || /[\r\n\s/?#@\\]/.test(first)) {
-    return null;
-  }
-  return first;
+  if (!/^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$/iu.test(raw)) return null;
+  const parsed = URL.parse(`https://${raw}`);
+  return parsed?.host === undefined ? null : raw.toLowerCase();
 }
 
 function resolveRequestOrigin(
   request: HttpServerRequest.HttpServerRequest,
-): { readonly proto: "http" | "https"; readonly host: string } | null {
-  const forwardedHost = sanitizeHeaderHost(request.headers["x-forwarded-host"]);
-  const directHost = sanitizeHeaderHost(request.headers["host"]);
-  const parsedUrl = requestUrl(request);
-  const urlHost = Option.isSome(parsedUrl) ? sanitizeHeaderHost(parsedUrl.value.host) : null;
-  const host = forwardedHost ?? directHost ?? urlHost;
-  if (!host) {
-    return null;
+  configured: string,
+): string | null {
+  if (configured) {
+    const url = URL.parse(configured);
+    if (
+      !url ||
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      return null;
+    return url.origin;
   }
-
-  const queryProto = extractSearchParams(request).get("proto")?.trim().toLowerCase();
-  if (queryProto === "http" || queryProto === "https") {
-    return { proto: queryProto, host };
-  }
-
-  const forwardedProtoRaw = request.headers["x-forwarded-proto"];
-  if (typeof forwardedProtoRaw === "string") {
-    const firstProto = forwardedProtoRaw.split(",", 1)[0]?.trim().toLowerCase();
-    if (firstProto === "http" || firstProto === "https") {
-      return { proto: firstProto, host };
-    }
-  }
-
-  const proto: "http" | "https" = isPrivateOrLocalHost(host) ? "http" : "https";
-  return { proto, host };
+  const url = Option.getOrUndefined(requestUrl(request));
+  const host = sanitizeHeaderHost(request.headers.host ?? url?.host);
+  if (!host) return null;
+  const proto = url?.protocol === "https:" || !isPrivateOrLocalHost(host) ? "https" : "http";
+  return `${proto}://${host}`;
 }
 
 export function injectSurgeManagedConfigHeader(
@@ -202,18 +187,16 @@ export function injectSurgeManagedConfigHeader(
   return `${headerLine}\n\n${body}`;
 }
 
-export async function ensureProfileSubToken(
-  tokenFilePath: string,
-  createdAtIso?: string,
-): Promise<string> {
+async function readOrCreateToken(tokenFilePath: string, createdAtIso?: string): Promise<string> {
   try {
     const raw = await NodeFSP.readFile(tokenFilePath, "utf8");
     const parsed = JSON.parse(raw) as { token?: unknown };
     if (typeof parsed.token === "string" && parsed.token.trim().length >= 16) {
       return parsed.token.trim();
     }
-  } catch {
-    // Missing or unreadable token file; generate a fresh one below.
+    throw new Error("Invalid subscription token file.");
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
   }
 
   const token = NodeCrypto.randomBytes(32).toString("base64url");
@@ -233,48 +216,21 @@ export async function ensureProfileSubToken(
   return token;
 }
 
-function resolveReleaseDir(options?: ProfileSubRouteOptions): string {
-  const explicit = options?.releaseDir?.trim();
-  if (explicit) {
-    return explicit;
-  }
-  const fromEnv = process.env.GLIMMER_SUB_RELEASE_DIR?.trim();
-  if (fromEnv) {
-    return fromEnv;
-  }
-  return DEFAULT_RELEASE_DIR;
+const pendingTokens = new Map<string, Promise<string>>();
+
+export function ensureProfileSubToken(
+  tokenFilePath: string,
+  createdAtIso?: string,
+): Promise<string> {
+  const path = NodePath.resolve(tokenFilePath);
+  const pending = pendingTokens.get(path);
+  if (pending) return pending;
+  const result = readOrCreateToken(path, createdAtIso).finally(() => pendingTokens.delete(path));
+  pendingTokens.set(path, result);
+  return result;
 }
 
 export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
-  let cachedTokenPath = "";
-  let cachedTokenMtimeMs = -1;
-  let cachedTokenValue = "";
-
-  const loadToken = async (tokenFilePath: string, createdAtIso: string): Promise<string> => {
-    try {
-      const stat = await NodeFSP.stat(tokenFilePath);
-      if (
-        cachedTokenPath === tokenFilePath &&
-        cachedTokenMtimeMs === stat.mtimeMs &&
-        cachedTokenValue.length >= 16
-      ) {
-        return cachedTokenValue;
-      }
-    } catch {
-      // Fall through to ensureProfileSubToken to create the file.
-    }
-    const token = await ensureProfileSubToken(tokenFilePath, createdAtIso);
-    try {
-      const stat = await NodeFSP.stat(tokenFilePath);
-      cachedTokenPath = tokenFilePath;
-      cachedTokenMtimeMs = stat.mtimeMs;
-      cachedTokenValue = token;
-    } catch {
-      // Ignore stat race; return freshly loaded token.
-    }
-    return token;
-  };
-
   return HttpRouter.add(
     "GET",
     "/api/custom/sub/:target",
@@ -292,7 +248,7 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
       const nowIso = DateTime.formatIso(yield* DateTime.now);
 
       const expectedToken = yield* Effect.tryPromise({
-        try: () => loadToken(tokenFilePath, nowIso),
+        try: () => ensureProfileSubToken(tokenFilePath, nowIso),
         catch: (cause) => new ProfileSubIoError({ cause }),
       });
       const providedToken = extractProvidedToken(request);
@@ -301,7 +257,14 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
       }
 
       const spec = TARGET_SPECS[target];
-      const filePath = NodePath.join(resolveReleaseDir(options), spec.fileName);
+      const releaseDir =
+        options?.releaseDir?.trim() ||
+        (yield* Config.String("GLIMMER_PROFILE_SUB_DIR").pipe(Config.withDefault(""))).trim() ||
+        (yield* Config.String("GLIMMER_SUB_RELEASE_DIR").pipe(Config.withDefault(""))).trim();
+      if (!releaseDir) {
+        return jsonNoStore({ ok: false, error: "请先配置订阅目录 GLIMMER_PROFILE_SUB_DIR。" }, 503);
+      }
+      const filePath = NodePath.join(releaseDir, spec.fileName);
 
       const fileStat = yield* Effect.tryPromise({
         try: () => NodeFSP.stat(filePath),
@@ -316,12 +279,17 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
         catch: (cause) => new ProfileSubIoError({ cause }),
       });
       if (spec.injectSurgeManagedHeader) {
-        const origin = resolveRequestOrigin(request);
-        if (origin) {
-          const pathname = extractPathname(request);
-          const managedUrl = `${origin.proto}://${origin.host}${pathname}?token=${encodeURIComponent(expectedToken)}`;
-          content = injectSurgeManagedConfigHeader(content, managedUrl);
-        }
+        const configured = yield* Config.String("GLIMMER_PROFILE_SUB_ORIGIN").pipe(
+          Config.withDefault(""),
+        );
+        const origin = resolveRequestOrigin(request, configured.trim());
+        if (!origin)
+          return jsonNoStore(
+            { ok: false, error: "订阅地址无效，请检查 GLIMMER_PROFILE_SUB_ORIGIN。" },
+            400,
+          );
+        const managedUrl = `${origin}/api/custom/sub/surge?token=${encodeURIComponent(expectedToken)}`;
+        content = injectSurgeManagedConfigHeader(content, managedUrl);
       }
 
       const headers: Record<string, string> = {

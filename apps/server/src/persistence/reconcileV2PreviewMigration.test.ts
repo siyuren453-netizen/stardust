@@ -102,6 +102,7 @@ describe("V2 preview upgrade", () => {
         [120, "PeerThreadDispatch"],
         [121, "ScheduledTaskRunOutcome"],
         [122, "TargetedRunReads"],
+        [123, "GroupRooms"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -247,6 +248,7 @@ describe("V2 preview upgrade", () => {
         [120, "PeerThreadDispatch"],
         [121, "ScheduledTaskRunOutcome"],
         [122, "TargetedRunReads"],
+        [123, "GroupRooms"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

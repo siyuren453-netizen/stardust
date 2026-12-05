@@ -5,6 +5,9 @@ import * as NodePath from "node:path";
 
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
@@ -24,6 +27,7 @@ async function withTestSubEnv(
     readonly token: string;
     readonly handler: (request: Request) => Promise<Response>;
   }) => Promise<void>,
+  options?: { readonly configuredDir?: "environment" | "missing"; readonly origin?: string },
 ) {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "glimmer-profile-sub-"));
   const releaseDir = NodePath.join(dir, "releases");
@@ -45,9 +49,25 @@ async function withTestSubEnv(
   const configLayer = Layer.succeed(ServerConfig, {
     secretsDir,
   } as unknown as ServerConfig["Service"]);
-  const services = Layer.mergeAll(configLayer, NodeServices.layer, NodeHttpPlatform.layer);
+  const services = Layer.mergeAll(
+    configLayer,
+    NodeServices.layer,
+    NodeHttpPlatform.layer,
+    ConfigProvider.layer(
+      ConfigProvider.fromEnv({
+        env: {
+          ...(options?.configuredDir === "environment"
+            ? { GLIMMER_PROFILE_SUB_DIR: releaseDir }
+            : {}),
+          ...(options?.origin ? { GLIMMER_PROFILE_SUB_ORIGIN: options.origin } : {}),
+        },
+      }),
+    ),
+  );
   const web = HttpRouter.toWebHandler(
-    makeProfileSubRoutes({ releaseDir, tokenFilePath }).pipe(HttpRouter.provideRequest(services)),
+    makeProfileSubRoutes({ ...(options?.configuredDir ? {} : { releaseDir }), tokenFilePath }).pipe(
+      HttpRouter.provideRequest(services),
+    ),
     { disableLogger: true },
   );
 
@@ -66,6 +86,49 @@ async function withTestSubEnv(
 }
 
 describe("profileSubRoute", () => {
+  effectIt.effect("concurrent first readers receive the same persisted token", () =>
+    Effect.promise(() =>
+      withTestSubEnv(async ({ dir }) => {
+        const path = NodePath.join(dir, "fresh", "token.json");
+        const tokens = await Promise.all(
+          Array.from({ length: 12 }, () => ensureProfileSubToken(path)),
+        );
+        expect(new Set(tokens).size).toBe(1);
+        expect(await ensureProfileSubToken(path)).toBe(tokens[0]);
+      }),
+    ),
+  );
+
+  effectIt.effect("uses the configured origin and requires a subscription directory", () =>
+    Effect.promise(async () => {
+      await withTestSubEnv(
+        async ({ handler, token }) => {
+          const res = await handler(
+            new Request("http://localhost/api/custom/sub/surge", {
+              headers: { authorization: `Bearer ${token}`, "x-forwarded-host": "proxy.example" },
+            }),
+          );
+          expect(res.status).toBe(200);
+          expect((await res.text()).split("\n")[0]).toContain(
+            "https://profiles.example/api/custom/sub/surge?",
+          );
+        },
+        { configuredDir: "environment", origin: "https://profiles.example" },
+      );
+      await withTestSubEnv(
+        async ({ handler, token }) => {
+          const res = await handler(
+            new Request("http://localhost/api/custom/sub/android", {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+          );
+          expect(res.status).toBe(503);
+          expect(await res.text()).toContain("GLIMMER_PROFILE_SUB_DIR");
+        },
+        { configuredDir: "missing" },
+      );
+    }),
+  );
   it("replaces an existing managed header cleanly when injecting #!MANAGED-CONFIG", () => {
     const input =
       "#!MANAGED-CONFIG https://old.example/sub interval=60\n\n[General]\nipv6 = false\n";
@@ -116,6 +179,7 @@ describe("profileSubRoute", () => {
         new Request(`https://frp-hip.com:16542/api/custom/sub/surge?token=${token}`, {
           headers: {
             host: "frp-hip.com:16542",
+            "x-forwarded-host": "proxy.example",
           },
         }),
       );

@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Config from "effect/Config";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -82,7 +83,7 @@ import * as PeerThreadDispatch from "../custom/peerThreadDispatchService.ts";
 import { prepareSpecialistsInjection } from "./assistantContext.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+const RESUMABLE_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -345,7 +346,6 @@ interface LiveSessionEntry {
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
-  readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -368,16 +368,6 @@ export function protectedFromIdleRelease(input: {
   );
 }
 
-export function providerIdleDelay(input: {
-  readonly settled: boolean;
-  readonly pinned: boolean;
-  readonly supportsLoad: boolean;
-  readonly subagent: boolean;
-}): number {
-  if (!input.settled || input.pinned || !input.supportsLoad) return DEFAULT_IDLE_TIMEOUT_MS;
-  return (input.subagent ? 5 : 10) * 60_000;
-}
-
 interface IdleThreadUnload {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -394,7 +384,6 @@ type ProviderSessionEventSignal =
 
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
-  readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
 }
 
@@ -616,12 +605,23 @@ export const layerWithOptions = (
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
       const idleTimeout = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+      const resumableTimeout =
+        options.idleTimeoutMs ??
+        (yield* Config.schema(
+          Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(2_147_483_647)),
+          "GLIMMER_PROVIDER_IDLE_TIMEOUT_MS",
+        ).pipe(Effect.orElseSucceed(() => RESUMABLE_IDLE_TIMEOUT_MS)));
       const idleGuard = Effect.fn("ProviderSessionManager.idleGuard")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, providerSessionId: ProviderSessionId) {
           const shell = yield* projectionStore.getThreadShell(threadId);
-          if (shell === null)
-            return { protected: false, settled: false, pinned: false, subagent: false };
-          const details = yield* projectionStore.getThreadRecords(threadId, ["subagents"]);
+          if (shell === null) return { protected: false, resumable: false };
+          const details = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["subagents", "providerThreads", "runtimeRequests"],
+            {
+              runtimeRequestStatuses: ["pending"],
+            },
+          );
           const profile =
             details.thread.assistantConversationOf === undefined
               ? details.thread.assistantProfile
@@ -639,7 +639,13 @@ export const layerWithOptions = (
           return {
             protected: protectedFromIdleRelease({
               butler: profile?.kind === "butler",
-              backgroundWork: (shell.pendingBackgroundTasks?.length ?? 0) > 0,
+              backgroundWork:
+                (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+                details.providerThreads.some(
+                  (thread) =>
+                    thread.providerSessionId === providerSessionId &&
+                    (thread.pendingBackgroundTasks?.length ?? 0) > 0,
+                ),
               schedule,
               runningSubagent: details.subagents.some(
                 ({ status }) =>
@@ -648,60 +654,51 @@ export const layerWithOptions = (
               peerWait,
               pendingRequest:
                 shell.pendingRuntimeRequest !== null ||
+                details.runtimeRequests.some(
+                  (request) =>
+                    request.responseCapability.type === "live" &&
+                    request.responseCapability.providerSessionId === providerSessionId,
+                ) ||
                 shell.blockedOnThreadWait === true ||
                 shell.activeRunId !== null,
             }),
-            settled: shell.status === "completed" && shell.latestRunCompletedAt != null,
-            pinned: shell.pinnedAt != null,
-            subagent: details.thread.lineage.relationshipToParent === "subagent",
+            resumable:
+              shell.pinnedAt == null &&
+              details.providerThreads.some(
+                (thread) =>
+                  thread.id === details.thread.activeProviderThreadId &&
+                  thread.providerSessionId === providerSessionId &&
+                  thread.nativeThreadRef?.nativeId,
+              ),
           };
         },
-        Effect.orElseSucceed(() => ({
-          protected: true,
-          settled: false,
-          pinned: false,
-          subagent: false,
-        })),
+        Effect.orElseSucceed(() => ({ protected: true, resumable: false })),
       );
 
-      const supportsLosslessIdleLoad = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
-      ) => {
-        // Antigravity's negotiated snapshot capabilities reflect ACP initialize.loadSession.
-        const { checkpointing, threads } = runtime.providerSession.capabilities;
-        return (
-          runtime.driver === "antigravity" &&
-          checkpointing.providerCanReadConversationSnapshot === true &&
-          threads.canReadThreadSnapshot
-        );
-      };
+      const canResume = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+        runtime.canResumeAfterRestart ??
+        // Pi's adapter reopens its saved --session file on a fresh process.
+        (runtime.driver === "pi" ||
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true);
+
       const firstIdleCheck = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        options.idleTimeoutMs === undefined && supportsLosslessIdleLoad(runtime)
-          ? 5 * 60_000
-          : idleTimeout;
-      const idleDelayForThreads = Effect.fnUntraced(function* (
+        canResume(runtime) ? Math.min(resumableTimeout, idleTimeout) : idleTimeout;
+      const idlePolicy = Effect.fn("ProviderSessionManager.idlePolicy")(function* (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         threadIds: Iterable<ThreadId>,
       ) {
-        if (options.idleTimeoutMs !== undefined || !supportsLosslessIdleLoad(runtime))
-          return idleTimeout;
-        let delay = 0;
-        for (const threadId of threadIds) {
-          const guard = yield* idleGuard(threadId);
-          delay = Math.max(
-            delay,
-            providerIdleDelay({
-              settled: guard.settled === true && !guard.protected,
-              pinned: guard.pinned === true,
-              subagent: guard.subagent === true,
-              supportsLoad: true,
-            }),
-          );
-        }
-        return delay || idleTimeout;
+        const guards = yield* Effect.forEach(threadIds, (threadId) =>
+          idleGuard(threadId, runtime.providerSessionId),
+        );
+        return {
+          protected: guards.some((guard) => guard.protected),
+          delay:
+            canResume(runtime) && guards.length > 0 && guards.every((guard) => guard.resumable)
+              ? resumableTimeout
+              : idleTimeout,
+        };
       });
 
-      const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -1777,7 +1774,7 @@ export const layerWithOptions = (
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(options.idleTimeoutMs === undefined)),
+                  Effect.catchCause(() => Effect.succeed(true)),
                 )) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
@@ -1787,53 +1784,13 @@ export const layerWithOptions = (
                 ),
               ),
             );
-          const hardProtection =
-            options.idleTimeoutMs === undefined &&
-            Option.isSome(
-              yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
-                idleGuard(threadId).pipe(Effect.map((guard) => guard.protected)),
-              ),
-            );
-          if (hasPendingWork || hardProtection) {
-            const now = yield* Clock.currentTimeMillis;
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            if (
-              hardProtection ||
-              options.idleTimeoutMs === undefined ||
-              now - pinnedSinceMs < maxIdlePinMs
-            ) {
-              const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
-                const latestEntry = latest.get(key);
-                if (
-                  latestEntry === undefined ||
-                  latestEntry.busyTurns.size > 0 ||
-                  latestEntry.idleGeneration !== input.generation ||
-                  latestEntry.runtime !== probedRuntime
-                ) {
-                  return [false, latest] as const;
-                }
-                const updated = new Map(latest);
-                updated.set(key, { ...latestEntry, pinnedSinceMs });
-                return [true, updated] as const;
-              });
-              if (!shouldContinuePin) {
-                return;
-              }
-              yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
-                providerSessionId: input.providerSessionId,
-                pinnedForMs: now - pinnedSinceMs,
-              });
-              // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeout));
-              return yield* releaseIfStillIdle(input);
-            }
-            yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
-              providerSessionId: input.providerSessionId,
-              pinnedForMs: now - pinnedSinceMs,
-            });
+          const policy = yield* idlePolicy(probedRuntime, entry.attachedThreadIds);
+          if (hasPendingWork || policy.protected) {
+            // Rescheduling here would interrupt the current timer while it holds its own fiber.
+            yield* Effect.sleep(firstIdleCheck(probedRuntime));
+            return yield* releaseIfStillIdle(input);
           }
-          const idleDelay = yield* idleDelayForThreads(probedRuntime, entry.attachedThreadIds);
-          const remaining = input.idleSinceMs + idleDelay - (yield* Clock.currentTimeMillis);
+          const remaining = input.idleSinceMs + policy.delay - (yield* Clock.currentTimeMillis);
           if (remaining > 0) {
             yield* Effect.sleep(remaining);
             return yield* releaseIfStillIdle(input);
@@ -1857,6 +1814,10 @@ export const layerWithOptions = (
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            // A runless approval can finish persisting between the first idle check and removal.
+            keepIf: idlePolicy(probedRuntime, entry.attachedThreadIds).pipe(
+              Effect.map((policy) => policy.protected),
+            ),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -1865,6 +1826,11 @@ export const layerWithOptions = (
               }),
             ),
           );
+          const kept = (yield* Ref.get(sessions)).get(key);
+          if (kept?.runtime === probedRuntime && kept.idleGeneration === input.generation) {
+            yield* Effect.sleep(firstIdleCheck(probedRuntime));
+            return yield* releaseIfStillIdle(input);
+          }
         },
       );
 
@@ -1883,13 +1849,8 @@ export const layerWithOptions = (
           ),
         );
 
-      // Provider activity restarts the pin budget, so background work that keeps
-      // reporting progress (a long Claude workflow) is never cut off; only work
-      // that went silent for maxIdlePinMs is released. Progress events can be
-      // frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
         const current = yield* Ref.get(sessions);
@@ -1916,7 +1877,6 @@ export const layerWithOptions = (
             ...latestEntry,
             idleGeneration: generation,
             idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
           return updated;
         });
@@ -1924,15 +1884,6 @@ export const layerWithOptions = (
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
         withActivityError(providerSessionId, scheduleIdleReleaseInternal(providerSessionId));
-
-      const touchActivity = (
-        providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
-      ) =>
-        withActivityError(
-          providerSessionId,
-          scheduleIdleReleaseInternal(providerSessionId, options),
-        );
 
       const attachThread = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -2166,7 +2117,6 @@ export const layerWithOptions = (
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
-                pinnedSinceMs: null,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -2363,13 +2313,13 @@ export const layerWithOptions = (
                   ? false
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
-                      .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              const guarded =
-                options.idleTimeoutMs === undefined && (yield* idleGuard(input.threadId)).protected;
-              if (hasPendingWork || guarded) return { retryAfterMs: idleTimeout };
+                      .pipe(Effect.catchCause(() => Effect.succeed(true)));
+              const policy = yield* idlePolicy(entry.runtime, [input.threadId]);
+              if (hasPendingWork || policy.protected)
+                return { retryAfterMs: firstIdleCheck(entry.runtime) };
               if (input.idleSinceMs !== undefined) {
-                const delay = yield* idleDelayForThreads(entry.runtime, [input.threadId]);
-                const remaining = input.idleSinceMs + delay - (yield* Clock.currentTimeMillis);
+                const remaining =
+                  input.idleSinceMs + policy.delay - (yield* Clock.currentTimeMillis);
                 if (remaining > 0) return { retryAfterMs: remaining };
               }
               const child = yield* delegatedChildArchive(input.threadId);
@@ -3122,12 +3072,12 @@ export const layerWithOptions = (
                   ),
               }),
           steerTurn: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+            observeActivity(providerSessionId, scheduleIdleRelease(providerSessionId)).pipe(
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+            observeActivity(providerSessionId, scheduleIdleRelease(providerSessionId)).pipe(
               Effect.andThen(
                 runtime.interruptTurn(input).pipe(
                   Effect.timeoutOrElse({
@@ -3147,7 +3097,7 @@ export const layerWithOptions = (
               ),
             ),
           respondToRuntimeRequest: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+            observeActivity(providerSessionId, scheduleIdleRelease(providerSessionId)).pipe(
               Effect.andThen(
                 runtime
                   .respondToRuntimeRequest(input)
@@ -3446,7 +3396,7 @@ export const layerWithOptions = (
                   )
                 : metadataOnly
                   ? Effect.void
-                  : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
+                  : scheduleIdleRelease(entry.runtime.providerSessionId),
             ).pipe(
               Effect.andThen(armRetryStall),
               Effect.andThen(
@@ -3631,7 +3581,7 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
                 });
-                yield* touchActivity(input.providerSessionId);
+                yield* scheduleIdleRelease(input.providerSessionId);
                 return existing.exposedRuntime;
               }
 
@@ -3741,7 +3691,6 @@ export const layerWithOptions = (
                 idleGeneration: 0,
                 busyTurns: new Set(),
                 idleFiber: null,
-                pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
               };
               yield* Ref.update(sessions, (current) => {
@@ -3791,7 +3740,7 @@ export const layerWithOptions = (
             if (entry === undefined) {
               return Option.none<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
             }
-            yield* touchActivity(providerSessionId);
+            yield* scheduleIdleRelease(providerSessionId);
             return Option.some(entry.exposedRuntime);
           },
           (effect, providerSessionId) =>

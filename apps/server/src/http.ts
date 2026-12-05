@@ -308,6 +308,8 @@ function withVaryOrigin(
   );
 }
 
+const authDiagnosticHeaders = ["x-trace-id", "x-dpop-failure-reason"];
+
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -317,6 +319,7 @@ export const layerBrowserApiCors = Layer.unwrap(
     const wildcardCors = HttpMiddleware.cors({
       allowedMethods: browserApiCorsAllowedMethods,
       allowedHeaders: browserApiCorsAllowedHeaders,
+      exposedHeaders: authDiagnosticHeaders,
       maxAge: 600,
     });
     const devCors = devOrigin
@@ -325,6 +328,7 @@ export const layerBrowserApiCors = Layer.unwrap(
           credentials: true,
           allowedMethods: browserApiCorsAllowedMethods,
           allowedHeaders: browserApiCorsAllowedHeaders,
+          exposedHeaders: authDiagnosticHeaders,
           maxAge: 600,
         })
       : undefined;
@@ -367,25 +371,45 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
 
 export const authenticateRawRouteWithScope =
   /* Request instrumentation already owns the span; keep this helper in that context. */
-  Effect.fnUntraced(function* (scope: AuthEnvironmentScope) {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
-      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-        failEnvironmentAuthInvalid(
-          EnvironmentAuth.serverAuthCredentialReason(error),
-          EnvironmentAuth.serverAuthDpopFailureReason(error),
+  Effect.fnUntraced(
+    function* (scope: AuthEnvironmentScope) {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+        Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+          failEnvironmentAuthInvalid(
+            EnvironmentAuth.serverAuthCredentialReason(error),
+            EnvironmentAuth.serverAuthDpopFailureReason(error),
+          ),
         ),
-      ),
-      Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-        failEnvironmentInternal("internal_error", error),
-      ),
-    );
-    if (!session.scopes.includes(scope)) {
-      return yield* failEnvironmentScopeRequired(scope);
-    }
-    return session;
-  });
+        Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+          failEnvironmentInternal("internal_error", error),
+        ),
+      );
+      if (!session.scopes.includes(scope)) {
+        return yield* failEnvironmentScopeRequired(scope);
+      }
+      return session;
+    },
+    Effect.tapError((error) => {
+      if (
+        error._tag !== "EnvironmentAuthInvalidError" &&
+        error._tag !== "EnvironmentScopeRequiredError"
+      )
+        return Effect.void;
+      // Custom routes keep their own error bodies. Attach only public, typed diagnostics.
+      return HttpEffect.appendPreResponseHandler((_request, response) =>
+        Effect.succeed(
+          HttpServerResponse.setHeaders(response, {
+            "x-trace-id": error.traceId,
+            ...(error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason
+              ? { "x-dpop-failure-reason": error.dpopFailureReason }
+              : {}),
+          }),
+        ),
+      );
+    }),
+  );
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   EnvironmentHttpApi,

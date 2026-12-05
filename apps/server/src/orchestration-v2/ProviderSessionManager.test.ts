@@ -27,6 +27,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -472,6 +473,7 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly canResumeAfterRestart?: boolean;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -567,6 +569,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: ProviderInstanceId.make("codex"),
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          ...(options.canResumeAfterRestart === undefined
+            ? {}
+            : { canResumeAfterRestart: options.canResumeAfterRestart }),
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -651,8 +656,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly canResumeAfterRestart?: boolean;
   readonly idleTimeoutMs?: number;
-  readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -712,6 +717,9 @@ function layerTest(input: {
               : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.canResumeAfterRestart === undefined
+        ? {}
+        : { canResumeAfterRestart: input.canResumeAfterRestart }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -775,10 +783,9 @@ function layerTest(input: {
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
-    ProviderSessionManager.layerWithOptions({
-      ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
-      ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
-    }).pipe(
+    ProviderSessionManager.layerWithOptions(
+      input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs },
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           (input.registryLayer ?? layerRegistry).pipe(
@@ -4301,6 +4308,11 @@ it.effect("ProviderSessionManagerV2 marks pending runtime requests non-live on r
         modelSelection,
         runtimePolicy,
       });
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(
+        yield* manager.isLive(providerSessionId),
+        "a pending approval keeps the runtime alive",
+      );
       yield* manager.release({
         providerSessionId,
         reason: "runtime_error",
@@ -6422,13 +6434,75 @@ it("protects all idle session exemptions independently", () => {
   }
 });
 
-it("shortens idle retention only for settled, unpinned and loadable sessions", () => {
-  const base = { settled: true, pinned: false, supportsLoad: true, subagent: false };
-  expect(ProviderSessionManager.providerIdleDelay(base)).toBe(600_000);
-  expect(ProviderSessionManager.providerIdleDelay({ ...base, subagent: true })).toBe(300_000);
-  expect(ProviderSessionManager.providerIdleDelay({ ...base, pinned: true })).toBe(1_800_000);
-  expect(ProviderSessionManager.providerIdleDelay({ ...base, settled: false })).toBe(1_800_000);
-  expect(ProviderSessionManager.providerIdleDelay({ ...base, supportsLoad: false })).toBe(
-    1_800_000,
-  );
-});
+it.effect.each([
+  { restart: true, native: false, timeout: "1250", expected: 1250 },
+  { restart: false, native: true, timeout: "1250", expected: 1_800_000 },
+  { restart: true, native: false, timeout: "", expected: 180_000 },
+])(
+  "applies the restart capability ($restart) and restores the saved native thread after $expected ms",
+  ({ restart, native, timeout, expected }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("recover-idle-session");
+        const now = yield* DateTime.now;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          now,
+          providerSessionId,
+        });
+        yield* sink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              occurredAt: now,
+              threadId,
+              payload: providerThread,
+            },
+          ],
+        });
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        yield* manager.open(open);
+        yield* TestClock.adjust(expected - 1);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust(1);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        if (restart) {
+          const reopened = yield* manager.open(open);
+          yield* reopened.resumeThread({ ...open, providerThread });
+          const after = yield* Ref.get(state);
+          assert.equal(after.openCount, 2);
+          assert.equal(after.resumeCount, 1);
+        }
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            canResumeAfterRestart: restart,
+            capabilities: {
+              ...CodexCapabilities,
+              turns: { ...CodexCapabilities.turns, supportsNativeResume: native },
+            },
+          }).pipe(
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: timeout ? { GLIMMER_PROVIDER_IDLE_TIMEOUT_MS: timeout } : {},
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
+);

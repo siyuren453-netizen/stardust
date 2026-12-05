@@ -1,0 +1,221 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { HttpRouter } from "effect/http";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import migration from "../persistence/Migrations/123_GroupRooms.ts";
+import * as BodyLimit from "./customJsonBodyLimit.ts";
+import * as GroupRoomsRoute from "./groupRoomsRoute.ts";
+import * as GroupRooms from "./groupRoomsService.ts";
+
+const url = "http://localhost/api/custom/group-rooms";
+async function readSaved(response: Response) {
+  expect(response.status).toBe(200);
+  return (await response.json()) as {
+    ok: boolean;
+    version: number;
+    updatedAt: string;
+    rooms: unknown[];
+  };
+}
+const rooms = [
+  {
+    id: "r1",
+    title: "讨论",
+    participants: [{ name: "甲" }],
+    messages: [{ text: "消息" }],
+    extra: { mode: "any" },
+  },
+];
+const auth = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+  authenticateHttpRequest: (request) => {
+    const role = request.headers["x-test-role"];
+    if (!role) return Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError());
+    if (role === "proof")
+      return Effect.fail(
+        new EnvironmentAuth.ServerAuthInvalidCredentialError({
+          dpopFailureReason: "replay",
+          diagnostic: "private-test-diagnostic",
+        }),
+      );
+    return Effect.succeed({
+      sessionId: AuthSessionId.make("group-rooms-test"),
+      subject: "test",
+      method: "bearer-access-token",
+      scopes:
+        role === "write"
+          ? [AuthOrchestrationOperateScope]
+          : role === "read"
+            ? [AuthOrchestrationReadScope]
+            : [],
+    });
+  },
+});
+
+const open = Effect.fn("GroupRoomsTest.open")(function* (filename = ":memory:", initialize = true) {
+  const db = NodeSqliteClient.layer({ filename });
+  const storage = initialize ? Layer.effectDiscard(migration).pipe(Layer.provideMerge(db)) : db;
+  const services = Layer.merge(auth, GroupRooms.layer.pipe(Layer.provide(storage)));
+  const app = HttpRouter.toWebHandler(
+    GroupRoomsRoute.layer.pipe(Layer.provide(BodyLimit.layer), HttpRouter.provideRequest(services)),
+    { disableLogger: true },
+  );
+  yield* Effect.addFinalizer(() => Effect.promise(app.dispose));
+  return (method: "GET" | "PUT", role = "", body?: unknown, path = "") =>
+    Effect.promise(() =>
+      app.handler(
+        new Request(url + path, {
+          method,
+          headers: { "x-test-role": role, "content-type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      ),
+    );
+});
+
+it.effect("keeps route-specific auth responses and returns only public diagnostics", () =>
+  Effect.gen(function* () {
+    const send = yield* open();
+    for (const route of ["", "/events"]) {
+      expect((yield* send("GET", "", undefined, route)).status).toBe(401);
+      expect((yield* send("GET", "write", undefined, route)).status).toBe(403);
+    }
+    const invalid = yield* send("PUT", "proof", { rooms });
+    expect(invalid.status).toBe(401);
+    expect(invalid.headers.get("x-dpop-failure-reason")).toBe("replay");
+    expect(invalid.headers.get("x-trace-id")).toBeTruthy();
+    expect(
+      JSON.stringify([...invalid.headers]) + (yield* Effect.promise(() => invalid.text())),
+    ).not.toContain("private-test-diagnostic");
+    const forbidden = yield* send("PUT", "read", { rooms });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.get("x-trace-id")).toBeTruthy();
+    expect(forbidden.headers.has("x-dpop-failure-reason")).toBe(false);
+  }),
+);
+
+it.effect("validates room shape, count, version and the 1 MiB JSON limit before saving", () =>
+  Effect.gen(function* () {
+    const send = yield* open();
+    for (const invalid of [
+      null,
+      {},
+      { rooms: {} },
+      { rooms: Array(101).fill(rooms[0]) },
+      ...[
+        [],
+        null,
+        {},
+        { id: " ", title: "ok" },
+        { id: "a".repeat(129), title: "" },
+        { id: "r", title: 2 },
+        { id: "r", title: "a".repeat(201) },
+      ].map((room) => ({ rooms: [room] })),
+      ...[-1, 1.5, null, "1"].map((expectedVersion) => ({ expectedVersion, rooms })),
+    ]) {
+      expect((yield* send("PUT", "write", invalid)).status).toBe(400);
+    }
+    expect(
+      (yield* send("PUT", "write", { rooms: [{ ...rooms[0], text: "x".repeat(1024 * 1024) }] }))
+        .status,
+    ).toBe(413);
+    const initial = yield* send("GET", "read");
+    expect(initial.headers.get("cache-control")).toBe("no-store");
+    expect(yield* Effect.promise(() => initial.json())).toMatchObject({
+      ok: true,
+      version: 0,
+      rooms: [],
+    });
+  }),
+);
+
+it.effect(
+  "serializes concurrent edits and returns the winner's complete snapshot after restart",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const file = path.join(yield* fs.makeTempDirectoryScoped(), "rooms.sqlite");
+      const winner = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const send = yield* open(file);
+          const responses = yield* Effect.forEach(
+            [rooms, [{ ...rooms[0], title: "另一台设备" }]],
+            (value) => send("PUT", "write", { expectedVersion: 0, rooms: value }),
+            { concurrency: "unbounded" },
+          );
+          expect(responses.map((r) => r.status).toSorted()).toEqual([200, 409]);
+          const success = yield* Effect.promise(() =>
+            readSaved(responses.find((r) => r.status === 200)!),
+          );
+          const conflict = yield* Effect.promise(() =>
+            responses.find((r) => r.status === 409)!.json(),
+          );
+          const { ok, ...snapshot } = success;
+          expect(ok).toBe(true);
+          expect(snapshot).toMatchObject({
+            version: 1,
+            updatedAt: expect.any(String),
+            rooms: [
+              {
+                id: "r1",
+                extra: { mode: "any" },
+                participants: rooms[0]!.participants,
+                messages: rooms[0]!.messages,
+              },
+            ],
+          });
+          expect(conflict).toEqual({
+            ok: false,
+            errorCode: "version_conflict",
+            error: "群聊数据已在其他设备更新，请刷新后重试。",
+            snapshot,
+          });
+          return success;
+        }),
+      );
+      const send = yield* open(file, false);
+      const recovered = yield* send("GET", "read");
+      expect(yield* Effect.promise(() => recovered.json())).toEqual(winner);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "starts every SSE connection with the current snapshot and broadcasts committed updates",
+  () =>
+    Effect.gen(function* () {
+      const send = yield* open();
+      const connect = Effect.gen(function* () {
+        const response = yield* send("GET", "read", undefined, "/events");
+        expect(response.headers.get("content-type")).toContain("text/event-stream");
+        expect(response.headers.get("cache-control")).toBe("no-cache, no-transform");
+        expect(response.headers.get("x-accel-buffering")).toBe("no");
+        const reader = response.body!.getReader();
+        yield* Effect.addFinalizer(() => Effect.promise(() => reader.cancel()));
+        return Effect.promise(async () => {
+          const frame = new TextDecoder().decode((await reader.read()).value);
+          expect(frame).toMatch(/^event: snapshot\ndata: .+\n\n$/u);
+          return JSON.parse(frame.slice("event: snapshot\ndata: ".length));
+        });
+      });
+      const desktop = yield* connect;
+      const phone = yield* connect;
+      expect(yield* desktop).toMatchObject({ version: 0, rooms: [] });
+      expect(yield* phone).toMatchObject({ version: 0, rooms: [] });
+      const saved = yield* send("PUT", "write", { rooms });
+      const { ok, ...snapshot } = yield* Effect.promise(() => readSaved(saved));
+      expect(ok).toBe(true);
+      expect(yield* desktop).toEqual(snapshot);
+      expect(yield* phone).toEqual(snapshot);
+      expect(yield* yield* connect).toEqual(snapshot);
+    }),
+);

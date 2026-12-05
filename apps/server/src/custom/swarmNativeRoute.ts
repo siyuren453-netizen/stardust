@@ -33,6 +33,8 @@ const SIDECAR_START_TIMEOUT_MS = 20_000;
 const SIDECAR_REQUEST_TIMEOUT_MS = 15_000;
 const SIDECAR_EXIT_WAIT_MS = 3_000;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const MAX_PROXY_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_BUFFERED_RESPONSES = 4;
 const MAX_FRAME_PATH_CHARS = 4096;
 const ROOT_KEY_RE = /^[0-9a-f]{16}$/;
 const LISTENING_RE = /\[sidecar\] listening on 127\.0\.0\.1:(\d+)/;
@@ -342,14 +344,37 @@ function requestLoopback(
         timeout: SIDECAR_REQUEST_TIMEOUT_MS,
       },
       (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let buffer = Buffer.alloc(0);
+        let bytes = 0;
+        response.on("data", (chunk: Buffer) => {
+          const needed = bytes + chunk.length;
+          if (needed > MAX_PROXY_RESPONSE_BYTES) {
+            resolve({
+              status: 502,
+              contentType: "text/plain",
+              bytes: Buffer.from("Swarm response too large."),
+            });
+            response.destroy();
+            return;
+          }
+          if (needed > buffer.length) {
+            const capacity = Math.min(
+              MAX_PROXY_RESPONSE_BYTES,
+              Math.max(needed, buffer.length * 2),
+            );
+            const next = Buffer.allocUnsafe(capacity);
+            buffer.copy(next, 0, 0, bytes);
+            buffer = next;
+          }
+          chunk.copy(buffer, bytes);
+          bytes = needed;
+        });
         response.on("error", reject);
         response.on("end", () =>
           resolve({
             status: response.statusCode ?? 502,
             contentType: response.headers["content-type"] ?? "application/json",
-            bytes: Buffer.concat(chunks),
+            bytes: buffer.subarray(0, bytes),
           }),
         );
       },
@@ -405,6 +430,7 @@ function makeSwarmNativeSidecarManager(options?: {
   const execPath = options?.execPath ?? process.execPath;
   const idleMs = options?.idleMs ?? DEFAULT_IDLE_MS;
   const running = new Map<string, RunningSidecar>();
+  let bufferedResponses = 0;
   let loaderUrl: string | null = null;
 
   const discard = (rootKey: string) => {
@@ -495,12 +521,22 @@ function makeSwarmNativeSidecarManager(options?: {
   return {
     ensure,
     request: async (root, nowMs, pathWithQuery) => {
-      const sidecar = await ensure(root, nowMs);
+      if (bufferedResponses >= MAX_BUFFERED_RESPONSES) {
+        return {
+          status: 503,
+          contentType: "text/plain",
+          bytes: Buffer.from("Swarm proxy is busy."),
+        };
+      }
+      bufferedResponses++;
       try {
+        const sidecar = await ensure(root, nowMs);
         return await requestLoopback(sidecar.port, pathWithQuery, sidecar.uiToken);
       } catch (cause) {
         discard(root.rootKey);
         throw cause;
+      } finally {
+        bufferedResponses--;
       }
     },
     discard,

@@ -126,6 +126,8 @@ import * as CustomApiBridgeRoute from "./custom/customApiBridgeRoute.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
 import * as FileTransferService from "./custom/fileTransferService.ts";
+import * as GroupRoomsRoute from "./custom/groupRoomsRoute.ts";
+import * as GroupRoomsService from "./custom/groupRoomsService.ts";
 import * as HeavyLoadQueueRoute from "./custom/heavyLoadQueueRoute.ts";
 import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
 import * as PeerThreadDispatchRoute from "./custom/peerThreadDispatchRoute.ts";
@@ -924,6 +926,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase
     Layer.provideMerge(BarkPushService.layer),
     Layer.provideMerge(BuildProgressService.layer),
     Layer.provideMerge(FileTransferService.layer),
+    Layer.provideMerge(GroupRoomsService.layer),
     Layer.provideMerge(HeavyLoadQueueService.layer),
     Layer.provideMerge(PersonalSyncService.layer),
     Layer.provideMerge(SystemMetricsService.layer),
@@ -1005,6 +1008,7 @@ const layerMakeRoutes = Layer.mergeAll(
       BarkPushRoute.layerBarkPushRoute,
       BuildProgressRoute.layer,
       FileTransferRoute.layerFileTransferRoute,
+      GroupRoomsRoute.layer,
       HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
       PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
       PersonalSyncRoute.layerPersonalSyncRoute,
