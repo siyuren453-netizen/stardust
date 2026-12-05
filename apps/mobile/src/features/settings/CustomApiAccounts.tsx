@@ -175,7 +175,8 @@ export function CustomApiAccountsSection({
     setBridging(sourceInstanceId);
     setError(null);
     setBridgeNotice(null);
-    try {
+    // React Compiler cannot lower try/finally without catch; Promise#finally keeps this component compiled.
+    const bridge = async () => {
       const result = await bridgeCustomApiToAgent({ connection, sourceInstanceId, targetDriver });
       if (!result.ok) {
         setError(result.error);
@@ -188,10 +189,11 @@ export function CustomApiAccountsSection({
           input: { instanceId: result.instanceId },
         }).catch(() => undefined);
       }
-    } finally {
+    };
+    await bridge().finally(() => {
       bridgePending.current = false;
       setBridging(null);
-    }
+    });
   };
 
   const summaries = listCustomApiInstanceSummaries({

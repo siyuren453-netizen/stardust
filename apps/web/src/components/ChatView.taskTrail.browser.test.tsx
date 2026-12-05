@@ -103,21 +103,21 @@ it.each([
   );
   await router.load();
   await using app = await render(<AppRoot router={router} />, { router: false });
-  const waiting = page.getByText(`等待中 · ${title}`, { exact: true });
+  const subagents = page.getByRole("region", { name: "当前子智能体" });
+  const delegated = subagents.getByText(title, { exact: true });
   const capsule = page.getByRole("button", { name: `委派 ${title} · 已完成 6 项调用` });
-  await expect.element(waiting).toBeVisible();
+  await expect.element(delegated).toBeVisible();
   await expect.element(capsule).toBeVisible();
   using _theme = { [Symbol.dispose]: () => refreshTheme() };
-  const row = waiting.element().closest("[data-thread-now-line]")!;
+  const bar = subagents.element();
   const plan = capsule.element().closest("[data-plan-capsule]")!;
   const composer = app.container.querySelector("[data-chat-composer-form]")!;
   function expectClearance() {
-    const rowBox = row.getBoundingClientRect();
+    const barBox = bar.getBoundingClientRect();
     const planBox = plan.getBoundingClientRect();
     const composerTop = composer.getBoundingClientRect().top;
-    expect(rowBox.bottom).toBeLessThanOrEqual(planBox.top);
-    expect(planBox.bottom).toBeLessThan(composerTop);
-    expect(rowBox.bottom).toBeLessThan(composerTop);
+    expect(planBox.bottom).toBeLessThanOrEqual(barBox.top);
+    expect(barBox.bottom).toBeLessThanOrEqual(composerTop);
   }
   for (const appearance of ["light", "dark"] as const) {
     document.documentElement.classList.toggle("dark", appearance === "dark");
@@ -133,12 +133,9 @@ it.each([
   if (width === 1440) {
     const clipped = capsule.element().querySelector<HTMLElement>(".plan-title-in")!;
     expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
-    const waitingTitle = waiting.element();
-    expect(waitingTitle.scrollWidth).toBeGreaterThan(waitingTitle.clientWidth);
-    await userEvent.hover(waiting);
-    await expect
-      .element(page.getByRole("tooltip"), { timeout: 2500 })
-      .toHaveTextContent(`等待中 · ${title}`);
+    const delegatedTitle = delegated.element();
+    expect(delegatedTitle.scrollWidth).toBeGreaterThan(delegatedTitle.clientWidth);
+    await expect.element(subagents.getByRole("button", { name: `进入 ${title}` })).toBeVisible();
     await userEvent.hover(capsule);
     await expect
       .element(page.getByRole("tooltip"), { timeout: 2500 })
