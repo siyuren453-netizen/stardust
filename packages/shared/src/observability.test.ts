@@ -511,11 +511,12 @@ describe("observability", () => {
             },
           }),
         });
-        const url = "/ws?wsTicket=ticket-secret&dpop=proof-secret&clientSurface=web";
+        const url =
+          "wss://user:private-pass@host/ws?wsTicket=ticket-secret&dpop=proof-secret&clientSurface=web&api_key=private-key";
 
         yield* Effect.annotateCurrentSpan({
-          "url.full": `http://127.0.0.1:3773${url}`,
-          "url.query": url.slice(4),
+          "url.full": url,
+          "url.query": new URL(url).search.slice(1),
         }).pipe(
           Effect.withSpan("GET", { kind: "server" }),
           Effect.provideService(Tracer.Tracer, tracer),
@@ -544,6 +545,7 @@ describe("observability", () => {
           assert.notInclude(text, "ticket-secret");
           assert.notInclude(text, "proof-secret");
         }
+        assert.notInclude(written, "private-");
         assert.include(written, "wsTicket=<redacted>&dpop=<redacted>&clientSurface=web");
         assert.include(exported.join("\n"), "effect.cause");
       }),

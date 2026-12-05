@@ -73,3 +73,33 @@ it("uses real per-type tokens once across duplicate sources, retaining true zero
   });
   expect(modelBarGeometry(90).width / modelBarGeometry(90).step).toBeCloseTo(0.78);
 });
+it("groups period buckets in one pass with the same totals as filtering each period", () => {
+  const environments = [
+    ...analysisFixture(),
+    { ...analysisFixture()[0]!, environmentId: EnvironmentId.make("unanswered"), summary: null },
+  ];
+  const periods = [analysisHours[1]!, "2026-11-16T15:52:00.000Z", analysisHours[0]!];
+  const filteredEachPeriod = periods.map((period) =>
+    mergeUsageEnvironments(
+      environments.map((environment) =>
+        environment.summary
+          ? {
+              ...environment,
+              summary: {
+                ...environment.summary,
+                buckets: environment.summary.buckets.filter(
+                  (bucket) => bucket.hourStart === period,
+                ),
+                projectTotals: [],
+              },
+            }
+          : environment,
+      ),
+    ),
+  );
+  expect(tokenPeriodTotals(environments, periods, true)).toEqual(filteredEachPeriod);
+  const days = ["2026-11-16", "2026-11-17"];
+  expect(tokenPeriodTotals(environments, days, false).map((row) => row.totalTokens)).toEqual([
+    5800, 0,
+  ]);
+});

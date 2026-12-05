@@ -95,6 +95,8 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const MAX_HOURLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
+// Switching back to a window within this span reuses its saved answer without rescanning.
+const PROVISIONAL_SUMMARY_TTL_MS = 20_000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
@@ -647,6 +649,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
             return removeSupersededCacheFiles;
           }),
         ),
+        Effect.andThen(Effect.sync(() => fileCacheVersion++)),
         Effect.catchCause(() =>
           Effect.sync(() => {
             cacheDirty = true;
@@ -1401,6 +1404,12 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
   });
 
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
+  // Provisional answers only: an exact read must stat transcripts to see what changed on disk.
+  const recentProvisional = new Map<
+    string,
+    { readonly summary: UsageSummary; readonly cachedAtMs: number; readonly version: number }
+  >();
+  let fileCacheVersion = 0;
 
   const scanKey = (
     input: UsageSummaryInput,
@@ -1429,6 +1438,15 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
     const settings = yield* readSettings;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
     const key = scanKey(input, settings, provisional);
+    const cached = provisional ? recentProvisional.get(key) : undefined;
+    if (
+      cached !== undefined &&
+      !cacheDirty &&
+      cached.version === fileCacheVersion &&
+      (yield* Clock.currentTimeMillis) - cached.cachedAtMs < PROVISIONAL_SUMMARY_TTL_MS
+    ) {
+      return cached.summary;
+    }
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -1451,7 +1469,17 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
         return created;
       }),
     );
-    return yield* Deferred.await(deferred);
+    const summary = yield* Deferred.await(deferred);
+    if (provisional && summary.sources.some((source) => source.refreshing === true)) {
+      const cachedAtMs = yield* Clock.currentTimeMillis;
+      for (const [cachedKey, entry] of recentProvisional) {
+        if (cachedAtMs - entry.cachedAtMs >= PROVISIONAL_SUMMARY_TTL_MS) {
+          recentProvisional.delete(cachedKey);
+        }
+      }
+      recentProvisional.set(key, { summary, cachedAtMs, version: fileCacheVersion });
+    }
+    return summary;
   });
 
   const modelRates = Effect.fn("UsageService.modelRates")(function* (models: readonly string[]) {

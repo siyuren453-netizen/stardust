@@ -188,6 +188,12 @@ export function makeAntigravityAcpAdapterFlavor(
           rootSessionId: sessionId,
         }).pipe(
           Effect.flatMap((members) => {
+            const runningIds = new Set(
+              members.filter((member) => member.running).map((member) => member.primaryTaskId),
+            );
+            for (const taskId of announcedSwarmTaskIds) {
+              if (!runningIds.has(taskId)) announcedSwarmTaskIds.delete(taskId);
+            }
             const toAnnounce = members.filter(
               (member) => member.running && !announcedSwarmTaskIds.has(member.primaryTaskId),
             );

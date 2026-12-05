@@ -1,4 +1,8 @@
-import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  USAGE_CONTRACT_VERSION,
+  type UsageProviderKind,
+  type UsageSummary,
+} from "@t3tools/contracts";
 import { mergeUsage, type EnvironmentUsage } from "@t3tools/shared/usageMerge";
 import type { EnvironmentUsageStatus } from "../../state/usage";
 import { usageSeries } from "./usageProviders";
@@ -48,17 +52,28 @@ export function tokenPeriodTotals(
   periods: readonly string[],
   hourly: boolean,
 ) {
+  const periodSet = new Set(periods);
+  const bucketsByEnvironment = environments.map(
+    () => new Map<string, UsageSummary["buckets"][number][]>(),
+  );
+  for (const [environmentIndex, environment] of environments.entries()) {
+    for (const bucket of environment.summary?.buckets ?? []) {
+      const period = hourly ? bucket.hourStart : bucket.day;
+      if (period === undefined || !periodSet.has(period)) continue;
+      const buckets = bucketsByEnvironment[environmentIndex]!.get(period) ?? [];
+      buckets.push(bucket);
+      bucketsByEnvironment[environmentIndex]!.set(period, buckets);
+    }
+  }
   return periods.map((period) =>
     mergeUsageEnvironments(
-      environments.map((environment) =>
+      environments.map((environment, environmentIndex) =>
         environment.summary
           ? {
               ...environment,
               summary: {
                 ...environment.summary,
-                buckets: environment.summary.buckets.filter((bucket) =>
-                  hourly ? bucket.hourStart === period : bucket.day === period,
-                ),
+                buckets: bucketsByEnvironment[environmentIndex]!.get(period) ?? [],
                 projectTotals: [],
               },
             }

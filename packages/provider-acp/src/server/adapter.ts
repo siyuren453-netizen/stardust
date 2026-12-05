@@ -1788,6 +1788,7 @@ interface ActiveAcpTurn {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly startedAt: DateTime.Utc;
+  model?: string | undefined;
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
   readonly outgoingPrompt?: ReadonlyArray<EffectAcpSchema.ContentBlock> | undefined;
@@ -2727,6 +2728,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
+        const activeModel = yield* Ref.make<string | undefined>(undefined);
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
@@ -3226,6 +3228,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
           Effect.void;
         let refreshModelSwitchCapability: Effect.Effect<void> = Effect.void;
+        let refreshActiveModel: (
+          configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+        ) => Effect.Effect<void> = () => Effect.void;
         let reportStartupPhase: (phase: string | undefined) => Effect.Effect<void> = () =>
           Effect.void;
         // openSession configures the session itself; a late setup that lands
@@ -3275,7 +3280,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? notePromptProgress()
               : Effect.void,
           );
-        const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
+        const handleRuntimeTerminationAtGeneration = (
+          runtimeGeneration: number,
+          error: EffectAcpErrors.AcpError,
+        ) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
@@ -3284,14 +3292,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 // An open prompt fails with its transport. A turn held open for a running tool
                 // has no prompt, so nothing else ends it.
                 const held = yield* Ref.get(activeTurn);
-                if (
-                  flavor.toolOutlivesPrompt === undefined ||
-                  held === null ||
-                  !held.promptSettled ||
-                  held.finalized ||
-                  !hasDeferredBackgroundWork(held)
-                )
-                  return;
+                if (held === null || !held.promptSettled || held.finalized) return;
                 for (const tool of held.tools.values()) {
                   const status = toolStatus(tool.status);
                   if (status === "pending" || status === "running" || status === "waiting") {
@@ -3301,7 +3302,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* finalizeTurn(
                   held,
                   "failed",
-                  makeProviderFailure({ class: "transport_error" }),
+                  makeProviderFailure({ cause: error, class: "transport_error" }),
                 );
                 return;
               }
@@ -3332,7 +3333,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* finalizeTurn(
                   context,
                   "failed",
-                  makeProviderFailure({ class: "transport_error" }),
+                  makeProviderFailure({ cause: error, class: "transport_error" }),
                 );
               }
             }),
@@ -3357,8 +3358,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           agentRequests: Set<string>,
           mcpContext: AcpMcpContext,
           resumeSessionId?: string,
-          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
-            handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = (error) =>
+            handleRuntimeTerminationAtGeneration(runtimeGeneration, error),
         ): AcpAdapterV2RuntimeInput => {
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -5329,7 +5330,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const candidates = [...context.subagents.values()].filter(
             (subagent) =>
               acpSubagentStatusBlocksTurnSettlement(subagent.task.status) ||
-              subagent.task.status === "idle",
+              subagent.task.status === "idle" ||
+              acpSubagentStatusIsTerminal(subagent.task.status),
           );
           if (candidates.length === 0) return;
           const work = yield* flavor.readDetachedSubagentWork({
@@ -5339,7 +5341,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (context.finalized) return;
           for (const subagent of candidates) {
             const id = nativeTaskId(subagent);
-            const revived = subagent.task.status === "idle" && work.revived.includes(id);
+            const revived = work.revived.includes(id);
             if (
               !revived &&
               (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status) ||
@@ -8068,6 +8070,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* publishSessionConfiguration(runtime);
               }
+              // The runtime still holds its config while this handler runs; read the update itself.
+              if (notification.update.sessionUpdate === "config_option_update") {
+                yield* refreshActiveModel(notification.update.configOptions);
+              }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
               // Turn projection misses compactions that finish while idle or after settlement.
               if (
@@ -8219,7 +8225,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 handlerGeneration,
                 Effect.andThen(
                   event._tag === "ConfigOptionsUpdated"
-                    ? refreshModelSwitchCapability
+                    ? Effect.andThen(
+                        refreshModelSwitchCapability,
+                        refreshActiveModel(event.configOptions),
+                      )
                     : event._tag === "SessionSetupAdopted"
                       ? Effect.suspend(() => {
                           const adopt = adoptLateSessionSetup(
@@ -8787,7 +8796,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               candidateLifecycle,
               (current): readonly [Effect.Effect<void>, CandidateLifecycle] => {
                 if (current._tag === "Committed") {
-                  return [handleRuntimeTerminationAtGeneration(replacementGeneration), current];
+                  return [
+                    handleRuntimeTerminationAtGeneration(replacementGeneration, error),
+                    current,
+                  ];
                 }
                 return [
                   Effect.void,
@@ -9164,6 +9176,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           const configOptions = yield* runtime.getConfigOptions;
+          yield* Ref.set(
+            activeModel,
+            appliedModel ??
+              findModelConfigOption(configOptions)?.currentValue ??
+              (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models?.currentModelId,
+          );
           // A picked mode applies only when the flavor places it within the bound; an unknown mode
           // could be the agent's own skip-approval mode. Modes known to be permission levels are
           // also bounded by the thread's runtime mode, so model options cannot widen it.
@@ -9453,6 +9471,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(context.model === undefined ? {} : { model: context.model }),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -9465,6 +9484,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   flavor.geminiPromptUsage,
                 ),
               }),
+        });
+
+        refreshActiveModel = Effect.fnUntraced(function* (configOptions) {
+          const model = findModelConfigOption(configOptions)?.currentValue;
+          if (model === undefined) return;
+          yield* Ref.set(activeModel, model);
+          const context = yield* Ref.get(activeTurn);
+          if (context === null || context.finalized || context.model === model) return;
+          context.model = model;
+          yield* emitProviderEvent({
+            type: "provider_turn.updated",
+            driver,
+            threadId: context.input.threadId,
+            providerTurn: providerTurnPayload(context, "running", null),
+          });
         });
 
         const terminalizeOpenRunOwnedItems = Effect.fnUntraced(function* (
@@ -10609,6 +10643,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               nativeThreadId: requestedSessionId,
               nativeTurnId,
               startedAt,
+              model: yield* Ref.get(activeModel),
               completed,
               itemOrdinals: new Map(),
               outgoingPrompt:

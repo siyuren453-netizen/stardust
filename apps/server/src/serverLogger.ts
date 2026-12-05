@@ -1,10 +1,9 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SharedObservability from "@t3tools/shared/observability";
-import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Redactable from "effect/Redactable";
 import * as References from "effect/References";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpLogger from "effect/observability/OtlpLogger";
@@ -12,42 +11,27 @@ import * as OtlpLogger from "effect/observability/OtlpLogger";
 import * as ServerConfig from "./config.ts";
 import * as OtlpExportFailures from "./observability/OtlpExportFailures.ts";
 
-// HTTP errors logged with --log-ws-events carry the request URL and its connection ticket.
 const redactingCredentials = <Output>(logger: Logger.Logger<unknown, Output>) =>
-  Logger.make<unknown, Output>((options) =>
-    logger.log({ ...options, cause: SharedObservability.redactCauseCredentials(options.cause) }),
-  );
-
-// consolePretty collapses Cause fields via util.inspect; render them with Cause.pretty like standalone arguments.
-const consolePretty = (): Logger.Logger<unknown, void> => {
-  const pretty = redactingCredentials(Logger.consolePretty());
-  return Logger.make((options) =>
-    pretty.log({
+  Logger.make<unknown, Output>((options) => {
+    const annotations = options.fiber.getRef(References.CurrentLogAnnotations);
+    const safeAnnotations = SharedObservability.redactLogValue(annotations) as typeof annotations;
+    const redacted = {
       ...options,
-      message: Array.isArray(options.message)
-        ? options.message.map(prettyCauseFields)
-        : prettyCauseFields(options.message),
-    }),
-  );
-};
-
-function prettyCauseFields(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return value;
-  // A message with its own redaction hook already decides how it prints.
-  if (Redactable.isRedactable(value)) return value;
-  // Copy descriptors to preserve symbols without invoking getters.
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  let changed = false;
-  for (const descriptor of Object.values(descriptors)) {
-    if ("value" in descriptor && Cause.isCause(descriptor.value)) {
-      descriptor.value = Cause.pretty(descriptor.value);
-      changed = true;
+      message: SharedObservability.redactLogValue(options.message),
+      cause: SharedObservability.redactCauseCredentials(options.cause),
+    };
+    if (annotations === safeAnnotations) return logger.log(redacted);
+    // Effect reads annotations synchronously from the fiber inside each logger.
+    const context = options.fiber.context;
+    options.fiber.setContext(
+      Context.add(context, References.CurrentLogAnnotations, safeAnnotations),
+    );
+    try {
+      return logger.log(redacted);
+    } finally {
+      options.fiber.setContext(context);
     }
-  }
-  return changed ? Object.create(prototype, descriptors) : value;
-}
+  });
 
 export const layer = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -69,8 +53,8 @@ export const layer = Effect.gen(function* () {
   // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
   const layerLogger = Logger.layer(
     otlpLogger === undefined
-      ? [consolePretty(), Logger.tracerLogger]
-      : [consolePretty(), otlpLogger],
+      ? [redactingCredentials(Logger.consolePretty()), redactingCredentials(Logger.tracerLogger)]
+      : [redactingCredentials(Logger.consolePretty()), otlpLogger],
     { mergeWithExisting: false },
   ).pipe(
     Layer.provide(OtlpExporter.layerFlusher),

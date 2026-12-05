@@ -197,6 +197,32 @@ describe("ServerLoggerLive", () => {
     }),
   );
 
+  it.effect("redacts nested messages and fiber annotations in logs and trace events", () =>
+    Effect.gen(function* () {
+      const program = Effect.logWarning("request", {
+        nested: [
+          {
+            authorization: "private-header",
+            cause: Cause.fail("https://u:private-pass@host/path"),
+          },
+        ],
+        path: "https://host/path?view=public",
+      }).pipe(Effect.annotateLogs({ token: "private-annotation" }));
+      const { requests } = yield* logInSpanThrough(
+        { otlpLogsUrl: "https://host/v1/logs" },
+        program,
+      );
+      const { spans } = yield* logInSpanThrough({}, program);
+      for (const output of [
+        requests.map((r) => r.body).join(""),
+        JSON.stringify(spans.flatMap((s) => s.events.map(([name, , attrs]) => [name, attrs]))),
+      ]) {
+        assert.notInclude(output, "private-");
+        assert.include(output, "view=public");
+      }
+    }),
+  );
+
   it.effect("prints a cause passed as a log field instead of collapsing it", () =>
     Effect.gen(function* () {
       const output = yield* printThroughConsole({

@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
+import * as Redactable from "effect/Redactable";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -399,27 +400,75 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
     endTimeUnixNano: String(status.endTime),
     durationMs: Number(status.endTime - status.startTime) / 1_000_000,
     attributes: truncateTraceAttributes(
-      compactTraceAttributes(Object.fromEntries(span.attributes)),
+      redactLogValue(
+        compactTraceAttributes(Object.fromEntries(span.attributes)),
+      ) as TraceAttributes,
     ),
     events: span.events.map(([name, startTime, attributes]) => ({
       name,
       timeUnixNano: String(startTime),
-      attributes: truncateTraceAttributes(compactTraceAttributes(attributes)),
+      attributes: truncateTraceAttributes(
+        redactLogValue(compactTraceAttributes(attributes)) as TraceAttributes,
+      ),
     })),
     links: span.links.map((link) => ({
       traceId: link.span.traceId,
       spanId: link.span.spanId,
-      attributes: truncateTraceAttributes(compactTraceAttributes(link.attributes)),
+      attributes: truncateTraceAttributes(
+        redactLogValue(compactTraceAttributes(link.attributes)) as TraceAttributes,
+      ),
     })),
     exit: formatTraceExit(status.exit),
   };
 }
 
-// WebSocket tickets and their DPoP proofs ride in URL queries and stay valid after the request.
-const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
+// WebSocket tickets and provider credentials can appear in URLs, headers, or structured log fields.
+const URL_CREDENTIAL_PARAMS =
+  /(^|[?#&"\s])(wsTicket|dpop|token|api[_-]?key|access[_-]?token|key|secret|auth)=[^&#"'\\\s]*/giu;
+const SENSITIVE_FIELD =
+  /^(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie|headers|api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|secret)$/iu;
 
-const redactUrlCredentials = (text: string) =>
-  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
+export const redactUrlCredentials = (text: string) =>
+  text
+    .replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^/?#\s"'<>]*@/giu, "$1")
+    .replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>")
+    .replace(/(\b(?:Bearer|Basic|DPoP)[ \t]+)[^\s,;"'<>]+/giu, "$1<redacted>")
+    .replace(/(\b(?:x-api-key|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n"']+/giu, "$1<redacted>")
+    .replace(/\b(?:sk-[\w-]{16,}|gh[pousr]_[\w]{16,}|github_pat_[\w]{16,})\b/gu, "<redacted>");
+
+export function redactLogValue(value: unknown, key = "", seen = new WeakSet<object>()): unknown {
+  if (SENSITIVE_FIELD.test(key)) return "<redacted>";
+  if (typeof value === "string") return redactUrlCredentials(value);
+  if (typeof value !== "object" || value === null || Redactable.isRedactable(value)) return value;
+  if (Cause.isCause(value)) return Cause.pretty(redactCauseCredentials(value));
+  if (value instanceof Error) {
+    const detail = value.stack ?? value.message;
+    const safe = redactUrlCredentials(detail);
+    return safe === detail ? value : safe;
+  }
+  const array = Array.isArray(value);
+  const prototype: object | null = Object.getPrototypeOf(value);
+  if (!array && prototype !== Object.prototype && prototype !== null) return value;
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  let changed = false;
+  for (const [name, descriptor] of Object.entries(descriptors)) {
+    if (!("value" in descriptor) && !SENSITIVE_FIELD.test(name)) continue;
+    const next = redactLogValue(descriptor.value, name, seen);
+    if (next !== descriptor.value) {
+      descriptors[name] = {
+        value: next,
+        enumerable: descriptor.enumerable === true,
+        configurable: true,
+      };
+      changed = true;
+    }
+  }
+  seen.delete(value);
+  if (!changed) return value;
+  return Object.defineProperties(array ? [] : Object.create(prototype), descriptors);
+}
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
@@ -700,20 +749,14 @@ class LocalFileSpan implements Tracer.Span {
   }
 
   attribute(key: string, value: unknown): void {
-    const recorded =
-      (key === "url.full" || key === "url.query") && typeof value === "string"
-        ? redactUrlCredentials(value)
-        : value;
+    const recorded = redactLogValue(value, key);
     this.attributes.set(key, recorded);
     this.delegate.attribute(key, recorded);
   }
 
   event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
-    const cause = attributes?.["effect.cause"];
-    const nextAttributes =
-      typeof cause === "string"
-        ? { ...attributes, "effect.cause": redactUrlCredentials(cause) }
-        : (attributes ?? {});
+    const nextAttributes = redactLogValue(attributes ?? {}) as Record<string, unknown>;
+    name = redactUrlCredentials(name);
     this.events.push([name, startTime, nextAttributes]);
     this.delegate.event(name, startTime, nextAttributes);
   }

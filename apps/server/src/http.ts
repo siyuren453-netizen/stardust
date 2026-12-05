@@ -19,7 +19,7 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
+import { decodeOtlpTraceRecords, redactUrlCredentials } from "@t3tools/shared/observability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -493,6 +493,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       return HttpServerResponse.empty({ status: 204 });
     }
 
+    const collector = URL.parse(otlpTracesUrl);
     return yield* httpClient
       .post(otlpTracesUrl, {
         body: serialization.traces(bodyJson),
@@ -504,7 +505,10 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
         Effect.tapError((cause) =>
           Effect.logWarning("Failed to export browser OTLP traces", {
             cause,
-            otlpTracesUrl,
+            otlpTracesUrl:
+              collector === null
+                ? undefined
+                : redactUrlCredentials(collector.origin + collector.pathname),
           }),
         ),
         Effect.orElseSucceed(() =>

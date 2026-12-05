@@ -38,6 +38,7 @@ import { cacheHitRate, modelShare, sortModelsByTokens } from "./usageBreakdown";
 import { PROVIDER_PRESENTATION, usageSeries, usageSeriesLabel } from "./usageProviders";
 import { Toggle } from "../ui/toggle-group";
 import { UsageSegments as ToggleGroup } from "./UsageSegments";
+import { useUsageHoverStore, useUsageHoverValue, type UsageHoverStore } from "./usageHoverStore";
 import "./costTokensV9.css";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
@@ -66,6 +67,50 @@ function useResponsiveChartWidth(
 }
 
 const ACCENT_TIERS = [100, 72, 46, 24] as const;
+
+const heatmapFormats = new Map<
+  string,
+  { readonly day: Intl.DateTimeFormat; readonly hour: Intl.DateTimeFormat }
+>();
+function heatmapFormatsFor(timeZone: string) {
+  let formats = heatmapFormats.get(timeZone);
+  if (formats === undefined) {
+    formats = {
+      day: new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }),
+      hour: new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }),
+    };
+    heatmapFormats.set(timeZone, formats);
+  }
+  return formats;
+}
+
+function V9HoverReadout({
+  store,
+  readouts,
+  idle,
+}: {
+  readonly store: UsageHoverStore<number | null>;
+  readonly readouts: readonly string[];
+  readonly idle: string;
+}) {
+  const index = useUsageHoverValue(store);
+  return (index === null ? undefined : readouts[index]) ?? idle;
+}
+
+function V9DotReadout({
+  store,
+  idle,
+}: {
+  readonly store: UsageHoverStore<string | null>;
+  readonly idle: string;
+}) {
+  return useUsageHoverValue(store) ?? idle;
+}
 const accentTier = (index: number) =>
   `color-mix(in srgb, var(--primary) ${ACCENT_TIERS[Math.min(index, 3)]}%, var(--card))`;
 
@@ -409,7 +454,7 @@ function V9ActivityHeatmapCard({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetView, setSheetView] = useState("grid");
   const [sheetHovered, setSheetHovered] = useState<{ label: string; value: number } | null>(null);
-  const [dotReadout, setDotReadout] = useState<string | null>(null);
+  const dotReadout = useUsageHoverStore<string | null>(null);
 
   const scoped = scopeUsageEnvironments(
     usage.selectedEnvironments,
@@ -418,18 +463,7 @@ function V9ActivityHeatmapCard({
   );
   const merged = mergeUsageEnvironments(scoped);
 
-  const timeZone = window.timeZone;
-  const dayFormat = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  const hourFormat = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    hourCycle: "h23",
-  });
+  const { day: dayFormat, hour: hourFormat } = heatmapFormatsFor(window.timeZone);
 
   const windowHours = enumerateHourStarts(window.sinceTime ?? "", window.untilTime ?? "");
   const coveredSlots = new Set<string>();
@@ -529,7 +563,7 @@ function V9ActivityHeatmapCard({
             </span>
             <span data-ctv9="spacer" />
             <span data-ctv9="card-sub" data-ctv9-num>
-              {dotReadout ?? peakLabel}
+              <V9DotReadout store={dotReadout} idle={peakLabel} />
             </span>
             <button type="button" data-ctv9="hm-expand-btn" onClick={() => setSheetOpen(true)}>
               {copy("Expand")}
@@ -540,10 +574,10 @@ function V9ActivityHeatmapCard({
               data-ctv9="hm-grid"
               role="group"
               aria-label={copy("Hourly usage over the last 7 days")}
-              onMouseLeave={() => setDotReadout(null)}
+              onMouseLeave={() => dotReadout.set(null)}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) {
-                  setDotReadout(null);
+                  dotReadout.set(null);
                 }
               }}
             >
@@ -597,9 +631,9 @@ function V9ActivityHeatmapCard({
                             data-hm-row={row}
                             data-hm-hour={hour}
                             aria-label={info}
-                            onMouseEnter={() => setDotReadout(info)}
-                            onFocus={() => setDotReadout(info)}
-                            onClick={() => setDotReadout(info)}
+                            onMouseEnter={() => dotReadout.set(info)}
+                            onFocus={() => dotReadout.set(info)}
+                            onClick={() => dotReadout.set(info)}
                             onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                           />
                         );
@@ -618,9 +652,9 @@ function V9ActivityHeatmapCard({
                             data-hm-row={row}
                             data-hm-hour={hour}
                             aria-label={info}
-                            onMouseEnter={() => setDotReadout(info)}
-                            onFocus={() => setDotReadout(info)}
-                            onClick={() => setDotReadout(info)}
+                            onMouseEnter={() => dotReadout.set(info)}
+                            onFocus={() => dotReadout.set(info)}
+                            onClick={() => dotReadout.set(info)}
                             onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                           />
                         );
@@ -660,9 +694,9 @@ function V9ActivityHeatmapCard({
                           data-hm-row={row}
                           data-hm-hour={hour}
                           aria-label={info}
-                          onMouseEnter={() => setDotReadout(info)}
-                          onFocus={() => setDotReadout(info)}
-                          onClick={() => setDotReadout(info)}
+                          onMouseEnter={() => dotReadout.set(info)}
+                          onFocus={() => dotReadout.set(info)}
+                          onClick={() => dotReadout.set(info)}
                           onKeyDown={(event) => handleDotKeyDown(event, row, hour)}
                         />
                       );
@@ -917,7 +951,7 @@ export function V9CostDashboard({
   const { t: qt } = useQuotaPanelText();
   const areaGradId = useId();
   const chartBoxRef = useRef<HTMLDivElement>(null);
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const hoveredIndex = useUsageHoverStore<number | null>(null);
   const [insightOpen, setInsightOpen] = useState(true);
   const [rankTab, setRankTab] = useState<"model" | "project" | "hour">("model");
   const [rankExpanded, setRankExpanded] = useState(false);
@@ -990,16 +1024,16 @@ export function V9CostDashboard({
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p[0].toFixed(2)} ${p[1].toFixed(2)}`)
     .join(" ");
 
-  const hoveredRow = hoveredIndex === null ? undefined : chartRows[hoveredIndex];
-  const readoutText = hoveredRow
-    ? qt("{period} · Est. {cost} · {tokens} tokens", {
-        period: hoveredRow.label,
-        cost: formatUsd(hoveredRow.costUsd),
-        tokens: formatTokens(hoveredRow.totalTokens),
-      })
-    : hourly
-      ? text("Hover chart for hourly details")
-      : text("Hover chart for daily details");
+  const readouts = chartRows.map((row) =>
+    qt("{period} · Est. {cost} · {tokens} tokens", {
+      period: row.label,
+      cost: formatUsd(row.costUsd),
+      tokens: formatTokens(row.totalTokens),
+    }),
+  );
+  const idleReadout = hourly
+    ? text("Hover chart for hourly details")
+    : text("Hover chart for daily details");
 
   const periodRows = providerTotals(
     selectedPeriod === null
@@ -1183,7 +1217,7 @@ export function V9CostDashboard({
           </div>
           <div data-ctv9="hero-readout-actions">
             <div data-ctv9="hero-readout-pill" data-ctv9-num data-usage-readout role="status">
-              {readoutText}
+              <V9HoverReadout store={hoveredIndex} readouts={readouts} idle={idleReadout} />
             </div>
             {selectedProvider !== null || selectedPeriod !== null ? (
               <button
@@ -1206,7 +1240,7 @@ export function V9CostDashboard({
             viewBox={`0 0 ${chartW} 184`}
             role="img"
             aria-label={copy("Cost trend. Hover for period details.")}
-            onMouseLeave={() => setHoveredIndex(null)}
+            onMouseLeave={() => hoveredIndex.set(null)}
           >
             {[0, 1, 2, 3].map((i) => {
               const y = B - (i / 3) * CH;
@@ -1246,9 +1280,9 @@ export function V9CostDashboard({
                       aria-pressed={sel}
                       aria-label={`${row.label} · ${formatUsd(row.costUsd)}`}
                       opacity={op}
-                      onMouseEnter={() => setHoveredIndex(i)}
-                      onFocus={() => setHoveredIndex(i)}
-                      onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                      onMouseEnter={() => hoveredIndex.set(i)}
+                      onFocus={() => hoveredIndex.set(i)}
+                      onBlur={() => hoveredIndex.set((cur) => (cur === i ? null : cur))}
                       onClick={() => onSelectPeriod(sel ? null : row.period)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -1328,9 +1362,9 @@ export function V9CostDashboard({
                       role="button"
                       aria-pressed={sel}
                       aria-label={`${row.label} · ${formatUsd(row.costUsd)}`}
-                      onMouseEnter={() => setHoveredIndex(i)}
-                      onFocus={() => setHoveredIndex(i)}
-                      onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                      onMouseEnter={() => hoveredIndex.set(i)}
+                      onFocus={() => hoveredIndex.set(i)}
+                      onBlur={() => hoveredIndex.set((cur) => (cur === i ? null : cur))}
                       onClick={() => onSelectPeriod(sel ? null : row.period)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -1719,7 +1753,7 @@ export function V9TokensDashboard({
   const { t: qt } = useQuotaPanelText();
   const chartBoxRef = useRef<HTMLDivElement>(null);
   const chartW = useResponsiveChartWidth(chartBoxRef, 960);
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const hoveredIndex = useUsageHoverStore<number | null>(null);
   const [hoveredHeroLayer, setHoveredHeroLayer] = useState<"cache" | "fresh" | "output" | null>(
     null,
   );
@@ -1779,18 +1813,16 @@ export function V9TokensDashboard({
       ? 1
       : Math.max(1, Math.ceil(chartRows.length / maxTicks));
 
-  const hoveredRow = hoveredIndex === null ? undefined : chartRows[hoveredIndex];
-  const readoutText = hoveredRow
-    ? text("{period} · Total {total} (Cache {cache} / Fresh {fresh} / Out {output})", {
-        period: hoveredRow.label,
-        total: formatTokens(hoveredRow.total),
-        cache: formatTokens(hoveredRow.cache),
-        fresh: formatTokens(hoveredRow.fresh),
-        output: formatTokens(hoveredRow.out),
-      })
-    : hourly
-      ? qt("Hourly tokens")
-      : qt("Daily tokens");
+  const readouts = chartRows.map((row) =>
+    text("{period} · Total {total} (Cache {cache} / Fresh {fresh} / Out {output})", {
+      period: row.label,
+      total: formatTokens(row.total),
+      cache: formatTokens(row.cache),
+      fresh: formatTokens(row.fresh),
+      output: formatTokens(row.out),
+    }),
+  );
+  const idleReadout = hourly ? qt("Hourly tokens") : qt("Daily tokens");
 
   const scopePillText = `${selectedProvider === null ? copy("All providers") : usageSeriesLabel(selectedProvider)}${
     selectedPeriod !== null
@@ -1874,7 +1906,7 @@ export function V9TokensDashboard({
           </div>
           <div data-ctv9="hero-readout-actions">
             <div data-ctv9="hero-readout-pill" data-ctv9-num data-usage-readout role="status">
-              {readoutText}
+              <V9HoverReadout store={hoveredIndex} readouts={readouts} idle={idleReadout} />
             </div>
             {selectedProvider !== null || selectedPeriod !== null ? (
               <button
@@ -1898,7 +1930,7 @@ export function V9TokensDashboard({
             viewBox={`0 0 ${chartW} 184`}
             role="img"
             aria-label={hourly ? qt("Hourly tokens") : qt("Daily tokens")}
-            onMouseLeave={() => setHoveredIndex(null)}
+            onMouseLeave={() => hoveredIndex.set(null)}
           >
             <defs>
               <pattern
@@ -1970,9 +2002,9 @@ export function V9TokensDashboard({
                       },
                     )}
                     opacity={op}
-                    onMouseEnter={() => setHoveredIndex(i)}
-                    onFocus={() => setHoveredIndex(i)}
-                    onBlur={() => setHoveredIndex((cur) => (cur === i ? null : cur))}
+                    onMouseEnter={() => hoveredIndex.set(i)}
+                    onFocus={() => hoveredIndex.set(i)}
+                    onBlur={() => hoveredIndex.set((cur) => (cur === i ? null : cur))}
                     onClick={() => onSelectPeriod(sel ? null : row.period)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" || event.key === " ") {

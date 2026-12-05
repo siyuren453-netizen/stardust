@@ -20,6 +20,11 @@ vi.mock(import("../../state/usage"), async (original) => ({
   useUsage: vi.fn(),
 }));
 
+vi.mock(import("./usageAnalysis"), async (original) => {
+  const actual = await original();
+  return { ...actual, mergeUsageEnvironments: vi.fn(actual.mergeUsageEnvironments) };
+});
+
 vi.mock(import("../../hooks/useTheme"), async (original) => ({
   ...(await original()),
   useTheme: (() => ({ theme: "apple" })) as never,
@@ -407,6 +412,46 @@ it("shows overall and per-provider throughput rates on V9 tokens page when serve
       ...screen.container.querySelectorAll<HTMLElement>("[data-v9-prov-throughput]"),
     ].map((el) => el.textContent);
     expect(provRates).toEqual(["80 令牌/秒", "56 令牌/秒"]);
+  } finally {
+    vi.mocked(useUsage).mockReset();
+  }
+});
+
+it("updates the hover readouts without aggregating the dashboard again", async () => {
+  using _locale = testUiLocale("zh-CN");
+  using _theme = appleTheme();
+  const envs = analysisFixture();
+  vi.mocked(useUsage).mockReturnValue({
+    merged: mergeUsageEnvironments(envs),
+    environments: envs,
+    selectedEnvironments: envs,
+    isPending: false,
+    isPartial: false,
+    shown: null,
+    refresh: vi.fn(async () => {}),
+  });
+  try {
+    await using screen = await render(<V9TokensFixture onSelectModel={() => {}} />);
+    const readout = screen.container.querySelector<HTMLElement>("[data-usage-readout]")!;
+    const idle = readout.textContent;
+    const bars = screen.container.querySelectorAll<SVGGElement>(
+      "[data-v9-token-bars] [data-ctv9='chart-col-g']",
+    );
+    const dots = screen.container.querySelectorAll<HTMLElement>('[data-hm-state="active"]');
+    const heatmapReadout = screen.container.querySelector<HTMLElement>(
+      '[data-ctv9="card-title"] [data-ctv9="card-sub"]',
+    )!;
+    const peak = heatmapReadout.textContent;
+    vi.mocked(mergeUsageEnvironments).mockClear();
+
+    await userEvent.hover(bars[0]!);
+    expect(readout.textContent).not.toBe(idle);
+    await userEvent.hover(bars[1]!);
+    await userEvent.hover(dots[0]!);
+    expect(heatmapReadout.textContent).toBe(dots[0]!.getAttribute("aria-label"));
+    await userEvent.unhover(dots[0]!);
+    expect(mergeUsageEnvironments).not.toHaveBeenCalled();
+    expect(heatmapReadout.textContent).toBe(peak);
   } finally {
     vi.mocked(useUsage).mockReset();
   }

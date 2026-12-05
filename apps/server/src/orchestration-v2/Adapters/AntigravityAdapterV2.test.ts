@@ -38,6 +38,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import type * as AcpWireSchema from "effect-acp/schema";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -1563,6 +1564,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+  let native: RuntimeService | undefined;
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -1590,57 +1592,60 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         },
       }).pipe(
         Effect.provideService(SecureRandom.SecureRandom, crypto),
-        Effect.map((runtime): RuntimeService => ({
-          ...runtime,
-          cancel: Effect.sync(() => {
-            cancels += 1;
-          }),
-          handleSessionUpdate: (handler) =>
-            Effect.sync(() => {
-              sessionUpdate = handler;
-            }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-          handleRequestPermission: (handler) =>
-            Effect.sync(() => {
-              requestPermission = handler;
-            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
-          prompt: (payload, promptOptions) =>
-            Effect.gen(function* () {
-              prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
-              if (promptOptions?.dispatched !== undefined) {
-                yield* Deferred.succeed(promptOptions.dispatched, undefined);
-              }
-              if (prompts.length > 1) {
-                yield* Deferred.succeed(steered, undefined);
-                yield* Deferred.await(releaseSteer);
-                return { stopReason: "end_turn" as const };
-              }
-              if (options?.initialToolCalls !== undefined) {
-                for (const toolUpdate of options.initialToolCalls) {
-                  yield* send(toolUpdate);
-                }
-              } else {
-                yield* send(
-                  detachedChildProfile === undefined
-                    ? { sessionUpdate: "tool_call", ...command, status: "in_progress" }
-                    : {
-                        sessionUpdate: "tool_call",
-                        toolCallId: "call_research",
-                        kind: "other",
-                        title: "Run invoke_subagent",
-                        status: "completed",
-                        rawInput: { TypeName: "research", Role: "Researcher", Prompt: "Read it" },
-                      },
-                );
-              }
-              yield* send({
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "I'll render once the fetch finishes." },
-              });
-              yield* send(usage);
-              if (steering?.holdsFirstPrompt === true) yield* Deferred.await(steered);
-              return { stopReason: "end_turn" as const };
+        Effect.map((runtime): RuntimeService => {
+          native = runtime;
+          return {
+            ...runtime,
+            cancel: Effect.sync(() => {
+              cancels += 1;
             }),
-        })),
+            handleSessionUpdate: (handler) =>
+              Effect.sync(() => {
+                sessionUpdate = handler;
+              }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+            handleRequestPermission: (handler) =>
+              Effect.sync(() => {
+                requestPermission = handler;
+              }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+            prompt: (payload, promptOptions) =>
+              Effect.gen(function* () {
+                prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+                if (promptOptions?.dispatched !== undefined) {
+                  yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                }
+                if (prompts.length > 1) {
+                  yield* Deferred.succeed(steered, undefined);
+                  yield* Deferred.await(releaseSteer);
+                  return { stopReason: "end_turn" as const };
+                }
+                if (options?.initialToolCalls !== undefined) {
+                  for (const toolUpdate of options.initialToolCalls) {
+                    yield* send(toolUpdate);
+                  }
+                } else {
+                  yield* send(
+                    detachedChildProfile === undefined
+                      ? { sessionUpdate: "tool_call", ...command, status: "in_progress" }
+                      : {
+                          sessionUpdate: "tool_call",
+                          toolCallId: "call_research",
+                          kind: "other",
+                          title: "Run invoke_subagent",
+                          status: "completed",
+                          rawInput: { TypeName: "research", Role: "Researcher", Prompt: "Read it" },
+                        },
+                  );
+                }
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "I'll render once the fetch finishes." },
+                });
+                yield* send(usage);
+                if (steering?.holdsFirstPrompt === true) yield* Deferred.await(steered);
+                return { stopReason: "end_turn" as const };
+              }),
+          };
+        }),
       );
     },
     withProcess: (_stop, task) => task,
@@ -1774,6 +1779,15 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           new EffectAcpErrors.AcpTransportError({ detail: "agent exited", cause: "exit" }),
         ) ?? Effect.die("the adapter must watch its runtime"),
     ),
+    runtimeExits: (error: EffectAcpErrors.AcpError) =>
+      Effect.suspend(() => terminate?.(error) ?? Effect.die("the adapter must watch its runtime")),
+    /** Sends the update from the agent process, so the runtime parses it as the agent's own. */
+    agentSends: (update: AcpWireSchema.SessionUpdate) =>
+      native === undefined
+        ? Effect.die("the runtime must be open")
+        : native
+            .request("_test/emit-update", { sessionId: "mock-session-1", update })
+            .pipe(Effect.asVoid, Effect.orDie),
   };
 });
 
@@ -3040,6 +3054,138 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("fails a run held open by a pending reply when the agent exits non-zero", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-exit-" });
+      const logs = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        "mock-session-1",
+        ".system_generated",
+        "logs",
+      );
+      // A trailing wake message holds the run for the agent's reply; no tool keeps it open.
+      yield* fileSystem.makeDirectory(logs, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(logs, "transcript.jsonl"),
+        `${JSON.stringify({ step_index: 1, type: "SYSTEM_MESSAGE", status: "DONE" })}\n`,
+      );
+      const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        profileDirectory: profile,
+        initialToolCalls: [],
+      });
+      yield* opened.startTurn(1, false);
+      yield* opened.throughPromptSettled;
+      yield* opened.runtimeExits(
+        new EffectAcpErrors.AcpProcessExitedError({ code: 3, stderr: "agy: quota exhausted" }),
+      );
+      const terminal = (yield* opened.throughTerminal).at(-1);
+      if (terminal?.type !== "turn.terminal") return assert.fail("the run must end");
+      assert.equal(terminal.status, "failed", "a crashed agent must not read as a finished run");
+      assert.include(terminal.failure?.message, "exited with code 3");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("reports the model the agent switches to during a run", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.throughPromptSettled;
+      const initial = started.find((event) => event.type === "provider_turn.updated");
+      assert.equal(
+        initial?.type === "provider_turn.updated" && initial.providerTurn.model,
+        "gemini-test-low",
+      );
+      yield* opened.agentSends({
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          {
+            configId: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-test-high",
+            options: [
+              { value: "gemini-test-low", name: "Gemini Test Low" },
+              { value: "gemini-test-high", name: "Gemini Test High" },
+            ],
+          },
+        ],
+      });
+      const switched = yield* opened.until(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.model === "gemini-test-high",
+      );
+      const update = switched.at(-1);
+      assert.equal(
+        update?.type === "provider_turn.updated" && update.providerTurn.status,
+        "running",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("returns a failed subagent to running when a follow-up wakes it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-revive-" });
+      const records = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const write = (directory: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+            ),
+          );
+      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
+      yield* write(records("child-1", "messages"), "launch.json", {
+        sender: "mock-session-1",
+        sentAt: "2026-11-28T00:00:00Z",
+        sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
+      });
+      yield* write(records("mock-session-1", "messages"), "report.json", {
+        sender: "child-1",
+        sentAt: "2026-11-28T00:01:00Z",
+      });
+      yield* write(records("child-1", "messages"), "followup.json", {
+        sender: "mock-session-1",
+        sentAt: "2026-11-28T00:02:00Z",
+        sourceMetadata: { tool: { toolCall: { id: "call_followup", name: "send_message" } } },
+      });
+      const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        profileDirectory: profile,
+        initialToolCalls: [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_research",
+            kind: "other",
+            title: "Run invoke_subagent",
+            status: "failed",
+            rawInput: { TypeName: "research", Role: "Researcher", Prompt: "Read it" },
+          },
+        ],
+      });
+      yield* opened.startTurn(1, false);
+      const run = yield* opened.until(
+        (event) =>
+          event.type === "turn.terminal" ||
+          (event.type === "subagent.updated" && event.subagent.status === "running"),
+      );
+      const statuses = run.flatMap((event) =>
+        event.type === "subagent.updated" ? [event.subagent.status] : [],
+      );
+      assert.equal(statuses[0], "failed");
+      assert.equal(statuses.at(-1), "running", "the woken child must not stay failed");
+      const revived = run.at(-1);
+      assert.equal(revived?.type === "subagent.updated" && revived.subagent.completedAt, null);
+    }).pipe(Effect.provide(layerSession)),
   );
 });
 

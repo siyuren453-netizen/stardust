@@ -136,10 +136,23 @@ function withoutProviders(
   );
 }
 
+/** Callers rebuild these sets each render, so selection compares by contents instead of identity. */
+export function usageSelectionKeys(
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
+) {
+  return {
+    selectedEnvironmentKey:
+      selectedEnvironmentIds === null ? "*" : [...selectedEnvironmentIds].sort().join("\0"),
+    hiddenProvidersKey: [...hiddenProviders].sort().join("\0"),
+  };
+}
+
 function deriveSelection(
   environments: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
+  keys: ReturnType<typeof usageSelectionKeys>,
 ) {
   const selectedEnvironments =
     selectedEnvironmentIds === null
@@ -147,8 +160,7 @@ function deriveSelection(
       : environments.filter((environment) => selectedEnvironmentIds.has(environment.environmentId));
   return {
     environments,
-    selectedEnvironmentIds,
-    hiddenProviders,
+    ...keys,
     selectedEnvironments,
     merged: mergeAnsweredUsage(withoutProviders(selectedEnvironments, hiddenProviders)),
   };
@@ -159,6 +171,8 @@ export function useUsage(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
 ): UsageView {
+  const keys = usageSelectionKeys(selectedEnvironmentIds, hiddenProviders);
+  const { selectedEnvironmentKey, hiddenProvidersKey } = keys;
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
     untilDay: input.untilDay,
@@ -171,15 +185,15 @@ export function useUsage(
   const environments = useAtomValue(atom);
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
-    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
+    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders, keys),
   );
   let current = derived;
   if (
     derived.environments !== environments ||
-    derived.selectedEnvironmentIds !== selectedEnvironmentIds ||
-    derived.hiddenProviders !== hiddenProviders
+    derived.selectedEnvironmentKey !== selectedEnvironmentKey ||
+    derived.hiddenProvidersKey !== hiddenProvidersKey
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders, keys);
     setDerived(current);
   }
   const { selectedEnvironments, merged } = current;
@@ -209,8 +223,8 @@ export function useUsage(
 
   const [lastAnswered, setLastAnswered] = useState<
     | (NonNullable<UsageView["shown"]> & {
-        readonly selection: typeof selectedEnvironmentIds;
-        readonly hidden: typeof hiddenProviders;
+        readonly selectionKey: string;
+        readonly hiddenKey: string;
       })
     | null
   >(null);
@@ -218,18 +232,19 @@ export function useUsage(
     answeredCount > 0 &&
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
-      lastAnswered.selection !== selectedEnvironmentIds ||
-      lastAnswered.hidden !== hiddenProviders)
+      lastAnswered.selectionKey !== selectedEnvironmentKey ||
+      lastAnswered.hiddenKey !== hiddenProvidersKey)
   ) {
     setLastAnswered({
       window: input,
       merged,
-      selection: selectedEnvironmentIds,
-      hidden: hiddenProviders,
+      selectionKey: selectedEnvironmentKey,
+      hiddenKey: hiddenProvidersKey,
     });
   }
   const kept =
-    lastAnswered?.selection === selectedEnvironmentIds && lastAnswered.hidden === hiddenProviders
+    lastAnswered?.selectionKey === selectedEnvironmentKey &&
+    lastAnswered.hiddenKey === hiddenProvidersKey
       ? lastAnswered
       : null;
   const shown =

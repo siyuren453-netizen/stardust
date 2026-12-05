@@ -3197,6 +3197,42 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("reuses a provisional answer for 20 seconds until the saved scan changes", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const provisional = { ...WINDOW, provisional: true };
+      yield* Effect.gen(function* () {
+        const first = yield* UsageService.make;
+        yield* first.readSummary(WINDOW);
+        yield* first.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 7)));
+
+        const service = yield* UsageService.make;
+        const saved = yield* service.readSummary(provisional);
+        assert.strictEqual(totalOutputTokens(saved), 5);
+        assert.strictEqual(yield* service.readSummary(provisional), saved, "a quick switch back");
+
+        yield* TestClock.adjust("20 seconds");
+        assert.notStrictEqual(
+          yield* service.readSummary(provisional),
+          saved,
+          "an expired answer is read again",
+        );
+
+        const cached = yield* service.readSummary(provisional);
+        assert.strictEqual(yield* service.readSummary(provisional), cached);
+        // The exact read rescans and saves what changed; later provisional reads must see it.
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+        yield* service.awaitPersisted;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(provisional)), 12);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-provisional-ttl", home, settings })),
+      );
+    }),
+  );
+
   it.effect("filters original model IDs before aliases, pricing, buckets and session counts", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
