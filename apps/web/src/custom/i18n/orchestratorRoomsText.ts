@@ -244,6 +244,13 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
     "默认安全模式：成员仅分析与讨论方案，改动文件或执行命令需审批，防止并发踩文件",
   "Execution mode collaborative hint":
     "协作执行模式：成员按项目默认权限执行操作，请留意多成员并发修改同一工作区的冲突风险",
+  "Scout first": "先侦察再讨论",
+  "Scout first hint":
+    "并行首轮先由主持人梳理关键事实与代码背景，其余成员共享摘要作答，省去重复读仓 Token",
+  "Mute member": "暂静音",
+  "Unmute member": "取消静音",
+  "Member muted": "已静音",
+  "Soft timeout skipped": "响应超时（为保其余成员 5 分钟上下文缓存已先行推进本轮）",
   "Participant effort": "思考档位",
   "Round budget": "轮次预算",
   "{count} rounds": "{count} 轮",
@@ -368,6 +375,8 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Prompt round status": "当前进度：第 {round}/{maxRounds} 轮。",
   "Prompt rule round 1":
     "请直接从你的角色立场给出清晰、具体、可验证的观点，不要客套，不要冒充其他成员。",
+  "Prompt scout cue":
+    "你现在担任首轮侦察员：请先用简明要点梳理与议题最相关的关键事实、代码位置、约束条件与核心待决策项，方便其余成员直接基于这份共享摘要展开讨论。",
   "Prompt rule follow up":
     "这是第 {round} 轮讨论。请重点回应、补充或直接质疑其他成员刚才的观点，明确指出分歧、盲区或更优方案，避免重复已说过的内容；若无新补充，只需回复 [PASS]。",
   "Prompt continue cue":
@@ -541,6 +550,13 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Room member": "Member",
   "Member idle": "Idle",
   "Member speaking": "Speaking",
+  "Member muted": "Muted",
+  "Mute member": "Mute",
+  "Unmute member": "Unmute",
+  "Scout first": "Scout first",
+  "Scout first hint":
+    "In round 1 of parallel mode, the host summarizes key facts and workspace context first so peers don't each re-scan the codebase.",
+  "Soft timeout skipped": "Timed out waiting (skipped to keep peers' 5-minute prompt cache warm).",
   "Mention member": "Mention {name}",
   "Create task from conclusion": "Create task from conclusion",
   "Room task prompt":
@@ -595,6 +611,8 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Prompt round status": "Current progress: round {round}/{maxRounds}.",
   "Prompt rule round 1":
     "Give a direct, concrete, verifiable answer from your role perspective. Do not speak on behalf of other members.",
+  "Prompt scout cue":
+    "You are acting as the round-1 scout: concisely summarize the key facts, relevant files/constraints, and open decisions so the other members can discuss from shared context without re-scanning.",
   "Prompt rule follow up":
     "This is round {round}. Directly respond to, refine, or challenge points made by other members, call out disagreements or risks, and avoid repeating earlier statements; reply with ONLY [PASS] if you have nothing new to add.",
   "Prompt continue cue":

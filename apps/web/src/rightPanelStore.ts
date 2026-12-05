@@ -10,7 +10,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
-import { resolveStorage } from "./lib/storage";
+import { resolveStorage, type StateStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
   decodeLinkedThreadSurface,
@@ -777,6 +777,61 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 }
 
+const RIGHT_PANEL_PERSIST_DEBOUNCE_MS = 300;
+const MAX_PERSISTED_RIGHT_PANEL_THREADS = 120;
+
+function createDebouncedRightPanelStorage(): StateStorage {
+  const baseStorage = resolveStorage(
+    typeof window !== "undefined" ? window.localStorage : undefined,
+  );
+  const pendingWrites = new Map<string, string>();
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flush = (): void => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (pendingWrites.size === 0) return;
+    for (const [name, value] of pendingWrites) {
+      try {
+        baseStorage.setItem(name, value);
+      } catch {
+        // Ignore quota or storage access failures on background flush.
+      }
+    }
+    pendingWrites.clear();
+  };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("t3:prepare-shutdown", flush);
+  }
+
+  return {
+    getItem: (name) =>
+      pendingWrites.has(name) ? (pendingWrites.get(name) ?? null) : baseStorage.getItem(name),
+    setItem: (name, value) => {
+      pendingWrites.set(name, value);
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+      }
+      flushTimer = setTimeout(flush, RIGHT_PANEL_PERSIST_DEBOUNCE_MS);
+    },
+    removeItem: (name) => {
+      pendingWrites.delete(name);
+      if (pendingWrites.size === 0 && flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      baseStorage.removeItem(name);
+    },
+  };
+}
+
+const rightPanelDebouncedStorage = createDebouncedRightPanelStorage();
+
 export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
@@ -1385,29 +1440,34 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
-      partialize: (state) => ({
-        byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
+      storage: createJSONStorage(() => rightPanelDebouncedStorage),
+      partialize: (state) => {
+        const persistedThreadEntries = Object.entries(state.byThreadKey)
+          .flatMap(([threadKey, threadState]) =>
             isPullRequestsPanelKey(threadKey)
               ? []
               : [
                   [
                     threadKey,
                     { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
+                  ] as const,
                 ],
+          )
+          .slice(-MAX_PERSISTED_RIGHT_PANEL_THREADS);
+        const keptThreadKeys = new Set(persistedThreadEntries.map(([threadKey]) => threadKey));
+        return {
+          byThreadKey: Object.fromEntries(persistedThreadEntries),
+          threadPanelVisibilityByThreadKey: Object.fromEntries(
+            Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
+              ([threadKey, visibility]) =>
+                visibility.inlineOpen &&
+                (keptThreadKeys.has(threadKey) || !(threadKey in state.byThreadKey))
+                  ? [[threadKey, { inlineOpen: true, popoverOpen: false }]]
+                  : [],
+            ),
           ),
-        ),
-        threadPanelVisibilityByThreadKey: Object.fromEntries(
-          Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
-            ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [[threadKey, { inlineOpen: true, popoverOpen: false }]] : [],
-          ),
-        ),
-      }),
+        };
+      },
       migrate: migratePersistedRightPanelState,
       merge: (persisted, current) => ({
         ...current,

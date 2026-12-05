@@ -57,6 +57,8 @@ import {
   Trash2Icon,
   UnlinkIcon,
   UserPlusIcon,
+  Volume2Icon,
+  VolumeXIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
@@ -125,6 +127,7 @@ import {
   type GroupRoomMessagePendingRequests,
 } from "./groupRoomRunManager";
 import { collectRunningGroupRoomThreads } from "./groupRoomRuns";
+import { useGroupRoomsServerSync } from "./groupRoomsSyncClient";
 import {
   buildModelCatalogOptions,
   createDefaultGroupRoom,
@@ -839,6 +842,9 @@ function GroupChatRoomsContent() {
       ? (projectByKey.get(activeRoom.projectKey) ?? null)
       : null;
   const activeEnvironmentId = activeProject?.environmentId ?? null;
+  const syncEnvironmentId =
+    activeEnvironmentId ?? defaultProject?.environmentId ?? connectedEnvironmentIds[0] ?? null;
+  useGroupRoomsServerSync(syncEnvironmentId);
   const activeEnvironmentOnline =
     activeEnvironmentId !== null && connectedSet.has(activeEnvironmentId);
   const activeEnvironmentOperable =
@@ -1658,6 +1664,43 @@ function GroupChatRoomsContent() {
                         )}
                       </div>
 
+                      {/* Scout-first shared context toggle (parallel mode) */}
+                      {activeRoom.mode === "parallel" ? (
+                        <SharedTooltipTrigger
+                          label={t("Scout first hint")}
+                          render={
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={activeRoom.scoutFirst === true}
+                              disabled={isActiveRoomRunning}
+                              onClick={() =>
+                                updateGroupRoom(activeRoom.id, {
+                                  scoutFirst: activeRoom.scoutFirst !== true,
+                                })
+                              }
+                              className={cn(
+                                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-2xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                                activeRoom.scoutFirst === true
+                                  ? "border-primary/50 bg-accent text-foreground"
+                                  : "border-border/70 bg-background/80 text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              <span>{t("Scout first")}</span>
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "size-2 rounded-full",
+                                  activeRoom.scoutFirst === true
+                                    ? "bg-primary"
+                                    : "bg-muted-foreground/30",
+                                )}
+                              />
+                            </button>
+                          }
+                        />
+                      ) : null}
+
                       <div className="flex flex-wrap gap-1 pt-1">
                         <Button size="xs" variant="ghost-muted" onClick={handleCreateRoom}>
                           <PlusIcon />
@@ -1717,6 +1760,7 @@ function GroupChatRoomsContent() {
                 >
                   {activeRoom.participants.map((member) => {
                     const speaking = speakingParticipants.has(member.id);
+                    const muted = member.muted === true;
                     return (
                       <button
                         key={member.id}
@@ -1724,7 +1768,10 @@ function GroupChatRoomsContent() {
                         disabled={isActiveRoomRunning}
                         aria-label={t("Mention member", { name: member.name })}
                         onClick={() => handleInsertMention(member.handle)}
-                        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-2xs text-muted-foreground outline-none enabled:cursor-pointer enabled:hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className={cn(
+                          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-2xs text-muted-foreground outline-none enabled:cursor-pointer enabled:hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          muted && "opacity-60",
+                        )}
                       >
                         <AssistantAvatar
                           preset={roomMemberAvatar(member)}
@@ -1740,9 +1787,11 @@ function GroupChatRoomsContent() {
                           {t(
                             speaking
                               ? "Member speaking"
-                              : isRoomHost(member.id)
-                                ? "Room host"
-                                : "Member idle",
+                              : muted
+                                ? "Member muted"
+                                : isRoomHost(member.id)
+                                  ? "Room host"
+                                  : "Member idle",
                           )}
                         </span>
                         <span aria-hidden className="max-w-24 truncate font-mono">
@@ -1859,6 +1908,31 @@ function GroupChatRoomsContent() {
                               </div>
 
                               <div className="flex shrink-0 items-center gap-0.5">
+                                <SharedTooltipTrigger
+                                  label={t(member.muted === true ? "Unmute member" : "Mute member")}
+                                  render={
+                                    <Button
+                                      size="icon-micro"
+                                      variant="ghost-muted"
+                                      aria-label={t(
+                                        member.muted === true ? "Unmute member" : "Mute member",
+                                      )}
+                                      aria-pressed={member.muted === true}
+                                      disabled={isActiveRoomRunning}
+                                      onClick={() =>
+                                        updateGroupRoomParticipant(activeRoom.id, member.id, {
+                                          muted: member.muted !== true,
+                                        })
+                                      }
+                                    >
+                                      {member.muted === true ? (
+                                        <VolumeXIcon aria-hidden />
+                                      ) : (
+                                        <Volume2Icon aria-hidden />
+                                      )}
+                                    </Button>
+                                  }
+                                />
                                 <SharedTooltipTrigger
                                   label={t("Edit participant")}
                                   render={

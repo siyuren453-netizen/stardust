@@ -635,21 +635,65 @@ function writeStorageRaw(serialized: string): boolean {
   }
 }
 
+const SPLIT_WORKBENCH_PERSIST_DEBOUNCE_MS = 300;
+let pendingStorageWriteTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingStorageWritePayload: string | null = null;
+
+function flushPendingSplitWorkbenchWrite(): void {
+  if (pendingStorageWriteTimer !== null) {
+    clearTimeout(pendingStorageWriteTimer);
+    pendingStorageWriteTimer = null;
+  }
+  if (pendingStorageWritePayload === null) {
+    return;
+  }
+  const payload = pendingStorageWritePayload;
+  pendingStorageWritePayload = null;
+  if (writeStorageRaw(payload)) {
+    cachedStorageRaw = payload;
+  }
+}
+
+function cancelPendingSplitWorkbenchWrite(): void {
+  if (pendingStorageWriteTimer !== null) {
+    clearTimeout(pendingStorageWriteTimer);
+    pendingStorageWriteTimer = null;
+  }
+  pendingStorageWritePayload = null;
+}
+
 function emitChange(): void {
   for (const listener of listeners) {
     listener();
   }
 }
 
-function commitState(next: SplitWorkbenchState): SplitWorkbenchState {
+function commitState(
+  next: SplitWorkbenchState,
+  options?: { readonly debounceStorage?: boolean | undefined },
+): SplitWorkbenchState {
   const normalized = normalizeState(next);
   const serialized = JSON.stringify(normalized);
-  if (cachedState !== null && serialized === cachedStorageRaw) {
+  const activeSerialized = pendingStorageWritePayload ?? cachedStorageRaw;
+  if (cachedState !== null && serialized === activeSerialized) {
     return cachedState;
   }
   cachedState = normalized;
-  if (writeStorageRaw(serialized)) {
-    cachedStorageRaw = serialized;
+  if (options?.debounceStorage) {
+    ensureWindowListeners();
+    pendingStorageWritePayload = serialized;
+    if (pendingStorageWriteTimer !== null) {
+      clearTimeout(pendingStorageWriteTimer);
+    }
+    pendingStorageWriteTimer = setTimeout(
+      flushPendingSplitWorkbenchWrite,
+      SPLIT_WORKBENCH_PERSIST_DEBOUNCE_MS,
+    );
+  } else {
+    cancelPendingSplitWorkbenchWrite();
+    if (writeStorageRaw(serialized)) {
+      cachedStorageRaw = serialized;
+    }
   }
   emitChange();
   return normalized;
@@ -659,6 +703,7 @@ function handleStorageEvent(event: StorageEvent): void {
   if (event.key !== null && event.key !== SPLIT_WORKBENCH_STORAGE_KEY) {
     return;
   }
+  cancelPendingSplitWorkbenchWrite();
   const nextRaw = event.key === null ? readStorageRaw() : event.newValue;
   if (nextRaw === cachedStorageRaw && cachedState !== null) {
     return;
@@ -695,6 +740,9 @@ function ensureWindowListeners(): void {
   }
   window.addEventListener("storage", handleStorageEvent);
   window.addEventListener(OPEN_IN_SPLIT_EVENT_NAME, handleOpenInSplitEvent);
+  window.addEventListener("beforeunload", flushPendingSplitWorkbenchWrite);
+  window.addEventListener("pagehide", flushPendingSplitWorkbenchWrite);
+  window.addEventListener("t3:prepare-shutdown", flushPendingSplitWorkbenchWrite);
   windowListenersAttached = true;
 }
 
@@ -1292,10 +1340,13 @@ export function setSplitBranchRatio(splitId: string, ratio: number): SplitWorkbe
   if (nextTree === current.tree) {
     return current;
   }
-  return commitState({
-    ...current,
-    tree: nextTree,
-  });
+  return commitState(
+    {
+      ...current,
+      tree: nextTree,
+    },
+    { debounceStorage: true },
+  );
 }
 
 export function resetSplitBranchRatio(splitId: string): SplitWorkbenchState {
@@ -1670,6 +1721,7 @@ export function setShowCrossModelFooter(showCrossModelFooter: boolean): SplitWor
 }
 
 export function __resetSplitWorkbenchForTests(): void {
+  cancelPendingSplitWorkbenchWrite();
   cachedState = null;
   cachedStorageRaw = undefined;
   listeners.clear();

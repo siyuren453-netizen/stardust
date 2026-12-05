@@ -68,6 +68,7 @@ import {
 
 export const GROUP_ROOM_TURN_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 export const GROUP_ROOM_TURN_MAX_DURATION_MS = 20 * 60 * 1000;
+const GROUP_ROOM_PARALLEL_SOFT_TIMEOUT_MS = 90 * 1000;
 
 export interface GroupRoomMessagePendingRequests {
   readonly threadRef: ScopedThreadRef;
@@ -175,6 +176,7 @@ export type StartParticipantTurnOutcome =
 export interface GroupRoomRunManagerDeps {
   readonly idleTimeoutMs?: number | undefined;
   readonly maxDurationMs?: number | undefined;
+  readonly parallelSoftTimeoutMs?: number | undefined;
   readonly newThreadId?: (() => ThreadId) | undefined;
   readonly newMessageId?: (() => MessageId) | undefined;
   readonly readThreadShell?: ((ref: ScopedThreadRef) => EnvironmentThreadShell | null) | undefined;
@@ -511,6 +513,7 @@ function buildEntrySnapshot(entry: MutableRoomRunEntry): GroupRoomRunSnapshot {
 export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): GroupRoomRunManager {
   const idleTimeoutMs = deps.idleTimeoutMs ?? GROUP_ROOM_TURN_IDLE_TIMEOUT_MS;
   const maxDurationMs = deps.maxDurationMs ?? GROUP_ROOM_TURN_MAX_DURATION_MS;
+  const parallelSoftTimeoutMs = deps.parallelSoftTimeoutMs ?? GROUP_ROOM_PARALLEL_SOFT_TIMEOUT_MS;
   const createThreadId = deps.newThreadId ?? newThreadId;
   const createMessageId = deps.newMessageId ?? newMessageId;
   const readShell = deps.readThreadShell ?? readThreadShell;
@@ -864,8 +867,10 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     readonly locale: UiLocale;
     readonly existingMessageId?: string | undefined;
     readonly isContinueRound?: boolean | undefined;
+    readonly isScoutTurn?: boolean | undefined;
     readonly isSummaryTurn?: boolean | undefined;
     readonly summaryTotalRounds?: number | undefined;
+    readonly softAbortSignal?: AbortSignal | undefined;
   }): Promise<SingleTurnExecutionResult> => {
     const {
       entry,
@@ -881,10 +886,12 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       locale,
       existingMessageId,
       isContinueRound,
+      isScoutTurn,
       isSummaryTurn,
       summaryTotalRounds,
+      softAbortSignal,
     } = params;
-    if (session.aborted) return { message: null, fatal: false };
+    if (session.aborted || softAbortSignal?.aborted) return { message: null, fatal: false };
 
     const environmentId = project.environmentId;
     const existingBinding = participant.threadRef;
@@ -928,6 +935,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
           round: roundNumber,
           reuseThread: reusableRef !== null,
           isContinueRound,
+          isScoutTurn,
           lastSeenMessageId: participant.lastSeenMessageId,
           locale,
         });
@@ -1072,25 +1080,59 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     }
 
     let capturedRunId: string | undefined;
-    const waitResult = await waitForParticipantTurnOutcome({
-      environmentId,
-      threadId: targetThreadId,
-      userMessageId,
-      signal: session.abortController.signal,
-      locale,
-      onRunId: (runId) => {
-        capturedRunId = runId;
-        updateGroupRoomMessage(roomId, placeholder.id, { sourceRunId: runId });
-      },
-      onStreamText: (text) => {
-        setLiveReply(entry, placeholder.id, text);
-      },
-      onPendingRequests: (pending) => {
-        setPendingRequests(entry, placeholder.id, targetThreadRef, pending);
-      },
-    });
+    const turnAbortController = new AbortController();
+    const forwardAbort = () => turnAbortController.abort();
+    if (session.abortController.signal.aborted || softAbortSignal?.aborted) {
+      turnAbortController.abort();
+    } else {
+      session.abortController.signal.addEventListener("abort", forwardAbort, { once: true });
+      softAbortSignal?.addEventListener("abort", forwardAbort, { once: true });
+    }
+    let waitResult: TurnWaitResult;
+    try {
+      waitResult = await waitForParticipantTurnOutcome({
+        environmentId,
+        threadId: targetThreadId,
+        userMessageId,
+        signal: turnAbortController.signal,
+        locale,
+        onRunId: (runId) => {
+          capturedRunId = runId;
+          updateGroupRoomMessage(roomId, placeholder.id, { sourceRunId: runId });
+        },
+        onStreamText: (text) => {
+          setLiveReply(entry, placeholder.id, text);
+        },
+        onPendingRequests: (pending) => {
+          setPendingRequests(entry, placeholder.id, targetThreadRef, pending);
+        },
+      });
+    } finally {
+      session.abortController.signal.removeEventListener("abort", forwardAbort);
+      softAbortSignal?.removeEventListener("abort", forwardAbort);
+    }
 
     session.activeThreads.delete(threadMapKey);
+
+    const timedOutBySoftGuard =
+      waitResult.outcome === "aborted" &&
+      softAbortSignal?.aborted === true &&
+      !session.aborted &&
+      !session.abortController.signal.aborted;
+    if (timedOutBySoftGuard) {
+      void interruptThread(targetThreadRef).catch(() => undefined);
+      const updated = updateGroupRoomMessage(roomId, placeholder.id, {
+        text: waitResult.text.trim(),
+        status: "error",
+        error: orchestratorRoomsText("Soft timeout skipped", undefined, locale),
+        isPass: null,
+        ...((waitResult.runId ?? capturedRunId)
+          ? { sourceRunId: waitResult.runId ?? capturedRunId }
+          : {}),
+      });
+      clearInProgressMessage(entry, placeholder.id);
+      return { message: updated, fatal: false };
+    }
 
     if (waitResult.reason === "timeout") {
       void interruptThread(targetThreadRef).catch(() => undefined);
@@ -1316,35 +1358,104 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
 
       const roundReplies: GroupRoomMessage[] = [];
       if (latestRoom.mode === "parallel") {
-        const roundBaselineTranscript = [...transcript];
-        const results = await Promise.all(
-          activeParticipants.map((participant) =>
-            runSingleParticipantTurn({
-              entry,
-              session,
-              roomId: latestRoom.id,
-              roomSnapshot: roundRoomSnapshot,
-              project,
-              participant,
-              userMessage,
-              attachments,
-              roundNumber,
-              recentTranscript: roundBaselineTranscript,
-              isContinueRound,
-              locale,
-            }),
-          ),
-        );
-        for (let index = 0; index < results.length; index += 1) {
-          const outcome = results[index];
-          const participant = activeParticipants[index];
-          if (!outcome) continue;
-          if (outcome.fatal && participant) {
-            fatallyFailedParticipantIds.add(participant.id);
+        let parallelBatch = activeParticipants;
+        if (
+          roundNumber === 1 &&
+          !isContinueRound &&
+          latestRoom.scoutFirst === true &&
+          activeParticipants.length >= 2
+        ) {
+          const scout =
+            (hostParticipantId
+              ? activeParticipants.find((member) => member.id === hostParticipantId)
+              : undefined) ?? activeParticipants[0]!;
+          const scoutOutcome = await runSingleParticipantTurn({
+            entry,
+            session,
+            roomId: latestRoom.id,
+            roomSnapshot: roundRoomSnapshot,
+            project,
+            participant: scout,
+            userMessage,
+            attachments,
+            roundNumber,
+            recentTranscript: [...transcript],
+            isContinueRound,
+            isScoutTurn: true,
+            locale,
+          });
+          if (scoutOutcome.fatal) {
+            fatallyFailedParticipantIds.add(scout.id);
           }
-          if (outcome.message) {
-            transcript.push(outcome.message);
-            roundReplies.push(outcome.message);
+          if (scoutOutcome.message) {
+            transcript.push(scoutOutcome.message);
+            roundReplies.push(scoutOutcome.message);
+          }
+          parallelBatch = activeParticipants.filter((member) => member.id !== scout.id);
+        }
+
+        if (!session.aborted && parallelBatch.length > 0) {
+          const roundBaselineTranscript = [...transcript];
+          const roundSoftAbortController =
+            parallelBatch.length >= 2 && parallelSoftTimeoutMs > 0 ? new AbortController() : null;
+          let softGuardTimer: ReturnType<typeof setTimeout> | null = null;
+          const armSoftGuardOnFirstPeerComplete = () => {
+            if (
+              roundSoftAbortController === null ||
+              softGuardTimer !== null ||
+              session.aborted ||
+              roundSoftAbortController.signal.aborted
+            ) {
+              return;
+            }
+            softGuardTimer = setTimeout(() => {
+              roundSoftAbortController.abort();
+            }, parallelSoftTimeoutMs);
+          };
+
+          let results: SingleTurnExecutionResult[];
+          try {
+            results = await Promise.all(
+              parallelBatch.map((participant) =>
+                runSingleParticipantTurn({
+                  entry,
+                  session,
+                  roomId: latestRoom.id,
+                  roomSnapshot: roundRoomSnapshot,
+                  project,
+                  participant,
+                  userMessage,
+                  attachments,
+                  roundNumber,
+                  recentTranscript: roundBaselineTranscript,
+                  isContinueRound,
+                  locale,
+                  softAbortSignal: roundSoftAbortController?.signal,
+                }).then((outcome) => {
+                  if (outcome.message?.status === "done") {
+                    armSoftGuardOnFirstPeerComplete();
+                  }
+                  return outcome;
+                }),
+              ),
+            );
+          } finally {
+            if (softGuardTimer !== null) {
+              clearTimeout(softGuardTimer);
+            }
+          }
+
+          for (let index = 0; index < results.length; index += 1) {
+            const outcome = results[index];
+            const participant = parallelBatch[index];
+            if (!outcome) continue;
+            if (outcome.fatal && participant) {
+              fatallyFailedParticipantIds.add(participant.id);
+            }
+            if (outcome.message) {
+              transcript.push(outcome.message);
+              roundReplies.push(outcome.message);
+            }
           }
         }
       } else {

@@ -31,6 +31,7 @@ import {
   GROUP_ROOMS_STORAGE_KEY,
   isGroupRoomPassReply,
   MASTER_ORCHESTRATOR_STORAGE_KEY,
+  mergeGroupRoomsFromRemoteSnapshot,
   normalizeParticipantHandle,
   parseRoomProjectKey,
   reloadOrchestratorRoomsFromStorage,
@@ -910,6 +911,58 @@ describe("orchestratorRooms", () => {
 
       const orphaned = collectOrphanedGroupRoomThreadRefs(getGroupRoomsSnapshot().rooms, roomA.id);
       expect(orphaned).toEqual([{ environmentId: "env-1", threadId: "thread-solo" }]);
+    });
+
+    it("skips muted participants by default and on @all, but wakes them when explicitly @mentioned", () => {
+      const members = [
+        { id: "m1", name: "Claude", handle: "claude", muted: false },
+        { id: "m2", name: "Codex", handle: "codex", muted: true },
+        { id: "m3", name: "Gemini", handle: "gemini" },
+      ];
+      expect(resolveMentionedParticipants("帮我看看方案", members).map((m) => m.id)).toEqual([
+        "m1",
+        "m3",
+      ]);
+      expect(resolveMentionedParticipants("@all 总结一下", members).map((m) => m.id)).toEqual([
+        "m1",
+        "m3",
+      ]);
+      expect(resolveMentionedParticipants("@codex 单独查一下", members).map((m) => m.id)).toEqual([
+        "m2",
+      ]);
+    });
+
+    it("merges remote server room snapshots by newest updatedAt and accepts mobile title fallback", () => {
+      const localRoom = createGroupRoom({ name: "本地讨论室", projectKey: "env-1:proj-1" })!;
+      const merged = mergeGroupRoomsFromRemoteSnapshot([
+        {
+          id: localRoom.id,
+          title: "远端更新后的名字",
+          projectKey: "env-1:proj-1",
+          mode: "parallel",
+          executionMode: "readonly",
+          scoutFirst: true,
+          maxRounds: 2,
+          participants: [],
+          messages: [],
+          createdAt: localRoom.createdAt,
+          updatedAt: "2099-01-01T00:00:00.000Z",
+        },
+        {
+          id: "mobile-room-1",
+          title: "手机端新建讨论室",
+          projectKey: "env-1:proj-1",
+          mode: "parallel",
+          participants: [],
+          messages: [],
+          createdAt: "2026-12-06T01:00:00.000Z",
+          updatedAt: "2026-12-06T01:30:00.000Z",
+        },
+      ]);
+      expect(merged.rooms.map((r) => r.id)).toEqual([localRoom.id, "mobile-room-1"]);
+      expect(merged.rooms[0]?.name).toBe("远端更新后的名字");
+      expect(merged.rooms[0]?.scoutFirst).toBe(true);
+      expect(merged.rooms[1]?.name).toBe("手机端新建讨论室");
     });
   });
 });

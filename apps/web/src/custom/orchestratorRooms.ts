@@ -68,6 +68,7 @@ export interface GroupRoomParticipant {
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly assistantRef?: GroupRoomThreadBinding | undefined;
   readonly lastSeenMessageId?: string | undefined;
+  readonly muted?: boolean | undefined;
 }
 
 export interface GroupRoomMessage {
@@ -97,6 +98,7 @@ export interface GroupChatRoom {
   readonly projectKey: string;
   readonly mode: GroupRoomMode;
   readonly executionMode: GroupRoomExecutionMode;
+  readonly scoutFirst?: boolean | undefined;
   readonly maxRounds: number;
   readonly participants: readonly GroupRoomParticipant[];
   readonly messages: readonly GroupRoomMessage[];
@@ -137,6 +139,7 @@ export interface BuildRoomTurnPromptInput {
   readonly round: number;
   readonly reuseThread?: boolean | undefined;
   readonly isContinueRound?: boolean | undefined;
+  readonly isScoutTurn?: boolean | undefined;
   readonly lastSeenMessageId?: string | undefined;
   readonly locale?: UiLocale | undefined;
 }
@@ -540,6 +543,7 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     typeof record.lastSeenMessageId === "string" && record.lastSeenMessageId.trim().length > 0
       ? record.lastSeenMessageId.trim()
       : undefined;
+  const muted = record.muted === true ? true : undefined;
 
   return Object.freeze({
     id,
@@ -552,6 +556,7 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     ...(assistantRef !== undefined ? { assistantRef } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(lastSeenMessageId !== undefined ? { lastSeenMessageId } : {}),
+    ...(muted !== undefined ? { muted } : {}),
   });
 }
 
@@ -645,7 +650,13 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
     return null;
   }
   const record = raw as Record<string, unknown>;
-  const name = typeof record.name === "string" ? record.name.trim() : "";
+  const rawName =
+    typeof record.name === "string" && record.name.trim().length > 0
+      ? record.name.trim()
+      : typeof record.title === "string"
+        ? record.title.trim()
+        : "";
+  const name = rawName;
   if (name.length === 0) return null;
 
   const rawId = typeof record.id === "string" ? record.id.trim() : "";
@@ -660,6 +671,7 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
     VALID_EXECUTION_MODES.has(record.executionMode as GroupRoomExecutionMode)
       ? (record.executionMode as GroupRoomExecutionMode)
       : "readonly";
+  const scoutFirst = record.scoutFirst === true ? true : undefined;
   const maxRounds = clampGroupRoomMaxRounds(record.maxRounds);
 
   const parsedProject = parseRoomProjectKey(projectKey);
@@ -710,6 +722,7 @@ function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
     projectKey,
     mode,
     executionMode,
+    ...(scoutFirst !== undefined ? { scoutFirst } : {}),
     maxRounds,
     participants: Object.freeze(participants),
     messages: Object.freeze(trimmedMessages),
@@ -1136,14 +1149,17 @@ export function canAdvanceGroupRoomRound(input: GroupRoomRoundGuardInput): boole
  * - When no participant is mentioned -> falls back to all participants.
  */
 export function resolveMentionedParticipants<
-  T extends Pick<GroupRoomParticipant, "id" | "name" | "handle">,
+  T extends Pick<GroupRoomParticipant, "id" | "name" | "handle"> & {
+    readonly muted?: boolean | undefined;
+  },
 >(text: string, participants: readonly T[]): readonly T[] {
   if (participants.length === 0) {
     return [];
   }
+  const unmutedParticipants = participants.filter((member) => member.muted !== true);
   const trimmed = text.trim();
   if (trimmed.length === 0 || !trimmed.includes("@")) {
-    return participants;
+    return unmutedParticipants;
   }
 
   const boundaryPrefix = /(?:^|[\s,，。:：;；!?！？(（[【])/;
@@ -1177,7 +1193,7 @@ export function resolveMentionedParticipants<
   }
 
   if (mentionAll) {
-    return participants;
+    return unmutedParticipants;
   }
 
   // Also support multi-word participant names such as "@Architect Claude".
@@ -1203,7 +1219,7 @@ export function resolveMentionedParticipants<
     }
   }
 
-  return matchedOrder.length > 0 ? matchedOrder : participants;
+  return matchedOrder.length > 0 ? matchedOrder : unmutedParticipants;
 }
 
 export function isGroupRoomPassReply(text: string): boolean {
@@ -1404,7 +1420,9 @@ export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
         locale,
       ),
     );
-    if (input.isContinueRound) {
+    if (input.isScoutTurn) {
+      sections.push(orchestratorRoomsText("Prompt scout cue", undefined, locale));
+    } else if (input.isContinueRound) {
       sections.push(orchestratorRoomsText("Prompt continue cue", { round: clampedRound }, locale));
     } else if (unseenPeers.length > 0) {
       sections.push(
@@ -1502,7 +1520,9 @@ export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
       locale,
     ),
   );
-  if (input.isContinueRound) {
+  if (input.isScoutTurn) {
+    sections.push(orchestratorRoomsText("Prompt scout cue", undefined, locale));
+  } else if (input.isContinueRound) {
     sections.push(orchestratorRoomsText("Prompt continue cue", { round: clampedRound }, locale));
   } else if (clampedRound <= 1 && peerEntries.length === 0) {
     sections.push(orchestratorRoomsText("Prompt rule round 1", undefined, locale));
@@ -1656,6 +1676,7 @@ export function updateGroupRoom(
     readonly projectKey?: string | undefined;
     readonly mode?: GroupRoomMode | undefined;
     readonly executionMode?: GroupRoomExecutionMode | undefined;
+    readonly scoutFirst?: boolean | undefined;
     readonly maxRounds?: number | undefined;
   },
 ): GroupChatRoom | null {
@@ -1669,9 +1690,11 @@ export function updateGroupRoom(
   const nextProjectKey =
     patch.projectKey !== undefined ? patch.projectKey.trim() : existing.projectKey;
   const projectChanged = nextProjectKey !== existing.projectKey;
+  const nextScoutFirst = patch.scoutFirst !== undefined ? patch.scoutFirst : existing.scoutFirst;
 
+  const { scoutFirst: _prevScoutFirst, ...baseExisting } = existing;
   const updated: GroupChatRoom = Object.freeze({
-    ...existing,
+    ...baseExisting,
     name: nextName,
     projectKey: nextProjectKey,
     mode: patch.mode && VALID_MODES.has(patch.mode) ? patch.mode : existing.mode,
@@ -1679,6 +1702,7 @@ export function updateGroupRoom(
       patch.executionMode && VALID_EXECUTION_MODES.has(patch.executionMode)
         ? patch.executionMode
         : existing.executionMode,
+    ...(nextScoutFirst === true ? { scoutFirst: true } : {}),
     maxRounds:
       patch.maxRounds !== undefined ? clampGroupRoomMaxRounds(patch.maxRounds) : existing.maxRounds,
     // Project change invalidates bound member threads and delta cursors on the old project.
@@ -1813,6 +1837,7 @@ export function updateGroupRoomParticipant(
     readonly threadRef?: GroupRoomThreadBinding | null | undefined;
     readonly assistantRef?: GroupRoomThreadBinding | null | undefined;
     readonly lastSeenMessageId?: string | null | undefined;
+    readonly muted?: boolean | undefined;
   },
 ): GroupRoomParticipant | null {
   const current = getGroupRoomsSnapshot();
@@ -1868,6 +1893,8 @@ export function updateGroupRoomParticipant(
           ? undefined
           : existing.lastSeenMessageId;
 
+  const nextMuted = patch.muted !== undefined ? (patch.muted ? true : undefined) : existing.muted;
+
   const updatedMember: GroupRoomParticipant = Object.freeze({
     id: existing.id,
     name: nextName,
@@ -1879,6 +1906,7 @@ export function updateGroupRoomParticipant(
     ...(nextAssistantRef !== undefined ? { assistantRef: nextAssistantRef } : {}),
     ...(nextThreadRef !== undefined ? { threadRef: nextThreadRef } : {}),
     ...(nextLastSeenMessageId !== undefined ? { lastSeenMessageId: nextLastSeenMessageId } : {}),
+    ...(nextMuted !== undefined ? { muted: nextMuted } : {}),
   });
 
   const updatedRoom: GroupChatRoom = Object.freeze({
@@ -2048,6 +2076,54 @@ export function clearGroupRoomMessages(roomId: string): boolean {
     rooms: current.rooms.map((candidate) => (candidate.id === roomId ? updatedRoom : candidate)),
   });
   return true;
+}
+
+function compareIsoTimestampDesc(left: string, right: string): number {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+    return rightMs - leftMs;
+  }
+  return right.localeCompare(left);
+}
+
+/**
+ * Merges rooms received from the server `/api/custom/group-rooms` snapshot with local rooms.
+ * Newer `updatedAt` wins per room id while preserving local unsynced rooms and active selection.
+ */
+export function mergeGroupRoomsFromRemoteSnapshot(
+  rawRemoteRooms: readonly unknown[],
+): GroupRoomsState {
+  const current = getGroupRoomsSnapshot();
+  const mergedById = new Map<string, GroupChatRoom>();
+  for (const localRoom of current.rooms) {
+    mergedById.set(localRoom.id, localRoom);
+  }
+  for (let index = 0; index < rawRemoteRooms.length; index += 1) {
+    const remoteRoom = sanitizeRoom(rawRemoteRooms[index], index);
+    if (!remoteRoom) continue;
+    const localRoom = mergedById.get(remoteRoom.id);
+    if (!localRoom) {
+      mergedById.set(remoteRoom.id, remoteRoom);
+      continue;
+    }
+    const localMs = Date.parse(localRoom.updatedAt);
+    const remoteMs = Date.parse(remoteRoom.updatedAt);
+    const remoteIsNewer =
+      Number.isFinite(remoteMs) && Number.isFinite(localMs)
+        ? remoteMs > localMs
+        : remoteRoom.updatedAt > localRoom.updatedAt;
+    if (remoteIsNewer) {
+      mergedById.set(remoteRoom.id, remoteRoom);
+    }
+  }
+  const mergedRooms = Array.from(mergedById.values()).toSorted((left, right) =>
+    compareIsoTimestampDesc(left.updatedAt, right.updatedAt),
+  );
+  return commitRoomsState({
+    rooms: mergedRooms,
+    activeRoomId: current.activeRoomId,
+  });
 }
 
 export function __resetOrchestratorRoomsForTests(): void {

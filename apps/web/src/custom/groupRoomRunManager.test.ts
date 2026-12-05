@@ -234,6 +234,7 @@ function makeProjection(input: {
 function createHarness(options?: {
   readonly idleTimeoutMs?: number | undefined;
   readonly maxDurationMs?: number | undefined;
+  readonly parallelSoftTimeoutMs?: number | undefined;
 }) {
   let threadSeq = 0;
   let messageSeq = 0;
@@ -288,6 +289,7 @@ function createHarness(options?: {
   const manager = createGroupRoomRunManager({
     idleTimeoutMs: options?.idleTimeoutMs ?? GROUP_ROOM_TURN_IDLE_TIMEOUT_MS,
     maxDurationMs: options?.maxDurationMs ?? GROUP_ROOM_TURN_MAX_DURATION_MS,
+    parallelSoftTimeoutMs: options?.parallelSoftTimeoutMs ?? 0,
     newThreadId: () => {
       threadSeq += 1;
       return `thread-${threadSeq}` as ThreadId;
@@ -1477,5 +1479,103 @@ describe("groupRoomRunManager", () => {
       (m) => m.role === "assistant" && m.round === 2,
     );
     expect(round2Replies).toHaveLength(2);
+  });
+
+  it("runs scout first on round 1 when scoutFirst is enabled and shares its summary with peers", async () => {
+    const harness = createHarness();
+    const room = createTwoMemberRoom(1);
+    updateGroupRoom(room.id, { scoutFirst: true });
+    const scoutRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+
+    const runPromise = harness.manager.startRoomRun({
+      room: scoutRoom,
+      project: makeProject(),
+      userMessage: "排查启动慢的根因",
+      targetParticipants: scoutRoom.participants,
+      hostParticipantId: scoutRoom.participants[0]!.id,
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    // Only the scout should start first before the remaining peer starts.
+    expect(harness.startedTurns).toHaveLength(1);
+    const scoutTurn = harness.startedTurns[0]!;
+    expect(scoutTurn.input.message.text).toContain("首轮侦察员");
+
+    harness.emitProjection(
+      scoutTurn.input.threadId,
+      makeProjection({
+        threadId: scoutTurn.input.threadId,
+        runId: "run-scout-1",
+        userMessageId: scoutTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "侦察摘要：瓶颈在静态导入了 5 个保活页面。",
+      }),
+      false,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(2);
+    const peerTurn = harness.startedTurns[1]!;
+    expect(peerTurn.input.message.text).toContain("侦察摘要：瓶颈在静态导入了 5 个保活页面。");
+
+    harness.emitProjection(
+      peerTurn.input.threadId,
+      makeProjection({
+        threadId: peerTurn.input.threadId,
+        runId: "run-peer-1",
+        userMessageId: peerTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "基于侦察结果，建议改为 React.lazy。",
+      }),
+      false,
+    );
+    await runPromise;
+  });
+
+  it("softly skips a slow straggler after parallelSoftTimeoutMs so fast peers stay within prompt cache", async () => {
+    const harness = createHarness({ parallelSoftTimeoutMs: 5_000 });
+    const room = createTwoMemberRoom(1);
+
+    const runPromise = harness.manager.startRoomRun({
+      room,
+      project: makeProject(),
+      userMessage: "快速评审方案",
+      targetParticipants: room.participants,
+      autoSummary: false,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.startedTurns).toHaveLength(2);
+    const fastTurn = harness.startedTurns[0]!;
+    const slowTurn = harness.startedTurns[1]!;
+
+    harness.emitProjection(
+      fastTurn.input.threadId,
+      makeProjection({
+        threadId: fastTurn.input.threadId,
+        runId: "run-fast-1",
+        userMessageId: fastTurn.input.message.messageId,
+        status: "completed",
+        assistantText: "快速完成评审。",
+      }),
+      false,
+    );
+
+    // Advance past the 5s soft cache-guard timeout while slowTurn stays running.
+    await vi.advanceTimersByTimeAsync(5_001);
+    await runPromise;
+
+    expect(harness.interruptedThreads).toEqual([
+      { environmentId: ENV_ID, threadId: slowTurn.input.threadId },
+    ]);
+    const finalRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const slowMessage = finalRoom.messages.find(
+      (m) => m.participantId === room.participants[1]!.id,
+    );
+    expect(slowMessage?.status).toBe("error");
+    expect(slowMessage?.error).toContain("5 分钟");
   });
 });
