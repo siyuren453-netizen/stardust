@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
+import { useGT } from "gt-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -44,6 +45,7 @@ export interface BarkPushSettingsCardProps {
 }
 
 export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
+  const gt = useGT();
   const preparedOption = usePreparedConnection(props.environmentId ?? null);
 
   const resolvedConnection = useMemo<CustomServerConnection | null>(() => {
@@ -117,13 +119,16 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
     try {
       const text = (await Clipboard.getStringAsync()).trim();
       if (!text) {
-        setFeedback({ tone: "default", message: "剪贴板里还没有内容。" });
+        setFeedback({ tone: "default", message: gt("Clipboard is empty.") });
         return;
       }
       setServerUrl(text);
       setFeedback(null);
     } catch {
-      setFeedback({ tone: "danger", message: "读取剪贴板失败，请手动粘贴。" });
+      setFeedback({
+        tone: "danger",
+        message: gt("Failed to read clipboard. Paste the URL manually."),
+      });
     }
   };
 
@@ -150,7 +155,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
       enabled: result.config.enabled,
       serverUrl: result.config.serverUrl,
     });
-    setFeedback({ tone: "default", message: "Bark 推送设置已保存。" });
+    setFeedback({ tone: "default", message: gt("Bark push settings saved.") });
     props.onSaved?.(result.config);
     return true;
   };
@@ -173,28 +178,36 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
     props.onTestResult?.(result);
 
     if (result.ok) {
-      setFeedback({ tone: "default", message: "测试推送已发出，请查看手机通知栏。" });
+      setFeedback({
+        tone: "default",
+        message: gt("Test notification sent. Check your phone notifications."),
+      });
     } else {
-      setFeedback({ tone: "danger", message: result.error ?? "测试推送发送失败。" });
+      setFeedback({
+        tone: "danger",
+        message: result.error ?? gt("Failed to send test notification."),
+      });
     }
   };
 
   const footerText = !isConnected
-    ? "连接环境后即可配置 Bark 锁屏推送。"
-    : "在 iPhone 的 Bark App 复制专属推送地址并粘贴到上方；任务完成、出错或需要审批时会推送到锁屏。";
+    ? gt("Connect to an environment to configure Bark lock-screen notifications.")
+    : gt(
+        "Copy your personal push URL from the Bark app on iPhone and paste it above. Notifications are sent when a task finishes, fails, or needs approval.",
+      );
 
   return (
     <View className="gap-3">
       <ListSection
-        title={props.title ?? "Bark 推送（iOS 自签推荐）"}
+        title={props.title ?? gt("Bark push (recommended for self-signed iOS)")}
         titleIcon={
           <SymbolView name="bell.badge" size={14} tintColorClassName="accent-icon-muted" />
         }
         footer={footerText}
       >
         <ListToggleRow
-          label="启用 Bark 推送"
-          description="任务结束或等待审批时自动推送到手机"
+          label={gt("Enable Bark push")}
+          description={gt("Send lock-screen notifications when a task finishes or needs approval")}
           value={enabled}
           disabled={!isConnected || isBusy}
           onValueChange={(next) => {
@@ -206,7 +219,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
         <View className="gap-3 border-t border-border-subtle px-4 py-3.5">
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-              Bark 推送地址
+              {gt("Bark push URL")}
             </AppText>
             <View className="flex-row items-center gap-2">
               <SecretRevealButton
@@ -216,7 +229,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
               {serverUrl.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="清空推送地址"
+                  accessibilityLabel={gt("Clear push URL")}
                   disabled={!isConnected || isBusy}
                   onPress={() => {
                     setServerUrl("");
@@ -226,13 +239,13 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
                   className="rounded-lg px-2 py-1 active:opacity-65"
                 >
                   <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                    清空
+                    {gt("Clear")}
                   </AppText>
                 </Pressable>
               ) : null}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="从剪贴板粘贴 Bark 地址"
+                accessibilityLabel={gt("Paste Bark URL from clipboard")}
                 disabled={!isConnected || isBusy}
                 onPress={() => void handlePasteClipboard()}
                 hitSlop={8}
@@ -240,20 +253,20 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
               >
                 <SymbolView name="doc.on.doc" size={12} tintColorClassName="accent-primary" />
                 <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                  粘贴
+                  {gt("Paste")}
                 </AppText>
               </Pressable>
             </View>
           </View>
 
           <AppTextInput
-            accessibilityLabel="Bark 推送地址输入框"
+            accessibilityLabel={gt("Bark push URL input")}
             value={serverUrl}
             onChangeText={(value) => {
               setServerUrl(value);
               setFeedback(null);
             }}
-            placeholder="https://api.day.app/你的设备Key"
+            placeholder={gt("https://api.day.app/your-device-key")}
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="off"
@@ -273,7 +286,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
           <View className="flex-row items-center gap-2.5 pt-1">
             <View className="flex-1">
               <Button
-                label="保存设置"
+                label={gt("Save settings")}
                 tone="primary"
                 size="compact"
                 fullWidth
@@ -284,7 +297,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
             </View>
             <View className="flex-1">
               <Button
-                label="发送测试"
+                label={gt("Send test")}
                 tone="secondary"
                 size="compact"
                 fullWidth

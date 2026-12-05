@@ -1,5 +1,6 @@
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
-import { useDiscussionRooms } from "./room-store";
+import { syncDiscussionRoomsForEnvironment, useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
@@ -45,7 +46,7 @@ import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { Image as ExpoImage } from "expo-image";
-import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -125,6 +126,7 @@ import {
 import { uuidv4 } from "../../lib/uuid";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -1299,6 +1301,12 @@ function AssistantConversationSheet(props: AssistantConversationSheetProps) {
   );
 }
 
+const EMPTY_MOBILE_CHAT_BUBBLES: ReadonlyArray<MobileChatBubbleEntry> = [];
+
+function AssistantChatBubbleSeparator() {
+  return <View className="h-4" />;
+}
+
 export function MobileAssistantConversationView(props: {
   readonly mode: "workspace" | "route";
   readonly chat: ActiveMobileAssistantChat;
@@ -1380,7 +1388,7 @@ export function MobileAssistantConversationView(props: {
   const navigation = useNavigation();
   const [followUpMode, setFollowUpMode] = useState<AssistantFollowUpMode>("steer");
   const [feedCache] = useState(() => createThreadFeedCache());
-  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const scrollRef = useRef<LegendListRef | null>(null);
   const stickToBottomRef = useRef(true);
   const userDraggingRef = useRef(false);
   const lastScrollOffsetYRef = useRef(0);
@@ -2354,9 +2362,32 @@ export function MobileAssistantConversationView(props: {
           </View>
         ) : null}
 
-        <ScrollView
+        <LegendList
           ref={scrollRef}
+          renderScrollComponent={NativeScrollView}
           className="flex-1"
+          data={projection === null ? EMPTY_MOBILE_CHAT_BUBBLES : chatBubbles}
+          extraData={{
+            assistantName: props.chat.name,
+            assistantPreset: props.chat.preset,
+            assistantThreadId: props.chat.assistantThreadId,
+            themeAppearance: props.themeAppearance,
+            isRainyWindow: props.isRainyWindow,
+            cardStyle: props.cardStyle,
+            locale,
+            lineColor: depthTokens.line,
+            markdownStyles,
+          }}
+          keyExtractor={(entry) => entry.id}
+          getItemType={(entry) =>
+            entry.type === "message" && entry.message.role === "user" ? "user" : "assistant"
+          }
+          estimatedItemSize={120}
+          drawDistance={500}
+          initialScrollAtEnd
+          maintainScrollAtEnd
+          maintainScrollAtEndThreshold={0.15}
+          ItemSeparatorComponent={AssistantChatBubbleSeparator}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -2372,361 +2403,384 @@ export function MobileAssistantConversationView(props: {
             paddingTop: !showCustomIosBar && Platform.OS === "ios" ? props.topOverlap + 12 : 16,
             paddingBottom: 16,
           }}
-        >
-          <Pressable
-            accessible={false}
-            onPress={() => {
-              Keyboard.dismiss();
-            }}
-            style={{ flexGrow: 1, gap: 16 }}
-          >
-            {projection === null ? (
-              <View className="items-center justify-center py-12">
-                <AppActivityIndicator colorClassName="accent-primary" />
-              </View>
-            ) : chatBubbles.length === 0 ? (
-              <View className="items-center gap-3 px-4 py-12">
-                <AssistantAvatarSvg
-                  preset={props.chat.preset}
-                  seed={props.chat.assistantThreadId}
-                  appearance={props.themeAppearance}
-                  size={56}
-                  hideStatusDot
-                />
-                <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
-                  {props.chat.name}
-                </AppText>
-                {props.chat.role.length > 0 ? (
-                  <AppText
-                    textRole="caption"
-                    className="text-center leading-5 text-foreground-muted"
-                  >
-                    {props.chat.role}
-                  </AppText>
-                ) : null}
-              </View>
-            ) : (
-              chatBubbles.map((entry) => {
-                if (entry.type === "message" && entry.message.role === "user") {
-                  const hasUserText = entry.message.text.trim().length > 0;
-                  const userMarkdown = hasUserText
-                    ? formatAssistantUserMessageMarkdown(entry.message.text)
-                    : "";
-                  return (
-                    <View key={entry.id} className="max-w-[85%] items-end gap-2 self-end">
-                      <AssistantMessageAttachments
-                        environmentId={environmentId}
-                        threadId={threadId}
-                        attachments={entry.message.attachments}
-                        alignEnd
-                        onPressPreview={setPreviewFile}
-                        onPressVideo={setPreviewVideo}
-                        onOpenAttachment={openMessageFileAttachment}
-                      />
-                      {hasUserText ? (
-                        <View
-                          className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
-                          style={
-                            props.isRainyWindow
-                              ? {
-                                  borderWidth: 1,
-                                  borderColor: depthTokens.line,
-                                }
-                              : undefined
-                          }
-                        >
-                          <SelectableMarkdownText
-                            markdown={userMarkdown}
-                            textStyle={markdownStyles.userBubbleNativeTextStyle}
-                            preserveSoftBreaks
-                          />
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                }
-                const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
-                const hasBodyText = bodyText.trim().length > 0;
-                const assistantAttachments =
-                  entry.type === "message" ? entry.message.attachments : [];
-                const timeLabel = formatMessageTime(entry.createdAt, locale);
-                return (
-                  <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
-                    <View className="pt-0.5">
-                      <AssistantAvatarSvg
-                        preset={props.chat.preset}
-                        seed={props.chat.assistantThreadId}
-                        appearance={props.themeAppearance}
-                        size={28}
-                        hideStatusDot
-                      />
-                    </View>
-                    <View className="min-w-0 flex-1 gap-1.5">
-                      <View className="flex-row items-center gap-1.5 px-0.5">
-                        <AppText
-                          textRole="micro"
-                          className="font-t3-medium text-foreground-secondary"
-                        >
-                          {props.chat.name}
-                        </AppText>
-                        {timeLabel ? (
-                          <AppText
-                            textRole="micro"
-                            className="tabular-nums text-foreground-tertiary"
-                          >
-                            {timeLabel}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <AssistantMessageAttachments
-                        environmentId={environmentId}
-                        threadId={threadId}
-                        attachments={assistantAttachments}
-                        alignEnd={false}
-                        onPressPreview={setPreviewFile}
-                        onPressVideo={setPreviewVideo}
-                        onOpenAttachment={openMessageFileAttachment}
-                      />
-                      {hasBodyText ? (
-                        <View
-                          className={cn(
-                            "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
-                            !props.cardStyle && "border-border-subtle/75 bg-card",
-                          )}
-                          style={props.cardStyle}
-                        >
-                          <SelectableMarkdownText
-                            markdown={bodyText}
-                            textStyle={markdownStyles.nativeTextStyle}
-                            preserveSoftBreaks
-                          />
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                );
-              })
-            )}
-
-            {subagentJumpBanner ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={subagentJumpBanner.label}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onOpenFullThread(
-                    subagentJumpBanner.environmentId,
-                    subagentJumpBanner.threadId,
-                  );
-                }}
-                className="flex-row items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 active:opacity-75"
-                style={{
-                  backgroundColor: depthTokens.statusWarnBg,
-                  borderColor: depthTokens.statusWarnColor,
-                }}
-              >
-                <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                  <SymbolView
-                    name="exclamationmark.triangle"
-                    size={14}
-                    tintColor={depthTokens.statusWarnColor}
+          ListEmptyComponent={
+            <Pressable
+              accessible={false}
+              onPress={() => {
+                Keyboard.dismiss();
+              }}
+              style={{ flexGrow: 1 }}
+            >
+              {projection === null ? (
+                <View className="items-center justify-center py-12">
+                  <AppActivityIndicator colorClassName="accent-primary" />
+                </View>
+              ) : (
+                <View className="items-center gap-3 px-4 py-12">
+                  <AssistantAvatarSvg
+                    preset={props.chat.preset}
+                    seed={props.chat.assistantThreadId}
+                    appearance={props.themeAppearance}
+                    size={56}
+                    hideStatusDot
                   />
-                  <AppText
-                    textRole="caption"
-                    numberOfLines={2}
-                    className="flex-1 font-t3-medium"
-                    style={{ color: depthTokens.statusWarnColor }}
-                  >
-                    {subagentJumpBanner.label}
+                  <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
+                    {props.chat.name}
                   </AppText>
+                  {props.chat.role.length > 0 ? (
+                    <AppText
+                      textRole="caption"
+                      className="text-center leading-5 text-foreground-muted"
+                    >
+                      {props.chat.role}
+                    </AppText>
+                  ) : null}
                 </View>
-                <SymbolView
-                  name="arrow.up.right"
-                  size={14}
-                  tintColor={depthTokens.statusWarnColor}
-                />
-              </Pressable>
-            ) : null}
-
-            {activePendingApproval ? (
-              <PendingApprovalCard
-                canOperateThread={!operateDenied}
-                approval={activePendingApproval}
-                respondingApprovalId={respondingApprovalId}
-                onRespond={handleRespondToApproval}
-              />
-            ) : null}
-
-            {activePendingUserInput ? (
-              <View className="gap-3 rounded-[20px] border border-warning-border bg-card-alt p-4">
-                <View className="gap-1">
-                  <AppText
-                    textRole="micro"
-                    className="font-t3-bold uppercase tracking-[1px] text-warning-foreground"
-                  >
-                    {gt("Waiting for your reply")}
-                  </AppText>
-                  <AppText textRole="body" className="font-t3-semibold text-foreground">
-                    {gt("Answer the questions below to continue")}
-                  </AppText>
+              )}
+            </Pressable>
+          }
+          renderItem={({ item: entry }) => {
+            if (entry.type === "message" && entry.message.role === "user") {
+              const hasUserText = entry.message.text.trim().length > 0;
+              const userMarkdown = hasUserText
+                ? formatAssistantUserMessageMarkdown(entry.message.text)
+                : "";
+              return (
+                <Pressable
+                  accessible={false}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                  }}
+                  className="items-end"
+                >
+                  <View className="max-w-[85%] items-end gap-2 self-end">
+                    <AssistantMessageAttachments
+                      environmentId={environmentId}
+                      threadId={threadId}
+                      attachments={entry.message.attachments}
+                      alignEnd
+                      onPressPreview={setPreviewFile}
+                      onPressVideo={setPreviewVideo}
+                      onOpenAttachment={openMessageFileAttachment}
+                    />
+                    {hasUserText ? (
+                      <View
+                        className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
+                        style={
+                          props.isRainyWindow
+                            ? {
+                                borderWidth: 1,
+                                borderColor: depthTokens.line,
+                              }
+                            : undefined
+                        }
+                      >
+                        <SelectableMarkdownText
+                          markdown={userMarkdown}
+                          textStyle={markdownStyles.userBubbleNativeTextStyle}
+                          preserveSoftBreaks
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            }
+            const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
+            const hasBodyText = bodyText.trim().length > 0;
+            const assistantAttachments = entry.type === "message" ? entry.message.attachments : [];
+            const timeLabel = formatMessageTime(entry.createdAt, locale);
+            return (
+              <Pressable
+                accessible={false}
+                onPress={() => {
+                  Keyboard.dismiss();
+                }}
+                className="flex-row items-start gap-2.5 pr-4"
+              >
+                <View className="pt-0.5">
+                  <AssistantAvatarSvg
+                    preset={props.chat.preset}
+                    seed={props.chat.assistantThreadId}
+                    appearance={props.themeAppearance}
+                    size={28}
+                    hideStatusDot
+                  />
                 </View>
-                {activePendingUserInput.questions.map((question) => {
-                  const questionDraft = activeUserInputDraftMap[question.id];
-                  const responseDisabled =
-                    operateDenied ||
-                    activePendingUserInput.responseCapability === "not_resumable" ||
-                    respondingUserInputId === activePendingUserInput.requestId;
-                  return (
-                    <View key={question.id} className="gap-2">
-                      {question.header ? (
-                        <AppText
-                          textRole="micro"
-                          className="font-t3-semibold text-foreground-muted"
-                        >
-                          {question.header}
-                        </AppText>
-                      ) : null}
-                      <AppText textRole="caption" className="leading-5 text-foreground">
-                        {question.question}
+                <View className="min-w-0 flex-1 gap-1.5">
+                  <View className="flex-row items-center gap-1.5 px-0.5">
+                    <AppText textRole="micro" className="font-t3-medium text-foreground-secondary">
+                      {props.chat.name}
+                    </AppText>
+                    {timeLabel ? (
+                      <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+                        {timeLabel}
                       </AppText>
-                      {question.options.length > 0 ? (
-                        <View className="gap-1.5">
-                          {question.options.map((option) => {
-                            const optionValue = option.value ?? option.label.trim();
-                            const selected = isPendingUserInputOptionSelected(
-                              question,
-                              questionDraft,
-                              optionValue,
-                            );
-                            return (
-                              <Pressable
-                                key={optionValue}
-                                accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                                accessibilityState={{
-                                  checked: selected,
-                                  disabled: responseDisabled,
-                                }}
-                                disabled={responseDisabled}
-                                onPress={() => {
-                                  void Haptics.selectionAsync();
-                                  handleSelectUserInputOption(
-                                    activePendingUserInput.requestId,
-                                    question,
-                                    optionValue,
-                                  );
-                                }}
-                                className={cn(
-                                  "min-h-11 justify-center rounded-xl border px-3 py-2",
-                                  selected
-                                    ? "border-primary bg-primary/10"
-                                    : "border-border bg-input",
-                                )}
-                              >
-                                <AppText
-                                  textRole="caption"
-                                  className={cn(
-                                    "font-t3-semibold",
-                                    selected ? "text-foreground" : "text-foreground-secondary",
-                                  )}
-                                >
-                                  {option.label}
-                                </AppText>
-                                {option.description && option.description !== option.label ? (
-                                  <AppText
-                                    textRole="micro"
-                                    className="mt-0.5 text-foreground-muted"
+                    ) : null}
+                  </View>
+                  <AssistantMessageAttachments
+                    environmentId={environmentId}
+                    threadId={threadId}
+                    attachments={assistantAttachments}
+                    alignEnd={false}
+                    onPressPreview={setPreviewFile}
+                    onPressVideo={setPreviewVideo}
+                    onOpenAttachment={openMessageFileAttachment}
+                  />
+                  {hasBodyText ? (
+                    <View
+                      className={cn(
+                        "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
+                        !props.cardStyle && "border-border-subtle/75 bg-card",
+                      )}
+                      style={props.cardStyle}
+                    >
+                      <SelectableMarkdownText
+                        markdown={bodyText}
+                        textStyle={markdownStyles.nativeTextStyle}
+                        preserveSoftBreaks
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          }}
+          ListFooterComponent={
+            subagentJumpBanner ||
+            activePendingApproval ||
+            activePendingUserInput ||
+            hasUnhandledPendingRequest ||
+            runtimeStatus ? (
+              <Pressable
+                accessible={false}
+                onPress={() => {
+                  Keyboard.dismiss();
+                }}
+                className={cn("gap-4", projection !== null && chatBubbles.length > 0 && "mt-4")}
+              >
+                {subagentJumpBanner ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={subagentJumpBanner.label}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onOpenFullThread(
+                        subagentJumpBanner.environmentId,
+                        subagentJumpBanner.threadId,
+                      );
+                    }}
+                    className="flex-row items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 active:opacity-75"
+                    style={{
+                      backgroundColor: depthTokens.statusWarnBg,
+                      borderColor: depthTokens.statusWarnColor,
+                    }}
+                  >
+                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                      <SymbolView
+                        name="exclamationmark.triangle"
+                        size={14}
+                        tintColor={depthTokens.statusWarnColor}
+                      />
+                      <AppText
+                        textRole="caption"
+                        numberOfLines={2}
+                        className="flex-1 font-t3-medium"
+                        style={{ color: depthTokens.statusWarnColor }}
+                      >
+                        {subagentJumpBanner.label}
+                      </AppText>
+                    </View>
+                    <SymbolView
+                      name="arrow.up.right"
+                      size={14}
+                      tintColor={depthTokens.statusWarnColor}
+                    />
+                  </Pressable>
+                ) : null}
+
+                {activePendingApproval ? (
+                  <PendingApprovalCard
+                    canOperateThread={!operateDenied}
+                    approval={activePendingApproval}
+                    respondingApprovalId={respondingApprovalId}
+                    onRespond={handleRespondToApproval}
+                  />
+                ) : null}
+
+                {activePendingUserInput ? (
+                  <View className="gap-3 rounded-[20px] border border-warning-border bg-card-alt p-4">
+                    <View className="gap-1">
+                      <AppText
+                        textRole="micro"
+                        className="font-t3-bold uppercase tracking-[1px] text-warning-foreground"
+                      >
+                        {gt("Waiting for your reply")}
+                      </AppText>
+                      <AppText textRole="body" className="font-t3-semibold text-foreground">
+                        {gt("Answer the questions below to continue")}
+                      </AppText>
+                    </View>
+                    {activePendingUserInput.questions.map((question) => {
+                      const questionDraft = activeUserInputDraftMap[question.id];
+                      const responseDisabled =
+                        operateDenied ||
+                        activePendingUserInput.responseCapability === "not_resumable" ||
+                        respondingUserInputId === activePendingUserInput.requestId;
+                      return (
+                        <View key={question.id} className="gap-2">
+                          {question.header ? (
+                            <AppText
+                              textRole="micro"
+                              className="font-t3-semibold text-foreground-muted"
+                            >
+                              {question.header}
+                            </AppText>
+                          ) : null}
+                          <AppText textRole="caption" className="leading-5 text-foreground">
+                            {question.question}
+                          </AppText>
+                          {question.options.length > 0 ? (
+                            <View className="gap-1.5">
+                              {question.options.map((option) => {
+                                const optionValue = option.value ?? option.label.trim();
+                                const selected = isPendingUserInputOptionSelected(
+                                  question,
+                                  questionDraft,
+                                  optionValue,
+                                );
+                                return (
+                                  <Pressable
+                                    key={optionValue}
+                                    accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                                    accessibilityState={{
+                                      checked: selected,
+                                      disabled: responseDisabled,
+                                    }}
+                                    disabled={responseDisabled}
+                                    onPress={() => {
+                                      void Haptics.selectionAsync();
+                                      handleSelectUserInputOption(
+                                        activePendingUserInput.requestId,
+                                        question,
+                                        optionValue,
+                                      );
+                                    }}
+                                    className={cn(
+                                      "min-h-11 justify-center rounded-xl border px-3 py-2",
+                                      selected
+                                        ? "border-primary bg-primary/10"
+                                        : "border-border bg-input",
+                                    )}
                                   >
-                                    {option.description}
-                                  </AppText>
-                                ) : null}
-                              </Pressable>
-                            );
-                          })}
+                                    <AppText
+                                      textRole="caption"
+                                      className={cn(
+                                        "font-t3-semibold",
+                                        selected ? "text-foreground" : "text-foreground-secondary",
+                                      )}
+                                    >
+                                      {option.label}
+                                    </AppText>
+                                    {option.description && option.description !== option.label ? (
+                                      <AppText
+                                        textRole="micro"
+                                        className="mt-0.5 text-foreground-muted"
+                                      >
+                                        {option.description}
+                                      </AppText>
+                                    ) : null}
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          ) : null}
+                          {question.allowCustomAnswer !== false ? (
+                            <AppTextInput
+                              editable={!responseDisabled}
+                              value={questionDraft?.customAnswer ?? ""}
+                              onChangeText={(value) =>
+                                handleChangeUserInputCustomAnswer(
+                                  activePendingUserInput.requestId,
+                                  question.id,
+                                  value,
+                                )
+                              }
+                              placeholder={gt("Enter your own answer…")}
+                              className="min-h-10 rounded-xl border border-input-border bg-input px-3 py-2 text-sm text-foreground"
+                            />
+                          ) : null}
                         </View>
-                      ) : null}
-                      {question.allowCustomAnswer !== false ? (
-                        <AppTextInput
-                          editable={!responseDisabled}
-                          value={questionDraft?.customAnswer ?? ""}
-                          onChangeText={(value) =>
-                            handleChangeUserInputCustomAnswer(
-                              activePendingUserInput.requestId,
-                              question.id,
-                              value,
-                            )
+                      );
+                    })}
+                    <View className="flex-row items-center gap-2">
+                      <View className="flex-1">
+                        <Button
+                          label={gt("Submit reply")}
+                          fullWidth
+                          tone={activeUserInputAnswers ? "primary" : "secondary"}
+                          disabled={
+                            operateDenied ||
+                            activePendingUserInput.responseCapability === "not_resumable" ||
+                            respondingUserInputId === activePendingUserInput.requestId ||
+                            activeUserInputAnswers === null
                           }
-                          placeholder={gt("Enter your own answer…")}
-                          className="min-h-10 rounded-xl border border-input-border bg-input px-3 py-2 text-sm text-foreground"
+                          loading={respondingUserInputId === activePendingUserInput.requestId}
+                          onPress={() => void handleSubmitUserInput()}
+                        />
+                      </View>
+                      {activePendingUserInput.dismissible ? (
+                        <Button
+                          label={gt("Skip")}
+                          tone="secondary"
+                          disabled={
+                            operateDenied ||
+                            respondingUserInputId === activePendingUserInput.requestId
+                          }
+                          onPress={() => void handleDismissUserInput()}
                         />
                       ) : null}
                     </View>
-                  );
-                })}
-                <View className="flex-row items-center gap-2">
-                  <View className="flex-1">
-                    <Button
-                      label={gt("Submit reply")}
-                      fullWidth
-                      tone={activeUserInputAnswers ? "primary" : "secondary"}
-                      disabled={
-                        operateDenied ||
-                        activePendingUserInput.responseCapability === "not_resumable" ||
-                        respondingUserInputId === activePendingUserInput.requestId ||
-                        activeUserInputAnswers === null
-                      }
-                      loading={respondingUserInputId === activePendingUserInput.requestId}
-                      onPress={() => void handleSubmitUserInput()}
-                    />
                   </View>
-                  {activePendingUserInput.dismissible ? (
-                    <Button
-                      label={gt("Skip")}
-                      tone="secondary"
-                      disabled={
-                        operateDenied || respondingUserInputId === activePendingUserInput.requestId
-                      }
-                      onPress={() => void handleDismissUserInput()}
+                ) : null}
+
+                {hasUnhandledPendingRequest ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => props.onOpenFullThread()}
+                    className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
+                  >
+                    <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
+                      {gt("Open the full conversation to review pending actions")}
+                    </AppText>
+                    <SymbolView
+                      name="arrow.up.right"
+                      size={14}
+                      tintColorClassName="accent-foreground"
                     />
-                  ) : null}
-                </View>
-              </View>
-            ) : null}
+                  </Pressable>
+                ) : null}
 
-            {hasUnhandledPendingRequest ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => props.onOpenFullThread()}
-                className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
-              >
-                <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
-                  {gt("Open the full conversation to review pending actions")}
-                </AppText>
-                <SymbolView
-                  name="arrow.up.right"
-                  size={14}
-                  tintColorClassName="accent-foreground"
-                />
+                {runtimeStatus ? (
+                  <View className="flex-row items-center gap-2 pl-10">
+                    {runtimeStatus.spinning ? (
+                      <AppActivityIndicator colorClassName={runtimeStatusIndicatorColor} />
+                    ) : (
+                      <SymbolView
+                        name="exclamationmark.triangle"
+                        size={13}
+                        tintColorClassName={runtimeStatusIndicatorColor}
+                      />
+                    )}
+                    <AppText textRole="caption" className={runtimeStatusTextClassName}>
+                      {runtimeStatus.label}
+                    </AppText>
+                  </View>
+                ) : null}
               </Pressable>
-            ) : null}
-
-            {runtimeStatus ? (
-              <View className="flex-row items-center gap-2 pl-10">
-                {runtimeStatus.spinning ? (
-                  <AppActivityIndicator colorClassName={runtimeStatusIndicatorColor} />
-                ) : (
-                  <SymbolView
-                    name="exclamationmark.triangle"
-                    size={13}
-                    tintColorClassName={runtimeStatusIndicatorColor}
-                  />
-                )}
-                <AppText textRole="caption" className={runtimeStatusTextClassName}>
-                  {runtimeStatus.label}
-                </AppText>
-              </View>
-            ) : null}
-          </Pressable>
-        </ScrollView>
+            ) : null
+          }
+        />
 
         <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
           {showSlashCommandPopover ? (
@@ -3079,6 +3133,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     void syncMobileAssistantReadWatermarks({
       connection,
       environmentId: activeEnvironmentId,
+      signal: controller.signal,
+    });
+    void syncDiscussionRoomsForEnvironment({
+      environmentId: activeEnvironmentId,
+      connection,
       signal: controller.signal,
     });
     return () => {

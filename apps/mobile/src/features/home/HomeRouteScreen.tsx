@@ -224,7 +224,7 @@ export function HomeRouteScreen() {
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
-          accessibilityLabel={gt("T3 Code, Threads")}
+          accessibilityLabel={gt("Glimmer, Threads")}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenFileTransfer={handleOpenFileTransfer}
           search={{

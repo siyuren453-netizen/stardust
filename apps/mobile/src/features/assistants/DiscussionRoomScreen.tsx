@@ -7,35 +7,63 @@ import {
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useThreadShells } from "../../state/entities";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createNewTaskDraft, mergeComposerDraftContent } from "../../state/use-composer-drafts";
 import { uuidv4 } from "../../lib/uuid";
 import { buildThreadFeed } from "../../lib/threadActivity";
 import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
-import { editDiscussionRooms, useDiscussionRooms, type DiscussionRoom } from "./room-store";
+import {
+  editDiscussionRooms,
+  syncDiscussionRoomsForEnvironment,
+  useDiscussionRooms,
+  type DiscussionRoom,
+} from "./room-store";
 
 type Params = { environmentId: string; roomId?: string };
 export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   const gt = useGT();
   const navigation = useNavigation();
   const environmentId = EnvironmentId.make(route.params.environmentId);
+  const preparedOption = usePreparedConnection(environmentId);
+  const syncConnection = resolveCustomServerConnectionFromPrepared(
+    Option.getOrNull(preparedOption),
+  );
+  const syncConnectionKey = syncConnection
+    ? `${syncConnection.httpBaseUrl}\0${syncConnection.authorizationHeader ?? syncConnection.dpop?.accessToken ?? syncConnection.bearerToken ?? ""}`
+    : null;
   const rooms = useDiscussionRooms(environmentId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls and merges /api/custom/group-rooms when entering a discussion room online
+  useEffect(() => {
+    if (!syncConnection || !syncConnectionKey) return;
+    const controller = new AbortController();
+    void syncDiscussionRoomsForEnvironment({
+      environmentId,
+      connection: syncConnection,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [environmentId, syncConnection, syncConnectionKey]);
   const threads = useThreadShells();
   const assistants = threads.filter(
     (t) =>
@@ -116,7 +144,9 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
                   name: t.title,
                 })),
             };
-            editDiscussionRooms(environmentId, (previous) => [room, ...previous]);
+            editDiscussionRooms(environmentId, (previous) => [room, ...previous], {
+              connection: syncConnection,
+            });
             navigation.dispatch(
               StackActions.replace("DiscussionRoom", { environmentId, roomId: room.id }),
             );
@@ -171,6 +201,10 @@ function Discussion({
   const gt = useGT();
   const markdownStyles = useMarkdownPreviewStyles();
   const navigation = useNavigation();
+  const preparedOption = usePreparedConnection(environmentId);
+  const syncConnection = resolveCustomServerConnectionFromPrepared(
+    Option.getOrNull(preparedOption),
+  );
   const threads = useThreadShells();
   const create = useAtomCommand(threadEnvironment.create);
   const start = useAtomCommand(threadEnvironment.startTurn);
@@ -191,7 +225,7 @@ function Discussion({
   const last = room.rounds.at(-1);
   const transcript = (last?.replies ?? [])
     .flatMap((reply) => {
-      const text = answers.get(reply.messageId);
+      const text = answers.get(reply.messageId) ?? reply.text;
       return text
         ? [`${room.members.find((m) => m.assistantId === reply.memberId)?.name ?? ""} · ${text}`]
         : [];
@@ -235,16 +269,19 @@ function Discussion({
             ),
           );
         }
-        editDiscussionRooms(environmentId, (rooms) =>
-          rooms.filter((entry) => entry.id !== room.id),
+        editDiscussionRooms(
+          environmentId,
+          (rooms) => rooms.filter((entry) => entry.id !== room.id),
+          { connection: syncConnection },
         );
         navigation.goBack();
       },
     });
   };
-  const conclusion = last?.summaryMessageId ? answers.get(last.summaryMessageId) : undefined;
+  const conclusion =
+    (last?.summaryMessageId ? answers.get(last.summaryMessageId) : undefined) ?? last?.summaryText;
   const summariesReady = last?.replies.every(
-    (reply) => reply.error || answers.has(reply.messageId),
+    (reply) => reply.error || answers.has(reply.messageId) || Boolean(reply.text),
   );
   const summarySource = threads.find(
     (t) =>
@@ -285,17 +322,20 @@ function Discussion({
     });
     setBusy(false);
     if (result._tag === "Success") {
-      editDiscussionRooms(environmentId, (rooms) =>
-        rooms.map((r) =>
-          r.id === room.id
-            ? {
-                ...r,
-                rounds: r.rounds.map((round) =>
-                  round.id === last.id ? { ...round, summaryMessageId: messageId } : round,
-                ),
-              }
-            : r,
-        ),
+      editDiscussionRooms(
+        environmentId,
+        (rooms) =>
+          rooms.map((r) =>
+            r.id === room.id
+              ? {
+                  ...r,
+                  rounds: r.rounds.map((round) =>
+                    round.id === last.id ? { ...round, summaryMessageId: messageId } : round,
+                  ),
+                }
+              : r,
+          ),
+        { connection: syncConnection },
       );
     } else setFailure(gt("Could not send the message"));
   };
@@ -315,8 +355,10 @@ function Discussion({
       })),
     };
     const change = (edit: (r: DiscussionRoom) => DiscussionRoom) =>
-      editDiscussionRooms(environmentId, (rooms) =>
-        rooms.map((r) => (r.id === room.id ? edit(r) : r)),
+      editDiscussionRooms(
+        environmentId,
+        (rooms) => rooms.map((r) => (r.id === room.id ? edit(r) : r)),
+        { connection: syncConnection },
       );
     const submit = async () => {
       change((r) => ({ ...r, rounds: [...r.rounds, round] }));
@@ -488,7 +530,7 @@ function Discussion({
                 {round.prompt}
               </Text>
               {round.replies.map((reply) => {
-                const replyMarkdown = answers.get(reply.messageId);
+                const replyMarkdown = answers.get(reply.messageId) ?? reply.text;
                 return (
                   <View key={reply.messageId} className="flex-row items-start gap-2.5">
                     {avatar(reply.memberId, 28)}

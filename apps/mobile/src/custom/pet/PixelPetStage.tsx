@@ -1,3 +1,4 @@
+import { msg, useGT, useMessages } from "gt-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, useColorScheme, View, type LayoutChangeEvent } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
@@ -42,9 +43,9 @@ import {
 } from "./petSprites";
 
 const MODE_OPTIONS: ReadonlyArray<{ readonly id: PetMotionMode; readonly label: string }> = [
-  { id: "vivid", label: "灵动" },
-  { id: "quiet", label: "静谧" },
-  { id: "off", label: "隐藏" },
+  { id: "vivid", label: msg("Vivid") },
+  { id: "quiet", label: msg("Quiet") },
+  { id: "off", label: msg("Hidden") },
 ];
 
 const IDLE_PAUSE_MS = 30_000;
@@ -293,6 +294,8 @@ export interface PixelPetStageProps {
 }
 
 export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStageProps) {
+  const gt = useGT();
+  const m = useMessages();
   const preferences = usePetPreferences();
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const appearance: MobileThemeAppearance = props.appearance ?? systemScheme;
@@ -512,11 +515,11 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
         >
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" className="font-t3-medium text-foreground">
-              像素小宠物 · {PET_METADATA[onDutyPetId].name}当班
+              {gt("Pixel pets · {name} on duty", { name: PET_METADATA[onDutyPetId].name })}
             </AppText>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="关闭小宠物设置"
+              accessibilityLabel={gt("Close pet settings")}
               onPress={() => setControlsOpen(false)}
               hitSlop={8}
               className="rounded-full p-1 active:opacity-60"
@@ -546,7 +549,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                       selected ? "text-primary-foreground" : "text-foreground-muted",
                     )}
                   >
-                    {option.label}
+                    {m(option.label)}
                   </AppText>
                 </Pressable>
               );
@@ -561,7 +564,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                 <Pressable
                   key={petId}
                   accessibilityRole="button"
-                  accessibilityLabel={`切换${meta.name}`}
+                  accessibilityLabel={gt("Toggle {name}", { name: meta.name })}
                   accessibilityState={{ selected: active }}
                   onPress={() => togglePetEnabled(petId)}
                   className={cn(
@@ -585,7 +588,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
               className="flex-1 flex-row items-center justify-center gap-1 rounded-xl bg-subtle py-1.5 active:opacity-70"
             >
               <AppText textRole="caption" className="font-t3-medium text-foreground">
-                喂甜甜圈
+                {gt("Feed donut")}
               </AppText>
             </Pressable>
             <Pressable
@@ -594,7 +597,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
               className="flex-1 flex-row items-center justify-center gap-1 rounded-xl bg-subtle py-1.5 active:opacity-70"
             >
               <AppText textRole="caption" className="font-t3-medium text-foreground">
-                喂热咖啡
+                {gt("Feed coffee")}
               </AppText>
             </Pressable>
           </View>
@@ -604,7 +607,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       <View
         style={{ height: MOBILE_PET_STAGE_HEIGHT_PX }}
         className="relative w-full overflow-visible"
-        accessibilityLabel={`像素小宠物舞台，当前模式${effectiveMode}`}
+        accessibilityLabel={gt("Pixel pet stage, current mode: {mode}", { mode: effectiveMode })}
       >
         <Svg
           width={stageWidth}
@@ -693,7 +696,10 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
             <Pressable
               key={actor.id}
               accessibilityRole="button"
-              accessibilityLabel={`${meta.name}（${meta.faction}），轻点戳一戳，长按摸摸头`}
+              accessibilityLabel={gt("{name} ({faction}), tap to poke, long press to pet", {
+                name: meta.name,
+                faction: meta.faction,
+              })}
               onPress={() => handlePoke(actor.id)}
               onLongPress={() => handlePetHead(actor.id)}
               delayLongPress={320}
@@ -744,7 +750,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
         {showControls ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="打开像素小宠物控制面板"
+            accessibilityLabel={gt("Open pixel pet controls")}
             onPress={() => setControlsOpen((open) => !open)}
             hitSlop={8}
             style={{
@@ -775,6 +781,7 @@ export interface PixelPetTogglePillProps {
 
 /** 轻量开关药丸，便于在输入框菜单或设置页重新唤醒被隐藏的像素小宠物 */
 export function PixelPetTogglePill({ enabled, onToggle }: PixelPetTogglePillProps) {
+  const gt = useGT();
   const preferences = usePetPreferences();
   const isEnabled = enabled ?? preferences.enabled;
 
@@ -788,7 +795,7 @@ export function PixelPetTogglePill({ enabled, onToggle }: PixelPetTogglePillProp
     <Pressable
       accessibilityRole="switch"
       accessibilityState={{ checked: isEnabled }}
-      accessibilityLabel="像素小宠物开关"
+      accessibilityLabel={gt("Pixel pets toggle")}
       onPress={handlePress}
       className={cn(
         "flex-row items-center gap-1.5 self-start rounded-full border px-3 py-1.5 active:opacity-75",
@@ -797,7 +804,7 @@ export function PixelPetTogglePill({ enabled, onToggle }: PixelPetTogglePillProp
     >
       <PetSpriteAvatar petId="cat" size={20} />
       <AppText textRole="caption" className="font-t3-medium text-foreground">
-        {isEnabled ? "小宠物已开启" : "开启小宠物"}
+        {isEnabled ? gt("Pixel pets on") : gt("Enable pixel pets")}
       </AppText>
     </Pressable>
   );

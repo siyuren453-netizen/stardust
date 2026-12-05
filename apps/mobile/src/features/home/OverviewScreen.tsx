@@ -1,6 +1,10 @@
 import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests";
 import { PageAction } from "../../components/ui/PageAction";
-import { overviewActivity } from "./overviewActivity";
+import {
+  overviewActivity,
+  readThreadProjectionOnce,
+  summarizeAttentionThread,
+} from "./overviewActivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -27,12 +31,12 @@ import {
   buildMobileFailureRetryTurnInput,
   findMobileRetrySourceUserMessage,
 } from "../../custom/FailureDiagnosticCard";
-import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { useNowMinuteMs } from "../../lib/clock";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
@@ -101,27 +105,25 @@ function RowAction({
   );
 }
 
-function AttentionRow({
+function AttentionInlineApproval({
   thread,
+  allowed,
   open,
-  now,
+  onCollapse,
+  onFailure,
 }: {
   thread: EnvironmentThreadShell;
+  allowed: boolean;
   open: () => void;
-  now: number;
+  onCollapse: () => void;
+  onFailure: (message: string | null) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const ref = { environmentId: thread.environmentId, threadId: thread.id };
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
-  const detail = useAtomValue(environmentThreadDetails.threadAtom(ref));
-  const approval = requests?.approvals[0];
-  const allowed = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval);
-  const retry = useAtomCommand(threadEnvironment.startTurn);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const failed = classifyBoardStatus(thread).status === "error";
+  const approval = requests?.approvals[0];
   const approvalText = approval?.detail ? approvalTextParts(approval.detail) : null;
   const inline =
     approval?.responseCapability === "live" &&
@@ -134,53 +136,135 @@ function AttentionRow({
       ["accept", "decline"].every((decision) =>
         approval.options?.some((o) => o.decision === decision),
       ));
-  const action = async (decision: "accept" | "decline" | "retry") => {
-    if (!allowed || busy) return;
+  const detailText = approval?.detail ?? approval?.reason ?? null;
+
+  const submitDecision = async (decision: "accept" | "decline") => {
+    if (!allowed || busy || !inline || !approval) return;
+    setBusy(true);
+    onFailure(null);
+    await respond({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, requestId: approval.requestId, decision },
+    })
+      .then(() => onCollapse())
+      .catch((cause: unknown) => onFailure(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <View className="ml-10 mt-2 gap-2">
+      {requests === null ? (
+        <Text className="text-xs text-foreground-muted">{gt("Loading…")}</Text>
+      ) : detailText ? (
+        <Text numberOfLines={3} className="text-xs leading-4 text-foreground-secondary">
+          {detailText}
+        </Text>
+      ) : null}
+      <View className="flex-row gap-2">
+        {inline ? (
+          <>
+            <RowAction
+              label={gt("Decline")}
+              disabled={busy || !allowed}
+              onPress={() => void submitDecision("decline")}
+            />
+            <RowAction
+              label={gt("Approve")}
+              primary
+              disabled={busy || !allowed}
+              onPress={() => void submitDecision("accept")}
+            />
+          </>
+        ) : (
+          <>
+            <RowAction label={gt("Hide")} onPress={onCollapse} />
+            <RowAction label={gt("View details")} primary onPress={open} />
+          </>
+        )}
+      </View>
+    </View>
+  );
+}
+
+async function buildOnDemandFailureRetryInput(
+  thread: EnvironmentThreadShell,
+  fallbackText: string,
+) {
+  const ref = { environmentId: thread.environmentId, threadId: thread.id };
+  const projection = await readThreadProjectionOnce({
+    subscribe: (listener) =>
+      appAtomRegistry.subscribe(environmentThreadDetails.stateAtom(ref), listener, {
+        immediate: true,
+      }),
+  });
+  const resumable = projection ? deriveResumableRunId(projection, thread.runtime) : null;
+  const previous = projection
+    ? findMobileRetrySourceUserMessage(
+        buildThreadFeed(projection.visibleTurnItems, {
+          attempts: projection.attempts,
+          nodes: projection.nodes,
+        }).flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
+        ),
+        projection.runs,
+      )
+    : null;
+  return buildMobileFailureRetryTurnInput({
+    threadId: thread.id,
+    messageId: MessageId.make(uuidv4()),
+    modelSelection: thread.modelSelection,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+    resumableRunId: resumable,
+    canResume: projection !== null && !!resumable && canResumeThread(projection, resumable, false),
+    sourceUserMessage: previous,
+    fallbackText,
+  });
+}
+
+function AttentionRow({
+  thread,
+  projectTitle,
+  open,
+  now,
+}: {
+  thread: EnvironmentThreadShell;
+  projectTitle?: string | null;
+  open: () => void;
+  now: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const allowed = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const retry = useAtomCommand(threadEnvironment.startTurn);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const summary = summarizeAttentionThread(thread, projectTitle);
+  const failed = summary.kind === "error";
+  const showInlineApproval = reviewOpen && summary.canReviewInline && allowed;
+
+  const handleRetry = () => {
+    if (!allowed || busy || !failed) return;
     setBusy(true);
     setFailure(null);
-    const submit = async () => {
-      if (decision === "retry" && detail && failed) {
-        const resumable = deriveResumableRunId(detail.projection, thread.runtime);
-        const feed = buildThreadFeed(detail.projection.visibleTurnItems, {
-          attempts: detail.projection.attempts,
-          nodes: detail.projection.nodes,
-        });
-        const previous = findMobileRetrySourceUserMessage(
-          feed.flatMap((entry) =>
-            entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
-          ),
-          detail.projection.runs,
-        );
-        await retry({
-          environmentId: thread.environmentId,
-          input: buildMobileFailureRetryTurnInput({
-            threadId: thread.id,
-            messageId: MessageId.make(uuidv4()),
-            modelSelection: thread.modelSelection,
-            runtimeMode: thread.runtimeMode,
-            interactionMode: thread.interactionMode,
-            resumableRunId: resumable,
-            canResume: !!resumable && canResumeThread(detail.projection, resumable, false),
-            sourceUserMessage: previous,
-            fallbackText: gt("Retry the previous step."),
-          }),
-        });
-      } else if (decision !== "retry" && inline) {
-        await respond({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, requestId: approval.requestId, decision },
-        });
-      }
-    };
-    await submit()
+    const fallbackText = gt("Retry the previous step.");
+    void buildOnDemandFailureRetryInput(thread, fallbackText)
+      .then((input) => retry({ environmentId: thread.environmentId, input }))
       .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setBusy(false));
   };
-  const minutes = Math.max(
-    0,
-    Math.floor((now - Date.parse(thread.pendingRequestCreatedAt ?? thread.updatedAt)) / 60000),
-  );
-  const description = failed ? thread.runtime?.lastError : (approval?.detail ?? approval?.reason);
+
+  const timestampMs = Date.parse(summary.timestamp);
+  const minutes = Number.isFinite(timestampMs)
+    ? Math.max(0, Math.floor((now - timestampMs) / 60000))
+    : 0;
+  const statusLabel = failed
+    ? gt("Error")
+    : summary.kind === "approval"
+      ? gt("Waiting for approval")
+      : gt("Needs your input");
+
   return (
     <View className={`border-b border-border px-3.5 py-3 ${failed ? "" : "bg-warning"}`}>
       <Pressable accessibilityRole="button" onPress={open} className="flex-row items-center gap-3">
@@ -199,9 +283,9 @@ function AttentionRow({
               failed ? "text-sm text-danger-foreground" : "text-sm text-warning-foreground"
             }
           >
-            {failed ? gt("Error") : approval ? gt("Waiting for approval") : gt("Needs your input")}
-            {description ? (
-              <Text className="text-foreground-muted">{` · ${description}`}</Text>
+            {statusLabel}
+            {summary.description ? (
+              <Text className="text-foreground-muted">{` · ${summary.description}`}</Text>
             ) : null}
           </Text>
         </View>
@@ -214,35 +298,36 @@ function AttentionRow({
           {failure}
         </Text>
       ) : null}
-      <View className="ml-10 mt-2 flex-row gap-2">
-        {inline && !failed ? (
-          <>
+      {showInlineApproval ? (
+        <AttentionInlineApproval
+          thread={thread}
+          allowed={allowed}
+          open={open}
+          onCollapse={() => setReviewOpen(false)}
+          onFailure={setFailure}
+        />
+      ) : (
+        <View className="ml-10 mt-2 flex-row gap-2">
+          <RowAction label={gt("View details")} onPress={open} />
+          {failed ? (
             <RowAction
-              label={gt("Decline")}
-              disabled={busy || !allowed}
-              onPress={() => void action("decline")}
-            />
-            <RowAction
-              label={gt("Approve")}
+              label={gt("Retry")}
               primary
               disabled={busy || !allowed}
-              onPress={() => void action("accept")}
+              onPress={handleRetry}
             />
-          </>
-        ) : (
-          <>
-            <RowAction label={gt("View details")} onPress={open} />
-            {failed ? (
-              <RowAction
-                label={gt("Retry")}
-                primary
-                disabled={busy || !allowed || !detail}
-                onPress={() => void action("retry")}
-              />
-            ) : null}
-          </>
-        )}
-      </View>
+          ) : summary.canReviewInline && allowed ? (
+            <RowAction
+              label={gt("Review")}
+              primary
+              onPress={() => {
+                setFailure(null);
+                setReviewOpen(true);
+              }}
+            />
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -290,7 +375,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           : gt("All hosts offline");
   const offlineDescription =
     environments.length === 0
-      ? gt("Pair a host running T3 Code to start and monitor sessions.")
+      ? gt("Pair a host running Glimmer to start and monitor sessions.")
       : enabledEnvironments.length === 0
         ? gt("All configured hosts are paused. Enable a host to reconnect.")
         : enabledEnvironments.length === 1
@@ -377,9 +462,20 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
       ) : null}
       <Group title={gt("Needs your input")} count={waiting.length}>
         {waiting.length
-          ? waiting.map((thread) => (
-              <AttentionRow key={key(thread)} thread={thread} now={now} open={() => open(thread)} />
-            ))
+          ? waiting.map((thread) => {
+              const project = projects.find(
+                (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
+              );
+              return (
+                <AttentionRow
+                  key={key(thread)}
+                  thread={thread}
+                  projectTitle={project?.title}
+                  now={now}
+                  open={() => open(thread)}
+                />
+              );
+            })
           : empty(gt("Nothing needs your attention"))}
       </Group>
       <Group

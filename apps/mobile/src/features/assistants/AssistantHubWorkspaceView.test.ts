@@ -1,4 +1,10 @@
-vi.mock("./room-store", () => ({ useDiscussionRooms: () => [] }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: () => null,
+}));
+vi.mock("./room-store", () => ({
+  syncDiscussionRoomsForEnvironment: vi.fn(),
+  useDiscussionRooms: () => [],
+}));
 vi.mock("../../custom/useFileTransferBadge", () => ({ useUnreadFileTransferCount: () => 0 }));
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,5 +1,6 @@
 import type { MessageId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
@@ -18,6 +19,7 @@ export interface ConversationOutlineSheetProps {
 }
 
 export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
+  const gt = useGT();
   const [query, setQuery] = useState("");
   const filteredItems = filterConversationOutline(props.items, query);
   const showSearch = props.items.length >= 5;
@@ -28,7 +30,10 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
   };
 
   return (
-    <Sheet title={`对话大纲（${props.items.length}）`} onClose={props.onClose}>
+    <Sheet
+      title={gt("Conversation outline ({count})", { count: props.items.length })}
+      onClose={props.onClose}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -48,14 +53,14 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
             <AppTextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="搜索提问关键词或 #序号…"
+              placeholder={gt("Search prompts or #number…")}
               placeholderTextColorClassName="accent-placeholder"
               className="min-w-0 flex-1 py-1 text-sm text-foreground"
             />
             {query.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清空搜索"
+                accessibilityLabel={gt("Clear search")}
                 onPress={() => setQuery("")}
                 hitSlop={6}
               >
@@ -72,16 +77,16 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
         {props.items.length === 0 ? (
           <View className="items-center gap-1.5 rounded-2xl border border-border-subtle bg-card px-5 py-8">
             <AppText textRole="body" className="font-t3-medium text-foreground">
-              暂无提问目录
+              {gt("No prompts yet")}
             </AppText>
             <AppText textRole="caption" className="text-center text-foreground-muted">
-              发出提问后，这里会自动按轮次生成目录，点击可快速跳回任意位置。
+              {gt("Your prompts will appear here by turn so you can jump back to any point.")}
             </AppText>
           </View>
         ) : filteredItems.length === 0 ? (
           <View className="items-center gap-2 rounded-2xl border border-border-subtle bg-card px-5 py-8">
             <AppText textRole="caption" className="text-foreground-muted">
-              没有找到匹配的提问
+              {gt("No matching prompts")}
             </AppText>
             <Pressable
               accessibilityRole="button"
@@ -89,7 +94,7 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
               className="rounded-full bg-subtle px-3 py-1 active:opacity-75"
             >
               <AppText textRole="caption" className="font-t3-medium text-foreground">
-                清空筛选
+                {gt("Clear filter")}
               </AppText>
             </Pressable>
           </View>
@@ -99,7 +104,10 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
               <Pressable
                 key={item.messageId}
                 accessibilityRole="button"
-                accessibilityLabel={`跳转到第 ${item.index} 轮提问：${item.summary}`}
+                accessibilityLabel={gt("Jump to turn {index}: {summary}", {
+                  index: item.index,
+                  summary: item.summary,
+                })}
                 onPress={() => handleSelect(item)}
                 className="flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-70"
                 style={{ borderWidth: StyleSheet.hairlineWidth }}
@@ -128,7 +136,10 @@ export function ConversationOutlineSheet(props: ConversationOutlineSheetProps) {
                     ) : null}
                     {item.attachmentCount > 0 ? (
                       <AppText textRole="micro" className="text-foreground-secondary">
-                        · {item.attachmentCount} 个附件
+                        {gt(
+                          "{count, plural, one {· {count} attachment} other {· {count} attachments}}",
+                          { count: item.attachmentCount },
+                        )}
                       </AppText>
                     ) : null}
                   </View>

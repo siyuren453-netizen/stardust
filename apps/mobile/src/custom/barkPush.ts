@@ -1,3 +1,6 @@
+import { msg } from "gt-react-native";
+
+import { m } from "../i18n/messages";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const BARK_PUSH_CONFIG_PATH = "/api/custom/bark-push/config";
@@ -40,7 +43,7 @@ export function normalizeAndValidateBarkUrl(input: string): BarkUrlValidationRes
   }
 
   if (/\s/u.test(trimmed)) {
-    return { ok: false, error: "Bark 推送地址不能包含空格。" };
+    return { ok: false, error: m(msg("Bark push URL cannot contain spaces.")) };
   }
 
   const withoutTrailingSlash = trimmed.replace(/\/+$/u, "");
@@ -48,26 +51,33 @@ export function normalizeAndValidateBarkUrl(input: string): BarkUrlValidationRes
   try {
     parsed = new URL(withoutTrailingSlash);
   } catch {
-    return { ok: false, error: "Bark 推送地址格式无效，请粘贴完整的 http(s) 链接。" };
+    return {
+      ok: false,
+      error: m(msg("Invalid Bark push URL. Paste a full http(s) link.")),
+    };
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, error: "Bark 推送地址只支持 http 或 https 协议。" };
+    return { ok: false, error: m(msg("Bark push URL must use http or https.")) };
   }
 
   if (parsed.username.length > 0 || parsed.password.length > 0) {
-    return { ok: false, error: "Bark 推送地址不能包含内嵌账号密码。" };
+    return { ok: false, error: m(msg("Bark push URL cannot contain embedded credentials.")) };
   }
 
   if (!parsed.hostname) {
-    return { ok: false, error: "Bark 推送地址缺少服务器域名。" };
+    return { ok: false, error: m(msg("Bark push URL is missing a hostname.")) };
   }
 
   const normalizedPath = parsed.pathname.replace(/\/+$/u, "");
   if (normalizedPath.length === 0) {
     return {
       ok: false,
-      error: "Bark 推送地址必须包含设备 Key（例如 https://api.day.app/你的Key）。",
+      error: m(
+        msg(
+          "Bark push URL must include your device key (for example, https://api.day.app/your-key).",
+        ),
+      ),
     };
   }
 
@@ -102,7 +112,7 @@ export async function fetchBarkPushConfig(input: {
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
   ) {
-    return { ok: false, error: "当前未连接任何环境。" };
+    return { ok: false, error: m(msg("No environment is connected.")) };
   }
 
   try {
@@ -120,7 +130,9 @@ export async function fetchBarkPushConfig(input: {
           ? payload.error
           : payload && typeof payload.message === "string" && payload.message.trim().length > 0
             ? payload.message
-            : `读取 Bark 配置失败（HTTP ${response.status}）。`;
+            : m(msg("Failed to load Bark push settings (HTTP {status})."), {
+                status: response.status,
+              });
       return { ok: false, error };
     }
 
@@ -142,7 +154,10 @@ export async function fetchBarkPushConfig(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "读取 Bark 配置失败，请检查网络。",
+      error:
+        error instanceof Error
+          ? error.message
+          : m(msg("Failed to load Bark push settings. Check your network connection.")),
     };
   }
 }
@@ -159,14 +174,17 @@ export async function saveBarkPushConfig(input: {
     return { ok: false, error: validation.error };
   }
   if (input.enabled && validation.isEmpty) {
-    return { ok: false, error: "启用 Bark 推送前，请先粘贴有效的 Bark 推送地址。" };
+    return {
+      ok: false,
+      error: m(msg("Paste a valid Bark push URL before enabling Bark notifications.")),
+    };
   }
 
   if (
     !input.connection ||
     !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
   ) {
-    return { ok: false, error: "当前未连接任何环境。" };
+    return { ok: false, error: m(msg("No environment is connected.")) };
   }
 
   try {
@@ -189,7 +207,9 @@ export async function saveBarkPushConfig(input: {
           ? payload.error
           : payload && typeof payload.message === "string" && payload.message.trim().length > 0
             ? payload.message
-            : `保存 Bark 配置失败（HTTP ${response.status}）。`;
+            : m(msg("Failed to save Bark push settings (HTTP {status})."), {
+                status: response.status,
+              });
       return { ok: false, error };
     }
 
@@ -208,7 +228,10 @@ export async function saveBarkPushConfig(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "保存失败，请检查网络连接。",
+      error:
+        error instanceof Error
+          ? error.message
+          : m(msg("Failed to save settings. Check your network connection.")),
     };
   }
 }
@@ -219,7 +242,7 @@ export async function sendBarkPushTest(input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<BarkPushTestResult> {
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_TEST_PATH)) {
-    return { ok: false, statusCode: null, error: "当前未连接任何环境。" };
+    return { ok: false, statusCode: null, error: m(msg("No environment is connected.")) };
   }
 
   try {
@@ -237,7 +260,7 @@ export async function sendBarkPushTest(input: {
       return {
         ok: false,
         statusCode: response.status,
-        error: `测试推送失败（HTTP ${response.status}）。`,
+        error: m(msg("Test notification failed (HTTP {status})."), { status: response.status }),
       };
     }
 
@@ -255,13 +278,16 @@ export async function sendBarkPushTest(input: {
         ? payload.error
         : typeof payload.message === "string" && payload.message.trim().length > 0
           ? payload.message
-          : "测试推送发送失败。";
+          : m(msg("Failed to send test notification."));
     return { ok: false, statusCode, error };
   } catch (error) {
     return {
       ok: false,
       statusCode: null,
-      error: error instanceof Error ? error.message : "测试推送失败，请检查网络连接。",
+      error:
+        error instanceof Error
+          ? error.message
+          : m(msg("Test notification failed. Check your network connection.")),
     };
   }
 }
