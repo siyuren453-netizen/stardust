@@ -32,11 +32,16 @@ vi.mock("../components/ThreadRouteView", () => ({
   ThreadRouteView: ({
     assistantConversation,
   }: {
-    assistantConversation: { header: React.ReactNode; commands?: React.ReactNode };
+    assistantConversation: {
+      header: React.ReactNode;
+      commands?: React.ReactNode;
+      responseFooter?: React.ReactNode;
+    };
   }) => (
     <>
       {assistantConversation.header}
       {assistantConversation.commands}
+      {assistantConversation.responseFooter}
       {use(AssistantWorkspaceContext)?.liveToggle}
     </>
   ),
@@ -230,6 +235,112 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
   } finally {
     store.setPrompt(ref, "");
   }
+});
+
+it("only shows active delegated tasks in the butler footer and hides the card once all tasks finish", async () => {
+  const environmentId = EnvironmentId.make("env-local");
+  const butlerId = ThreadId.make("butler");
+  const butler = {
+    environmentId,
+    id: butlerId,
+    title: "Butler",
+    createdAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: "2026-11-28T10:00:00.000Z",
+    modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "demo" },
+    assistantProfile: createAssistantPreset("butler", "en").profile,
+  } as unknown as EnvironmentThreadShell;
+  const makeTask = (
+    id: string,
+    title: string,
+    overrides: Record<string, unknown>,
+  ): { thread: EnvironmentThreadShell; assistant: EnvironmentThreadShell } => ({
+    assistant: butler,
+    thread: {
+      ...butler,
+      id: ThreadId.make(id),
+      title,
+      assistantProfile: undefined,
+      lineage: {
+        parentThreadId: butlerId,
+        rootThreadId: butlerId,
+        relationshipToParent: "subagent",
+      },
+      ...overrides,
+    } as unknown as EnvironmentThreadShell,
+  });
+
+  const completedTask = makeTask("done-1", "Completed audit", {
+    latestRun: { status: "completed" },
+  });
+  const runningTask = makeTask("run-1", "Running investigation", {
+    runtime: { status: "running" },
+  });
+  const waitingTask = makeTask("wait-1", "Waiting approval", {
+    lineage: { parentThreadId: null, rootThreadId: null, relationshipToParent: null },
+    delegatedFrom: scopeThreadRef(environmentId, butlerId),
+    hasPendingApprovals: true,
+  });
+  const failedTask = makeTask("err-1", "Failed check", {
+    runtime: { status: "failed" },
+  });
+  const otherConversationTask = makeTask("other-1", "Other conversation task", {
+    lineage: {
+      parentThreadId: ThreadId.make("other-conv"),
+      rootThreadId: ThreadId.make("other-conv"),
+      relationshipToParent: "subagent",
+    },
+    runtime: { status: "running" },
+  });
+
+  const registry = AtomRegistry.make();
+  const show = (
+    delegatedTasks: readonly {
+      thread: EnvironmentThreadShell;
+      assistant: EnvironmentThreadShell;
+    }[],
+  ) => (
+    <RegistryContext.Provider value={registry}>
+      <AssistantConversation
+        assistant={butler}
+        history={[butler]}
+        isDefault
+        supported
+        canOperate
+        delegatedTasks={delegatedTasks}
+        onSelect={vi.fn()}
+      />
+    </RegistryContext.Provider>
+  );
+
+  await using screen = await render(show([completedTask]));
+  expect(screen.container.textContent).not.toContain("tasks delegated");
+  expect(screen.container.textContent).not.toContain("Completed audit");
+
+  await screen.rerender(
+    show([completedTask, runningTask, waitingTask, failedTask, otherConversationTask]),
+  );
+  await expect.element(screen.getByText("3 tasks delegated")).toBeVisible();
+  await expect.element(screen.getByText("1 running · 1 waiting · 1 failed")).toBeVisible();
+  await expect.element(screen.getByText("Running investigation")).toBeVisible();
+  await expect.element(screen.getByText("Waiting approval")).toBeVisible();
+  await expect.element(screen.getByText("Failed check")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Completed audit");
+  expect(screen.container.textContent).not.toContain("Other conversation task");
+
+  await screen.rerender(
+    show([
+      completedTask,
+      makeTask("run-1", "Running investigation", { latestRun: { status: "completed" } }),
+      makeTask("wait-1", "Waiting approval", {
+        lineage: { parentThreadId: null, rootThreadId: null, relationshipToParent: null },
+        delegatedFrom: scopeThreadRef(environmentId, butlerId),
+        latestRun: { status: "completed" },
+      }),
+      makeTask("err-1", "Failed check", { latestRun: { status: "completed" } }),
+    ]),
+  );
+  expect(screen.container.textContent).not.toContain("tasks delegated");
+  expect(screen.container.textContent).not.toContain("Running investigation");
 });
 
 it("exposes group chat rooms and delegated tasks once in the top filter bar without bottom duplicates", async () => {

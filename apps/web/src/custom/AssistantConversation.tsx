@@ -61,37 +61,58 @@ const idleFamilyAtom = Atom.make(AsyncResult.initial<never, never>());
 const HISTORY_PAGE_SIZE = 20;
 
 type AssistantTask = { thread: EnvironmentThreadShell; assistant: EnvironmentThreadShell };
+type ActiveButlerTaskStatus = "running" | "needs_you" | "error";
+type ActiveButlerTask = AssistantTask & { status: ActiveButlerTaskStatus };
 
-function ButlerTaskList({ tasks }: { tasks: readonly AssistantTask[] }) {
+function selectActiveButlerTasks(
+  tasks: readonly AssistantTask[],
+  active: Pick<EnvironmentThreadShell, "environmentId" | "id">,
+): ActiveButlerTask[] {
+  const result: ActiveButlerTask[] = [];
+  for (const task of tasks) {
+    const { thread } = task;
+    const belongsToActive =
+      (thread.delegatedFrom?.environmentId === active.environmentId &&
+        thread.delegatedFrom?.threadId === active.id) ||
+      (thread.environmentId === active.environmentId &&
+        (thread.lineage?.parentThreadId === active.id ||
+          thread.lineage?.rootThreadId === active.id));
+    if (!belongsToActive) continue;
+    const status = classifyPanoramicThreadStatus(thread)?.column;
+    if (status === "running" || status === "needs_you" || status === "error") {
+      result.push({ ...task, status });
+    }
+  }
+  return result;
+}
+
+function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
   const t = useAssistantText();
-  const complete = tasks.filter(
-    ({ thread }) => classifyPanoramicThreadStatus(thread)?.column === "done",
-  ).length;
-  const running = tasks.filter(
-    ({ thread }) => classifyPanoramicThreadStatus(thread)?.column === "running",
-  ).length;
   if (!tasks.length) return null;
+  let running = 0;
+  let waiting = 0;
+  let failed = 0;
+  for (const { status } of tasks) {
+    if (status === "running") running += 1;
+    else if (status === "needs_you") waiting += 1;
+    else failed += 1;
+  }
+  const summaryParts = [
+    running > 0 ? t("{count} running", { count: String(running) }) : null,
+    waiting > 0 ? t("{count} waiting", { count: String(waiting) }) : null,
+    failed > 0 ? t("{count} failed", { count: String(failed) }) : null,
+  ].filter((part): part is string => part !== null);
   return (
     <section className="my-2 rounded-lg border border-border text-stardust-body">
       <div className="flex min-h-7.5 flex-wrap items-center justify-between gap-x-2 border-b border-border px-3">
         <h2 className="font-medium">
           {t("{count} tasks delegated", { count: String(tasks.length) })}
         </h2>
-        <p className="text-xs text-muted-foreground">
-          {t("{count} complete", { count: String(complete) })} ·{" "}
-          {t("{count} running", { count: String(running) })}
-        </p>
+        <p className="text-xs text-muted-foreground">{summaryParts.join(" · ")}</p>
       </div>
-      {tasks.map(({ thread, assistant }) => {
-        const status = classifyPanoramicThreadStatus(thread)?.column;
+      {tasks.map(({ thread, assistant, status }) => {
         const ring =
-          status === "running"
-            ? "running"
-            : status === "needs_you"
-              ? "waiting"
-              : status === "error"
-                ? "error"
-                : "idle";
+          status === "running" ? "running" : status === "needs_you" ? "waiting" : "error";
         return (
           <div
             key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
@@ -116,27 +137,17 @@ function ButlerTaskList({ tasks }: { tasks: readonly AssistantTask[] }) {
                     ? "text-destructive"
                     : ring === "waiting"
                       ? "text-warning-foreground"
-                      : status === "done"
-                        ? "text-success-foreground"
-                        : "text-muted-foreground",
+                      : "text-muted-foreground",
                 )}
               >
-                {t(
-                  ring === "running"
-                    ? "Running"
-                    : ring === "waiting"
-                      ? "Waiting"
-                      : ring === "error"
-                        ? "Error"
-                        : "Completed",
-                )}
+                {t(ring === "running" ? "Running" : ring === "waiting" ? "Waiting" : "Error")}
               </span>
               <Link
                 className="text-primary hover:underline"
                 to="/$environmentId/$threadId"
                 params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
               >
-                {t(status === "done" ? "Open task" : "View task")}
+                {t("View task")}
               </Link>
             </div>
           </div>
@@ -724,6 +735,9 @@ export function AssistantConversation({
     </div>
   );
 
+  const activeButlerTasks =
+    profile.kind === "butler" ? selectActiveButlerTasks(delegatedTasks, active) : [];
+
   const conversation = (slots?: { situation: React.ReactNode; commands: React.ReactNode }) =>
     selectedId !== undefined && !requested && familyStatus === "pending" ? (
       <>
@@ -745,16 +759,7 @@ export function AssistantConversation({
             <AssistantAvatar preset={preset} seed={assistant.id} size="sm" className="size-4.5" />
           ),
           responseFooter:
-            profile.kind === "butler" ? (
-              <ButlerTaskList
-                tasks={delegatedTasks.filter(
-                  ({ thread }) =>
-                    thread.environmentId === active.environmentId &&
-                    (thread.lineage?.parentThreadId === active.id ||
-                      thread.lineage?.rootThreadId === active.id),
-                )}
-              />
-            ) : undefined,
+            activeButlerTasks.length > 0 ? <ButlerTaskList tasks={activeButlerTasks} /> : undefined,
         }}
       />
     );
