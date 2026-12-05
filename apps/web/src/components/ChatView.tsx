@@ -5084,6 +5084,14 @@ export default function ChatView(props: ChatViewProps) {
                       return inserted;
                     },
                   }}
+                  onAttachArtifactFiles={(files) => {
+                    if (currentRouteThreadKeyRef.current !== routeThreadKey)
+                      throw new Error(
+                        uiText("Return to the original conversation to reattach the file."),
+                      );
+                    composerRef.current?.addDroppedFiles(files);
+                    scheduleComposerFocusStable();
+                  }}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}

@@ -909,6 +909,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
+    id: "artifact-revision",
+    title: "Image revision comments",
+    to: "/settings/chat",
+    searchTerms: ["图片 产物 修改意见 修正 返工 批注 image artifact revision feedback notes"],
+  },
+  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",

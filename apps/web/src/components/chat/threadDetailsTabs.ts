@@ -1,14 +1,16 @@
 import { isContinuationSegment, type ContinuationSegment } from "./continuationHistory";
 import type { InspectorTab } from "../../inspectorTabs";
 export function availableInspectorTabs(input: {
+  hasArtifacts: boolean;
   hasHistory: boolean;
   hasSubtasks: boolean;
   hasProject: boolean;
 }): InspectorTab[] {
   return [
-    ...(input.hasProject ? ["project" as const] : []),
-    ...(input.hasSubtasks ? ["subtasks" as const] : []),
+    ...(input.hasArtifacts ? ["artifacts" as const] : []),
     ...(input.hasHistory ? ["history" as const] : []),
+    ...(input.hasSubtasks ? ["subtasks" as const] : []),
+    ...(input.hasProject ? ["project" as const] : []),
   ];
 }
 

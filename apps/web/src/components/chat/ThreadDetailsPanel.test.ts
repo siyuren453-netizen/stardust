@@ -1,25 +1,25 @@
 import { expect, it } from "vite-plus/test";
 import { availableInspectorTabs, hasContinuationRecords } from "./threadDetailsTabs";
 import { parseInspectorTab, resolveInspectorTab } from "../../inspectorTabs";
-it("hides empty sections and falls back from retired or unavailable tabs to an available tab", () => {
+it("hides empty sections and falls back from old or unavailable tabs to artifacts", () => {
   const available = availableInspectorTabs({
+    hasArtifacts: true,
     hasHistory: false,
     hasSubtasks: false,
-    hasProject: true,
+    hasProject: false,
   });
-  expect(available).toEqual(["project"]);
-  expect(parseInspectorTab("artifacts")).toBeNull();
-  expect(parseInspectorTab("run")).toBeNull();
-  expect(resolveInspectorTab(parseInspectorTab("artifacts"), available)).toBe("project");
-  expect(resolveInspectorTab("subtasks", available)).toBe("project");
-  expect(resolveInspectorTab("history", available)).toBe("project");
+  expect(available).toEqual(["artifacts"]);
+  expect(parseInspectorTab("run")).toBe("artifacts");
+  expect(resolveInspectorTab("subtasks", available)).toBe("artifacts");
+  expect(resolveInspectorTab("history", available)).toBe("artifacts");
   expect(
     availableInspectorTabs({
+      hasArtifacts: true,
       hasHistory: true,
       hasSubtasks: true,
       hasProject: true,
     }),
-  ).toEqual(["project", "subtasks", "history"]);
+  ).toEqual(["artifacts", "history", "subtasks", "project"]);
 });
 
 it("keeps archived continuation records discoverable but excludes deleted children and forks", () => {

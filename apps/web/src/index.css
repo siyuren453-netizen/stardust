@@ -3196,6 +3196,12 @@ html:not([data-theme-id])
   [data-thread-details-panel="mobile"] pre {
     overflow-wrap: anywhere;
   }
+  [data-artifact-id] .opacity-0 {
+    opacity: 1;
+  }
+  [data-artifact-wall] [data-artifact-scroll] {
+    max-height: 45dvh;
+  }
 }
 
 /* Sidebar overrides stay local; absent size/color choices preserve the existing tokens. */

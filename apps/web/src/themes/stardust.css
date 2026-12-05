@@ -498,6 +498,32 @@ html:root[data-theme-id="stardust"] {
     box-shadow: none;
   }
 
+  [data-artifact-attach] {
+    background: var(--glimmer-accent);
+    color: var(--glimmer-accent-fg);
+  }
+
+  [data-artifact-type="page"] {
+    background: var(--glimmer-warn-soft);
+    color: var(--glimmer-warn);
+  }
+
+  [data-artifact-type="video"] {
+    background: color-mix(in srgb, #7e22ce 12%, var(--glimmer-elev));
+    color: #7e22ce;
+  }
+
+  @variant dark {
+    [data-artifact-type="video"] {
+      background: color-mix(in srgb, #c084fc 16%, var(--glimmer-elev));
+      color: #c084fc;
+    }
+  }
+
+  [data-artifact-id][data-selected="true"] {
+    background: var(--glimmer-accent-soft);
+  }
+
   [data-workspace-titlebar-controls] {
     gap: 8px;
     min-height: var(--workspace-topbar-height);

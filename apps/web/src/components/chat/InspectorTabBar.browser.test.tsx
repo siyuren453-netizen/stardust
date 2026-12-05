@@ -10,9 +10,10 @@ import {
 import { InspectorTabBar } from "./InspectorTabBar";
 
 const LABELS = {
-  project: "项目",
-  subtasks: "子任务",
+  artifacts: "产物 3",
   history: "续聊",
+  subtasks: "子任务",
+  project: "项目",
 } as const;
 
 function Harness({ available }: { available: Parameters<typeof resolveInspectorTab>[1] }) {
@@ -37,13 +38,13 @@ describe("inspector tabs", () => {
     localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
     {
       await using screen = await render(
-        <Harness available={["project", "subtasks", "history"]} />,
+        <Harness available={["artifacts", "history", "subtasks", "project"]} />,
         {
           // Pure component test: nothing here navigates.
           router: false,
         },
       );
-      expect(pressed(screen.container)).toEqual(["项目"]);
+      expect(pressed(screen.container)).toEqual(["产物 3"]);
       [...screen.container.querySelectorAll<HTMLButtonElement>("[aria-label=检查器] button")]
         .find((button) => button.textContent === "续聊")!
         .click();
@@ -51,46 +52,46 @@ describe("inspector tabs", () => {
       expect(screen.container.querySelector("[data-testid=body]")!.textContent).toBe("history");
     }
     expect(localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY)).toBe("history");
-    await using again = await render(<Harness available={["project", "subtasks", "history"]} />, {
-      router: false,
-    });
+    await using again = await render(
+      <Harness available={["artifacts", "history", "subtasks", "project"]} />,
+      {
+        router: false,
+      },
+    );
     expect(pressed(again.container)).toEqual(["续聊"]);
   });
 
-  it("falls back to an available tab when the remembered one does not exist or was retired (artifacts)", async () => {
-    localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, "artifacts");
-    await using screen = await render(<Harness available={["project", "subtasks"]} />, {
-      router: false,
-    });
-    expect(screen.container.querySelector("[data-testid=body]")!.textContent).toBe("project");
-
+  it("falls back to an available tab when the remembered one does not exist (drafts)", async () => {
     localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, "history");
-    await screen.rerender(<Harness available={["project"]} />);
+    await using screen = await render(<Harness available={["project"]} />, { router: false });
     expect(screen.container.querySelector("[data-testid=body]")!.textContent).toBe("project");
     localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
   });
 });
 
-it("opens the subtasks tab via Alt+R without removing existing inspector entries", async () => {
+it("opens the run tab without removing existing inspector entries", async () => {
   using _locale = testUiLocale("zh-CN");
   localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
-  await using screen = await render(<Harness available={["project", "subtasks", "history"]} />);
+  await using screen = await render(
+    <Harness available={["artifacts", "history", "subtasks", "project"]} />,
+  );
   const run = [
     ...screen.container.querySelectorAll<HTMLButtonElement>("[aria-label=检查器] button"),
   ].find((button) => button.textContent === "子任务")!;
   run.dispatchEvent(new KeyboardEvent("keydown", { key: "r", altKey: true, bubbles: true }));
   await expect.poll(() => pressed(screen.container)).toEqual(["子任务"]);
   expect(screen.container.querySelector("[data-testid=body]")!.textContent).toBe("subtasks");
-  expect(screen.container.querySelectorAll("[aria-label=检查器] button")).toHaveLength(3);
+  expect(screen.container.querySelectorAll("[aria-label=检查器] button")).toHaveLength(4);
   localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
 });
 
 it("keeps the shared spring slider node when switching tabs", async () => {
   using _locale = testUiLocale("zh-CN");
   localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
-  await using screen = await render(<Harness available={["project", "subtasks", "history"]} />, {
-    router: false,
-  }); // Tab changes stay in the component.
+  await using screen = await render(
+    <Harness available={["artifacts", "history", "subtasks", "project"]} />,
+    { router: false },
+  ); // Tab changes stay in the component.
   const slider = screen.container.querySelector("[data-inspector-tab-slider]")!;
   const style = getComputedStyle(slider);
   expect(style.transitionDuration).toBe("0.42s");
@@ -101,6 +102,6 @@ it("keeps the shared spring slider node when switching tabs", async () => {
     screen.container
       .querySelector<HTMLElement>("[data-inspector-tabs]")!
       .style.getPropertyValue("--inspector-tab-index"),
-  ).toBe("1");
+  ).toBe("2");
   localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
 });
