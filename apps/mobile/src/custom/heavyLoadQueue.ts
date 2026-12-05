@@ -1,61 +1,22 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load queue client intentionally returns concise Chinese status errors */
+import {
+  type HeavyLoadQueueSnapshot as MobileHeavyLoadQueueSnapshot,
+  type HeavyLoadWaitingItem as MobileHeavyLoadWaitingItem,
+  parseHeavyLoadQueueSnapshot as parseMobileHeavyLoadQueueSnapshot,
+} from "@t3tools/shared/custom/custom-streams";
+export {
+  type HeavyLoadQueueSnapshot as MobileHeavyLoadQueueSnapshot,
+  type HeavyLoadActiveItem as MobileHeavyLoadActiveItem,
+  type HeavyLoadWaitingItem as MobileHeavyLoadWaitingItem,
+  type HeavyLoadReason as MobileHeavyLoadReason,
+  DEFAULT_HEAVY_LOAD_MAX_CONCURRENT as DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
+  HEAVY_LOAD_MAX_CONCURRENT_OPTIONS as MOBILE_HEAVY_LOAD_MAX_CONCURRENT_OPTIONS,
+  EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT as EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
+  parseHeavyLoadQueueSnapshot as parseMobileHeavyLoadQueueSnapshot,
+} from "@t3tools/shared/custom/custom-streams";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const MOBILE_HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
-export const DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT = 3;
-export const MOBILE_HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
-
-export type MobileHeavyLoadReason = "high_effort" | "flagship_model" | "extended_thinking";
-
-export interface MobileHeavyLoadActiveItem {
-  readonly ticketId?: string | undefined;
-  readonly queueId: string;
-  readonly threadId: string;
-  readonly runId: string;
-  readonly title: string;
-  readonly model: string;
-  readonly effort: string | null;
-  readonly reason: MobileHeavyLoadReason;
-  readonly enqueuedAt?: string | undefined;
-  readonly enqueuedAtMs?: number | undefined;
-  readonly startedAt: string;
-  readonly startedAtMs: number;
-  readonly bypassed: boolean;
-}
-
-export interface MobileHeavyLoadWaitingItem {
-  readonly ticketId?: string | undefined;
-  readonly queueId: string;
-  readonly threadId: string;
-  readonly runId: string;
-  readonly title: string;
-  readonly model: string;
-  readonly effort: string | null;
-  readonly reason: MobileHeavyLoadReason;
-  readonly position: number;
-  readonly enqueuedAt: string;
-  readonly enqueuedAtMs: number;
-  readonly activeCountAhead: number;
-}
-
-export interface MobileHeavyLoadQueueSnapshot {
-  readonly version: number;
-  readonly enabled: boolean;
-  readonly maxConcurrent: number;
-  readonly active: ReadonlyArray<MobileHeavyLoadActiveItem>;
-  readonly queued: ReadonlyArray<MobileHeavyLoadWaitingItem>;
-  readonly updatedAt: string;
-}
-
-export const EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT: MobileHeavyLoadQueueSnapshot = Object.freeze({
-  version: 0,
-  enabled: true,
-  maxConcurrent: DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
-  active: Object.freeze([]),
-  queued: Object.freeze([]),
-  updatedAt: "",
-});
-
 export type FetchMobileHeavyLoadQueueResult =
   | { readonly ok: true; readonly snapshot: MobileHeavyLoadQueueSnapshot }
   | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
@@ -86,110 +47,6 @@ const STARTING_OR_PENDING_STATUSES: ReadonlySet<string> = new Set([
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function readNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function normalizeReason(value: unknown): MobileHeavyLoadReason {
-  if (value === "high_effort" || value === "flagship_model" || value === "extended_thinking") {
-    return value;
-  }
-  return "flagship_model";
-}
-
-function parseActiveItem(raw: unknown): MobileHeavyLoadActiveItem | null {
-  if (!isRecord(raw)) return null;
-  const ticketId = readString(raw.ticketId).trim();
-  const queueId = readString(raw.queueId).trim() || ticketId;
-  const threadId = readString(raw.threadId).trim();
-  if (!queueId || !threadId) return null;
-  const startedAt = readString(raw.startedAt);
-  const parsedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
-  const enqueuedAt = readString(raw.enqueuedAt);
-  const parsedEnqueuedMs = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN;
-  return {
-    ...(ticketId ? { ticketId } : {}),
-    queueId,
-    threadId,
-    runId: readString(raw.runId),
-    title: readString(raw.title),
-    model: readString(raw.model),
-    effort: typeof raw.effort === "string" && raw.effort.trim().length > 0 ? raw.effort : null,
-    reason: normalizeReason(raw.reason),
-    ...(enqueuedAt ? { enqueuedAt } : {}),
-    ...(Number.isFinite(parsedEnqueuedMs) || typeof raw.enqueuedAtMs === "number"
-      ? {
-          enqueuedAtMs: readNumber(
-            raw.enqueuedAtMs,
-            Number.isFinite(parsedEnqueuedMs) ? parsedEnqueuedMs : 0,
-          ),
-        }
-      : {}),
-    startedAt,
-    startedAtMs: readNumber(raw.startedAtMs, Number.isFinite(parsedMs) ? parsedMs : 0),
-    bypassed: raw.bypassed === true,
-  };
-}
-
-function parseWaitingItem(raw: unknown, fallbackPos: number): MobileHeavyLoadWaitingItem | null {
-  if (!isRecord(raw)) return null;
-  const ticketId = readString(raw.ticketId).trim();
-  const queueId = readString(raw.queueId).trim() || ticketId;
-  const threadId = readString(raw.threadId).trim();
-  if (!queueId || !threadId) return null;
-  const enqueuedAt = readString(raw.enqueuedAt);
-  const parsedMs = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN;
-  return {
-    ...(ticketId ? { ticketId } : {}),
-    queueId,
-    threadId,
-    runId: readString(raw.runId),
-    title: readString(raw.title),
-    model: readString(raw.model),
-    effort: typeof raw.effort === "string" && raw.effort.trim().length > 0 ? raw.effort : null,
-    reason: normalizeReason(raw.reason),
-    position: Math.max(1, Math.trunc(readNumber(raw.position, fallbackPos))),
-    enqueuedAt,
-    enqueuedAtMs: readNumber(raw.enqueuedAtMs, Number.isFinite(parsedMs) ? parsedMs : 0),
-    activeCountAhead: Math.max(0, Math.trunc(readNumber(raw.activeCountAhead, 0))),
-  };
-}
-
-export function parseMobileHeavyLoadQueueSnapshot(
-  raw: unknown,
-): MobileHeavyLoadQueueSnapshot | null {
-  if (!isRecord(raw)) return null;
-  if (!Array.isArray(raw.active) && !Array.isArray(raw.queued)) return null;
-  const active = Array.isArray(raw.active)
-    ? raw.active
-        .map(parseActiveItem)
-        .filter((entry): entry is MobileHeavyLoadActiveItem => entry !== null)
-    : [];
-  const queued = Array.isArray(raw.queued)
-    ? raw.queued
-        .map((entry, index) => parseWaitingItem(entry, index + 1))
-        .filter((entry): entry is MobileHeavyLoadWaitingItem => entry !== null)
-    : [];
-  return {
-    version: Math.max(0, Math.trunc(readNumber(raw.version, 0))),
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
-    maxConcurrent: Math.max(
-      1,
-      Math.min(
-        8,
-        Math.trunc(readNumber(raw.maxConcurrent, DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT)),
-      ),
-    ),
-    active,
-    queued,
-    updatedAt: readString(raw.updatedAt),
-  };
 }
 
 export function findMobileQueuedEntryForThread(

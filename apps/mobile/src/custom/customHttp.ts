@@ -1,13 +1,16 @@
-import type { AuthorizedRemoteHttpEnvironment } from "@t3tools/client-runtime/authorization";
+import { prepareEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
+import { createCustomHttpClient, CustomHttpError } from "@t3tools/client-runtime/custom-http";
 import {
   DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
-  type ConnectionAttemptError,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
   type DirectDpopConnection,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type * as Effect from "effect/Effect";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 export type CustomHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -275,284 +278,88 @@ function invalidateCachedAccessToken(cacheKey: string, rejectedAccessToken: stri
   }
 }
 
-interface RemoteEnvironmentAuthorizationLike {
-  readonly authorizeDpopHttp: (input: {
-    readonly expectedEnvironmentId: EnvironmentId;
-    readonly rejectedAccessToken?: string;
-  }) => Effect.Effect<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>;
-  readonly authorizeDirectDpopHttp: (
-    connection: DirectDpopConnection,
-    rejectedAccessToken?: string,
-  ) => Effect.Effect<
-    Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>,
-    ConnectionAttemptError
-  >;
-}
-
-// Lazy runtime imports keep Node unit tests free of Expo / Effect mobile runtime side effects.
-async function refreshViaMobileConnectionRuntime(input: {
-  readonly dpop: CustomDpopAuthorizationContext;
-  readonly rejectedAccessToken: string;
-  readonly fallbackHttpBaseUrl: string;
-  readonly reason: CustomDpopRefreshReason;
-}): Promise<CustomDpopRefreshResult | null> {
-  try {
-    const [
-      { connectionAtomRuntime },
-      { appAtomRegistry },
-      Context,
-      EffectMod,
-      Option,
-      { AsyncResult },
-    ] = await Promise.all([
-      import("../connection/runtime"),
-      import("../state/atom-registry"),
-      import("effect/Context"),
-      import("effect/Effect"),
-      import("effect/Option"),
-      import("effect/reactivity"),
-    ]);
-
-    const runtimeResult = appAtomRegistry.get(connectionAtomRuntime);
-    if (!AsyncResult.isSuccess(runtimeResult)) {
-      return null;
-    }
-
-    // client-runtime does not export the service class directly; Effect services resolve by key.
-    class RemoteEnvironmentAuthorizationRef extends Context.Service<
-      RemoteEnvironmentAuthorizationRef,
-      RemoteEnvironmentAuthorizationLike
-      // @effect-diagnostics-next-line deterministicKeys:off
-    >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
-
-    const remoteOption = await EffectMod.runPromise(
-      EffectMod.serviceOption(RemoteEnvironmentAuthorizationRef).pipe(
-        EffectMod.provide(runtimeResult.value),
-      ),
-    );
-    if (Option.isNone(remoteOption)) {
-      return null;
-    }
-
-    const remote = remoteOption.value;
-    const rejectedForService =
-      input.reason === "unauthorized" ? input.rejectedAccessToken : undefined;
-
-    if (input.dpop.directConnection !== undefined) {
-      const nextAuth = await EffectMod.runPromise(
-        remote.authorizeDirectDpopHttp(input.dpop.directConnection, rejectedForService),
-      );
-      const nextToken = normalizeNonEmpty(nextAuth.accessToken);
-      if (nextToken === null) return null;
-      return {
-        accessToken: nextToken,
-        expiresAtEpochMs: nextAuth.expiresAtEpochMs,
-        httpBaseUrl: input.dpop.directConnection.httpBaseUrl,
-      };
-    }
-
-    if (input.dpop.environmentId !== undefined) {
-      const nextEnv = await EffectMod.runPromise(
-        remote.authorizeDpopHttp({
-          expectedEnvironmentId: input.dpop.environmentId,
-          ...(rejectedForService === undefined ? {} : { rejectedAccessToken: rejectedForService }),
-        }),
-      );
-      const nextToken = normalizeNonEmpty(nextEnv.httpAuthorization.accessToken);
-      if (nextToken === null) return null;
-      const nextBaseUrl =
-        input.dpop.targetTag === "RelayConnectionTarget"
-          ? nextEnv.httpBaseUrl
-          : input.fallbackHttpBaseUrl;
-      return {
-        accessToken: nextToken,
-        expiresAtEpochMs: nextEnv.httpAuthorization.expiresAtEpochMs,
-        httpBaseUrl: nextBaseUrl,
-      };
-    }
-
-    return null;
-  } catch {
-    return null;
+async function withConnectionContext<A, E>(effect: Effect.Effect<A, E>) {
+  const [{ connectionAtomRuntime }, { appAtomRegistry }, { AsyncResult }] = await Promise.all([
+    import("../connection/runtime"),
+    import("../state/atom-registry"),
+    import("effect/reactivity"),
+  ]);
+  const runtime = appAtomRegistry.get(connectionAtomRuntime);
+  if (!AsyncResult.isSuccess(runtime)) {
+    throw new CustomHttpError({ message: "Environment unavailable" });
   }
+  return Effect.runPromise(effect.pipe(Effect.provide(runtime.value)));
 }
 
-async function persistDirectDpopCredentialFallback(input: {
-  readonly connectionId: string;
-  readonly accessToken: string;
-  readonly expiresAtEpochMs: number;
-}): Promise<void> {
-  try {
-    const [
-      { connectionAtomRuntime },
-      { appAtomRegistry },
-      { CredentialStore, DpopConnectionCredential },
-      EffectMod,
-      Option,
-      { AsyncResult },
-    ] = await Promise.all([
-      import("../connection/runtime"),
-      import("../state/atom-registry"),
-      import("@t3tools/client-runtime/connection"),
-      import("effect/Effect"),
-      import("effect/Option"),
-      import("effect/reactivity"),
-    ]);
-
-    const runtimeResult = appAtomRegistry.get(connectionAtomRuntime);
-    if (!AsyncResult.isSuccess(runtimeResult)) {
-      return;
-    }
-
-    await EffectMod.runPromise(
-      EffectMod.gen(function* () {
-        const store = yield* EffectMod.serviceOption(CredentialStore.ConnectionCredentialStore);
-        if (Option.isNone(store)) return;
-        yield* store.value.put(
-          input.connectionId,
-          new DpopConnectionCredential({
-            accessToken: input.accessToken,
-            expiresAtEpochMs: input.expiresAtEpochMs,
-          }),
-        );
-      }).pipe(EffectMod.provide(runtimeResult.value)),
-    );
-  } catch {
-    // Best-effort fallback persistence; in-memory cache still preserves the rotated token.
-  }
-}
-
-// Lazy runtime imports keep Node unit tests free of Expo / Effect mobile runtime side effects.
-async function refreshMobileRuntimeDpopToken(input: {
-  readonly dpop: CustomDpopAuthorizationContext;
-  readonly rejectedAccessToken: string;
-  readonly fallbackHttpBaseUrl: string;
-  readonly reason?: CustomDpopRefreshReason | undefined;
-  readonly signal?: AbortSignal | undefined;
-}): Promise<CustomDpopRefreshResult | null> {
-  if (input.signal?.aborted) return null;
-  const reason: CustomDpopRefreshReason = input.reason ?? "unauthorized";
-  try {
-    if (input.dpop.environmentId !== undefined) {
-      const [{ appAtomRegistry }, { environmentSession }, Option] = await Promise.all([
-        import("../state/atom-registry"),
-        import("../state/session"),
-        import("effect/Option"),
-      ]);
-      const latestPrepared = Option.getOrNull(
-        appAtomRegistry.get(
-          environmentSession.preparedConnectionValueAtom(input.dpop.environmentId),
-        ),
-      );
-      if (
-        latestPrepared?.httpAuthorization?._tag === "Dpop" &&
-        latestPrepared.httpAuthorization.accessToken.trim().length > 0 &&
-        latestPrepared.httpAuthorization.accessToken !== input.rejectedAccessToken &&
-        !isExpiringWithinSkew(latestPrepared.httpAuthorization.expiresAtEpochMs, Date.now())
-      ) {
-        return {
-          accessToken: latestPrepared.httpAuthorization.accessToken.trim(),
-          expiresAtEpochMs: latestPrepared.httpAuthorization.expiresAtEpochMs,
-          httpBaseUrl: latestPrepared.httpBaseUrl,
-        };
+function toHttpTarget(connection: CustomServerConnection) {
+  const { dpop, httpBaseUrl } = connection;
+  const environmentId = dpop?.environmentId ?? EnvironmentId.make(httpBaseUrl);
+  const target =
+    dpop?.targetTag === "RelayConnectionTarget"
+      ? new RelayConnectionTarget({ environmentId, label: "" })
+      : new PrimaryConnectionTarget({
+          environmentId,
+          label: "",
+          httpBaseUrl,
+          wsBaseUrl: httpBaseUrl,
+        });
+  const bearer =
+    /^Bearer\s+(.+)$/iu.exec(connection.authorizationHeader?.trim() ?? "")?.[1] ??
+    connection.bearerToken?.trim();
+  const httpAuthorization: PreparedHttpAuthorization | null = dpop
+    ? {
+        _tag: "Dpop",
+        accessToken: dpop.accessToken,
+        expiresAtEpochMs: dpop.expiresAtEpochMs ?? Number.MAX_SAFE_INTEGER,
+        ...(dpop.directConnection ? { directConnection: dpop.directConnection } : {}),
       }
-    }
+    : bearer
+      ? { _tag: "Bearer", token: bearer }
+      : null;
+  return { environmentId, httpBaseUrl, target, httpAuthorization };
+}
 
-    // Prefer RemoteEnvironmentAuthorization so direct & relay renewals reuse locks and persist credentials.
-    const authorizedViaRuntime = await refreshViaMobileConnectionRuntime({
-      dpop: input.dpop,
-      rejectedAccessToken: input.rejectedAccessToken,
-      fallbackHttpBaseUrl: input.fallbackHttpBaseUrl,
-      reason,
-    });
-    if (authorizedViaRuntime !== null) {
-      return authorizedViaRuntime;
-    }
-
-    // Relay connections renew through T3 Connect bootstrap rather than posting an access token to /oauth/token.
-    if (
-      input.dpop.directConnection === undefined &&
-      input.dpop.targetTag === "RelayConnectionTarget"
-    ) {
-      return null;
-    }
-
-    const tokenBaseUrl = input.dpop.directConnection?.httpBaseUrl ?? input.fallbackHttpBaseUrl;
-    const tokenEndpointUrl = buildCustomApiUrl(tokenBaseUrl, "/oauth/token");
-    if (!tokenEndpointUrl) return null;
-
-    const [
-      { exchangeRemoteDpopAccessToken },
-      { ManagedRelay },
-      { AuthAccessTokenType },
-      { runtime },
-      EffectMod,
-    ] = await Promise.all([
-      import("@t3tools/client-runtime/authorization"),
-      import("@t3tools/client-runtime/relay"),
-      import("@t3tools/contracts"),
-      import("../lib/runtime"),
-      import("effect/Effect"),
-    ]);
-
-    const access = await runtime.runPromise(
-      EffectMod.gen(function* () {
-        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-        const dpopProof = yield* signer.createProof({
-          method: "POST",
-          url: tokenEndpointUrl,
-        });
-        return yield* exchangeRemoteDpopAccessToken({
-          httpBaseUrl: tokenBaseUrl,
-          credential: input.rejectedAccessToken,
-          credentialType: AuthAccessTokenType,
-          dpopProof,
-        });
-      }),
-      input.signal ? { signal: input.signal } : undefined,
-    );
-
-    const renewedToken = normalizeNonEmpty(access.access_token);
-    if (renewedToken === null) {
-      return null;
-    }
-    const expiresInSeconds =
-      typeof access.expires_in === "number" &&
-      Number.isFinite(access.expires_in) &&
-      access.expires_in > 0
-        ? access.expires_in
-        : undefined;
-    const expiresAtEpochMs =
-      expiresInSeconds !== undefined ? Date.now() + expiresInSeconds * 1_000 : undefined;
-
-    if (input.dpop.directConnection !== undefined && expiresAtEpochMs !== undefined) {
-      await persistDirectDpopCredentialFallback({
-        connectionId: input.dpop.directConnection.connectionId,
-        accessToken: renewedToken,
-        expiresAtEpochMs,
-      });
-    }
-
-    return {
-      accessToken: renewedToken,
-      ...(expiresAtEpochMs !== undefined ? { expiresAtEpochMs } : {}),
-      httpBaseUrl: tokenBaseUrl,
-    };
-  } catch {
-    return null;
-  }
+async function refreshMobileRuntimeDpopToken(
+  input: Parameters<DefaultMobileDpopTokenRefresher>[0],
+): Promise<CustomDpopRefreshResult | null> {
+  const target = toHttpTarget({ httpBaseUrl: input.fallbackHttpBaseUrl, dpop: input.dpop });
+  let renewed: CustomDpopRefreshResult | null = null;
+  const client = await withConnectionContext(
+    createCustomHttpClient(target, undefined, (request) =>
+      prepareEnvironmentHttpRequest({
+        ...request,
+        rejectedAccessToken: input.reason === "proactive" ? undefined : input.rejectedAccessToken,
+      }).pipe(
+        Effect.tap((prepared) =>
+          Effect.sync(() => {
+            if (prepared.authorization?._tag === "Dpop") {
+              renewed = {
+                accessToken: prepared.authorization.accessToken,
+                expiresAtEpochMs: prepared.authorization.expiresAtEpochMs,
+                httpBaseUrl: prepared.httpBaseUrl,
+              };
+            }
+          }),
+        ),
+      ),
+    ),
+  );
+  await client.prepareEvents([], input.signal);
+  return renewed;
 }
 
 export function createDefaultMobileDpopRefresher(
   fallbackHttpBaseUrl: string,
 ): CustomDpopTokenRefresher {
-  return (refreshInput) => {
+  const refresh: CustomDpopTokenRefresher = (refreshInput) => {
     const refresher = defaultDpopTokenRefresherOverride ?? refreshMobileRuntimeDpopToken;
     return refresher({
       ...refreshInput,
       fallbackHttpBaseUrl,
     });
   };
+  defaultRefresherFunctions.add(refresh);
+  return refresh;
 }
 
 export function attachCustomDpopRefresher(
@@ -623,71 +430,6 @@ export function resolveCustomServerConnectionFromPrepared(
   }
   return {
     httpBaseUrl: prepared.httpBaseUrl,
-  };
-}
-
-function createTimeoutAbortError(timeoutMs: number): Error {
-  const error = new Error(`请求超时（${timeoutMs}ms）`);
-  error.name = "AbortError";
-  return error;
-}
-
-function createAbortErrorFromSignal(signal: AbortSignal | undefined, timeoutMs: number): Error {
-  const reason = signal?.reason;
-  if (reason instanceof Error) {
-    return reason;
-  }
-  const error = new Error(
-    typeof reason === "string" && reason.trim().length > 0
-      ? reason.trim()
-      : `请求已取消或超时（${timeoutMs}ms）`,
-  );
-  error.name = "AbortError";
-  return error;
-}
-
-function createCombinedAbortSignal(
-  externalSignal: AbortSignal | undefined,
-  timeoutMs: number,
-): {
-  readonly signal: AbortSignal | undefined;
-  readonly didTimeout: () => boolean;
-  readonly cleanup: () => void;
-} {
-  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
-  if (externalSignal?.aborted) {
-    return {
-      signal: externalSignal,
-      didTimeout: () => false,
-      cleanup: () => {},
-    };
-  }
-  if (!hasTimeout) {
-    return {
-      signal: externalSignal,
-      didTimeout: () => false,
-      cleanup: () => {},
-    };
-  }
-
-  const controller = new AbortController();
-  let timedOut = false;
-  const onExternalAbort = () => {
-    controller.abort(externalSignal?.reason);
-  };
-  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort(createTimeoutAbortError(timeoutMs));
-  }, timeoutMs);
-
-  return {
-    signal: controller.signal,
-    didTimeout: () => timedOut,
-    cleanup: () => {
-      clearTimeout(timer);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-    },
   };
 }
 
@@ -1023,91 +765,127 @@ export async function buildCustomRequestHeadersAsync(
   return headers;
 }
 
+const defaultRefresherFunctions = new WeakSet<CustomDpopTokenRefresher>();
+const isCustomHttpError = Schema.is(CustomHttpError);
+export { CustomHttpError, isCustomHttpError };
+
+function nativeHeaders(headers: HeadersInit | undefined) {
+  const names: Record<string, string> = {
+    authorization: "Authorization",
+    dpop: "DPoP",
+    accept: "Accept",
+    "content-type": "Content-Type",
+  };
+  return Object.fromEntries(
+    Array.from(new Headers(headers), ([key, value]) => [names[key] ?? key, value]),
+  );
+}
+
+async function makeMobileCustomClient(
+  connection: CustomServerConnection,
+  send: typeof fetch,
+  nowMs?: () => number,
+) {
+  const target = toHttpTarget(connection);
+  if (!connection.dpop) return Effect.runPromise(createCustomHttpClient(target, send));
+  if (
+    !connection.createDpopProof &&
+    !connection.dpopProofHeader &&
+    !defaultDpopTokenRefresherOverride &&
+    (!connection.refreshDpopToken || defaultRefresherFunctions.has(connection.refreshDpopToken))
+  ) {
+    return withConnectionContext(createCustomHttpClient(target, send));
+  }
+  // Connection overrides are also used by native adapters and let callers supply their own proof.
+  return Effect.runPromise(
+    createCustomHttpClient(target, send, ({ method, url, rejectedAccessToken }) =>
+      Effect.promise(async (signal) => {
+        const credential =
+          rejectedAccessToken === undefined
+            ? await resolveCustomDpopRequestTarget(connection, { signal, nowMs })
+            : await refreshCustomDpopConnection(connection, {
+                signal,
+                nowMs,
+                rejectedAccessToken,
+                reason: "unauthorized",
+              });
+        if (!credential?.accessToken) throw new Error("Credential renewal failed");
+        const address = url(credential.httpBaseUrl ?? connection.httpBaseUrl);
+        const headers = await buildCustomRequestHeadersAsync(connection, {
+          method: method as CustomHttpMethod,
+          url: address,
+          accessTokenOverride: credential.accessToken,
+        });
+        return {
+          url: address,
+          authorization: {
+            _tag: "Dpop" as const,
+            accessToken: credential.accessToken,
+            expiresAtEpochMs: credential.expiresAtEpochMs ?? Number.MAX_SAFE_INTEGER,
+          },
+          headers: { authorization: headers.Authorization, dpop: headers.DPoP },
+        };
+      }),
+    ),
+  );
+}
+
+export async function prepareMobileCustomRequest(
+  connection: CustomServerConnection,
+  pathname: string,
+  headers?: HeadersInit,
+) {
+  const client = await makeMobileCustomClient(connection, globalThis.fetch);
+  const prepared = await client.prepareRequest(pathname, "GET", headers);
+  return { url: prepared.url, headers: nativeHeaders(prepared.headers) };
+}
+
 export async function fetchCustomApi(input: {
   readonly connection: CustomServerConnection;
   readonly pathname: string;
   readonly method: CustomHttpMethod;
   readonly includeJsonContentType?: boolean | undefined;
-  readonly body?: string | undefined;
+  readonly headers?: HeadersInit | undefined;
+  readonly body?: BodyInit | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly nowMs?: (() => number) | undefined;
-}): Promise<Response> {
-  const effectiveTimeoutMs =
-    input.timeoutMs === undefined ? DEFAULT_CUSTOM_API_TIMEOUT_MS : input.timeoutMs;
-  const abortScope = createCombinedAbortSignal(input.signal, effectiveTimeoutMs);
-  const requestSignal = abortScope.signal;
-
+}): Promise<Response & { readonly diagnostics?: CustomHttpError }> {
+  const send = input.fetchImpl ?? globalThis.fetch;
+  let failedResponse: Response | undefined;
+  const client = await makeMobileCustomClient(
+    input.connection,
+    async (url, options) => {
+      const response = await send(url, { ...options, headers: nativeHeaders(options?.headers) });
+      if (input.signal?.aborted) {
+        throw new CustomHttpError({ message: "Request cancelled", aborted: true });
+      }
+      if (response.ok) return response;
+      failedResponse = response;
+      return response.clone();
+    },
+    input.nowMs,
+  );
+  const headers = new Headers({
+    Accept: "application/json",
+    ...(input.includeJsonContentType ? { "Content-Type": "application/json" } : {}),
+    ...input.connection.headers,
+  });
+  new Headers(input.headers).forEach((value, key) => headers.set(key, value));
   try {
-    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-      signal: requestSignal,
-      nowMs: input.nowMs,
-    });
-    if (abortScope.didTimeout()) {
-      throw createAbortErrorFromSignal(requestSignal, effectiveTimeoutMs);
-    }
-
-    const initialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, input.pathname);
-    if (!initialUrl) {
-      throw new Error("服务端地址无效。");
-    }
-
-    const fetchImpl = input.fetchImpl ?? globalThis.fetch;
-    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+    return await client.request(input.pathname, {
       method: input.method,
-      url: initialUrl,
-      includeJsonContentType: input.includeJsonContentType,
-      ...(resolvedTarget.accessToken !== null
-        ? { accessTokenOverride: resolvedTarget.accessToken }
-        : {}),
+      headers,
+      ...(input.body === undefined ? {} : { body: input.body }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     });
-
-    const firstResponse = await fetchImpl(initialUrl, {
-      method: input.method,
-      headers: initialHeaders,
-      ...(input.body !== undefined ? { body: input.body } : {}),
-      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
-    });
-
-    if (firstResponse.status !== 401 || !input.connection.dpop || requestSignal?.aborted) {
-      return firstResponse;
+  } catch (error) {
+    // Keep the response body for existing clients that decode status-specific payloads.
+    if (failedResponse && isCustomHttpError(error) && error.status === failedResponse.status) {
+      return Object.assign(failedResponse, { diagnostics: error });
     }
-
-    const attemptedAccessToken = resolvedTarget.accessToken ?? input.connection.dpop.accessToken;
-    const renewed = await refreshCustomDpopConnection(input.connection, {
-      rejectedAccessToken: attemptedAccessToken,
-      reason: "unauthorized",
-      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
-      nowMs: input.nowMs,
-    });
-    if (abortScope.didTimeout() || requestSignal?.aborted) {
-      throw createAbortErrorFromSignal(requestSignal, effectiveTimeoutMs);
-    }
-    if (!renewed || renewed.accessToken.trim().length === 0) {
-      return firstResponse;
-    }
-
-    const retryAccessToken = renewed.accessToken.trim();
-    const retryBaseUrl =
-      renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-        ? renewed.httpBaseUrl
-        : resolvedTarget.httpBaseUrl;
-    const retryUrl = buildCustomApiUrl(retryBaseUrl, input.pathname) ?? initialUrl;
-    const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
-      method: input.method,
-      url: retryUrl,
-      includeJsonContentType: input.includeJsonContentType,
-      accessTokenOverride: retryAccessToken,
-    });
-
-    return await fetchImpl(retryUrl, {
-      method: input.method,
-      headers: retryHeaders,
-      ...(input.body !== undefined ? { body: input.body } : {}),
-      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
-    });
-  } finally {
-    abortScope.cleanup();
+    throw error;
   }
 }

@@ -1,3 +1,4 @@
+import { subscribeCustomEvents } from "./customEventsClient";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -208,8 +209,7 @@ interface EnvironmentWaitsState {
   readonly subscriptions: Set<Subscription>;
   readonly unwatching: Map<string, AbortController>;
   snapshot: MobilePeerWaitsSnapshot;
-  timer: ReturnType<typeof setTimeout> | undefined;
-  request: AbortController | undefined;
+  release?: () => void;
 }
 
 export interface MobilePeerWaitsStoreDeps {
@@ -254,42 +254,16 @@ export function createMobilePeerWaitsStore(
     for (const subscriber of entry.subscriptions) subscriber.onChange();
   }
 
-  function stopPoll(entry: EnvironmentWaitsState) {
-    clearTimeout(entry.timer);
-    entry.timer = undefined;
-    entry.request?.abort();
-    entry.request = undefined;
+  function watch(entry: EnvironmentWaitsState, connection: CustomServerConnection) {
+    entry.release = subscribeCustomEvents(connection, "peer-dispatch", {
+      interval: () => resolveMobilePeerWaitsPollIntervalMs(entry.snapshot.waits),
+      poll: (signal) => deps.fetchWaits(connection, signal),
+      receive: (payload) => {
+        if (payload && typeof payload === "object")
+          publish(entry, decodeWaitsResponse({ ...payload, ok: true }));
+      },
+    });
   }
-
-  function scheduleNextPoll(entry: EnvironmentWaitsState) {
-    if (entry.subscriptions.size === 0) return;
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(
-      () => void poll(entry),
-      resolveMobilePeerWaitsPollIntervalMs(entry.snapshot.waits),
-    );
-  }
-
-  async function poll(entry: EnvironmentWaitsState) {
-    entry.timer = undefined;
-    const subscriber = Array.from(entry.subscriptions).at(-1);
-    if (!subscriber) return;
-    const request = new AbortController();
-    entry.request = request;
-    try {
-      const response = await deps.fetchWaits(subscriber.connection, request.signal);
-      if (request.signal.aborted || entry.request !== request) return;
-      publish(entry, response);
-    } catch {
-      // Transient fetch failures keep the last snapshot until the next scheduled poll.
-    } finally {
-      if (entry.request === request && !request.signal.aborted) {
-        entry.request = undefined;
-        scheduleNextPoll(entry);
-      }
-    }
-  }
-
   return {
     getSnapshot: (environmentId: EnvironmentId | null): MobilePeerWaitsSnapshot =>
       (environmentId === null ? undefined : environments.get(environmentId)?.snapshot) ??
@@ -302,18 +276,16 @@ export function createMobilePeerWaitsStore(
           subscriptions: new Set(),
           unwatching: new Map(),
           snapshot: EMPTY_SNAPSHOT,
-          timer: undefined,
-          request: undefined,
         };
         environments.set(environmentId, entry);
       }
       const current = entry;
       current.subscriptions.add(subscription);
-      if (current.subscriptions.size === 1) void poll(current);
+      if (current.subscriptions.size === 1) watch(current, subscription.connection);
 
       return () => {
         if (!current.subscriptions.delete(subscription) || current.subscriptions.size > 0) return;
-        stopPoll(current);
+        current.release?.();
         for (const request of current.unwatching.values()) request.abort();
         current.unwatching.clear();
         environments.delete(environmentId);
@@ -331,9 +303,9 @@ export function createMobilePeerWaitsStore(
         const response = await deps.unwatchWait(subscriber.connection, taskId, request.signal);
         if (request.signal.aborted) return false;
         // Abort any older in-flight GET so it cannot resurrect the cancelled wait.
-        stopPoll(entry);
+        entry.release?.();
         publish(entry, response);
-        scheduleNextPoll(entry);
+        watch(entry, subscriber.connection);
         return true;
       } catch {
         return false;

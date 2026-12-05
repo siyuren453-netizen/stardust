@@ -32,7 +32,7 @@ import { buildThreadFeed } from "../../lib/threadActivity";
 import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
 import {
   editDiscussionRooms,
-  syncDiscussionRoomsForEnvironment,
+  watchDiscussionRooms,
   useDiscussionRooms,
   type DiscussionRoom,
 } from "./room-store";
@@ -54,15 +54,8 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls and merges /api/custom/group-rooms when entering a discussion room online
   useEffect(() => {
     if (!syncConnection || !syncConnectionKey) return;
-    const controller = new AbortController();
-    void syncDiscussionRoomsForEnvironment({
-      environmentId,
-      connection: syncConnection,
-      signal: controller.signal,
-    });
-    return () => {
-      controller.abort();
-    };
+    const release = watchDiscussionRooms(environmentId, syncConnection);
+    return release;
   }, [environmentId, syncConnection, syncConnectionKey]);
   const threads = useThreadShells();
   const assistants = threads.filter(

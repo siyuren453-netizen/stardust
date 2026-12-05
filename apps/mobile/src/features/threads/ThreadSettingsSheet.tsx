@@ -1280,7 +1280,7 @@ function ThreadSettingsQuickControlsCard(props: {
               key={descriptor.id}
               title={descriptorTitle}
               choices={localizedChoices}
-              currentValue={currentValue}
+              currentValue={typeof currentValue === "string" ? currentValue : undefined}
               onSelect={(choiceId) => {
                 if (
                   session.promptTraits.ultrathinkInBodyText &&

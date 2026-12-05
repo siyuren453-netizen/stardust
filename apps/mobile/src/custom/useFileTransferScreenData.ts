@@ -24,8 +24,8 @@ import {
   listMobileHostFsDirectory,
   listMobileFileTransferItems,
   MOBILE_FILE_TRANSFER_MAX_BYTES,
-  waitForMobileFileTransferChange,
-  MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS,
+  subscribeTransferList,
+  type MobileFileTransferListResult,
 } from "./fileTransfer";
 import {
   resolveFileTransferEnvironmentId,
@@ -49,7 +49,7 @@ import {
   type FileTransferScreenProps,
 } from "./fileTransferScreenPresentation";
 import { markFileTransferItemsSeen } from "./useFileTransferBadge";
-import { delayWithSignal, openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
+import { openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
 
 let lastSelectedFileTransferTab: ActiveTab = "dropbox";
 
@@ -345,7 +345,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     };
   }, [connection, connectionKey, hostSearchDraft]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads dropbox items and runs /wait long-polling while screen is focused, app is active, and dropbox tab is open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to dropbox items while the screen is focused and the dropbox tab is open
   useEffect(() => {
     if (
       !isFocused ||
@@ -362,14 +362,11 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     const loopController = new AbortController();
 
     let latestRequest = 0;
-    const fetchLatestList = async (): Promise<boolean> => {
-      latestRequest += 1;
-      const request = latestRequest;
-      const versionAtStart = latestVersionByHostRef.current.get(hostKey) ?? null;
-      const result = await listMobileFileTransferItems({
-        connection,
-        signal: loopController.signal,
-      });
+    const applyList = (
+      result: MobileFileTransferListResult,
+      versionAtStart: number | null,
+      request: number,
+    ): boolean => {
       if (cancelled || loopController.signal.aborted) return false;
       if (request !== latestRequest) return true;
       setNowMs(Date.now());
@@ -413,48 +410,21 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     };
 
     manualRefreshRef.current = async () => {
-      await fetchLatestList();
+      latestRequest += 1;
+      const request = latestRequest;
+      const version = latestVersionByHostRef.current.get(hostKey) ?? null;
+      applyList(
+        await listMobileFileTransferItems({ connection, signal: loopController.signal }),
+        version,
+        request,
+      );
     };
-
-    const runSyncLoop = async () => {
-      let backoffMs = 2_000;
-      const initialOk = await fetchLatestList();
-      if (!initialOk && !cancelled && !loopController.signal.aborted) {
-        await delayWithSignal(backoffMs, loopController.signal);
-      }
-
-      while (!loopController.signal.aborted) {
-        const currentVersion = latestVersionByHostRef.current.get(hostKey) ?? 0;
-        const waitResult = await waitForMobileFileTransferChange({
-          connection,
-          sinceVersion: currentVersion,
-          timeoutMs: MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS,
-          signal: loopController.signal,
-        });
-        if (cancelled || loopController.signal.aborted) break;
-
-        if (waitResult.ok) {
-          backoffMs = 2_000;
-          const latestKnownVersion = latestVersionByHostRef.current.get(hostKey) ?? 0;
-          if (waitResult.changed || waitResult.version !== latestKnownVersion) {
-            await fetchLatestList();
-          } else {
-            setNowMs(Date.now());
-          }
-          continue;
-        }
-
-        if (waitResult.aborted) break;
-        const waited = await delayWithSignal(backoffMs, loopController.signal);
-        if (!waited || cancelled || loopController.signal.aborted) break;
-        backoffMs = Math.min(10_000, backoffMs * 2);
-        await fetchLatestList();
-      }
-    };
-
-    void runSyncLoop();
-
+    const release = subscribeTransferList(connection, (result) => {
+      latestRequest += 1;
+      applyList(result, latestVersionByHostRef.current.get(hostKey) ?? null, latestRequest);
+    });
     return () => {
+      release();
       cancelled = true;
       manualRefreshRef.current = null;
       loopController.abort();

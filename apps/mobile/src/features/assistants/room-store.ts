@@ -1,3 +1,8 @@
+import { subscribeCustomEvents } from "../../custom/customEventsClient";
+import {
+  fetchMobileGroupRooms,
+  parseGroupRoomsSnapshotPayload,
+} from "../../custom/groupRoomsClient";
 import Storage from "expo-sqlite/kv-store";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
@@ -154,4 +159,38 @@ export function syncDiscussionRoomsForEnvironment(input: {
 export function __resetDiscussionRoomsCacheForTests() {
   cached.clear();
   mobileGroupRoomsSync.resetForTests();
+}
+
+export function watchDiscussionRooms(
+  environmentId: EnvironmentId,
+  connection: CustomServerConnection,
+) {
+  let version: number | undefined;
+  return subscribeCustomEvents(connection, "group-rooms", {
+    interval: () => 15000,
+    poll: async (signal) => {
+      const result = await fetchMobileGroupRooms({ connection, signal });
+      return result.ok ? result.snapshot : null;
+    },
+    receive: (raw, signal) => {
+      const snapshot =
+        raw && typeof raw === "object"
+          ? parseGroupRoomsSnapshotPayload({ ...raw, ok: true })
+          : null;
+      if (!snapshot || version === snapshot.version) return;
+      version = snapshot.version;
+      void mobileGroupRoomsSync
+        .syncFromServer({
+          environmentId,
+          connection,
+          snapshot,
+          signal,
+          readLocalRooms: () => getDiscussionRoomsSnapshot(environmentId),
+          applyMergedRooms: (rooms) => replaceDiscussionRooms(environmentId, rooms),
+        })
+        .then((result) => {
+          if (!result.ok && version === snapshot.version) version = undefined;
+        });
+    },
+  });
 }

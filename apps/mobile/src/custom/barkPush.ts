@@ -1,3 +1,15 @@
+import {
+  normalizeAndValidateBarkUrl as validateUrl,
+  type BarkPushConfig,
+  type BarkPushTestResult,
+  maskBarkServerUrl,
+} from "@t3tools/shared/custom/bark-push";
+export {
+  type BarkPushConfig,
+  type BarkUrlValidationResult,
+  type BarkPushTestResult,
+  maskBarkServerUrl,
+} from "@t3tools/shared/custom/bark-push";
 import { msg } from "gt-react-native";
 
 import { m } from "../i18n/messages";
@@ -6,18 +18,6 @@ import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "
 export const BARK_PUSH_CONFIG_PATH = "/api/custom/bark-push/config";
 export const BARK_PUSH_TEST_PATH = "/api/custom/bark-push/test";
 
-export interface BarkPushConfig {
-  readonly enabled: boolean;
-  readonly configured: boolean;
-  readonly serverUrl: string;
-  readonly maskedUrl: string;
-  readonly updatedAt?: string | undefined;
-}
-
-export type BarkUrlValidationResult =
-  | { readonly ok: true; readonly normalizedUrl: string; readonly isEmpty: boolean }
-  | { readonly ok: false; readonly error: string };
-
 export type BarkPushConfigFetchResult =
   | { readonly ok: true; readonly config: BarkPushConfig }
   | { readonly ok: false; readonly error: string };
@@ -25,83 +25,6 @@ export type BarkPushConfigFetchResult =
 export type BarkPushSaveResult =
   | { readonly ok: true; readonly config: BarkPushConfig }
   | { readonly ok: false; readonly error: string };
-
-export interface BarkPushTestResult {
-  readonly ok: boolean;
-  readonly statusCode: number | null;
-  readonly error?: string | undefined;
-}
-
-/**
- * Validates and normalizes a Bark push endpoint URL (e.g. `https://api.day.app/<deviceKey>`).
- * Mirrors `validateBarkServerUrl` in `apps/server/src/custom/barkPushService.ts`.
- */
-export function normalizeAndValidateBarkUrl(input: string): BarkUrlValidationResult {
-  const trimmed = input.trim();
-  if (trimmed.length === 0) {
-    return { ok: true, normalizedUrl: "", isEmpty: true };
-  }
-
-  if (/\s/u.test(trimmed)) {
-    return { ok: false, error: m(msg("Bark push URL cannot contain spaces.")) };
-  }
-
-  const withoutTrailingSlash = trimmed.replace(/\/+$/u, "");
-  let parsed: URL;
-  try {
-    parsed = new URL(withoutTrailingSlash);
-  } catch {
-    return {
-      ok: false,
-      error: m(msg("Invalid Bark push URL. Paste a full http(s) link.")),
-    };
-  }
-
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, error: m(msg("Bark push URL must use http or https.")) };
-  }
-
-  if (parsed.username.length > 0 || parsed.password.length > 0) {
-    return { ok: false, error: m(msg("Bark push URL cannot contain embedded credentials.")) };
-  }
-
-  if (!parsed.hostname) {
-    return { ok: false, error: m(msg("Bark push URL is missing a hostname.")) };
-  }
-
-  const normalizedPath = parsed.pathname.replace(/\/+$/u, "");
-  if (normalizedPath.length === 0) {
-    return {
-      ok: false,
-      error: m(
-        msg(
-          "Bark push URL must include your device key (for example, https://api.day.app/your-key).",
-        ),
-      ),
-    };
-  }
-
-  const normalizedUrl = parsed.toString().replace(/\/+$/u, "");
-  return { ok: true, normalizedUrl, isEmpty: false };
-}
-
-export function maskBarkServerUrl(url: string): string {
-  const validation = normalizeAndValidateBarkUrl(url);
-  if (!validation.ok || validation.isEmpty) return "";
-  try {
-    const parsed = new URL(validation.normalizedUrl);
-    const segments = parsed.pathname.split("/").filter(Boolean);
-    const maskedSegments = segments.map((segment, index) => {
-      if (index !== segments.length - 1 || segment.length <= 6) {
-        return segment.length > 4 ? `${segment.slice(0, 2)}****` : segment;
-      }
-      return `${segment.slice(0, 3)}****${segment.slice(-3)}`;
-    });
-    return `${parsed.origin}/${maskedSegments.join("/")}`;
-  } catch {
-    return validation.normalizedUrl;
-  }
-}
 
 export async function fetchBarkPushConfig(input: {
   readonly connection: CustomServerConnection | null | undefined;
@@ -290,4 +213,28 @@ export async function sendBarkPushTest(input: {
           : m(msg("Test notification failed. Check your network connection.")),
     };
   }
+}
+
+const validationMessages = new Map([
+  ["Bark push URL cannot contain spaces.", msg("Bark push URL cannot contain spaces.")],
+  [
+    "Invalid Bark push URL. Paste a full http(s) link.",
+    msg("Invalid Bark push URL. Paste a full http(s) link."),
+  ],
+  ["Bark push URL must use http or https.", msg("Bark push URL must use http or https.")],
+  [
+    "Bark push URL cannot contain embedded credentials.",
+    msg("Bark push URL cannot contain embedded credentials."),
+  ],
+  ["Bark push URL is missing a hostname.", msg("Bark push URL is missing a hostname.")],
+  [
+    "Bark push URL must include your device key (for example, https://api.day.app/your-key).",
+    msg("Bark push URL must include your device key (for example, https://api.day.app/your-key)."),
+  ],
+]);
+export function normalizeAndValidateBarkUrl(value: string) {
+  const result = validateUrl(value);
+  if (result.ok) return result;
+  const message = validationMessages.get(result.error);
+  return { ...result, error: message ? m(message) : result.error };
 }

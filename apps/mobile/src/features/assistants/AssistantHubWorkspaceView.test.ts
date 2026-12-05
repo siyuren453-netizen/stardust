@@ -2,7 +2,7 @@ vi.mock("@legendapp/list/react-native", () => ({
   LegendList: () => null,
 }));
 vi.mock("./room-store", () => ({
-  syncDiscussionRoomsForEnvironment: vi.fn(),
+  watchDiscussionRooms: vi.fn(() => () => {}),
   useDiscussionRooms: () => [],
 }));
 vi.mock("../../custom/useFileTransferBadge", () => ({ useUnreadFileTransferCount: () => 0 }));
@@ -323,6 +323,17 @@ function makeRuntime(status: NonNullable<EnvironmentThreadShell["runtime"]>["sta
     lastError: null,
     updatedAt: "2026-11-30T00:00:00.000Z",
   };
+}
+
+function readAssistantWorkspaceSource() {
+  return [
+    "AssistantHubWorkspaceView.tsx",
+    "AssistantConversationSheet.tsx",
+    "AssistantMessageAttachments.tsx",
+    "assistantHubWorkspaceLogic.ts",
+  ]
+    .map((file) => NodeFS.readFileSync(NodePath.resolve(__dirname, file), "utf8"))
+    .join("\n");
 }
 
 describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers", () => {
@@ -836,10 +847,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
   });
 
   it("enforces frameless Teal Glimmer constraints with zero looping animations or legacy card shells", () => {
-    const workspaceSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
-      "utf8",
-    );
+    const workspaceSource = readAssistantWorkspaceSource();
     const panelSource = NodeFS.readFileSync(
       NodePath.resolve(__dirname, "../../custom/AssistantHubPanel.tsx"),
       "utf8",
@@ -988,10 +996,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       "a2-mid",
     ]);
 
-    const workspaceSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
-      "utf8",
-    );
+    const workspaceSource = readAssistantWorkspaceSource();
     expect(workspaceSource).not.toContain("正在思考");
     expect(workspaceSource).not.toContain("正在执行工具");
     expect(workspaceSource).not.toContain("处理了 ");
@@ -1163,10 +1168,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
 
   it("pushes AssistantChat onto the native navigation stack so iOS swipe-back and Android predictive back work natively", () => {
     const stackSource = NodeFS.readFileSync(NodePath.resolve(__dirname, "../../Stack.tsx"), "utf8");
-    const workspaceSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
-      "utf8",
-    );
+    const workspaceSource = readAssistantWorkspaceSource();
     expect(stackSource).toContain("AssistantChat: createNativeStackScreen");
     expect(stackSource).toContain("AssistantChatRouteScreen");
     expect(workspaceSource).toContain('StackActions.push("AssistantChat"');
@@ -1174,10 +1176,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
   });
 
   it("dismisses the soft keyboard when tapping the assistant message area on iOS and Android", () => {
-    const workspaceSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
-      "utf8",
-    );
+    const workspaceSource = readAssistantWorkspaceSource();
     expect(workspaceSource).toContain(
       'keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}',
     );
@@ -1285,10 +1284,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       }),
     ).toBe(String(childNewId));
 
-    const workspaceSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
-      "utf8",
-    );
+    const workspaceSource = readAssistantWorkspaceSource();
     const routeSource = NodeFS.readFileSync(
       NodePath.resolve(__dirname, "./AssistantChatRouteScreen.tsx"),
       "utf8",

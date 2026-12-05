@@ -1,3 +1,4 @@
+import { subscribeCustomEvents } from "./customEventsClient";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 
 import {
@@ -496,103 +497,53 @@ export function createMobileSystemMetricsPoller(input: {
     Math.trunc(input.intervalMs ?? MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS),
   );
   let disposed = false;
-  let running = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let activeController: AbortController | null = null;
-
-  const clearTimer = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+  let unsubscribe: (() => void) | undefined;
+  let manual: AbortController | undefined;
+  const load = async (signal: AbortSignal, forceRefresh = false) => {
+    const result = await fetchMobileSystemMetrics({ ...input, signal, forceRefresh });
+    if (!result.ok) throw new Error(result.error);
+    return result.data;
   };
-
-  const abortInFlight = () => {
-    if (activeController) {
-      activeController.abort();
-      activeController = null;
-    }
-  };
-
-  const scheduleNext = () => {
-    if (disposed || !running) return;
-    clearTimer();
-    timer = setTimeout(() => {
-      timer = null;
-      void pollOnce(false);
-    }, intervalMs);
-  };
-
-  const pollOnce = async (forceRefresh: boolean) => {
-    if (disposed || (!running && !forceRefresh)) return;
-    abortInFlight();
-    const controller = new AbortController();
-    activeController = controller;
-
-    const result = await fetchMobileSystemMetrics({
-      connection: input.connection,
-      forceRefresh,
-      signal: controller.signal,
-      fetchImpl: input.fetchImpl,
-    });
-
-    if (activeController === controller) {
-      activeController = null;
-    }
-    if (disposed || controller.signal.aborted) return;
-
-    if (result.ok) {
-      input.onData(result.data);
-    } else if (!result.aborted) {
-      input.onError?.(result.error);
-    }
-
-    if (running && !disposed) {
-      scheduleNext();
-    }
-  };
-
+  const reportError = (error: unknown) =>
+    input.onError?.(error instanceof Error ? error.message : String(error));
   const start = () => {
-    if (disposed || running) return;
-    running = true;
-    void pollOnce(false);
+    if (disposed || unsubscribe) return;
+    unsubscribe = subscribeCustomEvents(input.connection, "system-metrics", {
+      poll: (signal) => load(signal),
+      interval: () => intervalMs,
+      refreshOnEvent: () => true,
+      receive: (value) => {
+        const payload = parseMobileSystemMetricsPayload(value);
+        if (payload) input.onData(payload);
+      },
+      onError: reportError,
+    });
   };
-
   const pause = () => {
-    if (!running) {
-      clearTimer();
-      abortInFlight();
-      return;
-    }
-    running = false;
-    clearTimer();
-    abortInFlight();
+    unsubscribe?.();
+    unsubscribe = undefined;
+    manual?.abort();
   };
-
-  const resume = () => {
-    start();
-  };
-
-  const refreshNow = async () => {
-    if (disposed) return;
-    clearTimer();
-    await pollOnce(true);
-  };
-
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    running = false;
-    clearTimer();
-    abortInFlight();
-  };
-
   return {
     start,
     pause,
-    resume,
-    refreshNow,
-    dispose,
-    isRunning: () => running && !disposed,
+    resume: start,
+    dispose: () => {
+      disposed = true;
+      pause();
+    },
+    isRunning: () => Boolean(unsubscribe),
+    refreshNow: async () => {
+      if (disposed) return;
+      manual?.abort();
+      const request = new AbortController();
+      manual = request;
+      try {
+        const payload = await load(request.signal, true);
+        if (!request.signal.aborted) input.onData(payload);
+      } catch (error) {
+        if (!request.signal.aborted) reportError(error);
+      }
+    },
   };
 }

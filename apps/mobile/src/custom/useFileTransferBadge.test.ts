@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("../lib/appState", () => ({
   useAppActive: () => true,
@@ -10,18 +10,17 @@ vi.mock("../state/session", () => ({
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
 
-import type { CustomServerConnection } from "./customHttp";
-import type { FileTransferItem, MobileFileTransferWaitResult } from "./fileTransfer";
 import {
-  FILE_TRANSFER_BADGE_INITIAL_BACKOFF_MS,
-  FILE_TRANSFER_BADGE_MAX_BACKOFF_MS,
-  __configureFileTransferBadgeForTests,
   acquireFileTransferBadgeSubscription,
   getUnreadFileTransferCountSnapshot,
   markFileTransferItemsSeen,
-  nextFileTransferBadgeBackoffMs,
 } from "./useFileTransferBadge";
-
+import {
+  subscribeTransferList,
+  type MobileFileTransferListResult,
+  type FileTransferItem,
+} from "./fileTransfer";
+vi.mock("./fileTransfer", () => ({ subscribeTransferList: vi.fn() }));
 function makeItem(id: string, createdAt: string): FileTransferItem {
   return {
     id,
@@ -37,96 +36,28 @@ function makeItem(id: string, createdAt: string): FileTransferItem {
   };
 }
 
-function createDeferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
+it("counts only items newer than the host's seen watermark", () => {
+  const stop = vi.fn();
+  vi.mocked(subscribeTransferList).mockReturnValue(stop);
+  const release = acquireFileTransferBadgeSubscription("host", {
+    httpBaseUrl: "https://host.test",
   });
-  return { promise, resolve };
-}
-
-const CONNECTION: CustomServerConnection = {
-  httpBaseUrl: "http://127.0.0.1:3773",
-  bearerToken: "tok",
-};
-
-afterEach(() => {
-  __configureFileTransferBadgeForTests(null);
-  vi.useRealTimers();
-});
-
-describe("useFileTransferBadge singleton subscription", () => {
-  it("deduplicates concurrent subscribers per hostKey, reconnects with exponential backoff up to 10s, and stops on final release", async () => {
-    vi.useFakeTimers();
-
-    expect(nextFileTransferBadgeBackoffMs(2_000)).toBe(4_000);
-    expect(nextFileTransferBadgeBackoffMs(4_000)).toBe(8_000);
-    expect(nextFileTransferBadgeBackoffMs(8_000)).toBe(FILE_TRANSFER_BADGE_MAX_BACKOFF_MS);
-    expect(nextFileTransferBadgeBackoffMs(10_000)).toBe(FILE_TRANSFER_BADGE_MAX_BACKOFF_MS);
-
-    let listAttempts = 0;
-    const waitCalls: Array<{
-      readonly signal: AbortSignal | undefined;
-      readonly deferred: ReturnType<typeof createDeferred<MobileFileTransferWaitResult>>;
-    }> = [];
-
-    __configureFileTransferBadgeForTests({
-      listItems: async () => {
-        listAttempts += 1;
-        if (listAttempts <= 2) {
-          return { ok: false, error: "temporary outage" };
-        }
-        return {
-          ok: true,
-          version: listAttempts,
-          retentionDays: 7,
-          maxFileBytes: 1024,
-          items: [
-            makeItem("item-1", "2026-11-30T01:00:00.000Z"),
-            ...(listAttempts >= 4 ? [makeItem("item-2", "2026-11-30T01:05:00.000Z")] : []),
-          ],
-        };
-      },
-      waitForChange: ({ signal }) => {
-        const deferred = createDeferred<MobileFileTransferWaitResult>();
-        waitCalls.push({ signal, deferred });
-        return deferred.promise;
-      },
-    });
-
-    const releaseFirst = acquireFileTransferBadgeSubscription("env-1", CONNECTION);
-    const releaseSecond = acquireFileTransferBadgeSubscription("env-1", CONNECTION);
-
-    // Two subscribers on the same hostKey trigger only one initial list attempt.
-    await Promise.resolve();
-    expect(listAttempts).toBe(1);
-
-    // First retry fires after 2s initial backoff.
-    await vi.advanceTimersByTimeAsync(FILE_TRANSFER_BADGE_INITIAL_BACKOFF_MS - 1);
-    expect(listAttempts).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(listAttempts).toBe(2);
-
-    // Second retry backs off to 4s and succeeds.
-    await vi.advanceTimersByTimeAsync(3_999);
-    expect(listAttempts).toBe(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(listAttempts).toBe(3);
-    expect(getUnreadFileTransferCountSnapshot("env-1")).toBe(0);
-    expect(waitCalls).toHaveLength(1);
-
-    // Server reports a new item; unread count becomes 1 and clears immediately when marked seen.
-    waitCalls[0]!.deferred.resolve({ ok: true, changed: true, version: 4 });
-    await vi.waitFor(() => {
-      expect(getUnreadFileTransferCountSnapshot("env-1")).toBe(1);
-    });
-    markFileTransferItemsSeen("env-1", [makeItem("item-2", "2026-11-30T01:05:00.000Z")]);
-    expect(getUnreadFileTransferCountSnapshot("env-1")).toBe(0);
-
-    // Releasing one subscriber keeps the shared wait alive; releasing the last aborts it.
-    releaseFirst();
-    expect(waitCalls[1]?.signal?.aborted).toBe(false);
-    releaseSecond();
-    expect(waitCalls[1]?.signal?.aborted).toBe(true);
-  });
+  const receive = vi.mocked(subscribeTransferList).mock.lastCall![1];
+  const first = makeItem("a", "2026-11-30T00:00:00Z");
+  const second = makeItem("b", "2026-11-30T01:00:00Z");
+  const list: MobileFileTransferListResult = {
+    ok: true,
+    items: [first],
+    version: 1,
+    retentionDays: 7,
+    maxFileBytes: 1000,
+  };
+  receive(list);
+  expect(getUnreadFileTransferCountSnapshot("host")).toBe(0);
+  receive({ ...list, items: [first, second], version: 2 });
+  expect(getUnreadFileTransferCountSnapshot("host")).toBe(1);
+  markFileTransferItemsSeen("host", [second]);
+  expect(getUnreadFileTransferCountSnapshot("host")).toBe(0);
+  release();
+  expect(stop).toHaveBeenCalledOnce();
 });

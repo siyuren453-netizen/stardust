@@ -201,6 +201,7 @@ describe("mobile personalSyncClient & persistent assistant read watermarks", () 
     expect(synced.pushedCount).toBe(1);
     expect(putPayloads).toEqual([
       {
+        expectedVersion: 4,
         assistantReadWatermarks: {
           [`${ENV_ID}:t-offline-read`]: tOffline,
         },

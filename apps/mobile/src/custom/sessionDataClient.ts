@@ -1,3 +1,21 @@
+import {
+  type CleanableBucketId as CleanableSessionDataBucketId,
+  type SessionThreadFilter,
+  type SessionDataThread,
+  filterSessionThreads,
+} from "@t3tools/shared/custom/session-data";
+export {
+  type SessionDataBucketId,
+  type SessionDataThread,
+  type SessionDataBucket,
+  type SessionDataOverview,
+  type CleanableBucketId as CleanableSessionDataBucketId,
+  type SessionThreadFilter as SessionDataThreadFilter,
+  getCleanableSessionDataBucketId,
+  isProtectedSessionThread as isSessionDataThreadProtected,
+  estimateSessionDataThreadBytes,
+  estimateCleanableBucketBytes,
+} from "@t3tools/shared/custom/session-data";
 import * as Schema from "effect/Schema";
 
 import { formatBytes } from "../lib/formatBytes";
@@ -12,18 +30,6 @@ const BucketId = Schema.Literals([
   "logs",
   "file-transfer",
 ]);
-export type SessionDataBucketId = typeof BucketId.Type;
-export type CleanableSessionDataBucketId =
-  | Exclude<SessionDataBucketId, "attachments" | "file-transfer">
-  | "orphan-attachments";
-
-export function getCleanableSessionDataBucketId(
-  bucket: SessionDataBucket,
-): CleanableSessionDataBucketId | null {
-  if (!bucket.cleanable || bucket.id === "file-transfer") return null;
-  return bucket.id === "attachments" ? "orphan-attachments" : bucket.id;
-}
-
 const Thread = Schema.Struct({
   threadId: Schema.String,
   title: Schema.String,
@@ -33,14 +39,13 @@ const Thread = Schema.Struct({
   pinned: Schema.Boolean,
   active: Schema.Boolean,
   isSubagent: Schema.Boolean,
-  protectedAssistant: Schema.optional(Schema.Boolean),
+  protectedAssistant: Schema.optionalKey(Schema.Boolean),
   messageCount: Schema.Number,
   turnItemCount: Schema.Number,
   estimatedBytes: Schema.Number,
   attachmentBytes: Schema.Number,
   updatedAt: Schema.String,
 });
-export type SessionDataThread = typeof Thread.Type;
 
 const Bucket = Schema.Struct({
   id: BucketId,
@@ -53,7 +58,6 @@ const Bucket = Schema.Struct({
   cleanable: Schema.Boolean,
   olderThanDaysDefault: Schema.Number,
 });
-export type SessionDataBucket = typeof Bucket.Type;
 
 const RetentionDays = Schema.NullOr(Schema.Number);
 const Overview = Schema.Struct({
@@ -79,7 +83,6 @@ const Overview = Schema.Struct({
     browserArtifactsAfterDays: RetentionDays,
   }),
 });
-export type SessionDataOverview = typeof Overview.Type;
 
 const DeletedThreads = Schema.Struct({
   ok: Schema.Literal(true),
@@ -178,34 +181,6 @@ export function cleanProviderSessionData(
 ) {
   if (input.bucketIds.length === 0) throw new Error("没有可清理的数据项。");
   return requestSessionData(connection, "clean-provider-data", CleanedProviderData, options, input);
-}
-
-export function formatSessionDataBytes(bytes: number): string {
-  return formatBytes(Number.isFinite(bytes) ? Math.max(0, Math.round(bytes)) : 0);
-}
-
-export type SessionDataThreadFilter = "all" | "archived" | "subagents";
-
-export function filterSessionDataThreads(
-  threads: readonly SessionDataThread[],
-  filter: SessionDataThreadFilter,
-) {
-  return threads
-    .filter(
-      (thread) => filter === "all" || (filter === "archived" ? thread.archived : thread.isSubagent),
-    )
-    .sort(
-      (left, right) =>
-        right.estimatedBytes +
-          right.attachmentBytes -
-          (left.estimatedBytes + left.attachmentBytes) ||
-        Date.parse(right.updatedAt) - Date.parse(left.updatedAt) ||
-        left.threadId.localeCompare(right.threadId),
-    );
-}
-
-export function isSessionDataThreadProtected(thread: SessionDataThread): boolean {
-  return thread.pinned || thread.active || thread.protectedAssistant === true;
 }
 
 export const SUBAGENT_ARCHIVES_API_PATH = "/api/custom/subagent-archives";
@@ -381,20 +356,12 @@ export async function deleteSubagentArchive(
   };
 }
 
-export function estimateSessionDataThreadBytes(threads: readonly SessionDataThread[]) {
-  return threads.reduce(
-    (total, thread) => {
-      if (!isSessionDataThreadProtected(thread)) {
-        total.estimatedBytes += thread.estimatedBytes;
-        total.attachmentBytes += thread.attachmentBytes;
-      }
-      return total;
-    },
-    { estimatedBytes: 0, attachmentBytes: 0 },
-  );
+export function formatSessionDataBytes(bytes: number) {
+  return formatBytes(Number.isFinite(bytes) ? Math.max(0, Math.round(bytes)) : 0);
 }
-
-export function estimateCleanableBucketBytes(bucket: SessionDataBucket, olderThanDays: number) {
-  if (getCleanableSessionDataBucketId(bucket) === null) return 0;
-  return bucket.olderThanDaysDefault === olderThanDays ? bucket.cleanableBytes : null;
+export function filterSessionDataThreads(
+  threads: readonly SessionDataThread[],
+  filter: SessionThreadFilter,
+) {
+  return filterSessionThreads(threads, { filter, search: "", sort: "size" });
 }

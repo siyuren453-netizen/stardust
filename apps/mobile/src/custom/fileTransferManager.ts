@@ -954,6 +954,7 @@ export function startDropboxUploadBatch(input: {
 
         const result = await uploadMobileFileTransferItem({
           connection,
+          environmentId,
           fileUri: entry.uri,
           name: entry.name,
           mimeType: entry.mimeType,

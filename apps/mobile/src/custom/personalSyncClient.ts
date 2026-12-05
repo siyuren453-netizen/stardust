@@ -1,4 +1,24 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile personal sync client intentionally uses concise Chinese error messages */
+import {
+  type PersonalSyncSnapshot,
+  type PersonalSyncQuickPrompt,
+  type PersonalSyncPatch,
+  type PersonalSyncThoughtTranslatorPatch,
+  parsePersonalSyncPayload,
+  parsePersonalSyncConflict,
+  rebasePersonalSyncPatch,
+  mergeAssistantReadWatermarks,
+} from "@t3tools/shared/custom/personal-sync";
+export {
+  type PersonalSyncSnapshot,
+  type PersonalSyncQuickPrompt,
+  type PersonalSyncPatch,
+  type PersonalSyncThoughtTranslatorPatch,
+  parsePersonalSyncPayload,
+  mergeAssistantReadWatermarks,
+  type PersonalSyncThoughtTranslatorState,
+  type MergedAssistantReadWatermarksResult,
+} from "@t3tools/shared/custom/personal-sync";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -16,59 +36,12 @@ import {
   hasLocalThoughtTranslatorMutation,
   hydrateThoughtTranslatorConfig,
   setThoughtTranslatorServerHasApiKey,
-  type ThoughtTranslatorMode,
-  type ThoughtTranslatorView,
 } from "./thoughtTranslator";
 
 export const MOBILE_PERSONAL_SYNC_PATH = "/api/custom/personal-sync";
 export const MOBILE_ASSISTANT_VISITS_STORAGE_FILE = "mobile-assistant-visits.json";
 
 const MAX_PERSISTED_ASSISTANT_VISITS = 2_000;
-const MAX_SYNC_QUICK_PROMPTS = 200;
-
-export interface PersonalSyncQuickPrompt {
-  readonly id: string;
-  readonly title: string;
-  readonly tag: string;
-  readonly content: string;
-}
-
-export interface PersonalSyncThoughtTranslatorState {
-  readonly mode?: ThoughtTranslatorMode | undefined;
-  readonly view?: ThoughtTranslatorView | undefined;
-  readonly translateTitles?: boolean | undefined;
-  readonly targetLang?: string | undefined;
-  readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
-  readonly hasApiKey: boolean;
-}
-
-export interface PersonalSyncThoughtTranslatorPatch {
-  readonly mode?: ThoughtTranslatorMode | undefined;
-  readonly view?: ThoughtTranslatorView | undefined;
-  readonly translateTitles?: boolean | undefined;
-  readonly targetLang?: string | undefined;
-  readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
-  readonly apiKey?: string | undefined;
-  readonly clearApiKey?: boolean | undefined;
-}
-
-export interface PersonalSyncSnapshot {
-  readonly ok: true;
-  readonly version: number;
-  readonly updatedAt: string;
-  readonly quickPrompts?: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
-  readonly thoughtTranslator?: PersonalSyncThoughtTranslatorState | undefined;
-  readonly assistantReadWatermarks: Readonly<Record<string, number>>;
-}
-
-export interface PersonalSyncPatch {
-  readonly quickPrompts?: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
-  readonly thoughtTranslator?: PersonalSyncThoughtTranslatorPatch | undefined;
-  readonly assistantReadWatermarks?: Readonly<Record<string, number>> | undefined;
-}
-
 export type PersonalSyncFetchResult =
   | { readonly ok: true; readonly data: PersonalSyncSnapshot }
   | {
@@ -80,12 +53,6 @@ export type PersonalSyncFetchResult =
 export interface MobileAssistantVisitsStorageAdapter {
   readonly read: () => Promise<string | null> | string | null;
   readonly write: (serialized: string) => Promise<void> | void;
-}
-
-export interface MergedAssistantReadWatermarksResult {
-  readonly mergedVisits: Readonly<Record<string, string>>;
-  readonly changedLocal: boolean;
-  readonly missingOrNewerForRemote: Readonly<Record<string, number>>;
 }
 
 export interface RecordMobileAssistantVisitsResult {
@@ -108,91 +75,6 @@ function normalizeIsoTimestampToMs(value: unknown): number | null {
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }
   return null;
-}
-
-function sanitizeSyncQuickPrompts(
-  raw: unknown,
-): ReadonlyArray<PersonalSyncQuickPrompt> | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const seen = new Set<string>();
-  const normalized: PersonalSyncQuickPrompt[] = [];
-  for (const [index, entry] of raw.entries()) {
-    if (!isRecord(entry)) continue;
-    const title = typeof entry.title === "string" ? entry.title.trim() : "";
-    const content = typeof entry.content === "string" ? entry.content.trim() : "";
-    if (title.length === 0 || content.length === 0) continue;
-    const rawId = typeof entry.id === "string" ? entry.id.trim() : "";
-    const id = rawId.length > 0 ? rawId : `quick-prompt-${index + 1}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const tag = typeof entry.tag === "string" ? entry.tag.trim() : "";
-    normalized.push(Object.freeze({ id, title, tag, content }));
-    if (normalized.length >= MAX_SYNC_QUICK_PROMPTS) break;
-  }
-  return Object.freeze(normalized);
-}
-
-function sanitizeSyncThoughtTranslator(
-  raw: unknown,
-): PersonalSyncThoughtTranslatorState | undefined {
-  if (!isRecord(raw)) return undefined;
-  const mode: ThoughtTranslatorMode | undefined =
-    raw.mode === "off" || raw.mode === "machine" || raw.mode === "llm" ? raw.mode : undefined;
-  const view: ThoughtTranslatorView | undefined =
-    raw.view === "immersive" || raw.view === "bilingual" ? raw.view : undefined;
-  const translateTitles =
-    typeof raw.translateTitles === "boolean" ? raw.translateTitles : undefined;
-  const targetLang =
-    typeof raw.targetLang === "string" && raw.targetLang.trim().length > 0
-      ? raw.targetLang.trim()
-      : undefined;
-  const baseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : undefined;
-  const model = typeof raw.model === "string" ? raw.model.trim() : undefined;
-  return Object.freeze({
-    ...(mode !== undefined ? { mode } : {}),
-    ...(view !== undefined ? { view } : {}),
-    ...(translateTitles !== undefined ? { translateTitles } : {}),
-    ...(targetLang !== undefined ? { targetLang } : {}),
-    ...(baseUrl !== undefined ? { baseUrl } : {}),
-    ...(model !== undefined ? { model } : {}),
-    hasApiKey: raw.hasApiKey === true,
-  });
-}
-
-function sanitizeReadWatermarksRecord(raw: unknown): Readonly<Record<string, number>> {
-  if (!isRecord(raw)) return Object.freeze({});
-  const result: Record<string, number> = {};
-  for (const [rawKey, rawValue] of Object.entries(raw)) {
-    const key = rawKey.trim();
-    if (key.length === 0) continue;
-    const ms = normalizeIsoTimestampToMs(rawValue);
-    if (ms === null) continue;
-    const previous = result[key];
-    if (previous === undefined || ms > previous) {
-      result[key] = ms;
-    }
-  }
-  return Object.freeze(result);
-}
-
-export function parsePersonalSyncPayload(raw: unknown): PersonalSyncSnapshot | null {
-  if (!isRecord(raw) || raw.ok !== true) return null;
-  const version =
-    typeof raw.version === "number" && Number.isFinite(raw.version) && raw.version >= 0
-      ? Math.trunc(raw.version)
-      : 0;
-  const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : "";
-  const quickPrompts = sanitizeSyncQuickPrompts(raw.quickPrompts);
-  const thoughtTranslator = sanitizeSyncThoughtTranslator(raw.thoughtTranslator);
-  const assistantReadWatermarks = sanitizeReadWatermarksRecord(raw.assistantReadWatermarks);
-  return Object.freeze({
-    ok: true,
-    version,
-    updatedAt,
-    ...(quickPrompts !== undefined ? { quickPrompts } : {}),
-    ...(thoughtTranslator !== undefined ? { thoughtTranslator } : {}),
-    assistantReadWatermarks,
-  });
 }
 
 function readSyncErrorMessage(payload: unknown, status: number, fallback: string): string {
@@ -248,6 +130,7 @@ export async function fetchMobilePersonalSync(input: {
 export async function pushMobilePersonalSync(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly patch: PersonalSyncPatch;
+  readonly base?: PersonalSyncSnapshot | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<PersonalSyncFetchResult> {
@@ -259,16 +142,29 @@ export async function pushMobilePersonalSync(input: {
   }
 
   try {
-    const response = await fetchCustomApi({
-      connection: input.connection,
-      pathname: MOBILE_PERSONAL_SYNC_PATH,
-      method: "PUT",
-      includeJsonContentType: true,
-      body: JSON.stringify(input.patch),
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-    const payload: unknown = await response.json().catch(() => null);
+    const connection = input.connection;
+    const send = (patch: PersonalSyncPatch) =>
+      fetchCustomApi({
+        connection,
+        pathname: MOBILE_PERSONAL_SYNC_PATH,
+        method: "PUT",
+        includeJsonContentType: true,
+        body: JSON.stringify(patch),
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
+      });
+    const base = input.base;
+    let response = await send(
+      base ? { ...input.patch, expectedVersion: base.version } : input.patch,
+    );
+    let payload: unknown = await response.json().catch(() => null);
+    if (response.status === 409 && base) {
+      const latest = parsePersonalSyncConflict(payload);
+      if (latest) {
+        response = await send(rebasePersonalSyncPatch(base, input.patch, latest));
+        payload = await response.json().catch(() => null);
+      }
+    }
     const parsed = response.ok ? parsePersonalSyncPayload(payload) : null;
     if (!parsed) {
       return {
@@ -587,70 +483,6 @@ export function recordMobileAssistantVisits(
   };
 }
 
-function resolveRemoteWatermarkLocalKey(
-  rawKey: string,
-  environmentId?: EnvironmentId | null,
-): string {
-  const trimmed = rawKey.trim();
-  if (trimmed.includes(":")) {
-    return trimmed;
-  }
-  if (environmentId !== undefined && environmentId !== null) {
-    return `${environmentId}:${trimmed}`;
-  }
-  return trimmed;
-}
-
-export function mergeAssistantReadWatermarks(
-  localVisitsByKey: Readonly<Record<string, string>>,
-  remoteWatermarks: Readonly<Record<string, number>>,
-  environmentId?: EnvironmentId | null,
-): MergedAssistantReadWatermarksResult {
-  const next: Record<string, string> = { ...localVisitsByKey };
-  const remoteByLocalKey = new Map<string, number>();
-  let changedLocal = false;
-
-  for (const [rawKey, rawEpochMs] of Object.entries(remoteWatermarks)) {
-    const remoteMs = normalizeIsoTimestampToMs(rawEpochMs);
-    if (remoteMs === null) continue;
-    const localKey = resolveRemoteWatermarkLocalKey(rawKey, environmentId);
-    if (localKey.length === 0) continue;
-    const prevRemoteMs = remoteByLocalKey.get(localKey) ?? 0;
-    if (remoteMs > prevRemoteMs) {
-      remoteByLocalKey.set(localKey, remoteMs);
-    }
-
-    const existingIso = next[localKey];
-    const existingMs =
-      existingIso !== undefined ? (normalizeIsoTimestampToMs(existingIso) ?? 0) : 0;
-    if (existingIso === undefined || remoteMs > existingMs) {
-      next[localKey] = new Date(remoteMs).toISOString();
-      changedLocal = true;
-    }
-  }
-
-  const missingOrNewerForRemote: Record<string, number> = {};
-  const envPrefix =
-    environmentId !== undefined && environmentId !== null ? `${environmentId}:` : null;
-  for (const [key, localIso] of Object.entries(next)) {
-    if (envPrefix !== null && !key.startsWith(envPrefix)) {
-      continue;
-    }
-    const localMs = normalizeIsoTimestampToMs(localIso);
-    if (localMs === null) continue;
-    const remoteMs = remoteByLocalKey.get(key) ?? 0;
-    if (localMs > remoteMs) {
-      missingOrNewerForRemote[key] = localMs;
-    }
-  }
-
-  return {
-    mergedVisits: changedLocal ? pruneAssistantVisits(next) : localVisitsByKey,
-    changedLocal,
-    missingOrNewerForRemote: Object.freeze(missingOrNewerForRemote),
-  };
-}
-
 export async function pushMobileAssistantReadWatermarks(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly watermarks: Readonly<Record<string, number>>;
@@ -708,6 +540,7 @@ export async function syncMobileAssistantReadWatermarks(input: {
   const pushed = await pushMobilePersonalSync({
     connection: input.connection,
     patch: { assistantReadWatermarks: merged.missingOrNewerForRemote },
+    base: fetched.data,
     fetchImpl: input.fetchImpl,
     signal: input.signal,
   });

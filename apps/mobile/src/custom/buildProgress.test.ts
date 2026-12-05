@@ -1,3 +1,14 @@
+vi.mock("./customEventsClient", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./customEventsClient")>();
+  return {
+    ...original,
+    subscribeCustomEvents: original.createCustomEventsClient({
+      open: null,
+      active: () => true,
+      onActiveChange: () => () => {},
+    }),
+  };
+});
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -77,6 +88,7 @@ describe("mobile build progress", () => {
       });
       const stopHome = store.subscribe(environmentId, { connection, onChange: vi.fn() });
       const stopThread = store.subscribe(environmentId, { connection, onChange: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchStatus).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(7_999);
       expect(fetchStatus).toHaveBeenCalledTimes(1);
@@ -103,6 +115,7 @@ describe("mobile build progress", () => {
 
       fetchStatus.mockResolvedValueOnce([]);
       const stopOnResume = store.subscribe(environmentId, { connection, onChange: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(0);
       expect(fetchStatus).toHaveBeenCalledTimes(5);
       expect(vi.getTimerCount()).toBe(1);

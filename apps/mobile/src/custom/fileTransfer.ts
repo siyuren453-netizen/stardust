@@ -1,7 +1,5 @@
-import {
-  retryUnauthorizedTransfer,
-  transferFraction,
-} from "@t3tools/client-runtime/file-transfer/queue";
+import { subscribeCustomEvents } from "./customEventsClient";
+import { transferFraction } from "@t3tools/client-runtime/file-transfer/queue";
 import {
   FILE_TRANSFER_API_BASE,
   HOST_FS_API_BASE,
@@ -23,15 +21,25 @@ import {
   parseHostFsEntry as parseEntry,
   readServerErrorMessage as readError,
 } from "@t3tools/client-runtime/file-transfer/http";
+import { nativeUploadSource, resumableUpload, RESUMABLE_UPLOAD_THRESHOLD } from "./resumableUpload";
+import {
+  parseFileTransferClearCount,
+  formatFileTransferSize,
+} from "@t3tools/shared/custom/file-transfer";
+export {
+  formatFileTransferSize,
+  formatFileTransferExpiry,
+} from "@t3tools/shared/custom/file-transfer";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import {
+  CustomHttpError,
+  isCustomHttpError,
+  prepareMobileCustomRequest,
   attachCustomDpopRefresher,
   buildCustomApiUrl,
-  buildCustomRequestHeadersAsync,
   fetchCustomApi,
-  refreshCustomDpopConnection,
-  resolveCustomDpopRequestTarget,
   resolveCustomServerConnectionFromPrepared,
   type CustomServerConnection,
 } from "./customHttp";
@@ -255,7 +263,9 @@ export type MobileFileTransferDownloadTransport = (
 ) => Promise<MobileFileTransferDownloadTransportOutput>;
 
 function isAbortLikeError(error: unknown): boolean {
-  return isTransferAbort(error, undefined, true);
+  return isCustomHttpError(error)
+    ? error.aborted || isTransferAbort(error.cause, undefined, true)
+    : isTransferAbort(error, undefined, true);
 }
 
 function extractHttpStatusFromError(error: unknown): number | null {
@@ -319,31 +329,6 @@ export function formatFileTransferSourceLabel(
     default:
       return "其他设备";
   }
-}
-
-export function formatFileTransferSize(bytes: number): string {
-  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (safe < 1024) return `${Math.round(safe)} B`;
-  const kb = safe / 1024;
-  if (kb < 1024) return `${kb >= 100 ? kb.toFixed(0) : kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
-  const gb = mb / 1024;
-  return `${gb.toFixed(2)} GB`;
-}
-
-export function formatFileTransferExpiry(expiresAt: string, nowMs: number = Date.now()): string {
-  const targetMs = Date.parse(expiresAt);
-  if (!Number.isFinite(targetMs)) return "";
-  const remainingMs = targetMs - nowMs;
-  if (remainingMs <= 0) return "已过期";
-  const remainingMinutes = Math.floor(remainingMs / 60_000);
-  if (remainingMinutes < 1) return "剩余不足 1 分钟";
-  if (remainingMinutes < 60) return `剩余 ${remainingMinutes} 分钟`;
-  const remainingHours = Math.floor(remainingMinutes / 60);
-  if (remainingHours < 24) return `剩余 ${remainingHours} 小时`;
-  const remainingDays = Math.ceil(remainingHours / 24);
-  return `剩余 ${remainingDays} 天`;
 }
 
 export function formatFileTransferTime(createdAt: string, nowMs: number = Date.now()): string {
@@ -444,22 +429,15 @@ export async function buildFileTransferImageSourceAsync(
   readonly cacheKey: string;
 } | null> {
   if (!connection) return null;
-  const resolvedTarget = await resolveCustomDpopRequestTarget(connection);
-  const url = buildFileTransferDownloadUrl({ httpBaseUrl: resolvedTarget.httpBaseUrl }, id, {
-    inline: true,
+  const pathname = buildFileTransferDownloadPath(id, { inline: true });
+  if (!buildCustomApiUrl(connection.httpBaseUrl, pathname)) return null;
+  const request = await prepareMobileCustomRequest(connection, pathname, {
+    ...connection.headers,
+    Accept: "image/*,*/*;q=0.8",
   });
-  if (!url) return null;
-  const headers = await buildCustomRequestHeadersAsync(connection, {
-    method: "GET",
-    url,
-    ...(resolvedTarget.accessToken !== null
-      ? { accessTokenOverride: resolvedTarget.accessToken }
-      : {}),
-  });
-  headers.Accept = "image/*,*/*;q=0.8";
   return {
-    uri: url,
-    headers,
+    uri: request.url,
+    headers: request.headers,
     cacheKey: `glimmer-file-transfer:${id}`,
   };
 }
@@ -511,16 +489,7 @@ export async function listMobileFileTransferItems(input: {
       };
     }
     const { payload, items } = result;
-    return {
-      ok: true,
-      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
-      retentionDays: Math.max(1, Math.floor(readFiniteNumber(payload.retentionDays, 7))),
-      maxFileBytes: Math.max(
-        1,
-        Math.floor(readFiniteNumber(payload.maxFileBytes, MOBILE_FILE_TRANSFER_MAX_BYTES)),
-      ),
-      items,
-    };
+    return transferList(payload, items);
   } catch (error) {
     return {
       ok: false,
@@ -748,10 +717,7 @@ export async function clearMobileFileTransferItems(input: {
         error: readServerErrorMessage(payload, response.status, "清理互传记录失败"),
       };
     }
-    const rawRemovedCount =
-      typeof payload.removedCount === "number" && Number.isFinite(payload.removedCount)
-        ? payload.removedCount
-        : payload.deletedCount;
+    const rawRemovedCount = parseFileTransferClearCount(payload);
     return {
       ok: true,
       version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
@@ -1141,69 +1107,73 @@ async function runMobileUpload(
     readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
   },
   pathname: string,
-  initialUrl: string,
   runTransport: MobileFileTransferUploadTransport,
 ) {
-  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-    signal: input.signal,
-  });
-  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
-  const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+  const response = await fetchCustomApi({
+    connection: input.connection,
+    pathname,
     method: "POST",
-    url: resolvedInitialUrl,
-    ...(resolvedTarget.accessToken !== null
-      ? { accessTokenOverride: resolvedTarget.accessToken }
-      : {}),
-  });
-  initialHeaders["Content-Type"] = "application/octet-stream";
-
-  let result = await runTransport({
-    url: resolvedInitialUrl,
-    fileUri: input.fileUri,
-    headers: initialHeaders,
+    timeoutMs: 0,
     signal: input.signal,
-    onProgress: input.onProgress,
+    headers: { "Content-Type": "application/octet-stream" },
+    fetchImpl: async (url, init) => {
+      const result = await runTransport({
+        url: String(url),
+        fileUri: input.fileUri,
+        headers: init?.headers as Record<string, string>,
+        signal: init?.signal ?? undefined,
+        onProgress: input.onProgress,
+      });
+      return new Response([204, 205, 304].includes(result.status) ? null : result.body, {
+        status: result.status,
+      });
+    },
   });
+  return { status: response.status, body: await response.text() };
+}
 
-  const connection = input.connection;
-  const dpop = connection.dpop;
-  if (dpop) {
-    result =
-      (await retryUnauthorizedTransfer(
-        result.status,
-        input.signal,
-        async () => {
-          const renewed = await refreshCustomDpopConnection(connection, {
-            rejectedAccessToken: resolvedTarget.accessToken ?? dpop.accessToken,
-            reason: "unauthorized",
-          });
-          return renewed?.accessToken.trim() ? renewed : null;
-        },
-        async (renewed) => {
-          const retryBaseUrl = renewed.httpBaseUrl?.trim()
-            ? renewed.httpBaseUrl
-            : resolvedTarget.httpBaseUrl;
-          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
-          const retryHeaders = await buildCustomRequestHeadersAsync(connection, {
-            method: "POST",
-            url: retryUrl,
-            accessTokenOverride: renewed.accessToken,
-          });
-          retryHeaders["Content-Type"] = "application/octet-stream";
-          return runTransport({
-            url: retryUrl,
-            fileUri: input.fileUri,
-            headers: retryHeaders,
-            signal: input.signal,
-            onProgress: input.onProgress,
-          });
-        },
-      )) ?? result;
-  }
-  return result;
+async function runMobileDownload(
+  connection: CustomServerConnection,
+  pathname: string,
+  input: Omit<MobileFileTransferDownloadTransportInput, "url" | "headers">,
+  runTransport: MobileFileTransferDownloadTransport,
+) {
+  let downloaded: MobileFileTransferDownloadTransportOutput | undefined;
+  const response = await fetchCustomApi({
+    connection,
+    pathname,
+    method: "GET",
+    timeoutMs: 0,
+    signal: input.signal,
+    headers: { Accept: "*/*" },
+    fetchImpl: async (url, init) => {
+      try {
+        downloaded = await runTransport({
+          ...input,
+          url: String(url),
+          headers: init?.headers as Record<string, string>,
+          signal: init?.signal ?? undefined,
+        });
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        const status = extractHttpStatusFromError(error);
+        if (status === null || status < 400 || status > 599) throw error;
+        return Response.json(
+          { error: error instanceof Error ? error.message : `HTTP ${status}` },
+          { status },
+        );
+      }
+    },
+  });
+  if (response.ok && downloaded) return downloaded;
+  throw (
+    response.diagnostics ??
+    new CustomHttpError({ status: response.status, message: `HTTP ${response.status}` })
+  );
 }
 
 export async function uploadMobileFileTransferItem(input: {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly connection: CustomServerConnection | null | undefined;
   readonly fileUri: string;
   readonly name: string;
@@ -1246,12 +1216,29 @@ export async function uploadMobileFileTransferItem(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
-    const result = await runMobileUpload(
-      { ...input, connection: input.connection },
-      pathname,
-      initialUrl,
-      runTransport,
-    );
+    const chunked =
+      knownSize !== null && knownSize > RESUMABLE_UPLOAD_THRESHOLD && !input.transport
+        ? await resumableUpload(
+            {
+              connection: input.connection,
+              environmentId: input.environmentId,
+              fileUri: input.fileUri,
+              metadata: {
+                name: input.name,
+                sizeBytes: knownSize,
+                ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+                sourceClient: resolvedSourceClient,
+              },
+              signal: input.signal,
+              onProgress: (bytes) => input.onProgress?.(normalizeProgress(bytes, knownSize)),
+            },
+            await nativeUploadSource(input.fileUri),
+          )
+        : null;
+
+    const result = chunked
+      ? { status: chunked.status, body: await chunked.text() }
+      : await runMobileUpload({ ...input, connection: input.connection }, pathname, runTransport);
     const payload = parseJsonRecord(result.body);
     if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
       return {
@@ -1272,9 +1259,11 @@ export async function uploadMobileFileTransferItem(input: {
     };
   } catch (error) {
     const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(error);
+    const statusCode = extractHttpStatusFromError(error);
     return {
       ok: false,
       aborted,
+      ...(statusCode === null ? {} : { statusCode }),
       error: aborted
         ? "已取消上传。"
         : error instanceof Error
@@ -1314,82 +1303,25 @@ export async function downloadMobileFileTransferItem(input: {
       : inferDownloadedFileMimeType(fileName);
   const runTransport = input.transport ?? runNativeFileDownload;
 
-  const executeAttempt = async (
-    url: string,
-    accessTokenOverride?: string,
-  ): Promise<MobileFileTransferDownloadTransportOutput> => {
-    const headers = await buildCustomRequestHeadersAsync(input.connection!, {
-      method: "GET",
-      url,
-      ...(accessTokenOverride ? { accessTokenOverride } : {}),
-    });
-    headers.Accept = "*/*";
-    return runTransport({
-      url,
-      itemId: input.item.id,
-      fileName,
-      headers,
-      signal: input.signal,
-      onProgress: input.onProgress,
-      source: "dropbox",
-      originalName: input.item.name,
-      ...(resolvedSourceLabel !== undefined ? { sourceLabel: resolvedSourceLabel } : {}),
-      mimeType: resolvedMimeType,
-    });
-  };
-
-  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-    signal: input.signal,
-  });
-  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
-
   try {
-    const downloaded = await executeAttempt(
-      resolvedInitialUrl,
-      resolvedTarget.accessToken ?? undefined,
+    const downloaded = await runMobileDownload(
+      input.connection,
+      pathname,
+      {
+        itemId: input.item.id,
+        fileName,
+        signal: input.signal,
+        onProgress: input.onProgress,
+        source: "dropbox",
+        originalName: input.item.name,
+        ...(resolvedSourceLabel !== undefined ? { sourceLabel: resolvedSourceLabel } : {}),
+        mimeType: resolvedMimeType,
+      },
+      runTransport,
     );
-    return {
-      ok: true,
-      localUri: downloaded.localUri,
-      fileName: downloaded.fileName ?? fileName,
-    };
+    return { ok: true, localUri: downloaded.localUri, fileName: downloaded.fileName ?? fileName };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
-    if (statusCode === 401 && input.connection.dpop && !input.signal?.aborted) {
-      try {
-        const renewed = await refreshCustomDpopConnection(input.connection, {
-          rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
-          reason: "unauthorized",
-        });
-        if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
-          const retryBaseUrl =
-            renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-              ? renewed.httpBaseUrl
-              : resolvedTarget.httpBaseUrl;
-          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
-          const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
-          return {
-            ok: true,
-            localUri: downloaded.localUri,
-            fileName: downloaded.fileName ?? fileName,
-          };
-        }
-      } catch (retryError) {
-        const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(retryError);
-        const retryStatus = extractHttpStatusFromError(retryError) ?? undefined;
-        return {
-          ok: false,
-          aborted,
-          ...(retryStatus !== undefined ? { statusCode: retryStatus } : {}),
-          error: aborted
-            ? "已取消下载。"
-            : retryError instanceof Error
-              ? retryError.message
-              : "文件下载失败，请检查网络连接。",
-        };
-      }
-    }
-
     const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(firstError);
     return {
       ok: false,
@@ -1657,39 +1589,21 @@ export async function downloadMobileHostFsFile(input: {
       : inferDownloadedFileMimeType(safeFileName);
   const runTransport = input.transport ?? runNativeFileDownload;
 
-  const executeAttempt = async (
-    url: string,
-    accessTokenOverride?: string,
-  ): Promise<MobileFileTransferDownloadTransportOutput> => {
-    const headers = await buildCustomRequestHeadersAsync(input.connection!, {
-      method: "GET",
-      url,
-      ...(accessTokenOverride ? { accessTokenOverride } : {}),
-    });
-    headers.Accept = "*/*";
-    return runTransport({
-      url,
-      itemId: cacheBucketId,
-      fileName: safeFileName,
-      headers,
-      signal: input.signal,
-      onProgress: input.onProgress,
-      source: "host-fs",
-      originPath: input.filePath,
-      originalName: input.fileName,
-      mimeType: resolvedMimeType,
-    });
-  };
-
-  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
-    signal: input.signal,
-  });
-  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
-
   try {
-    const downloaded = await executeAttempt(
-      resolvedInitialUrl,
-      resolvedTarget.accessToken ?? undefined,
+    const downloaded = await runMobileDownload(
+      input.connection,
+      pathname,
+      {
+        itemId: cacheBucketId,
+        fileName: safeFileName,
+        signal: input.signal,
+        onProgress: input.onProgress,
+        source: "host-fs",
+        originPath: input.filePath,
+        originalName: input.fileName,
+        mimeType: resolvedMimeType,
+      },
+      runTransport,
     );
     return {
       ok: true,
@@ -1698,41 +1612,6 @@ export async function downloadMobileHostFsFile(input: {
     };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
-    if (statusCode === 401 && input.connection.dpop && !input.signal?.aborted) {
-      try {
-        const renewed = await refreshCustomDpopConnection(input.connection, {
-          rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
-          reason: "unauthorized",
-        });
-        if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
-          const retryBaseUrl =
-            renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
-              ? renewed.httpBaseUrl
-              : resolvedTarget.httpBaseUrl;
-          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
-          const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
-          return {
-            ok: true,
-            localUri: downloaded.localUri,
-            fileName: downloaded.fileName ?? safeFileName,
-          };
-        }
-      } catch (retryError) {
-        const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(retryError);
-        const retryStatus = extractHttpStatusFromError(retryError) ?? undefined;
-        return {
-          ok: false,
-          aborted,
-          ...(retryStatus !== undefined ? { statusCode: retryStatus } : {}),
-          error: aborted
-            ? "已取消下载。"
-            : retryError instanceof Error
-              ? retryError.message
-              : "文件下载失败，请检查网络连接。",
-        };
-      }
-    }
-
     const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(firstError);
     return {
       ok: false,
@@ -1794,7 +1673,6 @@ export async function uploadMobileHostFsFile(input: {
     const result = await runMobileUpload(
       { ...input, connection: input.connection },
       pathname,
-      initialUrl,
       runTransport,
     );
     const payload = parseJsonRecord(result.body);
@@ -1833,3 +1711,41 @@ export async function uploadMobileHostFsFile(input: {
   }
 }
 /* oxlint-enable t3code/no-untranslated-copy */
+
+function transferList(
+  payload: Record<string, unknown>,
+  items: readonly FileTransferItem[],
+): Extract<MobileFileTransferListResult, { ok: true }> {
+  return {
+    ok: true,
+    version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+    retentionDays: Math.max(1, Math.floor(readFiniteNumber(payload.retentionDays, 7))),
+    maxFileBytes: Math.max(
+      1,
+      Math.floor(readFiniteNumber(payload.maxFileBytes, MOBILE_FILE_TRANSFER_MAX_BYTES)),
+    ),
+    items,
+  };
+}
+export function subscribeTransferList(
+  connection: CustomServerConnection,
+  onList: (list: MobileFileTransferListResult) => void,
+) {
+  return subscribeCustomEvents(connection, "file-transfer", {
+    poll: (signal) => listMobileFileTransferItems({ connection, signal }),
+    interval: () => 5000,
+    refreshOnEvent: (raw) => !isRecord(raw) || !Array.isArray(raw.items),
+    receive: (raw) => {
+      if (!isRecord(raw)) return;
+      if (Array.isArray(raw.items))
+        onList(
+          transferList(
+            raw,
+            raw.items.map(parseFileTransferItem).filter((x) => x !== null),
+          ),
+        );
+      else if (raw.ok === false && typeof raw.error === "string")
+        onList({ ok: false, error: raw.error });
+    },
+  });
+}

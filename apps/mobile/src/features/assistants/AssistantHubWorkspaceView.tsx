@@ -1,14 +1,15 @@
+import { AssistantMessageAttachments } from "./AssistantMessageAttachments";
+import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
-import { syncDiscussionRoomsForEnvironment, useDiscussionRooms } from "./room-store";
+import { watchDiscussionRooms, useDiscussionRooms } from "./room-store";
 import { PageAction } from "../../components/ui/PageAction";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
-import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
@@ -31,21 +32,17 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ThreadId,
   type AssistantPreset,
-  type ChatAttachment,
   type ChatFileAttachment,
-  type OrchestrationV2RunStatus,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { Image as ExpoImage } from "expo-image";
+
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   BackHandler,
@@ -78,11 +75,10 @@ import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
-import { Sheet } from "../../components/ui/Sheet";
+
 import {
   AssistantAvatarSvg,
   AssistantHubPanel,
-  resolveAssistantThreadRunStartedAtMs,
   type CreateAssistantPayload,
   type OpenAssistantPayload,
   type OpenDelegatedTaskPayload,
@@ -94,9 +90,6 @@ import {
   resolveFallbackConversationId,
   type AssistantConversationItem,
   type AssistantConversationStatus,
-  type AssistantMood,
-  type DelegatedAssistantTaskItem,
-  type MobileAssistantThread,
 } from "../../custom/assistantProfiles";
 import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
@@ -106,29 +99,21 @@ import {
   syncMobileAssistantReadWatermarks,
   useMobileAssistantVisits,
 } from "../../custom/personalSyncClient";
-import { m, type MessageResolver } from "../../i18n/messages";
-import { assetImageSource } from "../../lib/assetImageSource";
+import { m } from "../../i18n/messages";
+
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
-import { isPdfFile } from "../../lib/filePreview";
-import {
-  filePreviewSourceIdentifier,
-  remoteAttachmentImageSource,
-} from "../../lib/filePreviewGallery";
+
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
-import {
-  buildThreadFeed,
-  createThreadFeedCache,
-  type ThreadFeedEntry,
-} from "../../lib/threadActivity";
+
+import { buildThreadFeed, createThreadFeedCache } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
+
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -180,716 +165,47 @@ import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 
-export interface ActiveMobileAssistantChat {
-  readonly environmentId: EnvironmentId;
-  readonly assistantThreadId: string;
-  readonly conversationThreadId: string;
-  readonly name: string;
-  readonly role: string;
-  readonly preset?: AssistantPreset | undefined;
-  readonly isButler: boolean;
-}
-
-export type ButlerHeroStatusTone = "running" | "waiting" | "error" | "unread" | "idle";
-
-export interface ButlerHeroPresentation {
-  readonly statusLabel: string;
-  readonly statusTone: ButlerHeroStatusTone;
-  readonly summaryText: string;
-  readonly timeLabel: string;
-}
-
-export interface ButlerHeroPresentationInput {
-  readonly mood: AssistantMood;
-  readonly subtitle: string;
-  readonly role: string;
-  readonly latestActivityAt: string;
-  readonly runningCount: number;
-  readonly waitingCount: number;
-  readonly errorCount: number;
-  readonly unreadCount: number;
-  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
-  readonly now?: Date | undefined;
-  readonly locale?: string | undefined;
-}
-
-function formatCompactActivityTime(iso: string, now: Date = new Date(), locale = "en"): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  const sameDay =
-    parsed.getFullYear() === now.getFullYear() &&
-    parsed.getMonth() === now.getMonth() &&
-    parsed.getDate() === now.getDate();
-  if (sameDay) {
-    const hours = String(parsed.getHours()).padStart(2, "0");
-    const minutes = String(parsed.getMinutes()).padStart(2, "0");
-    return `${hours}:${minutes}`;
-  }
-  return parsed.toLocaleDateString(locale, { month: "short", day: "numeric" });
-}
-
-export function resolveButlerHeroPresentation(
-  input: ButlerHeroPresentationInput,
-  resolve: MessageResolver = m,
-): ButlerHeroPresentation {
-  const cleanedSubtitle = input.subtitle.replace(/\s+/g, " ").trim();
-  const cleanedRole = input.role.replace(/\s+/g, " ").trim();
-  const defaultSummary =
-    cleanedSubtitle || cleanedRole || resolve(msg("Coordinate tasks across projects"));
-  const timeLabel = formatCompactActivityTime(input.latestActivityAt, input.now, input.locale);
-
-  if (input.connectionPhase === "offline" || input.connectionPhase === "error") {
-    return {
-      statusLabel: resolve(msg("Connection lost")),
-      statusTone: "error",
-      summaryText:
-        input.mood === "error" || input.errorCount > 0
-          ? resolve(msg("Open the conversation to review the last error"))
-          : resolve(msg("Open to check the host connection")),
-      timeLabel,
-    };
-  }
-
-  if (input.mood === "waiting" || input.waitingCount > 0) {
-    return {
-      statusLabel: resolve(msg("Needs attention")),
-      statusTone: "waiting",
-      summaryText:
-        cleanedSubtitle || cleanedRole || resolve(msg("Open to review pending requests")),
-      timeLabel,
-    };
-  }
-
-  if (input.mood === "error" || input.errorCount > 0) {
-    return {
-      statusLabel: resolve(msg("Conversation error")),
-      statusTone: "error",
-      summaryText: resolve(msg("Open the conversation to review the last error")),
-      timeLabel,
-    };
-  }
-
-  if (input.mood === "working" || input.runningCount > 0) {
-    return {
-      statusLabel: resolve(msg("Running")),
-      statusTone: "running",
-      summaryText: cleanedSubtitle || cleanedRole || resolve(msg("Open to view task progress")),
-      timeLabel,
-    };
-  }
-
-  if (input.mood === "unread" || input.unreadCount > 0) {
-    return {
-      statusLabel:
-        input.unreadCount > 1
-          ? resolve(msg("{count} unread"), { count: input.unreadCount })
-          : resolve(msg("New activity")),
-      statusTone: "unread",
-      summaryText: cleanedSubtitle || cleanedRole || resolve(msg("Open to read the latest reply")),
-      timeLabel,
-    };
-  }
-
-  return {
-    statusLabel: resolve(msg("Ready")),
-    statusTone: "idle",
-    summaryText: defaultSummary,
-    timeLabel,
-  };
-}
-
-export interface ButlerHeroTonePalette {
-  readonly dotColor: string;
-  readonly textColor: string;
-  readonly haloBg: string;
-}
-
-export function getButlerHeroTonePalette(
-  tone: ButlerHeroStatusTone,
-  appearance: MobileThemeAppearance,
-): ButlerHeroTonePalette {
-  const tokens = getGlimmerDepthTokens(appearance);
-  switch (tone) {
-    case "running":
-      return {
-        dotColor: tokens.statusLiveColor,
-        textColor: tokens.statusLiveColor,
-        haloBg: tokens.statusLiveBg,
-      };
-    case "waiting":
-      return {
-        dotColor: tokens.statusWarnColor,
-        textColor: tokens.statusWarnColor,
-        haloBg: tokens.statusWarnBg,
-      };
-    case "error":
-      return {
-        dotColor: tokens.statusErrorColor,
-        textColor: tokens.statusErrorColor,
-        haloBg: tokens.statusErrorBg,
-      };
-    case "unread":
-    case "idle":
-    default:
-      return {
-        dotColor: tokens.statusAccentColor,
-        textColor: tokens.statusAccentColor,
-        haloBg: tokens.statusAccentBg,
-      };
-  }
-}
-
-function isAssistantThreadRunning(thread: MobileAssistantThread): boolean {
-  const runtimeStatus = thread.runtime?.status ?? null;
-  const runStatus = thread.latestRun?.status ?? null;
-  return (
-    runtimeStatus === "preparing" ||
-    runtimeStatus === "queued" ||
-    runtimeStatus === "starting" ||
-    runtimeStatus === "running" ||
-    runStatus === "preparing" ||
-    runStatus === "queued" ||
-    runStatus === "starting" ||
-    runStatus === "running"
-  );
-}
-
-export function resolveButlerRunningStartedAtMs(input: {
-  readonly history: ReadonlyArray<MobileAssistantThread>;
-  readonly delegatedTasks: ReadonlyArray<DelegatedAssistantTaskItem>;
-}): number | null {
-  let earliestMs: number | null = null;
-  for (const thread of input.history) {
-    if (!isAssistantThreadRunning(thread)) continue;
-    const startedAtMs = resolveAssistantThreadRunStartedAtMs(thread);
-    if (startedAtMs !== null && (earliestMs === null || startedAtMs < earliestMs)) {
-      earliestMs = startedAtMs;
-    }
-  }
-  if (earliestMs !== null) return earliestMs;
-
-  for (const task of input.delegatedTasks) {
-    if (task.status !== "running") continue;
-    const startedAtMs = resolveAssistantThreadRunStartedAtMs(task.thread);
-    if (startedAtMs !== null && (earliestMs === null || startedAtMs < earliestMs)) {
-      earliestMs = startedAtMs;
-    }
-  }
-  return earliestMs;
-}
-
-function formatMessageTime(iso: string, locale: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  const hours = String(parsed.getHours()).padStart(2, "0");
-  const minutes = String(parsed.getMinutes()).padStart(2, "0");
-  const now = new Date();
-  const sameDay =
-    parsed.getFullYear() === now.getFullYear() &&
-    parsed.getMonth() === now.getMonth() &&
-    parsed.getDate() === now.getDate();
-  if (sameDay) return `${hours}:${minutes}`;
-  return parsed.toLocaleString(locale, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
-
-export interface AssistantScrollMetrics {
-  readonly contentOffsetY: number;
-  readonly layoutHeight: number;
-  readonly contentHeight: number;
-  readonly thresholdPx?: number | undefined;
-}
-
-export function isAssistantScrollNearBottom(metrics: AssistantScrollMetrics): boolean {
-  const threshold = metrics.thresholdPx ?? ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX;
-  const distanceFromBottom =
-    metrics.contentHeight - (metrics.contentOffsetY + metrics.layoutHeight);
-  return distanceFromBottom <= threshold;
-}
-
-export function resolveAssistantStickToBottom(input: {
-  readonly currentStick: boolean;
-  readonly nearBottom: boolean;
-  readonly userDragging: boolean;
-  readonly contentOffsetY: number;
-  readonly previousOffsetY: number;
-}): boolean {
-  if (input.nearBottom) return true;
-  if (input.userDragging || input.contentOffsetY < input.previousOffsetY - 2) {
-    return false;
-  }
-  return input.currentStick;
-}
-
-export interface AssistantRuntimeStatusInput {
-  readonly threadShell: EnvironmentThreadShell | null | undefined;
-  readonly activeRunStatus?: OrchestrationV2RunStatus | null | undefined;
-  readonly pendingRequestKind?: "approval" | "user_input" | null | undefined;
-  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
-  readonly feed?: ReadonlyArray<ThreadFeedEntry> | undefined;
-}
-
-export interface AssistantRuntimeStatusPresentation {
-  readonly label: string;
-  readonly tone: "active" | "waiting" | "warning";
-  readonly spinning: boolean;
-}
-
-function isRunStatusActive(status: OrchestrationV2RunStatus | null | undefined): boolean {
-  return (
-    status === "preparing" ||
-    status === "queued" ||
-    status === "starting" ||
-    status === "running" ||
-    status === "waiting"
-  );
-}
-
-function resolveLiveFeedPhaseLabel(
-  resolve: MessageResolver,
-  feed: ReadonlyArray<ThreadFeedEntry> | undefined,
-): string | null {
-  if (!feed || feed.length === 0) return null;
-  for (let index = feed.length - 1; index >= 0; index -= 1) {
-    const entry = feed[index];
-    if (!entry) continue;
-    if (entry.type === "message" && entry.message.role === "assistant" && entry.message.streaming) {
-      return resolve(msg("Replying…"));
-    }
-    if (entry.type === "thinking" && entry.providerStartingLabel) {
-      return resolve(msg("Starting…"));
-    }
-  }
-  return null;
-}
-
-export function resolveAssistantRuntimeStatus(
-  input: AssistantRuntimeStatusInput,
-  resolve: MessageResolver = m,
-): AssistantRuntimeStatusPresentation | null {
-  if (input.connectionPhase === "reconnecting") {
-    return { label: resolve(msg("Reconnecting…")), tone: "warning", spinning: true };
-  }
-  if (input.connectionPhase === "connecting") {
-    return { label: resolve(msg("Connecting to host…")), tone: "warning", spinning: true };
-  }
-  if (input.connectionPhase === "offline") {
-    return {
-      label: resolve(msg("Offline, waiting for connection")),
-      tone: "warning",
-      spinning: false,
-    };
-  }
-  if (input.connectionPhase === "error") {
-    return {
-      label: resolve(msg("Connection lost, reconnecting…")),
-      tone: "warning",
-      spinning: false,
-    };
-  }
-
-  const pendingApproval =
-    input.pendingRequestKind === "approval" ||
-    input.threadShell?.hasPendingApprovals === true ||
-    input.threadShell?.pendingSubagentRequest === "approval";
-  if (pendingApproval) {
-    return { label: resolve(msg("Waiting for approval…")), tone: "waiting", spinning: true };
-  }
-
-  const pendingUserInput =
-    input.pendingRequestKind === "user_input" ||
-    input.threadShell?.hasPendingUserInput === true ||
-    input.threadShell?.pendingSubagentRequest === "user_input";
-  if (pendingUserInput) {
-    return { label: resolve(msg("Waiting for your reply…")), tone: "waiting", spinning: true };
-  }
-
-  const boardStatus = input.threadShell ? classifyBoardStatus(input.threadShell) : null;
-  const runtimeActive =
-    threadRuntimeIsActive(input.threadShell?.runtime) ||
-    isRunStatusActive(input.activeRunStatus) ||
-    boardStatus?.status === "running";
-  if (!runtimeActive) {
-    return null;
-  }
-
-  const phase = input.threadShell?.runtime?.status ?? input.activeRunStatus ?? null;
-  if (phase === "preparing") {
-    return { label: resolve(msg("Preparing the environment…")), tone: "active", spinning: true };
-  }
-  if (phase === "starting") {
-    return { label: resolve(msg("Starting…")), tone: "active", spinning: true };
-  }
-  if (phase === "queued") {
-    return { label: resolve(msg("Queued…")), tone: "active", spinning: true };
-  }
-  if (phase === "waiting" || input.threadShell?.blockedOnThreadWait === true) {
-    return { label: resolve(msg("Waiting for a response…")), tone: "waiting", spinning: true };
-  }
-
-  const liveFeedPhase = resolveLiveFeedPhaseLabel(resolve, input.feed);
-  if (liveFeedPhase !== null) {
-    return { label: liveFeedPhase, tone: "active", spinning: true };
-  }
-
-  if (phase === "running") {
-    return { label: resolve(msg("Working…")), tone: "active", spinning: true };
-  }
-  if (boardStatus?.status === "running") {
-    return { label: `${boardStatus.label}…`, tone: "active", spinning: true };
-  }
-  return { label: resolve(msg("Working…")), tone: "active", spinning: true };
-}
-
-export type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
-
-/**
- * Keeps assistant chats focused on user messages, image/file attachments, and final assistant
- * replies. Pre-tool assistant narration is only collapsed when a later non-empty assistant text
- * reply actually arrives in the same response segment, so tool calls or failures never swallow
- * prior explanations.
- */
-export function selectAssistantChatBubbles(
-  feed: ReadonlyArray<ThreadFeedEntry>,
-): MobileChatBubbleEntry[] {
-  const result: MobileChatBubbleEntry[] = [];
-  for (let index = 0; index < feed.length; index += 1) {
-    const entry = feed[index];
-    if (!entry) continue;
-    if (entry.type === "sent-message") {
-      if (entry.text.trim().length > 0) result.push(entry);
-      continue;
-    }
-    if (entry.type !== "message") {
-      continue;
-    }
-    const hasText = entry.message.text.trim().length > 0;
-    const hasAttachments = entry.message.attachments.length > 0;
-    if (!hasText && !hasAttachments) {
-      continue;
-    }
-    if (entry.message.role === "user") {
-      result.push(entry);
-      continue;
-    }
-    if (hasAttachments) {
-      result.push(entry);
-      continue;
-    }
-    const currentRunId = entry.message.runId;
-    let supersededInSameResponse = false;
-    for (let nextIndex = index + 1; nextIndex < feed.length; nextIndex += 1) {
-      const next = feed[nextIndex];
-      if (!next) continue;
-      if (next.type === "message" && next.message.role === "user") {
-        break;
-      }
-      if (next.type === "sent-message") {
-        continue;
-      }
-      const nextRunId = next.type === "message" ? next.message.runId : next.runId;
-      if (currentRunId !== null && nextRunId !== null && nextRunId !== currentRunId) {
-        break;
-      }
-      if (
-        next.type === "message" &&
-        next.message.role === "assistant" &&
-        next.message.text.trim().length > 0
-      ) {
-        supersededInSameResponse = true;
-        break;
-      }
-    }
-    if (!supersededInSameResponse) {
-      result.push(entry);
-    }
-  }
-  return result;
-}
-
-export interface AssistantPendingSubagentTask {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: string;
-  readonly title: string;
-  readonly kind: "approval" | "user_input" | "plan";
-}
-
-export function selectAssistantPendingSubagentTasks(
-  input: {
-    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-    readonly environmentId: EnvironmentId;
-    readonly assistantThreadId: string;
-    readonly conversationThreadId: string;
-  },
-  resolve: MessageResolver = m,
-): ReadonlyArray<AssistantPendingSubagentTask> {
-  const ownerIds = new Set([input.assistantThreadId, input.conversationThreadId]);
-  const results: AssistantPendingSubagentTask[] = [];
-  for (const thread of input.threads) {
-    if (thread.environmentId !== input.environmentId) continue;
-    if (thread.deletedAt != null || thread.archivedAt != null) continue;
-    const threadId = String(thread.id);
-    if (ownerIds.has(threadId)) continue;
-    const belongsToAssistant =
-      (thread.lineage.parentThreadId !== null &&
-        ownerIds.has(String(thread.lineage.parentThreadId))) ||
-      ownerIds.has(String(thread.lineage.rootThreadId)) ||
-      (thread.delegatedFrom != null && ownerIds.has(String(thread.delegatedFrom.threadId)));
-    if (!belongsToAssistant) continue;
-    const kind: AssistantPendingSubagentTask["kind"] | null =
-      thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
-        ? "approval"
-        : thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input"
-          ? "user_input"
-          : thread.hasActionableProposedPlan
-            ? "plan"
-            : null;
-    if (kind === null) continue;
-    results.push({
-      environmentId: thread.environmentId,
-      threadId,
-      title: thread.title.trim()
-        ? displayThreadTitle(thread.title.trim(), resolve)
-        : resolve(msg("Subtask")),
-      kind,
-    });
-  }
-  return results;
-}
-
-export function shouldRunAssistantElapsedClock(input: {
-  readonly focused: boolean;
-  readonly appActive: boolean;
-  readonly hasLiveRunningClock: boolean;
-  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
-}): boolean {
-  if (!input.focused || !input.appActive || !input.hasLiveRunningClock) return false;
-  if (input.connectionPhase === "offline" || input.connectionPhase === "error") return false;
-  return true;
-}
-
-export type AssistantFollowUpMode = "steer" | "queue";
-
-export function resolveAssistantComposerDispatchMode(input: {
-  readonly runtimeActive: boolean;
-  readonly activeRunStatus?: OrchestrationV2RunStatus | "idle" | null | undefined;
-  readonly preferredFollowUp: AssistantFollowUpMode;
-}): "steer" | "queue" | undefined {
-  if (!input.runtimeActive) return undefined;
-  if (input.activeRunStatus === "preparing" || input.activeRunStatus === "starting") {
-    return "queue";
-  }
-  return input.preferredFollowUp;
-}
-
-export function resolveAssistantComposerClosedBottomPad(input: {
-  readonly mode: "workspace" | "route";
-  readonly bottomInset: number;
-  readonly workspaceBottomClearance: number;
-  readonly liveKeyboardHeight: number;
-}): number {
-  if (input.mode !== "workspace") {
-    return Math.max(input.bottomInset + 12, 16);
-  }
-  // WorkspaceRootScreen folds live keyboardHeight into workspace.bottomClearance for scroll lists;
-  // strip it out so the composer never stacks tab-bar clearance on top of the open keyboard.
-  const restingClearance =
-    input.liveKeyboardHeight > 0
-      ? Math.max(0, input.workspaceBottomClearance - input.liveKeyboardHeight)
-      : input.workspaceBottomClearance;
-  return Math.max(input.bottomInset + 12, restingClearance);
-}
-
-export function resolveAssistantComposerPaddingBottom(input: {
-  readonly closedBottomPad: number;
-  readonly keyboardHeight: number;
-  readonly keyboardProgress: number;
-}): number {
-  const progress = Math.max(0, Math.min(1, input.keyboardProgress));
-  if (input.keyboardHeight <= 0 || progress <= 0) {
-    return input.closedBottomPad;
-  }
-  const openKeyboardPad = input.keyboardHeight + 8;
-  return Math.round(input.closedBottomPad * (1 - progress) + openKeyboardPad * progress);
-}
-
-export function formatAssistantUserMessageMarkdown(text: string): string {
-  return replaceComposerContextReferences(
-    text,
-    (ref) => `[${ref.label}](t3-context://v1/${ref.kind}/${ref.contextId})`,
-  );
-}
-
-function isAssistantImageAttachment(attachment: ChatAttachment): boolean {
-  return attachment.type === "image" || imageMimeType(attachment) !== null;
-}
-
-function AssistantAttachmentImage(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachment: ChatAttachment;
-  readonly onPressPreview: (source: FilePreviewSource) => void;
-}) {
-  const gt = useGT();
-  const previewSource = remoteAttachmentImageSource(
-    props.environmentId,
-    props.attachment.id,
-    props.attachment,
-  );
-  const { resource } = previewSource;
-  const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const uri = useAssetUrl(props.environmentId, resource);
-  const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
-  const retriedRef = useRef(false);
-  const source = uri !== null ? assetImageSource(props.environmentId, resource, uri) : null;
-
-  if (source === null) {
-    return (
-      <View className="h-[156px] w-[220px] items-center justify-center rounded-2xl border border-border-subtle bg-subtle">
-        <AppActivityIndicator />
-      </View>
-    );
-  }
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Preview image {name}", { name: props.attachment.name })}
-      onPress={() => props.onPressPreview({ ...previewSource, sourceIdentifier })}
-      className="overflow-hidden rounded-2xl border border-border-subtle bg-subtle active:opacity-80"
-    >
-      <ExpoImage
-        source={source}
-        contentFit="cover"
-        style={{ width: 220, height: 156 }}
-        onLoad={() => {
-          retriedRef.current = false;
-        }}
-        onError={() => {
-          if (retriedRef.current) return;
-          retriedRef.current = true;
-          void refreshAssetUrl();
-        }}
-      />
-    </Pressable>
-  );
-}
-
-function AssistantAttachmentFile(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly attachment: ChatFileAttachment;
-  readonly alignEnd: boolean;
-  readonly onPressPreview: (source: FilePreviewSource) => void;
-  readonly onPressVideo: (source: VideoPreviewSource) => void;
-  readonly onOpenAttachment: (attachment: ChatFileAttachment) => void;
-}) {
-  const gt = useGT();
-  const { attachment } = props;
-  const isPdf = isPdfFile(attachment);
-  const isVideo = videoMimeType(attachment) !== null;
-  const sizeLabel = formatAttachmentSize(attachment.sizeBytes, m);
-  const sourceIdentifier = `assistant-file:${attachment.id}`;
-
-  const handlePress = () => {
-    if (isPdf) {
-      props.onPressPreview({
-        kind: "pdf",
-        name: attachment.name,
-        environmentId: props.environmentId,
-        resource: {
-          _tag: "attachment",
-          attachmentId: attachment.id,
-          fileName: attachment.name,
-          mimeType: "application/pdf",
-        },
-        sourceIdentifier,
-      });
-      return;
-    }
-    if (isVideo) {
-      props.onPressVideo(
-        attachmentVideoPreviewSource(props.environmentId, attachment, sourceIdentifier),
-      );
-      return;
-    }
-    props.onOpenAttachment(attachment);
-  };
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Open attachment {name}", { name: attachment.name })}
-      onPress={handlePress}
-      className={cn(
-        "flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3 py-2 active:opacity-75",
-        props.alignEnd && "self-end",
-      )}
-    >
-      <View className="h-8 w-8 items-center justify-center rounded-xl bg-subtle">
-        <SymbolView
-          name={isVideo ? "play" : isPdf ? "doc.text" : "doc"}
-          size={15}
-          tintColorClassName="accent-foreground"
-        />
-      </View>
-      <View className="min-w-0 max-w-[196px] gap-0.5">
-        <AppText textRole="caption" numberOfLines={1} className="font-t3-medium text-foreground">
-          {attachment.name}
-        </AppText>
-        <AppText textRole="micro" className="text-foreground-muted">
-          {sizeLabel}
-        </AppText>
-      </View>
-    </Pressable>
-  );
-}
-
-function AssistantMessageAttachments(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly alignEnd: boolean;
-  readonly onPressPreview: (source: FilePreviewSource) => void;
-  readonly onPressVideo: (source: VideoPreviewSource) => void;
-  readonly onOpenAttachment: (attachment: ChatFileAttachment) => void;
-}) {
-  if (props.attachments.length === 0) return null;
-  const images = props.attachments.filter(isAssistantImageAttachment);
-  const files = props.attachments.filter(
-    (attachment): attachment is ChatFileAttachment =>
-      attachment.type === "file" && !isAssistantImageAttachment(attachment),
-  );
-  return (
-    <View className={cn("gap-2", props.alignEnd ? "items-end" : "items-start")}>
-      {images.map((attachment) => (
-        <AssistantAttachmentImage
-          key={attachment.id}
-          environmentId={props.environmentId}
-          attachment={attachment}
-          onPressPreview={props.onPressPreview}
-        />
-      ))}
-      {files.map((attachment) => (
-        <AssistantAttachmentFile
-          key={attachment.id}
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          attachment={attachment}
-          alignEnd={props.alignEnd}
-          onPressPreview={props.onPressPreview}
-          onPressVideo={props.onPressVideo}
-          onOpenAttachment={props.onOpenAttachment}
-        />
-      ))}
-    </View>
-  );
-}
+export {
+  type ActiveMobileAssistantChat,
+  type ButlerHeroStatusTone,
+  type ButlerHeroPresentation,
+  type ButlerHeroPresentationInput,
+  resolveButlerHeroPresentation,
+  type ButlerHeroTonePalette,
+  getButlerHeroTonePalette,
+  resolveButlerRunningStartedAtMs,
+  ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
+  type AssistantScrollMetrics,
+  isAssistantScrollNearBottom,
+  resolveAssistantStickToBottom,
+  type AssistantRuntimeStatusInput,
+  type AssistantRuntimeStatusPresentation,
+  resolveAssistantRuntimeStatus,
+  type MobileChatBubbleEntry,
+  selectAssistantChatBubbles,
+  type AssistantPendingSubagentTask,
+  selectAssistantPendingSubagentTasks,
+  shouldRunAssistantElapsedClock,
+  type AssistantFollowUpMode,
+  resolveAssistantComposerDispatchMode,
+  resolveAssistantComposerClosedBottomPad,
+  resolveAssistantComposerPaddingBottom,
+  formatAssistantUserMessageMarkdown,
+} from "./assistantHubWorkspaceLogic";
+import {
+  type ActiveMobileAssistantChat,
+  isAssistantScrollNearBottom,
+  resolveAssistantStickToBottom,
+  resolveAssistantRuntimeStatus,
+  type MobileChatBubbleEntry,
+  selectAssistantChatBubbles,
+  selectAssistantPendingSubagentTasks,
+  type AssistantFollowUpMode,
+  resolveAssistantComposerDispatchMode,
+  resolveAssistantComposerClosedBottomPad,
+  formatAssistantUserMessageMarkdown,
+  formatMessageTime,
+} from "./assistantHubWorkspaceLogic";
 
 export {
   buildAssistantConversationItems,
@@ -905,400 +221,6 @@ function resolveConversationHistoryIcon(): AppSymbolName {
         ios: "clock.arrow.circlepath",
         android: "chat",
       };
-}
-
-function ConversationStatusDot(props: {
-  readonly status: AssistantConversationStatus;
-  readonly appearance: MobileThemeAppearance;
-  readonly accentColor: string;
-  readonly warnColor: string;
-  readonly errorColor: string;
-  readonly idleColor: string;
-  readonly isRainyWindow: boolean;
-}) {
-  if (props.status === "running") {
-    return <RunningStatusRing appearance={props.appearance} size={12} strokeWidth={1.7} />;
-  }
-  if (props.status === "waiting") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.warnColor,
-        }}
-      />
-    );
-  }
-  if (props.status === "error") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.errorColor,
-        }}
-      />
-    );
-  }
-  return (
-    <View
-      style={{
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        borderWidth: 1.5,
-        borderColor: props.idleColor,
-      }}
-    />
-  );
-}
-
-interface AssistantConversationSheetProps {
-  readonly open: boolean;
-  readonly assistantName: string;
-  readonly conversations: ReadonlyArray<AssistantConversationItem>;
-  readonly currentConversationId?: string | null | undefined;
-  readonly appearance: MobileThemeAppearance;
-  readonly isRainyWindow: boolean;
-  readonly themeVariables?: MobileThemeVariables | undefined;
-  readonly canOperate: boolean;
-  readonly startingConversation?: boolean | undefined;
-  readonly deletingConversationId?: string | null | undefined;
-  readonly onSelectConversation: (conversationId: string) => void;
-  readonly onStartNewConversation: () => void;
-  readonly onDeleteConversation?: ((item: AssistantConversationItem) => void) | undefined;
-  readonly onClose: () => void;
-}
-
-function AssistantConversationSheet(props: AssistantConversationSheetProps) {
-  const gt = useGT();
-  if (!props.open) return null;
-
-  const depthTokens = getGlimmerDepthTokens(props.appearance);
-  const vars = props.isRainyWindow ? undefined : props.themeVariables;
-  const primaryText = vars?.["--color-foreground"] ?? depthTokens.t1;
-  const secondaryText = vars?.["--color-foreground-secondary"] ?? depthTokens.t2;
-  const mutedText = vars?.["--color-foreground-muted"] ?? depthTokens.t3;
-  const borderColor = vars?.["--color-border-subtle"] ?? depthTokens.line;
-  const badgeBorderColor = vars?.["--color-border"] ?? depthTokens.t4;
-  const cardBg = vars?.["--color-card"] ?? depthTokens.sheet;
-  const accentColor =
-    vars?.["--color-primary-text"] ?? vars?.["--color-primary"] ?? depthTokens.lampText;
-  const accentBg = vars?.["--color-primary"] ?? depthTokens.accent;
-  const accentInk = vars?.["--color-primary-foreground"] ?? "#FFFFFF";
-  const selectedRowBg = props.isRainyWindow
-    ? depthTokens.statusAccentBg
-    : (vars?.["--color-subtle"] ?? depthTokens.seg);
-  const warnColor = vars?.["--color-warning-foreground"] ?? depthTokens.statusWarnColor;
-  const errorColor = vars?.["--color-danger-foreground"] ?? depthTokens.bad;
-  const minTouchHeight = Platform.OS === "android" ? 48 : 44;
-  const trimmedAssistantName = props.assistantName.trim();
-
-  return (
-    <Sheet title={trimmedAssistantName || gt("Conversation history")} onClose={props.onClose}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 36,
-          gap: 14,
-        }}
-      >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            paddingHorizontal: 2,
-          }}
-        >
-          <AppText
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                fontSize: 14,
-                lineHeight: 20,
-                fontWeight: "600",
-                color: secondaryText,
-              },
-            ]}
-          >
-            {gt("Conversation history · {count}", { count: props.conversations.length })}
-          </AppText>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("New conversation")}
-            disabled={!props.canOperate || props.startingConversation}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              props.onStartNewConversation();
-            }}
-            style={({ pressed }) => ({
-              minHeight: minTouchHeight,
-              paddingHorizontal: 14,
-              borderRadius: 22,
-              backgroundColor: accentBg,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-              opacity: !props.canOperate || props.startingConversation ? 0.55 : pressed ? 0.72 : 1,
-            })}
-          >
-            {props.startingConversation ? (
-              <AppActivityIndicator size="small" color={accentInk} />
-            ) : (
-              <SymbolView name="square.and.pencil" size={14} tintColor={accentInk} />
-            )}
-            <AppText
-              style={{
-                fontSize: 14,
-                lineHeight: 18,
-                fontWeight: "600",
-                color: accentInk,
-                includeFontPadding: false,
-              }}
-            >
-              {gt("New conversation")}
-            </AppText>
-          </Pressable>
-        </View>
-
-        <View
-          style={{
-            borderRadius: 16,
-            backgroundColor: cardBg,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor,
-            overflow: "hidden",
-          }}
-        >
-          {props.conversations.length === 0 ? (
-            <View style={{ alignItems: "center", paddingHorizontal: 16, paddingVertical: 28 }}>
-              <AppText style={{ fontSize: 14, color: secondaryText, includeFontPadding: false }}>
-                {gt("No conversation history yet")}
-              </AppText>
-            </View>
-          ) : (
-            props.conversations.map((item, index) => {
-              const isCurrent =
-                props.currentConversationId != null && item.id === props.currentConversationId;
-              const isDeleting = props.deletingConversationId === item.id;
-              const canDelete =
-                !item.isRoot && props.canOperate && props.onDeleteConversation !== undefined;
-              const displayTitle =
-                item.isRoot && item.title === "主对话" && trimmedAssistantName.length > 0
-                  ? trimmedAssistantName
-                  : item.title;
-              const showRootBadge = item.isRoot && displayTitle !== "主对话";
-
-              return (
-                <View
-                  key={item.id}
-                  style={[
-                    {
-                      flexDirection: "row",
-                      alignItems: "center",
-                      minHeight: Platform.OS === "android" ? 56 : 52,
-                      backgroundColor: isCurrent ? selectedRowBg : undefined,
-                    },
-                    index > 0
-                      ? {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: borderColor,
-                        }
-                      : undefined,
-                  ]}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isCurrent }}
-                    accessibilityLabel={
-                      item.isRoot
-                        ? gt("Switch to main conversation {title}", { title: displayTitle })
-                        : gt("Switch to {title}", { title: displayTitle })
-                    }
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => undefined);
-                      props.onSelectConversation(item.id);
-                    }}
-                    style={({ pressed }) => ({
-                      flex: 1,
-                      minWidth: 0,
-                      minHeight: minTouchHeight,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                      paddingVertical: 11,
-                      paddingLeft: 14,
-                      paddingRight: canDelete ? 6 : 14,
-                      opacity: pressed ? 0.7 : 1,
-                    })}
-                  >
-                    <View
-                      style={{
-                        width: 16,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <ConversationStatusDot
-                        status={item.status}
-                        appearance={props.appearance}
-                        accentColor={accentColor}
-                        warnColor={warnColor}
-                        errorColor={errorColor}
-                        idleColor={mutedText}
-                        isRainyWindow={props.isRainyWindow}
-                      />
-                    </View>
-
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 6,
-                          minWidth: 0,
-                        }}
-                      >
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            flexShrink: 1,
-                            fontSize: 15,
-                            lineHeight: 20,
-                            fontWeight: isCurrent ? "600" : "500",
-                            color: isCurrent ? accentColor : primaryText,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {displayTitle}
-                        </AppText>
-                        {showRootBadge ? (
-                          <View
-                            style={{
-                              height: 20,
-                              paddingHorizontal: 6,
-                              borderRadius: 6,
-                              borderWidth: 1,
-                              borderColor: badgeBorderColor,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              flexShrink: 0,
-                            }}
-                          >
-                            <AppText
-                              style={{
-                                fontSize: 11,
-                                lineHeight: 14,
-                                fontWeight: "500",
-                                color: secondaryText,
-                                includeFontPadding: false,
-                              }}
-                            >
-                              {gt("Main conversation")}
-                            </AppText>
-                          </View>
-                        ) : null}
-                      </View>
-                      {item.preview ? (
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 12.5,
-                            lineHeight: 17,
-                            color: secondaryText,
-                            includeFontPadding: false,
-                          }}
-                        >
-                          {item.preview}
-                        </AppText>
-                      ) : null}
-                    </View>
-
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 8,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {item.relativeTime ? (
-                        <AppText
-                          style={[
-                            GLIMMER_TABULAR_NUM_STYLE,
-                            {
-                              fontSize: 12.5,
-                              lineHeight: 17,
-                              color: item.status === "running" ? accentColor : mutedText,
-                            },
-                          ]}
-                        >
-                          {item.relativeTime}
-                        </AppText>
-                      ) : null}
-                      {isCurrent ? (
-                        <SymbolView
-                          name="checkmark"
-                          size={14}
-                          tintColor={accentColor}
-                          weight="semibold"
-                        />
-                      ) : null}
-                    </View>
-                  </Pressable>
-
-                  {canDelete ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Delete conversation {title}", {
-                        title: displayTitle,
-                      })}
-                      disabled={props.deletingConversationId != null}
-                      onPress={() => {
-                        void Haptics.selectionAsync().catch(() => undefined);
-                        props.onDeleteConversation?.(item);
-                      }}
-                      hitSlop={4}
-                      style={({ pressed }) => ({
-                        width: minTouchHeight,
-                        height: minTouchHeight,
-                        marginRight: 4,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        opacity:
-                          props.deletingConversationId != null && !isDeleting
-                            ? 0.4
-                            : pressed
-                              ? 0.6
-                              : 1,
-                      })}
-                    >
-                      {isDeleting ? (
-                        <AppActivityIndicator size="small" color={mutedText} />
-                      ) : (
-                        <SymbolView name="trash" size={15} tintColor={mutedText} />
-                      )}
-                    </Pressable>
-                  ) : null}
-                </View>
-              );
-            })
-          )}
-        </View>
-      </ScrollView>
-    </Sheet>
-  );
 }
 
 const EMPTY_MOBILE_CHAT_BUBBLES: ReadonlyArray<MobileChatBubbleEntry> = [];
@@ -3135,12 +2057,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       environmentId: activeEnvironmentId,
       signal: controller.signal,
     });
-    void syncDiscussionRoomsForEnvironment({
-      environmentId: activeEnvironmentId,
-      connection,
-      signal: controller.signal,
-    });
+    const release = watchDiscussionRooms(activeEnvironmentId, connection);
     return () => {
+      release();
       controller.abort();
     };
   }, [activeCustomConnectionKey, activeEnvironmentId, screenActive]);

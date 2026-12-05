@@ -341,7 +341,14 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       NodePath.resolve(import.meta.dirname, "../../components/ui/WorkspaceAppBar.android.tsx"),
       "utf8",
     );
-    const combinedBoardSource = `${screenSource}\n${cardSource}\n${helpersSource}`;
+    const components = [
+      "BoardFilterControls.tsx",
+      "BoardKpiGrid.tsx",
+      "BoardSegmentedControl.tsx",
+      "BoardStatusCards.tsx",
+      "SwarmBoardCard.tsx",
+    ].map((file) => NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, file), "utf8"));
+    const combinedBoardSource = [screenSource, cardSource, helpersSource, ...components].join("\n");
 
     // Zero continuous looping animations.
     expect(combinedBoardSource).not.toContain("withRepeat");

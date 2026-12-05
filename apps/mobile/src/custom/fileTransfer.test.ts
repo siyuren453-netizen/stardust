@@ -81,7 +81,11 @@ it("ignores a late initial directory after navigating to a different root", asyn
   const connection = { httpBaseUrl: "https://host.test", bearerToken: "test-token" };
   const current: { current: AbortController | null } = { current: null };
   const lateResponse = Promise.withResolvers<Response>();
-  const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(lateResponse.promise);
+  const started = Promise.withResolvers<void>();
+  const fetchImpl = vi.fn<typeof fetch>().mockImplementationOnce(() => {
+    started.resolve();
+    return lateResponse.promise;
+  });
   fetchImpl.mockResolvedValueOnce(makeJsonResponse({ ok: true, path: "/new", entries: [] }));
   let visiblePath: string | null = null;
   const read = async (path: string) => {
@@ -91,6 +95,7 @@ it("ignores a late initial directory after navigating to a different root", asyn
   };
 
   const initial = read("/initial");
+  await started.promise;
   await read("/new");
   expect(visiblePath).toBe("/new");
 

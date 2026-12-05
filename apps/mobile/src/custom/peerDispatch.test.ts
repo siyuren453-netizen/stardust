@@ -1,3 +1,14 @@
+vi.mock("./customEventsClient", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./customEventsClient")>();
+  return {
+    ...original,
+    subscribeCustomEvents: original.createCustomEventsClient({
+      open: null,
+      active: () => true,
+      onActiveChange: () => () => {},
+    }),
+  };
+});
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -176,6 +187,7 @@ describe("mobile peer dispatch active waits", () => {
 
       const stopHome = store.subscribe(environmentId, { connection, onChange: homeChange });
       const stopThread = store.subscribe(environmentId, { connection, onChange: threadChange });
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchWaits).toHaveBeenCalledTimes(1);
 
       await vi.advanceTimersByTimeAsync(9_999);
@@ -214,6 +226,7 @@ describe("mobile peer dispatch active waits", () => {
       fetchWaits.mockResolvedValueOnce(waitsPayload([]));
       const stopResume = store.subscribe(environmentId, { connection, onChange: vi.fn() });
       await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetchWaits).toHaveBeenCalledTimes(5);
       expect(vi.getTimerCount()).toBe(1);
       stopResume();
@@ -236,7 +249,9 @@ describe("mobile peer dispatch active waits", () => {
         .mockResolvedValueOnce(new Response(null, { status: 500 }))
         .mockReturnValueOnce(latePoll.promise)
         .mockResolvedValueOnce(Response.json(unwatchPayload([newer], true)))
+        .mockResolvedValueOnce(Response.json(waitsPayload([newer])))
         .mockResolvedValueOnce(Response.json(unwatchPayload([], true)))
+        .mockResolvedValueOnce(Response.json(waitsPayload([])))
         .mockResolvedValueOnce(Response.json(waitsPayload([])));
 
       const store = createMobilePeerWaitsStore();
@@ -277,13 +292,15 @@ describe("mobile peer dispatch active waits", () => {
       expect(await store.unwatch(environmentId, "task/newer")).toBe(true);
       expect(ids()).toEqual([]);
 
+      await vi.advanceTimersByTimeAsync(0);
       // After removing the last wait, cadence drops back to 10s idle polling.
       await vi.advanceTimersByTimeAsync(9_999);
-      expect(fetchSpy).toHaveBeenCalledTimes(5);
+      expect(fetchSpy).toHaveBeenCalledTimes(7);
       await vi.advanceTimersByTimeAsync(1);
-      expect(fetchSpy).toHaveBeenCalledTimes(6);
+      expect(fetchSpy).toHaveBeenCalledTimes(8);
 
       stop();
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

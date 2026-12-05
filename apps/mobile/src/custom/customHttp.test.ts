@@ -72,6 +72,33 @@ afterEach(() => {
 });
 
 describe("customHttp default mobile DPoP refresher", () => {
+  it("retains the conflict body and the shared HTTP diagnostics", async () => {
+    const payload = {
+      error: { code: "version_conflict", dpopFailureReason: "expired" },
+      version: 4,
+    };
+    const response = await fetchCustomApi({
+      connection: { httpBaseUrl: "https://host.test", bearerToken: "session" },
+      pathname: "/api/custom/group-rooms",
+      method: "PUT",
+      fetchImpl: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          Response.json(payload, { status: 409, headers: { "x-t3-trace-id": "trace-1" } }),
+        ),
+    });
+
+    expect(response.diagnostics).toMatchObject({
+      status: 409,
+      traceId: "trace-1",
+      code: "version_conflict",
+      dpopFailureReason: "expired",
+      aborted: false,
+      timedOut: false,
+    });
+    expect(await response.json()).toEqual(payload);
+  });
+
   it("attaches a default refreshDpopToken callback on resolved DPoP connections without altering Bearer connections", () => {
     const dpopConn = resolveCustomServerConnectionFromPrepared({
       environmentId: ENV_ID,
@@ -313,14 +340,14 @@ describe("customHttp default mobile DPoP refresher", () => {
       controller.abort();
       return makeJsonResponse({ ok: false }, 401);
     }) as unknown as typeof fetch;
-    const abortedRes = await fetchCustomApi({
+    const abortedRes = fetchCustomApi({
       connection: dpopConn,
       pathname: "/api/custom/bark-push",
       method: "GET",
       signal: controller.signal,
       fetchImpl: abortedFetch,
     });
-    expect(abortedRes.status).toBe(401);
+    await expect(abortedRes).rejects.toMatchObject({ aborted: true, timedOut: false });
     expect(defaultRefresher).not.toHaveBeenCalled();
   });
 
@@ -597,7 +624,10 @@ describe("customHttp default mobile DPoP refresher", () => {
         method: "GET",
         fetchImpl: makeAbortAwareFetch(),
       });
-      const defaultTimeoutAssertion = expect(defaultTimeoutPromise).rejects.toThrow("请求超时");
+      const defaultTimeoutAssertion = expect(defaultTimeoutPromise).rejects.toMatchObject({
+        aborted: true,
+        timedOut: true,
+      });
       await vi.advanceTimersByTimeAsync(DEFAULT_CUSTOM_API_TIMEOUT_MS);
       await defaultTimeoutAssertion;
 
@@ -639,7 +669,10 @@ describe("customHttp default mobile DPoP refresher", () => {
           makeJsonResponse({ ok: false }, 401),
         ) as unknown as typeof fetch,
       });
-      const hungRefreshAssertion = expect(hungRefreshPromise).rejects.toThrow("请求超时");
+      const hungRefreshAssertion = expect(hungRefreshPromise).rejects.toMatchObject({
+        aborted: true,
+        timedOut: true,
+      });
       await vi.advanceTimersByTimeAsync(2_000);
       await hungRefreshAssertion;
       expect(receivedRefreshSignal).toBeDefined();

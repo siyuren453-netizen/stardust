@@ -1,3 +1,14 @@
+vi.mock("./customEventsClient", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./customEventsClient")>();
+  return {
+    ...original,
+    subscribeCustomEvents: original.createCustomEventsClient({
+      open: null,
+      active: () => true,
+      onActiveChange: () => () => {},
+    }),
+  };
+});
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

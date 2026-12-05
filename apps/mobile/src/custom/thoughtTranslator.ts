@@ -1,21 +1,22 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translator service intentionally uses concise Chinese status and error copy */
+import {
+  type ThoughtTranslatorConfig,
+  type ThoughtTranslatorMode,
+  type ThoughtTranslatorView,
+  type ThoughtTranslationKind,
+  DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+} from "@t3tools/shared/custom/custom-streams";
+export {
+  type ThoughtTranslatorConfig,
+  type ThoughtTranslatorMode,
+  type ThoughtTranslatorView,
+  type ThoughtTranslationKind,
+  DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+} from "@t3tools/shared/custom/custom-streams";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
-
-export type ThoughtTranslatorMode = "off" | "machine" | "llm";
-export type ThoughtTranslatorView = "immersive" | "bilingual";
-export type ThoughtTranslationKind = "thought" | "title";
-
-export interface ThoughtTranslatorConfig {
-  readonly mode: ThoughtTranslatorMode;
-  readonly view: ThoughtTranslatorView;
-  readonly translateTitles: boolean;
-  readonly targetLang: string;
-  readonly baseUrl: string;
-  readonly model: string;
-}
 
 export interface ThoughtTranslatorStorageAdapter {
   readonly read: () => Promise<string | null> | string | null;
@@ -30,15 +31,6 @@ export const THOUGHT_TRANSLATOR_STORAGE_FILE = "mobile-thought-translator.json";
  */
 export const DEFAULT_THOUGHT_TRANSLATE_ENDPOINT = "/api/custom/translate";
 export const DEFAULT_THOUGHT_DIAGNOSE_ENDPOINT = "/api/custom/translate/diagnose";
-
-export const DEFAULT_THOUGHT_TRANSLATOR_CONFIG: ThoughtTranslatorConfig = Object.freeze({
-  mode: "machine",
-  view: "immersive",
-  translateTitles: false,
-  targetLang: "zh-CN",
-  baseUrl: "http://127.0.0.1:11434/v1",
-  model: "",
-});
 
 const MAX_CACHE_ENTRIES = 300;
 const MAX_THOUGHT_TITLE_LENGTH = 240;
