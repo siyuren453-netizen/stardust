@@ -195,6 +195,7 @@ interface StubbedDesktop {
   readonly fileSystem: Layer.Layer<FileSystem.FileSystem>;
   readonly record: (event: string) => Effect.Effect<void>;
   readonly windowStarted: Deferred.Deferred<void>;
+  readonly firstReveal?: Deferred.Deferred<void>;
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
@@ -355,6 +356,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           prepareForShutdown: stub.prepareForShutdown ?? Effect.succeed(true),
           flushMainWindowBounds: Effect.void,
           showConnectingSplash: stub.showConnectingSplash ?? Effect.void,
+          awaitFirstReveal: Deferred.await(stub.firstReveal ?? stub.windowStarted),
           dispatchMenuAction: stub.dispatchMenuAction ?? (() => Effect.void),
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
@@ -472,6 +474,7 @@ it.effect.each([false, true])(
       const releaseRegistration = yield* Deferred.make<void>();
       const registrationStopped = yield* Deferred.make<void>();
       const windowStarted = yield* Deferred.make<void>();
+      const firstReveal = yield* Deferred.make<void>();
       const firstStopStarted = yield* Deferred.make<void>();
       const secondStopStarted = yield* Deferred.make<void>();
       const releaseStops = yield* Deferred.make<void>();
@@ -488,6 +491,7 @@ it.effect.each([false, true])(
             events.push(event);
           }),
         windowStarted,
+        firstReveal,
         tokenRequested,
         registerLinuxUrlHandler: Deferred.succeed(registrationStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRegistration)),
@@ -513,8 +517,10 @@ it.effect.each([false, true])(
           Effect.asVoid,
         ),
       });
-      yield* Deferred.await(registrationStarted);
       yield* Deferred.await(windowStarted);
+      assert.isFalse(yield* Deferred.isDone(registrationStarted));
+      yield* Deferred.succeed(firstReveal, undefined);
+      yield* Deferred.await(registrationStarted);
       yield* Deferred.await(tokenRequested);
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(

@@ -99,6 +99,7 @@ function layerDesktopWindow(
     activate: input.activate ?? Effect.void,
     createMainIfBackendReady: Effect.void,
     showConnectingSplash: Effect.void,
+    awaitFirstReveal: Effect.void,
     handleBackendReady: () => Effect.void,
     handleBackendNotReady: Effect.void,
     prepareForShutdown: input.prepareForShutdown ?? Effect.succeed(true),

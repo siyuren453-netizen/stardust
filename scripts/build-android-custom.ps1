@@ -118,6 +118,27 @@ function Resolve-ToolDir {
     throw "未找到 $Label 目录，请通过参数或环境变量指定。"
 }
 
+function Assert-ToolFiles {
+    param([string]$Root, [string]$Label, [string[]]$Files)
+    foreach ($File in $Files) {
+        $ToolPath = Join-Path $Root $File
+        if (-not (Test-Path -LiteralPath $ToolPath -PathType Leaf)) {
+            throw "$Label 缺少必需文件：$ToolPath"
+        }
+    }
+}
+
+function Resolve-GradleUserHome {
+    param([string]$Explicit, [string]$Configured, [string]$Default)
+    $Candidate = if ($Explicit) { $Explicit } elseif ($Configured) { $Configured } else { $Default }
+    try {
+        $Directory = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($Candidate))
+        return $Directory.FullName
+    } catch {
+        throw "无法使用 Gradle 缓存目录 $Candidate。$($_.Exception.Message)"
+    }
+}
+
 function Resolve-BuildNumber {
     param([string]$HomeDir)
     if (-not (Test-Path -LiteralPath $HomeDir -PathType Container)) {
@@ -463,23 +484,33 @@ try {
     }
     $ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @("D:\ai\tools\jdk21", "D:\ai\tools\jdk17") -Label "JDK"
     $ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("D:\ai\tools\android-sdk", "$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
-    $ResolvedGradleHome = ""
-    if (-not [string]::IsNullOrWhiteSpace($GradleHome)) {
-        $ResolvedGradleHome = $GradleHome
-    } elseif (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
-        $ResolvedGradleHome = "D:\ai\tools\gradle-home"
+    Assert-ToolFiles $ResolvedJavaHome "JDK" @("bin\java.exe", "bin\javac.exe", "bin\keytool.exe")
+    $SdkManager = Join-Path $ResolvedAndroidSdk "cmdline-tools\latest\bin\sdkmanager.bat"
+    if (-not ((Test-Path -LiteralPath $SdkManager -PathType Leaf) -or (
+        (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "platforms") -PathType Container) -and
+        (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "build-tools") -PathType Container)
+    ))) {
+        throw "Android SDK 目录缺少 platforms 和 build-tools，且无法通过 sdkmanager 补齐：$ResolvedAndroidSdk"
     }
+    $DefaultGradleHome = if (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
+        "D:\ai\tools\gradle-home"
+    } else { Join-Path $env:USERPROFILE ".gradle" }
+    $ResolvedGradleHome = Resolve-GradleUserHome $GradleHome $OriginalEnv["GRADLE_USER_HOME"] $DefaultGradleHome
     $UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
     $MachinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
     $PathParts = @(
         (Join-Path $ResolvedJavaHome "bin"),
         (Join-Path $ResolvedAndroidSdk "platform-tools"),
         (Join-Path $MobileDir "node_modules\.bin"),
-        (Join-Path $RepoRoot "node_modules\.bin")
+        (Join-Path $RepoRoot "node_modules\.bin"),
+        $OriginalEnv["PATH"]
     )
     if (-not [string]::IsNullOrWhiteSpace($UserPath)) { $PathParts += $UserPath }
     if (-not [string]::IsNullOrWhiteSpace($MachinePath)) { $PathParts += $MachinePath }
     [System.Environment]::SetEnvironmentVariable("PATH", ($PathParts -join ";"), "Process")
+    if (-not (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw "PATH 中找不到 node.exe，请先安装仓库指定的 Node.js 版本。"
+    }
     [System.Environment]::SetEnvironmentVariable("JAVA_HOME", $ResolvedJavaHome, "Process")
     [System.Environment]::SetEnvironmentVariable("ANDROID_HOME", $ResolvedAndroidSdk, "Process")
     [System.Environment]::SetEnvironmentVariable("ANDROID_SDK_ROOT", $ResolvedAndroidSdk, "Process")
@@ -534,6 +565,9 @@ try {
     Set-Content -LiteralPath (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$EscapedSdkDir" -Encoding ASCII
 
     $WrapperPropsPath = Join-Path $AndroidDir "gradle\wrapper\gradle-wrapper.properties"
+    if (-not $SkipGradle) {
+        Assert-ToolFiles $AndroidDir "Gradle Wrapper" @("gradlew.bat", "gradle\wrapper\gradle-wrapper.jar", "gradle\wrapper\gradle-wrapper.properties")
+    }
     if (Test-Path -LiteralPath $WrapperPropsPath -PathType Leaf) {
         $WrapperProps = Get-Content -LiteralPath $WrapperPropsPath -Raw
         if ($WrapperProps -match 'networkTimeout=10000\b') {
@@ -568,7 +602,6 @@ try {
         $MissingPkgs += "ndk;$NdkVer"
     }
     if ($MissingPkgs.Count -gt 0) {
-        $SdkManager = Join-Path $ResolvedAndroidSdk "cmdline-tools\latest\bin\sdkmanager.bat"
         if (-not (Test-Path -LiteralPath $SdkManager -PathType Leaf)) {
             throw "缺少 Android SDK 组件（$($MissingPkgs -join ', ')），且未找到 sdkmanager.bat：$SdkManager"
         }
@@ -589,7 +622,7 @@ try {
     $ShortCxxRoot = Join-Path $DriveRoot "c"
     New-Item -ItemType Directory -Path $ShortCxxRoot -Force | Out-Null
     $ShortCxxRootGroovy = $ShortCxxRoot.Replace("\", "/")
-    $GuardDir = Join-Path $ShortCxxRoot "node-guard"
+    $GuardDir = Join-Path $WorkDir "node-guard"
     New-Item -ItemType Directory -Path $GuardDir -Force | Out-Null
     $SyncWriteHookJs = Join-Path $GuardDir "sync-bundle-write.cjs"
     $SyncWriteHookContent = @'
@@ -636,93 +669,23 @@ fs.promises.copyFile = function patchedCopyFile(src, dest, mode) {
     $NodeExitGuardJs = Join-Path $GuardDir "node-win-exit-guard.cjs"
     $NodeExitGuardContent = @'
 const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const childArgs = process.argv.slice(2);
-const syncHookPath = path.join(__dirname, "sync-bundle-write.cjs");
 const isEmbed = childArgs.includes("export:embed");
-const spawnArgs = isEmbed ? ["-r", syncHookPath, ...childArgs] : childArgs;
-const startMs = Date.now() - 1000;
-const crashed = (status) => status === 3221225477 || status === -1073741819;
-let code = spawnSync(process.execPath, spawnArgs, { stdio: "inherit" }).status;
-// The crash can land while assets are still copying. Gradle always passes --reset-cache; a rerun
-// on the cache the first pass just warmed takes seconds and exits cleanly.
-if (isEmbed && crashed(code)) {
-  console.warn("[node-guard] export:embed crashed on exit; rerunning on the warm bundler cache");
-  code = spawnSync(process.execPath, spawnArgs.filter((arg) => arg !== "--reset-cache"), { stdio: "inherit" }).status;
+const spawnArgs = isEmbed
+  ? ["-r", path.join(__dirname, "sync-bundle-write.cjs"), ...childArgs]
+  : childArgs;
+const run = (args) => spawnSync(process.execPath, args, { stdio: "inherit" });
+let result = run(spawnArgs);
+// Metro on Node 24 can crash during teardown. Only a successful retry may recover the build.
+if (isEmbed && (result.status === 3221225477 || result.status === -1073741819)) {
+  console.warn("[node-guard] export:embed crashed; rerunning on the warm bundler cache");
+  result = run(spawnArgs.filter((arg) => arg !== "--reset-cache"));
 }
-if (code === 0) process.exit(0);
-
-function readTail(filePath, bytes = 256) {
-  const fd = fs.openSync(filePath, "r");
-  try {
-    const stat = fs.fstatSync(fd);
-    const len = Math.min(stat.size, bytes);
-    const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, stat.size - len);
-    return buf.toString("utf8").trim();
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function hasZeroByteFile(dirPath) {
-  if (!dirPath || !fs.existsSync(dirPath)) return false;
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      if (hasZeroByteFile(full)) return true;
-    } else if (entry.isFile()) {
-      if (fs.statSync(full).size === 0) return true;
-    }
-  }
-  return false;
-}
-
-// Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing outputs completely.
-if (crashed(code)) {
-  const scriptArg = childArgs[0] || "";
-  const assetDir = childArgs[3] || "";
-  if (scriptArg.includes("createUpdatesResources") && assetDir) {
-    const manifestPath = path.join(assetDir, "app.manifest");
-    try {
-      const stat = fs.statSync(manifestPath);
-      const raw = fs.readFileSync(manifestPath, "utf8");
-      if (stat.mtimeMs >= startMs && raw.length > 100 && JSON.parse(raw)?.id) {
-        process.exit(0);
-      }
-    } catch {}
-  }
-  const bundleIdx = childArgs.indexOf("--bundle-output");
-  if (isEmbed && bundleIdx >= 0 && childArgs[bundleIdx + 1]) {
-    const bundlePath = childArgs[bundleIdx + 1];
-    const mapIdx = childArgs.indexOf("--sourcemap-output");
-    const mapPath = mapIdx >= 0 ? childArgs[mapIdx + 1] : "";
-    const assetsDestIdx = childArgs.indexOf("--assets-dest");
-    const assetsDest = assetsDestIdx >= 0 ? childArgs[assetsDestIdx + 1] : "";
-    try {
-      const bStat = fs.statSync(bundlePath);
-      const bTail = readTail(bundlePath);
-      const bundleComplete =
-        bStat.mtimeMs >= startMs &&
-        bStat.size > 500000 &&
-        (bTail.includes("//# sourceMappingURL=") || bTail.endsWith(");"));
-      const mapOk =
-        !mapPath ||
-        (() => {
-          const mStat = fs.statSync(mapPath);
-          return mStat.mtimeMs >= startMs && mStat.size > 100000 && readTail(mapPath).endsWith("}");
-        })();
-      const assetsOk = !assetsDest || !hasZeroByteFile(assetsDest);
-      if (bundleComplete && mapOk && assetsOk) {
-        process.exit(0);
-      }
-    } catch {}
-  }
-}
-process.exit(typeof code === "number" ? code : 1);
+if (result.error) console.error("[node-guard]", result.error.message);
+if (result.signal) console.error("[node-guard] Node terminated by", result.signal);
+process.exitCode = result.status ?? 1;
 '@
     Set-Content -LiteralPath $NodeExitGuardJs -Value $NodeExitGuardContent -Encoding ASCII
     $NodeExitGuardGroovy = $NodeExitGuardJs.Replace("\", "/")

@@ -54,6 +54,31 @@ const buildSourcemap: boolean | "hidden" =
       ? "hidden"
       : true;
 
+function sharedHeicDecoder(): Plugin {
+  const decoder = "heic-to/csp";
+  const proxyId = "\0shared-heic-decoder";
+  return {
+    name: "shared-heic-decoder",
+    apply: "build",
+    enforce: "pre",
+    resolveId: {
+      filter: { id: /^heic-to\/csp$/ },
+      handler: () => proxyId,
+    },
+    async load(id) {
+      if (id !== proxyId) return;
+      const resolved = await this.resolve(decoder, import.meta.filename, { skipSelf: true });
+      if (!resolved) this.error(`Could not resolve ${decoder}`);
+      // Vite builds workers separately. The standalone ESM decoder can be emitted as the same
+      // hashed asset in both builds, then imported on demand in either browser context.
+      return `import decoderUrl from ${JSON.stringify(`${resolved.id}?url&no-inline`)};
+export async function heicTo(options) {
+  return (await import(/* @vite-ignore */ decoderUrl)).heicTo(options);
+}`;
+    },
+  };
+}
+
 const unitTestProject = {
   extends: true,
   test: {
@@ -339,6 +364,7 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      sharedHeicDecoder(),
       bootModulePreloadPlugin(),
       { name: "stardust:theme-boot", transformIndexHtml: (html) => injectThemeBootData(html) },
       devCompressionPlugin(),
@@ -482,7 +508,7 @@ export default defineConfig(({ command }) => {
         },
       },
     },
-    worker: { format: "es" },
+    worker: { format: "es", plugins: () => [sharedHeicDecoder()] },
     test: {
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },

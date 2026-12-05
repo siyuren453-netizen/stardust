@@ -96,7 +96,17 @@ export default defineConfig({
       sourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
+      // Shared CJS chunks can import main.cjs and run startup again; isolate this leaf by itself.
       outputOptions: { codeSplitting: false },
+      plugins: [
+        {
+          name: "t3code:lazy-mac-snapshot",
+          resolveId: {
+            filter: { id: /^\.\/MacSnapShot\.ts$/ },
+            handler: () => ({ id: "./snapShot/MacSnapShot.cjs", external: true }),
+          },
+        },
+      ],
       entry: ["src/main.ts"],
       clean: true,
       deps: {
@@ -117,6 +127,7 @@ export default defineConfig({
         "src/backend/DesktopBackendRecoveryWorker.ts",
         "src/electron/WindowsForegroundFocusWorker.ts",
         "src/snapShot/GlobalShiftShortcutWorker.ts",
+        "src/snapShot/MacSnapShot.ts",
         "src/snapShot/RegionSnapShotWorker.ts",
         "src/snapShot/SnapShotAccessibilityWorker.ts",
       ],

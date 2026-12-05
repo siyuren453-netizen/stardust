@@ -12,6 +12,7 @@ import desktopConfig from "../vite.config.ts";
 it("keeps lazy Linux imports and worker bundles from executing desktop startup twice", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-bundle-"));
   try {
+    const macCaptureEntry = "src/snapShot/MacSnapShot.ts";
     const workerEntries = [
       "src/backend/DesktopBackendRecoveryWorker.ts",
       "src/electron/WindowsForegroundFocusWorker.ts",
@@ -28,7 +29,9 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
       NodeFSP.writeFile(
         NodePath.join(directory, "src/main.ts"),
         `import { shared } from "./shared.ts";
+import { loadCapture } from "./snapShot/capture.ts";
 process.emit("startup", shared.value);
+process.emit("capture", loadCapture);
 void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
       ),
       NodeFSP.writeFile(
@@ -38,6 +41,14 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
       NodeFSP.writeFile(
         NodePath.join(directory, "src/linux.ts"),
         'import { shared } from "./shared.ts"; export const result = shared.value + 1;',
+      ),
+      NodeFSP.writeFile(
+        NodePath.join(directory, "src/snapShot/capture.ts"),
+        'export const loadCapture = () => import("./MacSnapShot.ts");',
+      ),
+      NodeFSP.writeFile(
+        NodePath.join(directory, macCaptureEntry),
+        'export const result = "mac capture";',
       ),
       ...workerEntries.map((entry) =>
         NodeFSP.writeFile(
@@ -78,6 +89,7 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
     const startups = [];
     const workers = [];
     const ready = Promise.withResolvers();
+    const capture = Promise.withResolvers();
     const load = (filename, cacheModule = true) => {
       const cached = modules.get(filename);
       if (cached) return cached.exports;
@@ -85,23 +97,31 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
       if (cacheModule) modules.set(filename, module);
       const source = sources.get(filename);
       assert.ok(source, `Missing bundle: ${filename}`);
-      NodeVM.runInNewContext(source, {
-        exports: module.exports,
-        module,
-        require: (specifier) => load(NodePath.resolve(NodePath.dirname(filename), specifier)),
-        process: {
-          emit: (event, value) => {
-            if (event === "startup") startups.push(value);
-            if (event === "worker") workers.push(value);
-            if (event === "ready") ready.resolve(value);
+      NodeVM.runInNewContext(
+        source,
+        {
+          exports: module.exports,
+          module,
+          require: (specifier) => load(NodePath.resolve(NodePath.dirname(filename), specifier)),
+          process: {
+            emit: (event, value) => {
+              if (event === "startup") startups.push(value);
+              if (event === "worker") workers.push(value);
+              if (event === "ready") ready.resolve(value);
+              if (event === "capture") capture.resolve(value);
+            },
           },
         },
-      });
+        { filename, importModuleDynamically: NodeVM.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
+      );
       return module.exports;
     };
 
     load(NodePath.join(outputDirectory, "main.cjs"), false);
     assert.equal(await ready.promise, 43);
+    assert.notInclude(sources.get(NodePath.join(outputDirectory, "main.cjs")), "mac capture");
+    const loadCapture = await capture.promise;
+    assert.equal((await loadCapture()).result, "mac capture");
     assert.deepEqual(startups, [42]);
     for (const entry of workerEntries) {
       load(NodePath.join(outputDirectory, entry.replace(/^src\//, "").replace(/\.ts$/, ".cjs")));

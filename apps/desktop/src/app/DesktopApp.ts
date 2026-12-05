@@ -493,6 +493,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
   const ensureWindowsTray = options.trayInstalled ? Effect.succeed(true) : installWindowsTray;
@@ -504,47 +505,48 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
     return;
   }
 
-  yield* snapShot.initialize;
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
-  yield* Effect.forkScoped(
-    (yield* DesktopShellEnvironment.DesktopShellEnvironment).awaitUserShellDiscovery.pipe(
-      Effect.flatMap((found) =>
-        found || environment.platform === "win32"
-          ? installCli
-          : logBootstrapInfo("skipped installing the t3 command without the shell PATH"),
-      ),
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const refreshCli = shellEnvironment.awaitUserShellDiscovery.pipe(
+    Effect.flatMap((found) =>
+      found || environment.platform === "win32"
+        ? installCli
+        : logBootstrapInfo("skipped installing the t3 command without the shell PATH"),
     ),
   );
-
+  const afterFirstReveal = options.startHiddenToTray ? Effect.void : desktopWindow.awaitFirstReveal;
   if (!settings.localEnvironmentEnabled) {
-    // The backend config refreshes the launcher when the local environment runs; an update may move the app.
-    yield* DesktopCliShim.install;
     if (!(yield* Ref.get(state.quitting))) {
       if (!options.startHiddenToTray) {
         yield* desktopWindow.createMainIfBackendReady;
       }
       yield* ensureWindowsTray;
     }
+    // An AppImage update may move the app. Refresh the launcher before accepting its requests.
+    yield* DesktopCliShim.install;
     // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
     yield* startAppActivation;
-    return;
+  } else {
+    const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+    const config = yield* primaryBackend.currentConfig;
+    if (
+      !options.startHiddenToTray &&
+      !environment.isDevelopment &&
+      Option.isSome(config) &&
+      Option.isNone(config.value.preflightFailure)
+    ) {
+      yield* desktopWindow.ensureMain;
+    }
+    yield* ensureWindowsTray;
+    yield* startAppActivation;
+    yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
   }
 
-  const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
-  const config = yield* primaryBackend.currentConfig;
-  if (
-    !options.startHiddenToTray &&
-    !environment.isDevelopment &&
-    Option.isSome(config) &&
-    Option.isNone(config.value.preflightFailure)
-  ) {
-    yield* desktopWindow.ensureMain;
+  for (const task of [snapShot.initialize, refreshCli, linuxUrlHandler.register]) {
+    yield* Effect.forkScoped(afterFirstReveal.pipe(Effect.andThen(task)));
   }
-  yield* ensureWindowsTray;
-  yield* startAppActivation;
-  yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
 });
 
 const startup = Effect.gen(function* () {
@@ -552,7 +554,6 @@ const startup = Effect.gen(function* () {
   const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
   const electronApp = yield* ElectronApp.ElectronApp;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const clerk = yield* DesktopClerk.DesktopClerk;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -641,8 +642,6 @@ const startup = Effect.gen(function* () {
   );
   yield* previewPasskeys.configure;
   yield* applicationMenu.configure;
-  // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
-  yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
   yield* bootstrap(backendStarted, {
     startHiddenToTray,
     trayInstalled: earlyTrayCreated,

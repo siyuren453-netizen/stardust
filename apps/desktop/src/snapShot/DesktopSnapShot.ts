@@ -44,7 +44,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { startGlobalShiftShortcutProcess } from "./GlobalShiftShortcutProcess.ts";
 import { startMacModifierPairShortcutProcess } from "./MacModifierPairShortcutProcess.ts";
 import { activeWindow, type ActiveWindow } from "./ActiveWindow.ts";
-import { captureMacWindowSnapshot, type MacSnapShotSource } from "./MacSnapShot.ts";
+import type { MacSnapShotSource } from "./MacSnapShot.ts";
 import type { LinuxCaptureFeedback, LinuxWindowMetadata } from "./LinuxSnapShot.ts";
 import { niriSocketPath } from "./NiriSnapShot.ts";
 import { CaptureShortcutConfig, niriCaptureConfigPath } from "./CaptureShortcutConfig.ts";
@@ -500,6 +500,7 @@ async function captureSource({
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
+      const { captureMacWindowSnapshot } = await import("./MacSnapShot.ts");
       ({ source, png } = await captureMacWindowSnapshot(
         active,
         imageTempPath,
@@ -1426,12 +1427,14 @@ export const make = Effect.gen(function* () {
               status: "missing",
             });
           yield* Effect.tryPromise({
-            try: () =>
-              captureMacWindowSnapshot(
+            try: async () => {
+              const { captureMacWindowSnapshot } = await import("./MacSnapShot.ts");
+              return captureMacWindowSnapshot(
                 active,
                 path.join(directory, "test.png"),
                 snapShotThumbnailSize(active),
-              ),
+              );
+            },
             catch: (cause) =>
               new DesktopSnapShotSetupError({
                 action,

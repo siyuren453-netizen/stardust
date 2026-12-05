@@ -31,21 +31,21 @@
     "path": "apps/web/src/components/LegacySidebar.tsx",
     "kind": "string",
     "text": "待回答",
-    "count": 3,
+    "count": 2,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
     "path": "apps/web/src/components/LegacySidebar.tsx",
     "kind": "string",
     "text": "待授权",
-    "count": 4,
+    "count": 3,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
     "path": "apps/web/src/components/LegacySidebar.tsx",
     "kind": "string",
     "text": "运行失败",
-    "count": 3,
+    "count": 2,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
@@ -59,34 +59,6 @@
     "path": "apps/web/src/components/TaskInbox.tsx",
     "kind": "string",
     "text": "有新结果",
-    "count": 1,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/ThreadStatusIndicators.tsx",
-    "kind": "string",
-    "text": "有新结果",
-    "count": 1,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/chat/InboxStrip.tsx",
-    "kind": "string",
-    "text": "待授权",
-    "count": 2,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/chat/InboxStrip.tsx",
-    "kind": "string",
-    "text": "有新结果",
-    "count": 1,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/chat/StardustStart.tsx",
-    "kind": "string",
-    "text": "运行失败",
     "count": 1,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
@@ -219,13 +191,6 @@
   {
     "path": "apps/web/src/components/settings/settingsSearch.ts",
     "kind": "string",
-    "text": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский sprache idioma langue 语言 言語 언어 язык",
-    "count": 1,
-    "reason": "Multilingual input keywords for search or classification."
-  },
-  {
-    "path": "apps/web/src/components/settings/settingsSearch.ts",
-    "kind": "string",
     "text": "macOS Mac Apple current standard appearance 界面 风格 苹果 毛玻璃",
     "count": 1,
     "reason": "Multilingual input keywords for search or classification."
@@ -322,53 +287,18 @@
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
-    "path": "apps/web/src/components/sidebar/InboxProgress.tsx",
-    "kind": "string",
-    "text": "待授权",
-    "count": 1,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/sidebar/InboxProgress.tsx",
-    "kind": "string",
-    "text": "运行失败",
-    "count": 2,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
     "path": "apps/web/src/components/sidebar/InboxStatusMark.tsx",
     "kind": "string",
     "text": "有新结果",
-    "count": 2,
+    "count": 1,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
     "path": "apps/web/src/components/sidebar/InboxStatusMark.tsx",
     "kind": "string",
     "text": "运行失败",
-    "count": 2,
+    "count": 1,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-    "kind": "regexp",
-    "text": "/(\\d+) 分钟前$/",
-    "count": 1,
-    "reason": "Parses legacy Chinese compact relative timestamps."
-  },
-  {
-    "path": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-    "kind": "regexp",
-    "text": "/(\\d+) 天前$/",
-    "count": 1,
-    "reason": "Parses legacy Chinese compact relative timestamps."
-  },
-  {
-    "path": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-    "kind": "regexp",
-    "text": "/(\\d+) 小时前$/",
-    "count": 1,
-    "reason": "Parses legacy Chinese compact relative timestamps."
   },
   {
     "path": "apps/web/src/components/sidebar/WorkbenchInbox.tsx",
@@ -382,20 +312,6 @@
     "kind": "string",
     "text": "运行失败",
     "count": 3,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/inboxStrip.ts",
-    "kind": "string",
-    "text": "待验收",
-    "count": 1,
-    "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
-  },
-  {
-    "path": "apps/web/src/inboxStrip.ts",
-    "kind": "string",
-    "text": "有新结果",
-    "count": 1,
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {

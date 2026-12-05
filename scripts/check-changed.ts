@@ -372,6 +372,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     for (const entry of siblings) tests.add(path.join(dir, entry));
   }
   for (const test of docReaderTests(files)) tests.add(test);
+  if (
+    code.length > 0 ||
+    files.includes("oxlint-plugin-t3code/rules/cjk-allowlist.json") ||
+    files.includes("scripts/tech-debt-ratchet-baseline.json")
+  ) {
+    tests.add("scripts/tech-debt-ratchet.test.ts");
+  }
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
