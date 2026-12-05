@@ -307,6 +307,7 @@ export function QueuedRunsControl({
                 {canSendRun(item.freshContext) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
+                      side="bottom"
                       render={<span className="flex shrink-0" />}
                       label={
                         item.serverIndex === 0 && props.steerShortcutLabel
@@ -399,7 +400,7 @@ export function QueuedRunsControl({
                           <PencilIcon />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipPopup>
+                      <TooltipPopup side="bottom">
                         {props.editBlockedReason ??
                           (item.serverIndex === queued.length - 1 && props.editShortcutLabel
                             ? gt("Edit in the composer ({shortcut})", {
@@ -409,6 +410,7 @@ export function QueuedRunsControl({
                       </TooltipPopup>
                     </Tooltip>
                     <SharedTooltipTrigger
+                      side="bottom"
                       render={
                         <Button
                           size="icon-xs"
@@ -621,6 +623,7 @@ function QueuedMessage(props: {
               createdAt={DateTime.formatIso(props.message.createdAt)}
               timestampFormat={props.timestampFormat}
               alwaysVisible
+              tooltipSide="bottom"
             />
           </span>
         ) : null}

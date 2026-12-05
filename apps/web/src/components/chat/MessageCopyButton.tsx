@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { memo, useRef } from "react";
+import { memo, useRef, type ComponentProps } from "react";
 import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -16,6 +16,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   extraFlavors,
   size = "xs",
   variant = "outline",
+  tooltipSide,
   className,
 }: {
   text: string;
@@ -24,6 +25,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   extraFlavors?: Readonly<Record<string, string>>;
   size?: "xs" | "icon-xs";
   variant?: "outline" | "ghost";
+  tooltipSide?: ComponentProps<typeof SharedTooltipTrigger>["side"];
   className?: string;
 }) {
   const gt = useGT();
@@ -37,6 +39,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
 
   return (
     <SharedTooltipTrigger
+      {...(tooltipSide ? { side: tooltipSide } : {})}
       render={
         <Button
           aria-label={label}

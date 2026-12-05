@@ -371,18 +371,20 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               createdAt={row.message.createdAt}
               timestampFormat={ctx.timestampFormat}
               alwaysVisible
+              tooltipSide="bottom"
             />
             <div className="flex items-center gap-0.5">
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
-              <MessageCopyButton text={text} variant="ghost" />
+              <MessageCopyButton text={text} variant="ghost" tooltipSide="bottom" />
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
                   label={gt("Copy prompt link")}
                   icon={LinkIcon}
                   variant="ghost"
+                  tooltipSide="bottom"
                 />
               )}
             </div>
@@ -881,6 +883,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         </InlineButton>
       ) : null}
       <SharedTooltipTrigger
+        side="bottom"
         render={<p className="text-muted-foreground text-xs tabular-nums" />}
         label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
       >
@@ -907,6 +910,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 }
               : {})}
             variant="ghost"
+            tooltipSide="bottom"
           />
         )}
         {promptLink !== null && (
@@ -915,6 +919,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             label={gt("Copy prompt link")}
             icon={LinkIcon}
             variant="ghost"
+            tooltipSide="bottom"
           />
         )}
       </div>
@@ -1209,6 +1214,7 @@ function RevertUserMessageButton({
 
   return (
     <SharedTooltipTrigger
+      side="bottom"
       render={
         <Button
           type="button"
