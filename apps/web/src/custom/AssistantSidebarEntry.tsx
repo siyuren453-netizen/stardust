@@ -12,7 +12,7 @@ import { useEffect, useRef } from "react";
 import { isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { useUiText } from "../i18n/useUiText";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useThreadShells } from "../state/entities";
+import { useQuietThreadShells } from "../state/entities";
 import { threadFamilies } from "../state/threads";
 import { useWorkbenchInboxStore } from "../workbenchInboxStore";
 import { attentionReason } from "../sidebarInboxPresentation";
@@ -305,7 +305,7 @@ function useAssistantSidebarEntryState(enabled: boolean) {
     AuthOrchestrationReadScope,
   );
   const canReadAny = readableIds.size > 0;
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hubStatus = summarizeAssistantHubStatus({
     threads,
@@ -336,25 +336,33 @@ function useAssistantSidebarEntryState(enabled: boolean) {
 
   const activeFamilyRoots =
     enabled && canReadAny ? collectActiveAssistantFamilyRoots(hubStatus) : [];
+  const activeFamilyRootsKey = activeFamilyRoots.map((ref) => scopedThreadKey(ref)).join("|");
   const mounterRef = useRef<IncrementalThreadFamilyMounter | null>(null);
+  const lastSyncedRootsKeyRef = useRef<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- incrementally mounts only newly active assistant thread families and releases idle/removed ones without remounting unchanged families
   useEffect(() => {
     if (!enabled || !canReadAny) {
       mounterRef.current?.dispose();
+      lastSyncedRootsKeyRef.current = null;
+      return;
+    }
+    if (lastSyncedRootsKeyRef.current === activeFamilyRootsKey) {
       return;
     }
     if (mounterRef.current === null) {
       mounterRef.current = createIncrementalThreadFamilyMounter();
     }
     mounterRef.current.sync(activeFamilyRoots);
-  }, [activeFamilyRoots, canReadAny, enabled]);
+    lastSyncedRootsKeyRef.current = activeFamilyRootsKey;
+  }, [activeFamilyRoots, activeFamilyRootsKey, canReadAny, enabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases all incrementally mounted assistant thread families on unmount
   useEffect(() => {
     return () => {
       mounterRef.current?.dispose();
       mounterRef.current = null;
+      lastSyncedRootsKeyRef.current = null;
     };
   }, []);
 

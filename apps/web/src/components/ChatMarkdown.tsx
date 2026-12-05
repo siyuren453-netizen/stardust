@@ -152,7 +152,7 @@ import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
-import { readThreadShell, useProjects } from "../state/entities";
+import { readProjects, readThreadShell, useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
@@ -776,8 +776,6 @@ function useChatMarkdownState(
           revealInFileManager === "files"
         ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
         : revealInFileExplorerLabelForOs(revealInFileManager, messages);
-  const projects = useProjects();
-  const issueProjects = projects.filter((project) => project.environmentId === environmentId);
   // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
   const issueTrackers =
     useEnvironmentQuery(
@@ -953,7 +951,7 @@ function useChatMarkdownState(
     const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
     if (ownMatch !== null) return ownMatch;
     const threadProjectId = threadRef ? readThreadShell(threadRef)?.projectId : undefined;
-    const otherRoots = projects.flatMap((project) =>
+    const otherRoots = readProjects().flatMap((project) =>
       project.environmentId === environmentId &&
       project.id !== threadProjectId &&
       project.workspaceRoot !== cwd
@@ -992,7 +990,7 @@ function useChatMarkdownState(
     const shell = readThreadShell(threadRef);
     const panelRoot =
       shell?.worktreePath ??
-      projects.find(
+      readProjects().find(
         (project) => project.environmentId === environmentId && project.id === shell?.projectId,
       )?.workspaceRoot;
     const openAt = (path: string) =>
@@ -1153,8 +1151,6 @@ function useChatMarkdownState(
     openDeferredMarkdownLink,
     openExternalLinkInPreview,
     openMarkdownMedia,
-    projects,
-    issueProjects,
     issueTrackers,
     linkedThreadPullRequestFor,
     resolveThreadPullRequest,
@@ -1325,8 +1321,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openDeferredMarkdownLink,
       linkTargetPreference,
       openExternalLinkInPreview,
-      projects,
-      issueProjects,
       issueTrackers,
       linkedThreadPullRequestFor,
       resolveThreadPullRequest,
@@ -1336,6 +1330,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       fileLinkChip,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
+    const projects = useProjects();
+    const issueProjects = projects.filter((project) => project.environmentId === environmentId);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;

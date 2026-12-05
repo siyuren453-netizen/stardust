@@ -490,9 +490,21 @@ function SwarmNativeFrame({
       });
     };
     const rootObserver = new MutationObserver(schedule);
-    rootObserver.observe(document.documentElement, { attributes: true });
-    const headObserver = new MutationObserver(schedule);
-    headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-color-scheme", "data-glimmer-skin"],
+    });
+    const headObserver = new MutationObserver((records) => {
+      const hasStylesheetChange = records.some((record) =>
+        [...record.addedNodes, ...record.removedNodes].some(
+          (node) =>
+            node instanceof HTMLStyleElement ||
+            (node instanceof HTMLLinkElement && node.rel === "stylesheet"),
+        ),
+      );
+      if (hasStylesheetChange) schedule();
+    });
+    headObserver.observe(document.head, { childList: true });
     iframe.addEventListener("load", post);
     return () => {
       if (frameId !== undefined) window.cancelAnimationFrame(frameId);

@@ -1383,7 +1383,8 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 }, arePanoramicOverviewContentPropsEqual);
 
 export function PanoramicOverviewPage() {
-  const threads = useThreadShells();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const threads = useThreadShells(!keepAliveHidden);
   const { targets } = useMultiHostEnvironments();
   const providers = useEnvironmentProviders();
   const entries = deriveProviderEntriesByEnvironment(providers);
@@ -1398,7 +1399,7 @@ export function PanoramicOverviewPage() {
 
 export function PanoramicFlowView() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
-  const liveThreads = useThreadShells();
+  const liveThreads = useThreadShells(!keepAliveHidden);
   const projects = useProjects();
   const { targets: multiHostTargets, isMultiHost, labelById } = useMultiHostEnvironments();
   const providersByEnvironment = useEnvironmentProviders();

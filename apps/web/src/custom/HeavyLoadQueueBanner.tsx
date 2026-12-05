@@ -7,8 +7,9 @@ import {
 } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
 import { ClockIcon, FlameIcon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import { isChineseLocale } from "../i18n/customLocale";
 import { cn } from "../lib/utils";
@@ -137,15 +138,17 @@ export function HeavyLoadQueueBanner({
     });
   }, [environmentId, subscriptionKey]);
 
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const snapshot =
     subscriptionKey !== null && snapshotState.key === subscriptionKey
       ? snapshotState.snapshot
       : EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT;
   const queuedEntry = snapshot.enabled ? findQueuedEntryForThread(snapshot, threadId) : null;
+  const hasQueuedEntry = queuedEntry !== null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the live elapsed wait timer only while the active thread is queued
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the live elapsed wait timer only while the active thread is queued and visible
   useEffect(() => {
-    if (!snapshot.enabled || queuedEntry === null) return;
+    if (!snapshot.enabled || !hasQueuedEntry || keepAliveHidden) return;
     let timer: number | null = null;
     const stopTimer = () => {
       if (timer !== null) {
@@ -172,7 +175,7 @@ export function HeavyLoadQueueBanner({
       stopTimer();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [queuedEntry, snapshot.enabled]);
+  }, [hasQueuedEntry, keepAliveHidden, snapshot.enabled]);
 
   if (!snapshot.enabled || queuedEntry === null) {
     return null;

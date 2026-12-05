@@ -644,7 +644,7 @@ function emitChange(): void {
 function commitState(next: SplitWorkbenchState): SplitWorkbenchState {
   const normalized = normalizeState(next);
   const serialized = JSON.stringify(normalized);
-  if (cachedState !== null && serialized === JSON.stringify(cachedState)) {
+  if (cachedState !== null && serialized === cachedStorageRaw) {
     return cachedState;
   }
   cachedState = normalized;

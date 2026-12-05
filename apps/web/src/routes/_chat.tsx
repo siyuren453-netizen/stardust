@@ -2,7 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
-import { type CSSProperties, memo, startTransition, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  Suspense,
+  lazy,
+  memo,
+  startTransition,
+  useEffect,
+  useState,
+} from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -16,17 +24,29 @@ import {
   threadRouteTargetKey,
 } from "../components/chat/threadKeepAlive";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { AssistantHubPage } from "../custom/AssistantHubPage";
-import { FileTransferPage } from "../custom/FileTransferPage";
-import { PanoramicFlowView, PanoramicOverviewPage } from "../custom/PanoramicOverviewPage";
 import { SplitWorkbenchHost } from "../custom/SplitWorkbenchHost";
-import { SystemMetricsPage } from "../custom/SystemMetricsPage";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readThreadShells } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+
+const AssistantHubPage = lazy(() =>
+  import("../custom/AssistantHubPage").then((mod) => ({ default: mod.AssistantHubPage })),
+);
+const FileTransferPage = lazy(() =>
+  import("../custom/FileTransferPage").then((mod) => ({ default: mod.FileTransferPage })),
+);
+const PanoramicOverviewPage = lazy(() =>
+  import("../custom/PanoramicOverviewPage").then((mod) => ({ default: mod.PanoramicOverviewPage })),
+);
+const PanoramicFlowView = lazy(() =>
+  import("../custom/PanoramicOverviewPage").then((mod) => ({ default: mod.PanoramicFlowView })),
+);
+const SystemMetricsPage = lazy(() =>
+  import("../custom/SystemMetricsPage").then((mod) => ({ default: mod.SystemMetricsPage })),
+);
 
 // Isolate parked keep-alive layers from layout/paint propagation while keeping style recalculation
 // active so Electron's compositor immediately clears `-webkit-app-region: drag` rectangles on park.
@@ -106,17 +126,19 @@ const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
       <KeepAliveHiddenContext value={hidden}>
         <BackgroundThreadContext value={background}>
           <HiddenThreadContext value={background}>
-            {pageKey === "overview" ? (
-              <PanoramicOverviewPage />
-            ) : pageKey === "board" ? (
-              <PanoramicFlowView />
-            ) : pageKey === "bots" ? (
-              <AssistantHubPage />
-            ) : pageKey === "transfer" ? (
-              <FileTransferPage />
-            ) : (
-              <SystemMetricsPage />
-            )}
+            <Suspense fallback={null}>
+              {pageKey === "overview" ? (
+                <PanoramicOverviewPage />
+              ) : pageKey === "board" ? (
+                <PanoramicFlowView />
+              ) : pageKey === "bots" ? (
+                <AssistantHubPage />
+              ) : pageKey === "transfer" ? (
+                <FileTransferPage />
+              ) : (
+                <SystemMetricsPage />
+              )}
+            </Suspense>
           </HiddenThreadContext>
         </BackgroundThreadContext>
       </KeepAliveHiddenContext>

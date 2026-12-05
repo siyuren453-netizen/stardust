@@ -13,7 +13,8 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { BotIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { use, useState } from "react";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { AgentStatusMark } from "../components/shell/AgentStatusMark";
 import { PageTopBar } from "../components/shell/PageTopBar";
@@ -58,8 +59,9 @@ function OverviewTaskRow({
   const text = useUiText();
   const { t } = useOverviewText();
   const navigate = useNavigate();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const ref = scopeThreadRef(thread.environmentId, thread.id);
-  const needsDetail = thread.hasPendingApprovals || status.column === "error";
+  const needsDetail = !keepAliveHidden && (thread.hasPendingApprovals || status.column === "error");
   const projection = useThreadProjection(needsDetail ? ref : null)?.projection;
   const approval =
     projection && thread.hasPendingApprovals

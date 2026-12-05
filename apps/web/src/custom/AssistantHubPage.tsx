@@ -1406,7 +1406,7 @@ export function AssistantHubRouteContent({ secondary }: { secondary?: boolean | 
     setRememberedSearch(liveSearch);
   }
   const search = liveSearch ?? rememberedSearch;
-  const threads = useThreadShells();
+  const threads = useThreadShells(!keepAliveHidden);
   const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   return (

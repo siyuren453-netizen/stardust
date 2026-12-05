@@ -1,12 +1,17 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 
 import type { uiText } from "../i18n";
+import { subscribeAtomChanges } from "../rpc/atomRegistry";
+import { environmentSession, sessionHasScope } from "../state/session";
 import { fetchWebCustomApi } from "./customHttpClient";
 import { parseHeavyLoadQueueSseFrames } from "./heavyLoadQueueClient";
 
 const API_BASE = "/api/custom/peer-dispatch";
 const INITIAL_RETRY_MS = 1_500;
 const MAX_RETRY_MS = 30_000;
+const AUTH_RETRY_INITIAL_MS = 2_000;
+const AUTH_RETRY_MAX_MS = 60_000;
+const RECOVERY_DEBOUNCE_MS = 250;
 
 export interface ActivePeerWait {
   readonly taskId: string;
@@ -87,6 +92,20 @@ function createSubscription(environmentId: EnvironmentId) {
   let latest: { snapshot: PeerWaitsSnapshot; receivedAtMs: number } | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelayMs = INITIAL_RETRY_MS;
+  let connecting = false;
+  let endpointMissing = false;
+  let authBlocked = false;
+  let authFailureCount = 0;
+  let lastAuthFailureAtMs: number | null = null;
+
+  const scheduleReconnect = (delayMs: number) => {
+    if (signal.aborted || endpointMissing || connecting) return;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void connect();
+    }, delayMs);
+  };
 
   const publish = (snapshot: PeerWaitsSnapshot) => {
     if (signal.aborted || (latest && snapshot.serverNowMs < latest.snapshot.serverNowMs)) return;
@@ -116,6 +135,9 @@ function createSubscription(environmentId: EnvironmentId) {
           const snapshot = parseSnapshot(payload);
           if (!snapshot) continue;
           retryDelayMs = INITIAL_RETRY_MS;
+          authBlocked = false;
+          authFailureCount = 0;
+          lastAuthFailureAtMs = null;
           publish(snapshot);
         }
       }
@@ -125,6 +147,8 @@ function createSubscription(environmentId: EnvironmentId) {
   };
 
   const connect = async () => {
+    if (signal.aborted || endpointMissing || connecting) return;
+    connecting = true;
     try {
       const response = await fetchWebCustomApi(`${API_BASE}/events`, {
         environmentId,
@@ -132,34 +156,54 @@ function createSubscription(environmentId: EnvironmentId) {
         signal,
       });
       if (response.ok && response.body && !signal.aborted) {
+        authBlocked = false;
+        authFailureCount = 0;
+        lastAuthFailureAtMs = null;
         await readEvents(response.body);
       } else {
         void response.body?.cancel().catch(() => undefined);
-        if ([401, 403, 404].includes(response.status)) return;
+        if (response.status === 404) {
+          endpointMissing = true;
+          return;
+        }
+        if (response.status === 401 || response.status === 403) {
+          authBlocked = true;
+          authFailureCount += 1;
+          lastAuthFailureAtMs = Date.now();
+          return;
+        }
       }
     } catch {
       // A transient network or framing error can be recovered with a new full snapshot.
+    } finally {
+      connecting = false;
     }
-    if (signal.aborted) return;
-    retryTimer = setTimeout(() => void connect(), retryDelayMs);
+    if (signal.aborted || endpointMissing || authBlocked) return;
+    const delay = retryDelayMs;
     retryDelayMs = Math.min(MAX_RETRY_MS, retryDelayMs * 2);
+    scheduleReconnect(delay);
   };
 
+  const unsubscribeSession = subscribeAtomChanges(
+    environmentSession.sessionStateAtom(environmentId),
+    (session) => {
+      if (signal.aborted || endpointMissing || !authBlocked) return;
+      if (!sessionHasScope(session, AuthOrchestrationReadScope)) return;
+      const backoffMs = Math.min(
+        AUTH_RETRY_MAX_MS,
+        AUTH_RETRY_INITIAL_MS * 2 ** Math.max(0, authFailureCount - 1),
+      );
+      const elapsedMs = lastAuthFailureAtMs === null ? backoffMs : Date.now() - lastAuthFailureAtMs;
+      const delayMs =
+        authFailureCount === 1
+          ? RECOVERY_DEBOUNCE_MS
+          : Math.max(RECOVERY_DEBOUNCE_MS, backoffMs - elapsedMs);
+      authBlocked = false;
+      scheduleReconnect(delayMs);
+    },
+  );
+
   const start = () => {
-    void fetchWebCustomApi(`${API_BASE}/waits`, {
-      environmentId,
-      headers: { Accept: "application/json" },
-      signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          void response.body?.cancel().catch(() => undefined);
-          return;
-        }
-        const snapshot = parseSnapshot(await response.json());
-        if (snapshot && latest === null) publish(snapshot);
-      })
-      .catch(() => undefined);
     void connect();
   };
 
@@ -171,6 +215,7 @@ function createSubscription(environmentId: EnvironmentId) {
     stop: () => {
       controller.abort();
       clearTimeout(retryTimer);
+      unsubscribeSession();
     },
   };
 }

@@ -1,13 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { useUiText } from "~/i18n/useUiText";
-import LegacyThreadSidebar from "./LegacySidebar";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useWorkbenchMode } from "../workbenchMode";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
@@ -53,8 +54,10 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import ThreadSidebar from "./Sidebar";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
+
+const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
+const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
@@ -712,11 +715,13 @@ export function AppSidebarLayout({
               <div className="shell-sidebar-body">
                 <div className="shell-sidebar-column">
                   <ShellSecondaryNav pathname={pathname}>
-                    {customSidebar && workbenchMode !== "full" ? (
-                      <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                    ) : (
-                      <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                    )}
+                    <Suspense fallback={null}>
+                      {customSidebar && workbenchMode !== "full" ? (
+                        <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+                      ) : (
+                        <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                      )}
+                    </Suspense>
                   </ShellSecondaryNav>
                 </div>
               </div>

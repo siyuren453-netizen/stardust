@@ -10,7 +10,7 @@ import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { setSidebarGrouping } from "../sidebarProjectFirst";
-import { useProjects, useThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
@@ -116,7 +116,7 @@ describe("LegacySidebar empty project row alignment", () => {
       });
 
       vi.mocked(useProjects).mockReturnValue([filledProject, emptyProject]);
-      vi.mocked(useThreadShells).mockReturnValue([activeThread]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
       vi.mocked(usePrimaryEnvironmentId).mockReturnValue(envId);
       vi.mocked(useEnvironments).mockReturnValue({
         isReady: true,

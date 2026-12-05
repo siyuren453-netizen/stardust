@@ -1,9 +1,24 @@
-import type { ReactNode } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { useUiText } from "../../i18n/useUiText";
-import { SettingsSidebarNav } from "../settings/SettingsSidebarNav";
-import { AssistantSecondaryNav } from "./secondary/AssistantSecondaryNav";
-import { ScheduleSecondaryNav } from "./secondary/ScheduleSecondaryNav";
-import { TransferSecondaryNav } from "./secondary/TransferSecondaryNav";
+
+const SettingsSidebarNav = lazy(() =>
+  import("../settings/SettingsSidebarNav").then((mod) => ({ default: mod.SettingsSidebarNav })),
+);
+const AssistantSecondaryNav = lazy(() =>
+  import("./secondary/AssistantSecondaryNav").then((mod) => ({
+    default: mod.AssistantSecondaryNav,
+  })),
+);
+const ScheduleSecondaryNav = lazy(() =>
+  import("./secondary/ScheduleSecondaryNav").then((mod) => ({
+    default: mod.ScheduleSecondaryNav,
+  })),
+);
+const TransferSecondaryNav = lazy(() =>
+  import("./secondary/TransferSecondaryNav").then((mod) => ({
+    default: mod.TransferSecondaryNav,
+  })),
+);
 
 function SecondarySection({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -42,24 +57,36 @@ export function ShellSecondaryNav({
 }) {
   const text = useUiText();
   if (isAssistantPage(pathname)) {
-    return <AssistantSecondaryNav />;
+    return (
+      <Suspense fallback={null}>
+        <AssistantSecondaryNav />
+      </Suspense>
+    );
   }
   if (pathname === "/schedule") {
     return (
       <SecondarySection title={text("Schedule groups")}>
-        <ScheduleSecondaryNav />
+        <Suspense fallback={null}>
+          <ScheduleSecondaryNav />
+        </Suspense>
       </SecondarySection>
     );
   }
   if (pathname === "/transfer") {
     return (
       <SecondarySection title={text("Quick locations")}>
-        <TransferSecondaryNav />
+        <Suspense fallback={null}>
+          <TransferSecondaryNav />
+        </Suspense>
       </SecondarySection>
     );
   }
   if (isSettingsListPage(pathname)) {
-    return <SettingsSidebarNav pathname={pathname} />;
+    return (
+      <Suspense fallback={null}>
+        <SettingsSidebarNav pathname={pathname} />
+      </Suspense>
+    );
   }
   return children;
 }

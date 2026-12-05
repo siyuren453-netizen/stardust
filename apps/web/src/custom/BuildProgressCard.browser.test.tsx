@@ -85,6 +85,9 @@ function setup(
         new ReadableStream<Uint8Array>({
           start(controller) {
             stream = controller;
+            controller.enqueue(
+              new TextEncoder().encode(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`),
+            );
             options?.signal?.addEventListener("abort", () => controller.close(), { once: true });
           },
         }),
@@ -301,9 +304,21 @@ describe("BuildProgressCard", () => {
           });
         }
         if (path === `${API_BASE}/events`) {
+          const initialPayload = {
+            jobs: [hostJob],
+            history: [],
+            historyAvgDurationMs: {},
+            serverNowMs: SERVER_NOW_MS,
+            updatedAt: new Date(SERVER_NOW_MS).toISOString(),
+          };
           return new Response(
             new ReadableStream<Uint8Array>({
               start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    `event: snapshot\ndata: ${JSON.stringify(initialPayload)}\n\n`,
+                  ),
+                );
                 options?.signal?.addEventListener("abort", () => controller.close(), {
                   once: true,
                 });

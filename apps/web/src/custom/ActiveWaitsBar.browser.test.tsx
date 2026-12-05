@@ -79,6 +79,9 @@ function setup(initialWaits: readonly ActivePeerWait[] = []) {
         new ReadableStream<Uint8Array>({
           start(controller) {
             stream = controller;
+            controller.enqueue(
+              new TextEncoder().encode(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`),
+            );
             options?.signal?.addEventListener("abort", () => controller.close(), { once: true });
           },
         }),
@@ -260,9 +263,19 @@ describe("ActiveWaitsBar", () => {
           });
         }
         if (path === `${API_BASE}/events`) {
+          const initialPayload = {
+            waits: [item],
+            serverNowMs: SERVER_NOW_MS,
+            updatedAt: new Date(SERVER_NOW_MS).toISOString(),
+          };
           return new Response(
             new ReadableStream<Uint8Array>({
               start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    `event: snapshot\ndata: ${JSON.stringify(initialPayload)}\n\n`,
+                  ),
+                );
                 options?.signal?.addEventListener("abort", () => controller.close(), {
                   once: true,
                 });

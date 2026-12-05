@@ -14,9 +14,10 @@ import {
   UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { ProjectFavicon } from "../components/ProjectFavicon";
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import {
   AgentStatusMark,
@@ -167,15 +168,16 @@ function RunningElapsedText({
   readonly fallbackLabel: string;
   readonly className?: string | undefined;
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
   const hasValidStart = Number.isFinite(startedMs);
   const [tickNowMs, setTickNowMs] = useState<number>(() => Math.max(Date.now(), fallbackNowMs));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Share one visibility-aware 1s clock across all running cards and pause when hidden.
   useEffect(() => {
-    if (!hasValidStart) return;
+    if (!hasValidStart || keepAliveHidden) return;
     return subscribeSharedSecondTick(setTickNowMs);
-  }, [hasValidStart]);
+  }, [hasValidStart, keepAliveHidden]);
 
   if (!hasValidStart) {
     return (

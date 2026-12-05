@@ -144,15 +144,7 @@ function FileTransferHostPage({
   });
   const actions = useFileTransferHostActions(data);
   const root = data.hostRoots.find((entry) => entry.id === place);
-  const shortcutPath =
-    root?.path ??
-    (place === "releases"
-      ? "D:/ai/releases"
-      : place === "mobile-releases"
-        ? "D:/ai/mobile-releases"
-        : place === "workspace"
-          ? "D:/ai"
-          : undefined);
+  const shortcutPath = root?.path;
   const { navigateHostDirectory } = data;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the selected file location when its host roots arrive.
   useEffect(() => {

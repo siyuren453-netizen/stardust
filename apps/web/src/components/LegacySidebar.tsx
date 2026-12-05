@@ -141,7 +141,7 @@ import {
   readThreadShell,
   readProjects,
   useProjects,
-  useThreadShells,
+  useQuietThreadShells,
   waitForProjectRemoval,
 } from "../state/entities";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -4221,7 +4221,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     groups,
   } = useSidebarCategories();
   const { activeOnlyFilter } = usePersonalPreferences();
-  const liveSidebarThreads = useThreadShells();
+  const liveSidebarThreads = useQuietThreadShells();
   const archiveEnvironmentIds = (() => [
     ...new Set(liveSidebarThreads.map((thread) => thread.environmentId)),
   ])();

@@ -4,15 +4,10 @@ import { FileTransferPage } from "../custom/FileTransferPage";
 
 export const Route = createFileRoute("/_chat/transfer")({
   validateSearch: (raw: Record<string, unknown>): { place?: string | undefined } => {
-    const place = [
-      "computer",
-      "releases",
-      "mobile-releases",
-      "downloads",
-      "documents",
-      "workspace",
-    ].find((place) => place === raw.place);
-    return place ? { place } : {};
+    const candidate = typeof raw.place === "string" ? raw.place.trim() : "";
+    return candidate.length > 0 && candidate.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(candidate)
+      ? { place: candidate }
+      : {};
   },
   component: FileTransferPage,
 });

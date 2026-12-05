@@ -599,7 +599,9 @@
       const systemLanguage =
         window.desktopBridge?.getPreferredSystemLanguages?.()[0] ?? navigator.language;
       const selectedLanguage = language && language !== "system" ? language : systemLanguage;
-      document.title = /^zh(?:[-_]|$)/i.test(selectedLanguage) ? "微光" : "Glimmer";
+      const isChinese = /^zh(?:[-_]|$)/i.test(selectedLanguage);
+      window.__glimmerIsChinese = isChinese;
+      document.title = isChinese ? "微光" : "Glimmer";
     </script>
   </head>
   <body>
@@ -621,7 +623,9 @@
           try {
             const progress = await readMigrationProgress();
             migrationLabel.textContent = progress
-              ? `Upgrading database (${progress.current} of ${progress.total})`
+              ? window.__glimmerIsChinese
+                ? `正在升级数据库（${progress.current}/${progress.total}）`
+                : `Upgrading database (${progress.current} of ${progress.total})`
               : "";
           } catch {
             migrationLabel.textContent = "";
