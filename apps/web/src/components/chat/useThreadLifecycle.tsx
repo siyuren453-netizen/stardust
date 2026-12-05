@@ -77,6 +77,7 @@ import {
   goalNowItem,
   runStopNowItem,
 } from "./ThreadActivityBanners";
+import { filterNonSubagentBackgroundTasks } from "./threadSubagentRows";
 import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
@@ -633,12 +634,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           onForceStop: () => void forceStop.forceStopThread(activeThread.id, runStop.runId),
         })
       : null;
+  const nonSubagentBackgroundTasks = filterNonSubagentBackgroundTasks(activeBackgroundTasks);
   const backgroundWorkNow = activeThread
     ? backgroundWorkNowItem(
         {
           environmentId,
           threadId: activeThread.id,
-          tasks: activeBackgroundTasks,
+          tasks: nonSubagentBackgroundTasks,
           turnItems,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
@@ -759,9 +761,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     workNow: runStop?.state === "stopping" ? runStopNow : backgroundWorkNow,
     childInputNow,
     goalNow,
+    handleStopBackgroundWorkStable,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
     isRestoringThreadBranch,
+    isStoppingBackgroundWork,
     onOpenRelatedThread,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,

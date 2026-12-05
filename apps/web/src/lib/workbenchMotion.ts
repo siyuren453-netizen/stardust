@@ -19,8 +19,6 @@ export const MOTION = {
   pop: 240,
 } as const;
 
-export const workbenchEase = MOTION.ease.standard;
-
 /** One finite DOM animation; preference changes and unmounts cancel it. */
 export function animateWorkbenchOnce(
   element: Element,

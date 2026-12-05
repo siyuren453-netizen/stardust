@@ -152,7 +152,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
+import { ThreadSubagentsBar } from "./chat/ThreadSubagentsBar";
 import { ThreadSubagentsPopover } from "./chat/ThreadSubagentsPopover";
+import { selectEligibleThreadSubagents } from "./chat/threadSubagentRows";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -2739,6 +2741,9 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
+  // A waiting run is checkpoint drain; Stop there reaches its background work.
+  const backgroundWorkRunIsLive =
+    (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting";
   const {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
@@ -2746,9 +2751,11 @@ export default function ChatView(props: ChatViewProps) {
     workNow,
     childInputNow,
     goalNow,
+    handleStopBackgroundWorkStable,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
     isRestoringThreadBranch,
+    isStoppingBackgroundWork,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
@@ -2773,8 +2780,7 @@ export default function ChatView(props: ChatViewProps) {
     serverConfig,
     runtimeMode,
     isWorking,
-    // A waiting run is checkpoint drain; Stop there reaches its background work.
-    runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
+    runIsLive: backgroundWorkRunIsLive,
     pendingBackgroundTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
@@ -4307,11 +4313,14 @@ export default function ChatView(props: ChatViewProps) {
                 !isMobile &&
                 isServerThread &&
                 serverProjection &&
-                serverProjection.subagents.length > 0 ? (
+                selectEligibleThreadSubagents(serverProjection.subagents, serverProjection.runs)
+                  .length > 0 ? (
                   <ThreadSubagentsPopover
                     environmentId={activeThread.environmentId}
                     threadId={activeThread.id}
                     subagents={serverProjection.subagents}
+                    runs={serverProjection.runs}
+                    turnItems={serverProjection.turnItems}
                     onOpenThread={onOpenRelatedThreadStable}
                   />
                 ) : undefined
@@ -4671,6 +4680,26 @@ export default function ChatView(props: ChatViewProps) {
                           >
                             {taskTrail}
                           </ComposerFloatAnchor>
+                        </div>
+                      ) : null}
+                      {!isDraftHeroState &&
+                      isServerThread &&
+                      serverProjection &&
+                      !pendingSendFeedback ? (
+                        <div inert={queuedRunEdit.isSaving}>
+                          <ThreadSubagentsBar
+                            environmentId={activeThread.environmentId}
+                            threadId={activeThread.id}
+                            subagents={serverProjection.subagents}
+                            runs={serverProjection.runs}
+                            turnItems={serverProjection.turnItems}
+                            pendingBackgroundTasks={pendingBackgroundTasks}
+                            runIsLive={backgroundWorkRunIsLive}
+                            canOperateThread={canOperateThread}
+                            isStoppingBackgroundWork={isStoppingBackgroundWork}
+                            onStopBackgroundWork={handleStopBackgroundWorkStable}
+                            onOpenThread={onOpenRelatedThreadStable}
+                          />
                         </div>
                       ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -5047,14 +5076,6 @@ export default function ChatView(props: ChatViewProps) {
                       if (inserted) scheduleComposerFocusStable();
                       return inserted;
                     },
-                  }}
-                  onAttachArtifactFiles={(files) => {
-                    if (currentRouteThreadKeyRef.current !== routeThreadKey)
-                      throw new Error(
-                        uiText("Return to the original conversation to reattach the file."),
-                      );
-                    composerRef.current?.addDroppedFiles(files);
-                    scheduleComposerFocusStable();
                   }}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}

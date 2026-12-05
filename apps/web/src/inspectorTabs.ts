@@ -1,24 +1,23 @@
 import { useSyncExternalStore } from "react";
 
-export type InspectorTab = "artifacts" | "history" | "subtasks" | "project";
-const INSPECTOR_TABS: readonly InspectorTab[] = ["artifacts", "history", "subtasks", "project"];
+export type InspectorTab = "project" | "subtasks" | "history";
+const INSPECTOR_TABS: readonly InspectorTab[] = ["project", "subtasks", "history"];
 export const INSPECTOR_TAB_STORAGE_KEY = "t3code:inspector-tab:v1";
 
 export function parseInspectorTab(raw: string | null): InspectorTab | null {
-  if (raw === "run") return "artifacts";
   return INSPECTOR_TABS.find((tab) => tab === raw) ?? null;
 }
 
-/** The remembered tab, or the first one this thread actually has (drafts have no history or artifacts). */
+/** The remembered tab, or project (else the first available) when absent or retired (e.g. `artifacts`). */
 export function resolveInspectorTab(
   stored: InspectorTab | null,
   available: readonly InspectorTab[],
 ): InspectorTab {
   return stored && available.includes(stored)
     ? stored
-    : available.includes("artifacts")
-      ? "artifacts"
-      : (available[0] ?? "artifacts");
+    : available.includes("project")
+      ? "project"
+      : (available[0] ?? "project");
 }
 
 const listeners = new Set<() => void>();
