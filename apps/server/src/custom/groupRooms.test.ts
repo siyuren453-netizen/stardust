@@ -93,6 +93,10 @@ it.effect("keeps route-specific auth responses and returns only public diagnosti
     expect(invalid.status).toBe(401);
     expect(invalid.headers.get("x-dpop-failure-reason")).toBe("replay");
     expect(invalid.headers.get("x-trace-id")).toBeTruthy();
+    expect(yield* Effect.promise(() => invalid.clone().json())).toMatchObject({
+      traceId: invalid.headers.get("x-trace-id"),
+      dpopFailureReason: "replay",
+    });
     expect(
       JSON.stringify([...invalid.headers]) + (yield* Effect.promise(() => invalid.text())),
     ).not.toContain("private-test-diagnostic");
@@ -122,7 +126,12 @@ it.effect("validates room shape, count, version and the 1 MiB JSON limit before 
       ].map((room) => ({ rooms: [room] })),
       ...[-1, 1.5, null, "1"].map((expectedVersion) => ({ expectedVersion, rooms })),
     ]) {
-      expect((yield* send("PUT", "write", invalid)).status).toBe(400);
+      const response = yield* send("PUT", "write", invalid);
+      expect(response.status).toBe(400);
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({
+        error: expect.any(String),
+        traceId: expect.any(String),
+      });
     }
     expect(
       (yield* send("PUT", "write", { rooms: [{ ...rooms[0], text: "x".repeat(1024 * 1024) }] }))

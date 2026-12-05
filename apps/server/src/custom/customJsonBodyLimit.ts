@@ -1,3 +1,4 @@
+import { withJsonDiagnostics } from "../httpJsonDiagnostics.ts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -31,7 +32,12 @@ export const layer = HttpRouter.middleware((handle) =>
       return yield* handle;
     }
     const path = Option.getOrUndefined(requestUrl(request))?.pathname.replace(/\/+$/u, "") ?? "";
-    if (largeBodyRoutes.has(path)) return yield* handle;
+    if (
+      largeBodyRoutes.has(path) ||
+      (request.method === "PUT" &&
+        /^\/api\/custom\/file-transfer\/upload\/[^/]+\/chunk$/u.test(path))
+    )
+      return yield* handle;
 
     const limit = bodyLimits.get(path) ?? API_MAX_BODY_BYTES;
     const tooLarge = () =>
@@ -50,8 +56,21 @@ export const layer = HttpRouter.middleware((handle) =>
       const { reason } = read.failure;
       return reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
         ? tooLarge()
-        : HttpServerResponse.empty({ status: 400 });
+        : HttpServerResponse.jsonUnsafe(
+            { ok: false, error: "无法读取请求内容。" },
+            { status: 400 },
+          );
     }
     return yield* handle;
-  }),
+  }).pipe(
+    Effect.filterOrElse(
+      (response) => ![400, 401, 403].includes(response.status),
+      (response) =>
+        Effect.currentParentSpan.pipe(
+          Effect.map((span) => span.traceId),
+          Effect.orElseSucceed(() => "unavailable"),
+          Effect.map((traceId) => withJsonDiagnostics(response, traceId)),
+        ),
+    ),
+  ),
 ).layer;

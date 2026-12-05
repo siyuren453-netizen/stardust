@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - bounded read-only discovery of Antigravity profile directories for live Swarm member sync.
+import * as Input from "./customInput.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -23,6 +24,10 @@ export const SUBAGENT_STATUSES_PATH = "/api/custom/subagent-statuses";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
+const validStatusQuery = Input.queryValidator({
+  rootThreadId: Input.optionalString(256),
+  limit: Input.queryInteger(1, MAX_LIMIT),
+});
 const MAX_ANTIGRAVITY_PROFILES = 64;
 const ACTIVE_SUBAGENT_STATUSES = new Set(["pending", "starting", "running", "waiting"]);
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
@@ -170,6 +175,7 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
         yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://127.0.0.1");
+        if (!validStatusQuery(url.searchParams)) return Input.invalidQuery();
         const rootThreadId = readOptionalString(url.searchParams.get("rootThreadId"));
         const limit = clampLimit(url.searchParams.get("limit"));
         const nowMs = yield* Clock.currentTimeMillis;

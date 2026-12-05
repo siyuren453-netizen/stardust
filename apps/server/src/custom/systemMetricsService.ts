@@ -12,6 +12,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 export const SYSTEM_METRICS_SAMPLE_INTERVAL_MS = 2_000;
@@ -1794,6 +1795,7 @@ function notifyMetricsListenerSafely(
 export class SystemMetricsService extends Context.Service<
   SystemMetricsService,
   {
+    readonly summaries: Stream.Stream<SystemMetricsPayload>;
     readonly getMetrics: (options?: {
       readonly forceRefresh?: boolean | undefined;
       readonly summary?: boolean | undefined;
@@ -2451,7 +2453,12 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     },
   );
 
+  const summaries = yield* Stream.tick("15 seconds").pipe(
+    Stream.mapEffect(() => getMetrics({ summary: true })),
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
   return SystemMetricsService.of({
+    summaries,
     getMetrics,
     subscribe,
     getRuntimeState,

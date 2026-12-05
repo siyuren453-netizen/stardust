@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,7 +9,7 @@ import { authenticateRawRouteWithScope } from "../http.ts";
 import * as GroupRooms from "./groupRoomsService.ts";
 
 const base = "/api/custom/group-rooms";
-const isUpdate = Schema.is(GroupRooms.Update);
+const decodeUpdate = Schema.decodeUnknownOption(GroupRooms.Update);
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
 const errors = {
@@ -39,8 +40,12 @@ export const layer = Layer.mergeAll(
     Effect.gen(function* () {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      if (!isUpdate(body)) {
+      const body = yield* request.json.pipe(
+        Effect.map(decodeUpdate),
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      );
+      if (!body) {
         return json({ ok: false, errorCode: "invalid_request", error: "群聊数据格式有误。" }, 400);
       }
       const service = yield* GroupRooms.GroupRoomsService;

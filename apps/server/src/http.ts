@@ -1,3 +1,4 @@
+import { withJsonDiagnostics } from "./httpJsonDiagnostics.ts";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -398,14 +399,25 @@ export const authenticateRawRouteWithScope =
       )
         return Effect.void;
       // Custom routes keep their own error bodies. Attach only public, typed diagnostics.
-      return HttpEffect.appendPreResponseHandler((_request, response) =>
+      return HttpEffect.appendPreResponseHandler((request, response) =>
         Effect.succeed(
-          HttpServerResponse.setHeaders(response, {
-            "x-trace-id": error.traceId,
-            ...(error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason
-              ? { "x-dpop-failure-reason": error.dpopFailureReason }
-              : {}),
-          }),
+          HttpServerResponse.setHeaders(
+            Option.getOrUndefined(requestUrl(request))?.pathname.startsWith("/api/custom/")
+              ? withJsonDiagnostics(
+                  response,
+                  error.traceId,
+                  error._tag === "EnvironmentAuthInvalidError"
+                    ? error.dpopFailureReason
+                    : undefined,
+                )
+              : response,
+            {
+              "x-trace-id": error.traceId,
+              ...(error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason
+                ? { "x-dpop-failure-reason": error.dpopFailureReason }
+                : {}),
+            },
+          ),
         ),
       );
     }),

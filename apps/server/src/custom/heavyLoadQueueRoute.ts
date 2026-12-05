@@ -1,3 +1,6 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Input from "./customInput.ts";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,18 +16,31 @@ export const HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(20);
 
+const decodeConfig = Schema.decodeUnknownOption(
+  Schema.Struct({
+    enabled: Schema.optionalKey(Schema.Boolean),
+    maxConcurrent: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isBetween({
+          minimum: HeavyLoadQueueService.MIN_HEAVY_CONCURRENT,
+          maximum: HeavyLoadQueueService.MAX_HEAVY_CONCURRENT,
+        }),
+      ),
+    ),
+  }),
+);
+const decodeTarget = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ticketId: Input.optionalString(256),
+    queueId: Input.optionalString(256),
+    threadId: Input.optionalString(256),
+  }),
+);
 function jsonNoStore(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, {
     status,
     headers: { "cache-control": "no-store" },
   });
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
 }
 
 function readOptionalTrimmedString(value: unknown): string | undefined {
@@ -147,61 +163,18 @@ export function makeHeavyLoadQueueRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
-      if (body === null) {
-        return jsonNoStore(
-          {
-            ok: false,
-            errorCode: "invalid_request",
-            error: "请求体必须为 JSON 对象。",
-            message: "Expected a JSON object body.",
-          },
-          400,
-        );
-      }
-
-      const rawEnabled = body.enabled;
-      const rawMaxConcurrent = body.maxConcurrent;
-      if (rawEnabled === undefined && rawMaxConcurrent === undefined) {
-        return jsonNoStore(
-          {
-            ok: false,
-            errorCode: "invalid_request",
-            error: "请提供 enabled 或 maxConcurrent 配置项。",
-            message: "Expected enabled or maxConcurrent in JSON body.",
-          },
-          400,
-        );
-      }
-      if (rawEnabled !== undefined && typeof rawEnabled !== "boolean") {
+      const config = Option.getOrNull(decodeConfig(rawBody));
+      if (!config || (config.enabled === undefined && config.maxConcurrent === undefined)) {
         return jsonNoStore(
           {
             ok: false,
             errorCode: "invalid_config",
-            error: "enabled 必须为布尔值。",
-            message: "enabled must be a boolean.",
+            error: "请提供有效的 enabled 或 maxConcurrent。",
           },
           400,
         );
       }
-      if (
-        rawMaxConcurrent !== undefined &&
-        (typeof rawMaxConcurrent !== "number" ||
-          !Number.isInteger(rawMaxConcurrent) ||
-          rawMaxConcurrent < HeavyLoadQueueService.MIN_HEAVY_CONCURRENT ||
-          rawMaxConcurrent > HeavyLoadQueueService.MAX_HEAVY_CONCURRENT)
-      ) {
-        return jsonNoStore(
-          {
-            ok: false,
-            errorCode: "invalid_config",
-            error: `并发上限必须为 ${HeavyLoadQueueService.MIN_HEAVY_CONCURRENT}～${HeavyLoadQueueService.MAX_HEAVY_CONCURRENT} 之间的整数。`,
-            message: `maxConcurrent must be an integer between ${HeavyLoadQueueService.MIN_HEAVY_CONCURRENT} and ${HeavyLoadQueueService.MAX_HEAVY_CONCURRENT}.`,
-          },
-          400,
-        );
-      }
-
+      const { enabled: rawEnabled, maxConcurrent: rawMaxConcurrent } = config;
       const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
       const snapshot = yield* queue.updateConfig({
         ...(rawEnabled === undefined ? {} : { enabled: rawEnabled }),
@@ -239,7 +212,7 @@ export function makeHeavyLoadQueueRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
+      const body = Option.getOrNull(decodeTarget(rawBody));
       const ticketId = readOptionalTrimmedString(body?.ticketId);
       const queueId = readOptionalTrimmedString(body?.queueId) ?? ticketId;
       const threadId = readOptionalTrimmedString(body?.threadId);
@@ -285,7 +258,7 @@ export function makeHeavyLoadQueueRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
+      const body = Option.getOrNull(decodeTarget(rawBody));
       const ticketId = readOptionalTrimmedString(body?.ticketId);
       const queueId = readOptionalTrimmedString(body?.queueId) ?? ticketId;
       const threadId = readOptionalTrimmedString(body?.threadId);

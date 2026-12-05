@@ -321,187 +321,70 @@ export function mergeAssistantReadWatermarks(
   return { merged: pruneWatermarks(merged), changed };
 }
 
+const trimmed = (limit: number) => Schema.Trim.check(Schema.isMaxLength(limit));
+const decodePatch = Schema.decodeUnknownOption(
+  Schema.Struct({
+    expectedVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    quickPrompts: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.optionalKey(trimmed(MAX_QUICK_PROMPT_ID_LENGTH)),
+          tag: Schema.optionalKey(trimmed(MAX_QUICK_PROMPT_TAG_LENGTH)),
+          title: trimmed(MAX_QUICK_PROMPT_TITLE_LENGTH).check(Schema.isMinLength(1)),
+          content: trimmed(MAX_QUICK_PROMPT_CONTENT_LENGTH).check(Schema.isMinLength(1)),
+        }),
+      ).check(Schema.isMaxLength(MAX_QUICK_PROMPTS)),
+    ),
+    thoughtTranslator: Schema.optionalKey(
+      Schema.Struct({
+        ...translatorSettings.fields,
+        targetLang: Schema.optionalKey(
+          trimmed(MAX_TARGET_LANG_LENGTH).check(Schema.isPattern(TARGET_LANG_RE)),
+        ),
+        model: Schema.optionalKey(trimmed(MAX_MODEL_LENGTH)),
+        baseUrl: Schema.optionalKey(trimmed(MAX_BASE_URL_LENGTH)),
+        apiKey: Schema.optionalKey(trimmed(MAX_API_KEY_LENGTH)),
+        clearApiKey: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+    assistantReadWatermarks: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))).check(
+        Schema.isMaxProperties(MAX_WATERMARK_ENTRIES),
+        Schema.makeFilter((values) =>
+          Object.keys(values).every(
+            (key) => key.trim().length > 0 && key.trim().length <= MAX_WATERMARK_KEY_LENGTH,
+          ),
+        ),
+      ),
+    ),
+  }),
+);
+
 export function validatePersonalSyncPatch(
-  raw: unknown,
+  input: unknown,
 ):
   | { readonly ok: true; readonly patch: PersonalSyncPatchInput }
   | { readonly ok: false; readonly message: string } {
-  if (!isPlainRecord(raw)) {
-    return { ok: false, message: "请求体必须是 JSON 对象。" };
-  }
-
-  const { expectedVersion } = raw;
-  if (
-    expectedVersion !== undefined &&
-    (typeof expectedVersion !== "number" ||
-      !Number.isSafeInteger(expectedVersion) ||
-      expectedVersion < 0)
-  ) {
-    return { ok: false, message: "expectedVersion 必须是非负整数。" };
-  }
-  let quickPrompts: ReadonlyArray<PersonalSyncQuickPrompt> | undefined;
-  if (raw.quickPrompts !== undefined) {
-    if (!Array.isArray(raw.quickPrompts)) {
-      return { ok: false, message: "quickPrompts 必须是数组。" };
-    }
-    if (raw.quickPrompts.length > MAX_QUICK_PROMPTS) {
-      return {
-        ok: false,
-        message: `quickPrompts 数量不能超过 ${MAX_QUICK_PROMPTS} 条。`,
-      };
-    }
-    const seenIds = new Set<string>();
-    const normalized: PersonalSyncQuickPrompt[] = [];
-    for (let index = 0; index < raw.quickPrompts.length; index += 1) {
-      const entry = raw.quickPrompts[index];
-      if (!isPlainRecord(entry)) {
-        return { ok: false, message: "quickPrompts 中的每一项都必须是对象。" };
-      }
-      const title = typeof entry.title === "string" ? entry.title.trim() : "";
-      const content = typeof entry.content === "string" ? entry.content.trim() : "";
-      if (title.length === 0 || content.length === 0) {
-        return { ok: false, message: "快捷提示词的标题和内容不能为空。" };
-      }
-      if (
-        title.length > MAX_QUICK_PROMPT_TITLE_LENGTH ||
-        content.length > MAX_QUICK_PROMPT_CONTENT_LENGTH
-      ) {
-        return { ok: false, message: "快捷提示词标题或内容超出长度限制。" };
-      }
-      if (entry.id !== undefined && typeof entry.id !== "string") {
-        return { ok: false, message: "快捷提示词的 id 必须是字符串。" };
-      }
-      if (entry.tag !== undefined && typeof entry.tag !== "string") {
-        return { ok: false, message: "快捷提示词的 tag 必须是字符串。" };
-      }
-      const rawId = typeof entry.id === "string" ? entry.id.trim() : "";
-      if (rawId.length > MAX_QUICK_PROMPT_ID_LENGTH) {
-        return { ok: false, message: "快捷提示词的 id 超出长度限制。" };
-      }
-      const id = rawId.length > 0 ? rawId : `custom-prompt-${index + 1}`;
-      if (seenIds.has(id)) continue;
-      seenIds.add(id);
-      const tag =
-        typeof entry.tag === "string" ? entry.tag.trim().slice(0, MAX_QUICK_PROMPT_TAG_LENGTH) : "";
-      normalized.push({ id, title, tag, content });
-    }
-    quickPrompts = normalized;
-  }
-
-  let thoughtTranslator: PersonalSyncThoughtTranslatorPatch | undefined;
-  if (raw.thoughtTranslator !== undefined) {
-    if (!isPlainRecord(raw.thoughtTranslator)) {
-      return { ok: false, message: "thoughtTranslator 必须是对象。" };
-    }
-    const tr = raw.thoughtTranslator;
-    const patch: {
-      mode?: PersonalSyncThoughtTranslatorMode;
-      view?: PersonalSyncThoughtTranslatorView;
-      translateTitles?: boolean;
-      targetLang?: string;
-      baseUrl?: string;
-      model?: string;
-      apiKey?: string;
-      clearApiKey?: boolean;
-    } = {};
-
-    if (tr.mode !== undefined) {
-      if (tr.mode !== "off" && tr.mode !== "machine" && tr.mode !== "llm") {
-        return { ok: false, message: "thoughtTranslator.mode 仅支持 off、machine 或 llm。" };
-      }
-      patch.mode = tr.mode;
-    }
-    if (tr.view !== undefined) {
-      if (tr.view !== "immersive" && tr.view !== "bilingual") {
-        return { ok: false, message: "thoughtTranslator.view 仅支持 immersive 或 bilingual。" };
-      }
-      patch.view = tr.view;
-    }
-    if (tr.translateTitles !== undefined) {
-      if (typeof tr.translateTitles !== "boolean") {
-        return { ok: false, message: "thoughtTranslator.translateTitles 必须是布尔值。" };
-      }
-      patch.translateTitles = tr.translateTitles;
-    }
-    if (tr.targetLang !== undefined) {
-      if (typeof tr.targetLang !== "string") {
-        return { ok: false, message: "thoughtTranslator.targetLang 必须是字符串。" };
-      }
-      const trimmed = tr.targetLang.trim();
-      if (
-        trimmed.length === 0 ||
-        trimmed.length > MAX_TARGET_LANG_LENGTH ||
-        !TARGET_LANG_RE.test(trimmed)
-      ) {
-        return { ok: false, message: "thoughtTranslator.targetLang 格式无效。" };
-      }
-      patch.targetLang = trimmed;
-    }
-    if (tr.baseUrl !== undefined) {
-      if (typeof tr.baseUrl !== "string") {
-        return { ok: false, message: "thoughtTranslator.baseUrl 必须是字符串。" };
-      }
-      const trimmed = tr.baseUrl.trim();
-      if (trimmed.length > MAX_BASE_URL_LENGTH) {
-        return { ok: false, message: "thoughtTranslator.baseUrl 超出长度限制。" };
-      }
-      patch.baseUrl = trimmed;
-    }
-    if (tr.model !== undefined) {
-      if (typeof tr.model !== "string") {
-        return { ok: false, message: "thoughtTranslator.model 必须是字符串。" };
-      }
-      const trimmed = tr.model.trim();
-      if (trimmed.length > MAX_MODEL_LENGTH) {
-        return { ok: false, message: "thoughtTranslator.model 超出长度限制。" };
-      }
-      patch.model = trimmed;
-    }
-    if (tr.apiKey !== undefined) {
-      if (typeof tr.apiKey !== "string") {
-        return { ok: false, message: "thoughtTranslator.apiKey 必须是字符串。" };
-      }
-      const trimmed = tr.apiKey.trim();
-      if (trimmed.length > MAX_API_KEY_LENGTH) {
-        return { ok: false, message: "thoughtTranslator.apiKey 超出长度限制。" };
-      }
-      patch.apiKey = trimmed;
-    }
-    if (tr.clearApiKey !== undefined) {
-      if (typeof tr.clearApiKey !== "boolean") {
-        return { ok: false, message: "thoughtTranslator.clearApiKey 必须是布尔值。" };
-      }
-      patch.clearApiKey = tr.clearApiKey;
-    }
-    thoughtTranslator = patch;
-  }
-
-  let assistantReadWatermarks: Record<string, number> | undefined;
-  if (raw.assistantReadWatermarks !== undefined) {
-    if (!isPlainRecord(raw.assistantReadWatermarks)) {
-      return { ok: false, message: "assistantReadWatermarks 必须是键值对象。" };
-    }
-    const normalized: Record<string, number> = {};
-    for (const [rawKey, rawValue] of Object.entries(raw.assistantReadWatermarks)) {
-      const key = rawKey.trim();
-      if (key.length === 0 || key.length > MAX_WATERMARK_KEY_LENGTH) {
-        return { ok: false, message: "assistantReadWatermarks 包含无效键名。" };
-      }
-      if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue < 0) {
-        return { ok: false, message: "assistantReadWatermarks 的值必须是非负有限数字。" };
-      }
-      normalized[key] = Math.trunc(rawValue);
-    }
-    assistantReadWatermarks = normalized;
-  }
-
+  const decoded = Option.getOrNull(decodePatch(input));
+  if (!decoded) return { ok: false, message: "个人同步参数格式无效或超出范围。" };
+  const { quickPrompts, assistantReadWatermarks, ...rest } = decoded;
   return {
     ok: true,
     patch: {
-      ...(expectedVersion === undefined ? {} : { expectedVersion }),
-      ...(quickPrompts !== undefined ? { quickPrompts } : {}),
-      ...(thoughtTranslator !== undefined ? { thoughtTranslator } : {}),
-      ...(assistantReadWatermarks !== undefined ? { assistantReadWatermarks } : {}),
+      ...rest,
+      ...(quickPrompts === undefined
+        ? {}
+        : { quickPrompts: sanitizeStoredQuickPrompts(quickPrompts) }),
+      ...(assistantReadWatermarks === undefined
+        ? {}
+        : {
+            assistantReadWatermarks: Object.fromEntries(
+              Object.entries(assistantReadWatermarks).map(([key, value]) => [
+                key.trim(),
+                Math.trunc(value),
+              ]),
+            ),
+          }),
     },
   };
 }

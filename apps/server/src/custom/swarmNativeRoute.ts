@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - hosts the local Antigravity swarm_board sidecar: child process lifecycle, bounded static reads and loopback proxying need direct Node APIs; child process timers run outside the Effect runtime.
+import * as Input from "./customInput.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -21,6 +22,12 @@ import {
   type SwarmAppDataRoot,
   type SwarmScanSourceOptions,
 } from "./swarmBoardRoute.ts";
+
+const validNativeQuery = Input.queryValidator({
+  token: Input.optionalString(4096),
+  path: Input.optionalString(32768),
+  conversationId: Input.optionalString(256),
+});
 
 const SWARM_NATIVE_BASE_PATH = "/api/custom/swarm-native";
 export const SWARM_NATIVE_TICKET_PATH = `${SWARM_NATIVE_BASE_PATH}/ticket`;
@@ -692,6 +699,7 @@ export function createSwarmNativeRouteLayer(
         if (!ROOT_KEY_RE.test(rootKey)) return notFound();
         const url = new URL(request.url, "http://127.0.0.1");
         const basePath = swarmNativeBasePath(rootKey);
+        if (!validNativeQuery(url.searchParams)) return Input.invalidQuery();
         const queryTicket = url.searchParams.get("token");
         const headerTicket = request.headers["x-sidecar-token"];
         const ticket = queryTicket ?? (typeof headerTicket === "string" ? headerTicket : null);

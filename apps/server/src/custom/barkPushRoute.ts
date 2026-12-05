@@ -1,3 +1,6 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Input from "./customInput.ts";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,18 +9,14 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as BarkPushService from "./barkPushService.ts";
 
+const decodeConfig = Schema.decodeUnknownOption(
+  Schema.Struct({ enabled: Schema.Boolean, serverUrl: Input.boundedString(4096) }),
+);
 function jsonNoStore(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, {
     status,
     headers: { "cache-control": "no-store" },
   });
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
 }
 
 const unauthorizedResponse = () =>
@@ -89,8 +88,8 @@ export function makeBarkPushRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
-      if (!body || typeof body.enabled !== "boolean" || typeof body.serverUrl !== "string") {
+      const body = Option.getOrNull(decodeConfig(rawBody));
+      if (!body) {
         return jsonNoStore(
           {
             ok: false,

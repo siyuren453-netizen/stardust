@@ -11,9 +11,8 @@ import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
+import * as Custom from "./custom/index.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
-import * as RetentionMaintenance from "./custom/retentionMaintenance.ts";
-import * as CustomJsonBodyLimit from "./custom/customJsonBodyLimit.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -116,35 +115,6 @@ import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
-import * as BarkPushRoute from "./custom/barkPushRoute.ts";
-import * as BarkPushService from "./custom/barkPushService.ts";
-import * as BuildCommandObserver from "./custom/buildCommandObserver.ts";
-import * as BuildProgressRoute from "./custom/buildProgressRoute.ts";
-import * as BuildProgressService from "./custom/buildProgressService.ts";
-import * as CustomApiBalanceRoute from "./custom/customApiBalanceRoute.ts";
-import * as CustomApiBridgeRoute from "./custom/customApiBridgeRoute.ts";
-import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
-import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
-import * as FileTransferService from "./custom/fileTransferService.ts";
-import * as GroupRoomsRoute from "./custom/groupRoomsRoute.ts";
-import * as GroupRoomsService from "./custom/groupRoomsService.ts";
-import * as HeavyLoadQueueRoute from "./custom/heavyLoadQueueRoute.ts";
-import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
-import * as PeerThreadDispatchRoute from "./custom/peerThreadDispatchRoute.ts";
-import * as PeerThreadDispatchService from "./custom/peerThreadDispatchService.ts";
-import * as PersonalSyncRoute from "./custom/personalSyncRoute.ts";
-import * as PersonalSyncService from "./custom/personalSyncService.ts";
-import * as ProfileSubRoute from "./custom/profileSubRoute.ts";
-import * as SessionDataRoute from "./custom/sessionDataRoute.ts";
-import * as SystemMetricsRoute from "./custom/systemMetricsRoute.ts";
-import * as SystemMetricsService from "./custom/systemMetricsService.ts";
-import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
-import * as SubagentStatusRoute from "./custom/subagentStatusRoute.ts";
-import * as SwarmBoardRoute from "./custom/swarmBoardRoute.ts";
-import * as SwarmNativeRoute from "./custom/swarmNativeRoute.ts";
-import * as ThoughtTranslateRoute from "./custom/thoughtTranslateRoute.ts";
-import * as WebPushRoute from "./custom/webPushRoute.ts";
-import * as WebPushService from "./custom/webPushService.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -798,7 +768,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   DiskSpace.layer.pipe(Layer.provide(ProcessRunner.layer)),
   StorageManagement.layer.pipe(Layer.provide(layerStorageCleanup)),
   StorageTidy.layer.pipe(Layer.provide(layerStorageCleanup)),
-  RetentionMaintenance.layer.pipe(
+  Custom.retentionLayer.pipe(
     Layer.provideMerge(DatabaseStorage.layer),
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -859,7 +829,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(
-    Layer.mergeAll(layerTerminal, layerPreview, layerDevice, PeerThreadDispatchService.layer),
+    Layer.mergeAll(layerTerminal, layerPreview, layerDevice, Custom.dispatchLayer),
   ),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
@@ -886,64 +856,52 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 );
 
-const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase
-  .pipe(
-    Layer.provideMerge(layerPtyAdapter),
-    Layer.provideMerge(
-      AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer)),
+const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  Layer.provideMerge(layerPtyAdapter),
+  Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerProviderEventLoggers,
+      ModelManifest.layerLocal,
+      ResetCreditCoordinator.layer,
+      ProviderLatestVersions.layer,
+      McpProviderSessions.layer,
     ),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        layerProviderEventLoggers,
-        ModelManifest.layerLocal,
-        ResetCreditCoordinator.layer,
-        ProviderLatestVersions.layer,
-        McpProviderSessions.layer,
-      ),
-    ),
-    Layer.provideMerge(
-      OpenCodeRuntime.layer.pipe(
-        Layer.provide(
-          Layer.unwrap(
-            Effect.gen(function* () {
-              const config = yield* ServerConfig.ServerConfig;
-              return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
-            }),
-          ),
+  ),
+  Layer.provideMerge(
+    OpenCodeRuntime.layer.pipe(
+      Layer.provide(
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
+          }),
         ),
       ),
     ),
-    Layer.provideMerge(layerWorkspace),
-    Layer.provideMerge(ProjectEnrichmentService.layer),
-    Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
-    Layer.provideMerge(layerRepositoryIdentityResolver),
-    Layer.provideMerge(CodexManagedTokenBroker.layer),
-    Layer.provideMerge(layerServerEnvironment),
-    Layer.provideMerge(layerAuth),
-  )
-  .pipe(
-    Layer.provideMerge(WebPushService.layer),
-    Layer.provideMerge(BarkPushService.layer),
-    Layer.provideMerge(BuildProgressService.layer),
-    Layer.provideMerge(FileTransferService.layer),
-    Layer.provideMerge(GroupRoomsService.layer),
-    Layer.provideMerge(HeavyLoadQueueService.layer),
-    Layer.provideMerge(PersonalSyncService.layer),
-    Layer.provideMerge(SystemMetricsService.layer),
-    Layer.provideMerge(
-      Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
-    ),
-    Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        CloudCliTokenManager.layer.pipe(
-          Layer.provide(ServerSecretStore.layer),
-          Layer.provide(ExternalLauncher.layer),
-        ),
-        layerCloudManagedEndpointRuntime,
+  ),
+  Layer.provideMerge(layerWorkspace),
+  Layer.provideMerge(ProjectEnrichmentService.layer),
+  Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
+  Layer.provideMerge(layerRepositoryIdentityResolver),
+  Layer.provideMerge(CodexManagedTokenBroker.layer),
+  Layer.provideMerge(layerServerEnvironment),
+  Layer.provideMerge(layerAuth),
+  Layer.provideMerge(Custom.customServicesLayer),
+  Layer.provideMerge(
+    Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
+  ),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      CloudCliTokenManager.layer.pipe(
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ExternalLauncher.layer),
       ),
+      layerCloudManagedEndpointRuntime,
     ),
-  );
+  ),
+);
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Load usage caches on demand instead of pulling full 30-day history into heap 45 s after boot.
@@ -994,27 +952,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
-    Layer.mergeAll(
-      CustomApiBalanceRoute.layerCustomApiBalanceRoute,
-      CustomApiBridgeRoute.layerCustomApiBridgeRoute,
-      CustomApiScanRoute.layerCustomApiScanRoute,
-      SessionDataRoute.layerSessionDataRoute,
-      SubagentArchiveRoute.layerSubagentArchiveRoute,
-      SubagentStatusRoute.layerSubagentStatusRoute,
-      SwarmBoardRoute.layerSwarmBoardRoute,
-      SwarmNativeRoute.layerSwarmNativeRoute,
-      ThoughtTranslateRoute.layerThoughtTranslateRoute,
-      WebPushRoute.layerWebPushRoute,
-      BarkPushRoute.layerBarkPushRoute,
-      BuildProgressRoute.layer,
-      FileTransferRoute.layerFileTransferRoute,
-      GroupRoomsRoute.layer,
-      HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
-      PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
-      PersonalSyncRoute.layerPersonalSyncRoute,
-      ProfileSubRoute.layerProfileSubRoute,
-      SystemMetricsRoute.layerSystemMetricsRoute,
-    ).pipe(Layer.provide(CustomJsonBodyLimit.layer)),
+    Custom.customRoutes,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
@@ -1033,10 +971,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
-  WebPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
-  BarkPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
-  PeerThreadDispatchService.layerWakeRecovery.pipe(Layer.provide(ProjectionStoreV2.layer)),
-  BuildCommandObserver.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  Custom.observersLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

@@ -1,3 +1,4 @@
+import * as Input from "./customInput.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -29,9 +30,45 @@ import {
 } from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 
+const validDownloadQuery = Input.queryValidator({
+  ticket: Input.optionalString(4096),
+  inline: Schema.optionalKey(Schema.Literals(["0", "1"])),
+});
+const validUploadQuery = Input.queryValidator({
+  name: Input.optionalString(255),
+  mimeType: Input.optionalString(255),
+  sourceClient: Input.optionalString(128),
+});
+const validWaitQuery = Input.queryValidator({
+  sinceVersion: Input.queryInteger(0),
+  timeoutMs: Input.queryInteger(0, FileTransferService.FILE_TRANSFER_WAIT_MAX_MS),
+});
+
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(25);
 const MAX_TEXT_JSON_BODY_BYTES = 6 * 1024 * 1024;
-const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const decodeText = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      text: Schema.String,
+      title: Input.optionalString(1024),
+      sourceClient: Input.optionalString(128),
+    }),
+  ),
+);
+const decodeTicket = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      kind: Schema.Literals(["dropbox", "host-fs"]),
+      itemId: Input.optionalString(128),
+      path: Input.optionalString(32768),
+    }),
+  ),
+);
+const decodeClear = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ scope: Schema.optionalKey(Schema.Literals(["expired", "all"])) }),
+  ),
+);
 
 const DOWNLOAD_TICKET_READ_SESSION: EnvironmentAuth.AuthenticatedSession = {
   sessionId: AuthSessionId.make("file-transfer-download-ticket"),
@@ -64,13 +101,6 @@ function emptyNoStore(status: number) {
     status,
     headers: { "cache-control": "no-store" },
   });
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
 }
 
 function extractSearchParams(request: HttpServerRequest.HttpServerRequest): URLSearchParams {
@@ -263,6 +293,7 @@ const handleDownloadItem = Effect.fnUntraced(function* () {
     const params = yield* HttpRouter.params;
     const id = params.id ?? "";
     const searchParams = extractSearchParams(request);
+    if (!validDownloadQuery(searchParams)) return Input.invalidQuery();
     const ticket = searchParams.get("ticket");
     const wantsInline = searchParams.get("inline") === "1";
 
@@ -393,6 +424,112 @@ const handleDownloadItem = Effect.fnUntraced(function* () {
   );
 });
 
+const chunkOffset = Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d{0,15})$/u));
+const uploadRouteErrors = {
+  EnvironmentAuthInvalidError: unauthorizedResponse,
+  EnvironmentScopeRequiredError: forbiddenResponse,
+  EnvironmentInternalError: () => Effect.succeed(internalErrorResponse()),
+  FileTransferStorageError: storageErrorResponse,
+  FileTransferValidationError: (e: FileTransferService.FileTransferValidationError) =>
+    Effect.succeed(jsonNoStore({ ok: false, error: e.message }, 400)),
+  FileTransferTooLargeError: (e: FileTransferService.FileTransferTooLargeError) =>
+    Effect.succeed(jsonNoStore({ ok: false, error: e.message }, 413)),
+  FileTransferNotFoundError: (e: FileTransferService.FileTransferNotFoundError) =>
+    Effect.succeed(jsonNoStore({ ok: false, error: e.message }, 404)),
+};
+const uploadInputErrors = {
+  ...uploadRouteErrors,
+  SchemaError: () => Effect.succeed(jsonNoStore({ ok: false, error: "上传参数无效。" }, 400)),
+  HttpServerError: () =>
+    Effect.succeed(jsonNoStore({ ok: false, error: "无法读取上传请求。" }, 400)),
+};
+const resumableBase = "/api/custom/file-transfer/upload";
+const resumableRoutes = Layer.mergeAll(
+  HttpRouter.add(
+    "POST",
+    `${resumableBase}/init`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const input = yield* request.json.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(FileTransferService.UploadInit)),
+      );
+      const service = yield* FileTransferService.FileTransferService;
+      return jsonNoStore({ ok: true, ...(yield* service.initUpload(input)) });
+    }).pipe(Effect.catchTags(uploadInputErrors)),
+  ),
+  HttpRouter.add(
+    "PUT",
+    `${resumableBase}/:uploadId/chunk`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const query = yield* HttpServerRequest.schemaSearchParams(
+        Schema.Struct({ offset: Schema.optionalKey(chunkOffset) }),
+      );
+      const header = request.headers["x-upload-offset"];
+      if (header !== undefined && query.offset !== undefined && header !== query.offset)
+        return jsonNoStore({ ok: false, error: "分片位置不一致。" }, 400);
+      const offset = yield* Schema.decodeUnknownEffect(chunkOffset)(query.offset ?? header);
+      const limit = FileTransferService.MAX_UPLOAD_CHUNK_BYTES;
+      if (Number(request.headers["content-length"]) > limit)
+        return jsonNoStore({ ok: false, error: "分片过大。" }, 413);
+      const body = yield* request.arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
+        Effect.result,
+      );
+      if (body._tag === "Failure") {
+        const reason = body.failure.reason;
+        return jsonNoStore(
+          { ok: false, error: "无法读取分片或分片过大。" },
+          reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge" ? 413 : 400,
+        );
+      }
+      const service = yield* FileTransferService.FileTransferService;
+      return jsonNoStore({
+        ok: true,
+        ...(yield* service.writeChunk(
+          uploadId ?? "",
+          Number(offset),
+          new Uint8Array(body.success),
+        )),
+      });
+    }).pipe(Effect.catchTags({ ...uploadRouteErrors, SchemaError: uploadInputErrors.SchemaError })),
+  ),
+  HttpRouter.add(
+    "GET",
+    `${resumableBase}/:uploadId`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const service = yield* FileTransferService.FileTransferService;
+      return jsonNoStore({ ok: true, ...(yield* service.readUpload(uploadId ?? "")) });
+    }).pipe(Effect.catchTags(uploadRouteErrors)),
+  ),
+  HttpRouter.add(
+    "POST",
+    `${resumableBase}/:uploadId/complete`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const service = yield* FileTransferService.FileTransferService;
+      return jsonNoStore({ ok: true, ...(yield* service.completeUpload(uploadId ?? "")) });
+    }).pipe(Effect.catchTags(uploadRouteErrors)),
+  ),
+  HttpRouter.add(
+    "DELETE",
+    `${resumableBase}/:uploadId`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const service = yield* FileTransferService.FileTransferService;
+      yield* service.cancelUpload(uploadId ?? "");
+      return jsonNoStore({ ok: true });
+    }).pipe(Effect.catchTags(uploadRouteErrors)),
+  ),
+);
+
 export function makeFileTransferRoutes() {
   const listRoute = HttpRouter.add(
     "GET",
@@ -425,6 +562,7 @@ export function makeFileTransferRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const searchParams = extractSearchParams(request);
+      if (!validUploadQuery(searchParams)) return Input.invalidQuery();
       const queryName = searchParams.get("name") ?? undefined;
       const queryMime = searchParams.get("mimeType") ?? undefined;
       const querySourceClient = searchParams.get("sourceClient") ?? undefined;
@@ -535,8 +673,7 @@ export function makeFileTransferRoutes() {
         );
       }
 
-      const parsed = Option.getOrNull(decodeUnknownJson(rawTextResult.success));
-      const body = parseJsonRecord(parsed);
+      const body = Option.getOrNull(decodeText(rawTextResult.success));
       if (!body || typeof body.text !== "string") {
         return jsonNoStore(
           {
@@ -673,8 +810,7 @@ export function makeFileTransferRoutes() {
         ),
         Effect.orElseSucceed(() => ""),
       );
-      const parsed = Option.getOrNull(decodeUnknownJson(rawText.trim()));
-      const body = parseJsonRecord(parsed);
+      const body = Option.getOrNull(decodeTicket(rawText.trim()));
       if (!body || (body.kind !== "dropbox" && body.kind !== "host-fs")) {
         return jsonNoStore(
           {
@@ -806,7 +942,7 @@ export function makeFileTransferRoutes() {
       let scope: FileTransferService.FileTransferClearScope = "expired";
       const trimmed = rawText.trim();
       if (trimmed.length > 0) {
-        const parsedOption = decodeUnknownJson(trimmed);
+        const parsedOption = decodeClear(trimmed);
         if (Option.isNone(parsedOption)) {
           return jsonNoStore(
             {
@@ -818,7 +954,7 @@ export function makeFileTransferRoutes() {
             400,
           );
         }
-        const body = parseJsonRecord(parsedOption.value);
+        const body = parsedOption.value;
         if (!body) {
           return jsonNoStore(
             {
@@ -980,6 +1116,7 @@ export function makeFileTransferRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const searchParams = extractSearchParams(request);
+      if (!validWaitQuery(searchParams)) return Input.invalidQuery();
       const sinceVersion = parseOptionalNonNegativeInt(searchParams.get("sinceVersion")) ?? 0;
       const rawTimeout = searchParams.get("timeoutMs");
       const parsedTimeout =
@@ -1094,6 +1231,7 @@ export function makeFileTransferRoutes() {
 
   return Layer.mergeAll(
     listRoute,
+    resumableRoutes,
     uploadRoute,
     textRoute,
     textContentRoute,

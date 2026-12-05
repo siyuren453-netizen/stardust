@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - bounded read-only file tail reads and lstat symlink guards require direct Node fs/path APIs.
+import * as Input from "./customInput.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -20,6 +21,14 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 30;
 const DEFAULT_BOARD_TAIL = 40;
 const MAX_BOARD_TAIL = 100;
+const validBoardQuery = Input.queryValidator({
+  limit: Input.queryInteger(1, MAX_LIMIT),
+  boardTail: Input.queryInteger(0, MAX_BOARD_TAIL),
+  fresh: Input.queryFlag,
+  refresh: Input.queryFlag,
+  activeOnly: Input.queryFlag,
+  includeStale: Input.queryFlag,
+});
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_MESSAGE_TEXT_CHARS = 2_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -976,6 +985,7 @@ export function createSwarmBoardRouteLayer(options?: {
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const parsedUrl = new URL(request.url, "http://127.0.0.1");
+      if (!validBoardQuery(parsedUrl.searchParams)) return Input.invalidQuery();
       const limit = clampInteger(parsedUrl.searchParams.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT);
       const boardTail = clampInteger(
         parsedUrl.searchParams.get("boardTail"),

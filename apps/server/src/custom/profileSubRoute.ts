@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads local exported Surge Verge profile files and secret token file from disk.
+import * as Input from "./customInput.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -12,6 +13,8 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { ServerConfig } from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";
+
+const validSubQuery = Input.queryValidator({ token: Input.optionalString(4096) });
 
 const TOKEN_FILENAME = "profile-sub-token.json";
 const SURGE_MANAGED_INTERVAL_SECONDS = 3600;
@@ -251,6 +254,7 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
         try: () => ensureProfileSubToken(tokenFilePath, nowIso),
         catch: (cause) => new ProfileSubIoError({ cause }),
       });
+      if (!validSubQuery(extractSearchParams(request))) return Input.invalidQuery();
       const providedToken = extractProvidedToken(request);
       if (!providedToken || !timingSafeTokenEquals(expectedToken, providedToken)) {
         return jsonNoStore({ ok: false, error: "Unauthorized." }, 401);

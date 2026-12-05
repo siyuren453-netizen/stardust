@@ -16,6 +16,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -48,8 +49,111 @@ import {
   sanitizeFileTransferFileName,
 } from "./fileTransferService.ts";
 
+const decodeInit = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ok: Schema.Boolean,
+    uploadId: Schema.String,
+    uploadedBytes: Schema.Int,
+    chunkSize: Schema.Int,
+  }),
+);
 const FIXED_START_MS = 1_760_000_000_000;
 const SAMPLE_UUID = "11111111-2222-4333-8444-555555555555";
+
+it.effect("resumes HTTP uploads after restart and publishes one complete file", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.promise(makeTempStateDir);
+    const connect = Effect.fn("FileTransferTest.connect")(function* () {
+      const service = yield* makeFileTransferServiceForDir(dir, {
+        maxFileBytes: 8,
+        enableBackgroundCleanup: false,
+      });
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => buildTestHandler(service, "operate")),
+        (app) => Effect.promise(app.dispose),
+      );
+      const send = (method: string, path: string, body?: string, offset?: number) =>
+        Effect.promise(() =>
+          app.handler(
+            new Request("http://localhost/api/custom/file-transfer/upload" + path, {
+              method,
+              ...(body === undefined ? {} : { body }),
+              ...(offset === undefined ? {} : { headers: { "x-upload-offset": String(offset) } }),
+            }),
+          ),
+        );
+      return { service, send };
+    });
+    const first = yield* connect();
+    expect(
+      (yield* first.send("POST", "/init", JSON.stringify({ name: "note", sizeBytes: 9 }))).status,
+    ).toBe(413);
+    const opened = yield* first.send(
+      "POST",
+      "/init",
+      JSON.stringify({ name: "note.txt", sizeBytes: 5, chunkSize: 3, sourceLabel: "平板" }),
+    );
+    expect(opened.status).toBe(200);
+    const init = yield* Effect.promise(() => opened.json()).pipe(Effect.flatMap(decodeInit));
+    expect(init).toMatchObject({ ok: true, uploadedBytes: 0, chunkSize: 3 });
+    const path = "/" + init.uploadId;
+    expect((yield* first.send("PUT", path + "/chunk?offset=1", "x")).status).toBe(400);
+    expect((yield* first.send("PUT", path + "/chunk?offset=0", "four")).status).toBe(413);
+    expect((yield* first.send("PUT", path + "/chunk", "abc", 0)).status).toBe(200);
+    expect((yield* first.send("POST", path + "/complete")).status).toBe(400);
+    const next = yield* connect();
+    const status = yield* next.send("GET", path);
+    expect(yield* Effect.promise(() => status.json())).toMatchObject({
+      uploadedBytes: 3,
+      complete: false,
+    });
+    expect((yield* next.send("PUT", path + "/chunk?offset=0", "abc")).status).toBe(200);
+    expect((yield* next.send("PUT", path + "/chunk?offset=0", "xyz")).status).toBe(400);
+    expect((yield* next.send("PUT", path + "/chunk?offset=3", "def")).status).toBe(400);
+    const last = yield* next.send("PUT", path + "/chunk?offset=3", "de");
+    expect(yield* Effect.promise(() => last.json())).toMatchObject({
+      uploadedBytes: 5,
+      complete: true,
+    });
+    const changes: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => next.service.subscribe((e) => changes.push(e.reason))),
+      (off) => Effect.sync(off),
+    );
+    const complete = yield* next.send("POST", path + "/complete");
+    expect(yield* Effect.promise(() => complete.json())).toMatchObject({
+      ok: true,
+      item: { name: "note.txt", sizeBytes: 5, sourceLabel: "平板" },
+    });
+    expect((yield* next.send("POST", path + "/complete")).status).toBe(200);
+    expect(changes).toEqual(["upload"]);
+    const file = yield* next.service.resolveDownloadFile(init.uploadId);
+    expect(yield* Effect.promise(() => NodeFSP.readFile(file.filePath, "utf8"))).toBe("abcde");
+    expect((yield* next.service.listItems).items).toHaveLength(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("cancels unfinished uploads and reclaims expired staging directories on restart", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.promise(makeTempStateDir);
+    const open = makeFileTransferServiceForDir(dir, { enableBackgroundCleanup: false });
+    const service = yield* open;
+    const first = yield* service.initUpload({ name: "first", sizeBytes: 1 });
+    yield* service.cancelUpload(first.uploadId);
+    expect((yield* Effect.flip(service.readUpload(first.uploadId)))._tag).toBe(
+      "FileTransferNotFoundError",
+    );
+    const second = yield* service.initUpload({ name: "second", sizeBytes: 1 });
+    yield* TestClock.adjust("6 hours");
+    expect((yield* Effect.flip(service.readUpload(second.uploadId)))._tag).toBe(
+      "FileTransferNotFoundError",
+    );
+    yield* open;
+    expect(
+      yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(dir, "file-transfer", "uploads"))),
+    ).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 const tempDirs: string[] = [];
 
 async function makeTempStateDir(): Promise<string> {

@@ -1,3 +1,6 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Input from "./customInput.ts";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,18 +9,27 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as WebPushService from "./webPushService.ts";
 
+const subscription = Schema.Struct({
+  endpoint: Input.boundedString(4096),
+  expirationTime: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  keys: Schema.Struct({ p256dh: Input.boundedString(512), auth: Input.boundedString(256) }),
+  userAgent: Input.optionalString(2048),
+});
+const decodeSubscription = Schema.decodeUnknownOption(
+  Schema.Union([Schema.Struct({ subscription }), subscription]),
+);
+const decodeEndpoint = Schema.decodeUnknownOption(
+  Schema.Struct({ endpoint: Input.boundedString(4096) }),
+);
+const decodeTest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ endpoint: Input.optionalString(4096) })),
+);
+
 function jsonNoStore(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, {
     status,
     headers: { "cache-control": "no-store" },
   });
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
 }
 
 const unauthorizedResponse = () =>
@@ -66,7 +78,7 @@ export function makeWebPushRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
+      const body = Option.getOrNull(decodeSubscription(rawBody));
       if (!body) {
         return jsonNoStore(
           { ok: false, errorCode: "invalid_request", message: "Invalid JSON payload." },
@@ -74,7 +86,7 @@ export function makeWebPushRoutes() {
         );
       }
 
-      const candidate = parseJsonRecord(body.subscription) ?? body;
+      const candidate = "subscription" in body ? body.subscription : body;
       const headerUserAgent = request.headers["user-agent"];
       const payloadWithUserAgent =
         typeof candidate.userAgent === "string" || typeof headerUserAgent !== "string"
@@ -111,7 +123,7 @@ export function makeWebPushRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
+      const body = Option.getOrNull(decodeEndpoint(rawBody));
       const endpoint = body && typeof body.endpoint === "string" ? body.endpoint.trim() : "";
       if (endpoint.length === 0) {
         return jsonNoStore(
@@ -146,12 +158,10 @@ export function makeWebPushRoutes() {
     Effect.gen(function* () {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
-      const endpoint =
-        body && typeof body.endpoint === "string" && body.endpoint.trim().length > 0
-          ? body.endpoint.trim()
-          : undefined;
+      const raw = yield* request.text.pipe(Effect.orElseSucceed(() => "invalid"));
+      const body = Option.getOrNull(decodeTest(raw.trim() || "{}"));
+      if (!body) return jsonNoStore({ ok: false, error: "推送测试参数无效。" }, 400);
+      const endpoint = body.endpoint?.trim();
 
       const webPush = yield* WebPushService.WebPushService;
       const result = yield* webPush.sendTest(endpoint === undefined ? undefined : { endpoint });

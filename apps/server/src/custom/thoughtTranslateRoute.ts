@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Content-hash translation cache requires node:crypto.
+import * as Input from "./customInput.ts";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -908,13 +909,23 @@ async function runLlmTranslate(input: {
   };
 }
 
-function parseJsonBody(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
-}
-
+const decodeTranslation = Schema.decodeUnknownOption(
+  Schema.Struct({
+    mode: Schema.Literals(["machine", "llm"]),
+    kind: Schema.optionalKey(Schema.Literals(["thought", "title"])),
+    text: Input.optionalString(MAX_TEXT_LENGTH),
+    targetLang: Schema.optionalKey(
+      Input.boundedString(24).check(Schema.isPattern(/^[A-Za-z0-9_-]+$/u)),
+    ),
+    forceRetry: Schema.optionalKey(Schema.Boolean),
+    isStreaming: Schema.optionalKey(Schema.Boolean),
+    providerInstanceId: Input.optionalString(256),
+    instanceId: Input.optionalString(256),
+    baseUrl: Input.optionalString(4096),
+    model: Input.optionalString(256),
+    apiKey: Input.optionalString(8192),
+  }),
+);
 function readOptionalTrimmedString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -1470,7 +1481,7 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonBody(rawBody);
+      const body = Option.getOrNull(decodeTranslation(rawBody));
       if (!body) {
         return jsonNoStore(
           { ok: false, errorCode: "invalid_request", message: "Invalid JSON payload." },
@@ -1682,7 +1693,7 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonBody(rawBody);
+      const body = Option.getOrNull(decodeTranslation(rawBody));
       if (!body) {
         return jsonNoStore(
           {

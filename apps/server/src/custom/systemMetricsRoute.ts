@@ -1,3 +1,5 @@
+import * as Input from "./customInput.ts";
+import * as Schema from "effect/Schema";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,6 +12,11 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as SystemMetricsService from "./systemMetricsService.ts";
+
+const validMetricsQuery = Input.queryValidator({
+  refresh: Schema.optionalKey(Schema.Literals(["0", "1"])),
+  summary: Schema.optionalKey(Schema.Literals(["0", "1"])),
+});
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(25);
 
@@ -78,6 +85,7 @@ export function makeSystemMetricsRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const searchParams = extractSearchParams(request);
+      if (!validMetricsQuery(searchParams)) return Input.invalidQuery();
       const forceRefresh = searchParams.get("refresh") === "1";
       const summary = !forceRefresh && searchParams.get("summary") === "1";
       const systemMetrics = yield* SystemMetricsService.SystemMetricsService;

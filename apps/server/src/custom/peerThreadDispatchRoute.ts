@@ -1,3 +1,6 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Input from "./customInput.ts";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,33 +16,28 @@ export const PEER_THREAD_DISPATCH_API_BASE = "/api/custom/peer-dispatch";
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(20);
 
+const decodeDispatch = Schema.decodeUnknownOption(
+  Schema.Struct({
+    sourceThreadId: Input.boundedString(256).check(Schema.isPattern(/\S/u)),
+    targetThreadId: Input.boundedString(256).check(Schema.isPattern(/\S/u)),
+    prompt: Input.boundedString(500000).check(Schema.isPattern(/\S/u)),
+    taskId: Input.optionalString(256),
+    sourceTitle: Input.optionalString(512),
+    targetTitle: Input.optionalString(512),
+    targetRunId: Input.optionalString(256),
+    fingerprint: Input.optionalString(512),
+    maxDepth: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isBetween({ minimum: 1, maximum: PeerThreadDispatchService.MAX_CHAIN_DEPTH }),
+      ),
+    ),
+  }),
+);
 function jsonNoStore(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, {
     status,
     headers: { "cache-control": "no-store" },
   });
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
-}
-
-function readOptionalStringField(
-  record: Record<string, unknown>,
-  field: string,
-): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false } {
-  const raw = record[field];
-  if (raw === undefined || raw === null) {
-    return { ok: true, value: undefined };
-  }
-  if (typeof raw !== "string") {
-    return { ok: false };
-  }
-  const trimmed = raw.trim();
-  return { ok: true, value: trimmed.length > 0 ? trimmed : undefined };
 }
 
 function formatSseEvent(eventName: string, payload: unknown): string {
@@ -198,76 +196,10 @@ export function makePeerThreadDispatchRoutes() {
       yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-      const body = parseJsonRecord(rawBody);
-      if (body === null) {
-        return invalidRequestResponse("请求体必须为 JSON 对象。", "Expected a JSON object body.");
-      }
-
-      const taskId = readOptionalStringField(body, "taskId");
-      const sourceThreadId = readOptionalStringField(body, "sourceThreadId");
-      const sourceTitle = readOptionalStringField(body, "sourceTitle");
-      const targetThreadId = readOptionalStringField(body, "targetThreadId");
-      const targetTitle = readOptionalStringField(body, "targetTitle");
-      const targetRunId = readOptionalStringField(body, "targetRunId");
-      const prompt = readOptionalStringField(body, "prompt");
-      const fingerprint = readOptionalStringField(body, "fingerprint");
-
-      if (
-        !taskId.ok ||
-        !sourceThreadId.ok ||
-        !sourceTitle.ok ||
-        !targetThreadId.ok ||
-        !targetTitle.ok ||
-        !targetRunId.ok ||
-        !prompt.ok ||
-        !fingerprint.ok
-      ) {
-        return invalidRequestResponse(
-          "派单字段类型无效，文本字段必须为字符串。",
-          "Dispatch string fields must be strings.",
-        );
-      }
-
-      const rawMaxDepth = body.maxDepth;
-      let maxDepth: number | undefined;
-      if (rawMaxDepth !== undefined && rawMaxDepth !== null) {
-        if (typeof rawMaxDepth !== "number" || !Number.isInteger(rawMaxDepth) || rawMaxDepth < 1) {
-          return invalidRequestResponse(
-            `最大链深度（maxDepth）必须为 1～${PeerThreadDispatchService.MAX_CHAIN_DEPTH} 的正整数。`,
-            `maxDepth must be a positive integer (max ${PeerThreadDispatchService.MAX_CHAIN_DEPTH}).`,
-          );
-        }
-        maxDepth = rawMaxDepth;
-      }
-
-      if (sourceThreadId.value === undefined) {
-        return invalidRequestResponse(
-          "缺少有效的源会话编号（sourceThreadId）。",
-          "sourceThreadId is required.",
-        );
-      }
-      if (targetThreadId.value === undefined) {
-        return invalidRequestResponse(
-          "缺少有效的目标会话编号（targetThreadId）。",
-          "targetThreadId is required.",
-        );
-      }
-      if (prompt.value === undefined) {
-        return invalidRequestResponse("派单内容（prompt）不能为空。", "prompt is required.");
-      }
-
+      const body = Option.getOrNull(decodeDispatch(rawBody));
+      if (!body) return invalidRequestResponse("派单参数无效。", "Invalid dispatch fields.");
       const service = yield* PeerThreadDispatchService.PeerThreadDispatchService;
-      const result = yield* service.dispatch({
-        ...(taskId.value === undefined ? {} : { taskId: taskId.value }),
-        sourceThreadId: sourceThreadId.value,
-        ...(sourceTitle.value === undefined ? {} : { sourceTitle: sourceTitle.value }),
-        targetThreadId: targetThreadId.value,
-        ...(targetTitle.value === undefined ? {} : { targetTitle: targetTitle.value }),
-        ...(targetRunId.value === undefined ? {} : { targetRunId: targetRunId.value }),
-        prompt: prompt.value,
-        ...(fingerprint.value === undefined ? {} : { fingerprint: fingerprint.value }),
-        ...(maxDepth === undefined ? {} : { maxDepth }),
-      });
+      const result = yield* service.dispatch(body);
 
       return jsonNoStore({
         ok: true,
