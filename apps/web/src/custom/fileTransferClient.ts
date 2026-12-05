@@ -1,3 +1,5 @@
+import { consumeCustomEvents } from "./customEventsClient";
+import { parseFileTransferClearCount } from "@t3tools/shared/custom/file-transfer";
 import { transferFraction } from "@t3tools/client-runtime/file-transfer/queue";
 import {
   FILE_TRANSFER_API_BASE,
@@ -39,13 +41,13 @@ import type {
   FileTransferSourceClient,
   FileTransferItem,
   FileTransferListPayload,
-} from "@t3tools/contracts/file-transfer";
+} from "@t3tools/shared/custom/file-transfer";
 export type {
   FileTransferItemKind,
   FileTransferSourceClient,
   FileTransferItem,
   FileTransferListPayload,
-} from "@t3tools/contracts/file-transfer";
+} from "@t3tools/shared/custom/file-transfer";
 
 export type FileTransferListResult =
   | { readonly ok: true; readonly data: FileTransferListPayload }
@@ -109,12 +111,7 @@ export type FileTransferImageSrcResult =
   | { readonly ok: true; readonly src: string; readonly revoke: (() => void) | null }
   | { readonly ok: false; readonly aborted?: boolean | undefined };
 
-export interface SseFrame {
-  readonly event: string;
-  readonly data: string;
-  readonly id?: string | undefined;
-}
-
+export { parseSseFrames, type SseFrame } from "./customEventFrames";
 export interface FileTransferSseEvent {
   readonly type: "ready" | "change";
   readonly version?: number | undefined;
@@ -493,50 +490,6 @@ export function formatFileTransferTime(
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
   return `${month}-${day} ${hours}:${minutes}`;
-}
-
-export function parseSseFrames(
-  chunk: string,
-  carry = "",
-): { readonly events: readonly SseFrame[]; readonly rest: string } {
-  const combined = (carry + chunk).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  const segments = combined.split("\n\n");
-  const rest = segments.pop() ?? "";
-  const events: SseFrame[] = [];
-
-  for (const rawBlock of segments) {
-    if (!rawBlock.trim()) continue;
-    let eventName = "message";
-    let eventId: string | undefined;
-    const dataLines: string[] = [];
-
-    for (const line of rawBlock.split("\n")) {
-      if (line.length === 0 || line.startsWith(":")) continue;
-      const colonIndex = line.indexOf(":");
-      const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
-      let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
-      if (value.startsWith(" ")) {
-        value = value.slice(1);
-      }
-      if (field === "event") {
-        eventName = value.trim() || "message";
-      } else if (field === "data") {
-        dataLines.push(value);
-      } else if (field === "id") {
-        eventId = value;
-      }
-    }
-
-    if (dataLines.length > 0 || eventName !== "message") {
-      events.push({
-        event: eventName,
-        data: dataLines.join("\n"),
-        ...(eventId !== undefined ? { id: eventId } : {}),
-      });
-    }
-  }
-
-  return { events, rest };
 }
 
 function extensionFromMimeType(mimeType: string): string {
@@ -981,6 +934,7 @@ export function uploadFileTransferFile(
           Accept: "application/json",
         },
         body: file,
+        timeoutMs: 0,
         signal: controller.signal,
         fetchImpl: createXhrUploadFetchImpl(file, options?.onProgress),
       });
@@ -1132,12 +1086,7 @@ export async function clearFileTransferItems(
     return {
       ok: true,
       version: typeof payload.version === "number" ? payload.version : 0,
-      deletedCount:
-        typeof payload.removedCount === "number"
-          ? payload.removedCount
-          : typeof payload.deletedCount === "number"
-            ? payload.deletedCount
-            : 0,
+      deletedCount: parseFileTransferClearCount(payload) ?? 0,
       remainingCount: typeof payload.remainingCount === "number" ? payload.remainingCount : 0,
     };
   } catch {
@@ -1369,16 +1318,6 @@ export async function resolveFileTransferImageSrc(
   }
 }
 
-function parseSseDataRecord(raw: string): Record<string, unknown> | null {
-  if (!raw.trim()) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function subscribeFileTransferEvents(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -1457,89 +1396,40 @@ export function subscribeFileTransferEvents(input: {
       emitState("connecting");
     }
 
-    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/events`, {
-      method: "GET",
+    const status = await consumeCustomEvents({
       environmentId: input.environmentId,
-      headers: {
-        Accept: "text/event-stream",
-        "Cache-Control": "no-cache",
-      },
+      topic: "file-transfer",
       signal: controller.signal,
+      onOpen() {
+        authBlocked = false;
+        retryDelayMs = SSE_INITIAL_RETRY_MS;
+        emitState("connected");
+      },
+      onReconnect: () => emitState("reconnecting"),
+      onMessage(payload, kind) {
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+        const data = payload as Record<string, unknown>;
+        input.onChange({
+          type: kind === "snapshot" ? "ready" : "change",
+          data,
+          ...(typeof data.version === "number" ? { version: data.version } : {}),
+        });
+      },
     }).catch((error: unknown) => {
-      if (!disposed && !controller.signal.aborted) {
+      if (!controller.signal.aborted)
         input.onError?.(
           error instanceof Error ? error.message : fileTransferText("List network error"),
         );
-      }
-      return null;
+      return 0;
     });
-
-    if (disposed || controller.signal.aborted) {
-      if (activeController === controller) {
-        activeController = null;
-      }
-      void response?.body?.cancel().catch(() => undefined);
+    if (disposed || controller.signal.aborted) return;
+    activeController = null;
+    if (isAuthFailureStatus(status)) {
+      stopForAuthFailure(fileTransferText("Upload auth error"));
       return;
     }
-    if (!response || !response.ok || !response.body) {
-      if (activeController === controller) {
-        activeController = null;
-      }
-      void response?.body?.cancel().catch(() => undefined);
-      // Pause SSE reconnection on 401/403 after fetchWebCustomApi has exhausted DPoP retry.
-      if (response && isAuthFailureStatus(response.status)) {
-        stopForAuthFailure(fileTransferText("Upload auth error"));
-        return;
-      }
-      if (response && !response.ok) {
-        input.onError?.(`HTTP ${response.status}`);
-      }
-      scheduleReconnect();
-      return;
-    }
-
-    authBlocked = false;
-    retryDelayMs = SSE_INITIAL_RETRY_MS;
-    emitState("connected");
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let carry = "";
-
-    const readLoop = async (): Promise<boolean> => {
-      for (;;) {
-        const readResult = await reader.read().catch(() => null);
-        if (disposed || controller.signal.aborted) {
-          return false;
-        }
-        if (readResult === null || readResult.done) {
-          return true;
-        }
-        const textChunk = decoder.decode(readResult.value, { stream: true });
-        const parsed = parseSseFrames(textChunk, carry);
-        carry = parsed.rest;
-        for (const frame of parsed.events) {
-          if (frame.event === "ready" || frame.event === "change") {
-            const data = parseSseDataRecord(frame.data);
-            const version = typeof data?.version === "number" ? data.version : undefined;
-            input.onChange({
-              type: frame.event,
-              ...(version !== undefined ? { version } : {}),
-              data,
-            });
-          }
-        }
-      }
-    };
-
-    const endedUnexpectedly = await readLoop();
-    if (activeController === controller) {
-      activeController = null;
-    }
-    void reader.cancel().catch(() => {});
-    if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
-      scheduleReconnect();
-    }
+    if (status >= 400) input.onError?.(`HTTP ${status}`);
+    scheduleReconnect();
   };
 
   const recoverIfAuthBlocked = () => {
@@ -2085,6 +1975,7 @@ export function uploadHostFsFile(
           Accept: "application/json",
         },
         body: file,
+        timeoutMs: 0,
         signal: controller.signal,
         fetchImpl: createXhrUploadFetchImpl(file, options.onProgress),
       });

@@ -8,7 +8,7 @@ import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
 import { buildWebCustomApiUrl, fetchWebCustomApi } from "./customHttpClient";
-import { parseSseFrames } from "./fileTransferClient";
+import { consumeCustomEvents } from "./customEventsClient";
 import { systemMetricsText } from "./i18n/systemMetricsText";
 
 export type SystemCpuTemperatureSource = "cpu_sensor" | "thermal_zone";
@@ -745,88 +745,50 @@ export function subscribeSystemMetrics(input: {
       emitState("connecting");
     }
 
-    const response = await fetchWebCustomApi(`${SYSTEM_METRICS_API_BASE}/events`, {
-      method: "GET",
+    let detailInFlight = false;
+    const status = await consumeCustomEvents({
+      topic: "system-metrics",
       environmentId: input.environmentId,
-      headers: {
-        Accept: "text/event-stream",
-        "Cache-Control": "no-cache",
-      },
       signal: controller.signal,
+      onOpen() {
+        retryDelayMs = SSE_INITIAL_RETRY_MS;
+        authBlocked = false;
+        emitState("live");
+      },
+      onReconnect: () => emitState("reconnecting"),
+      onMessage(raw, _kind, multiplexed) {
+        const payload = parseSystemMetricsPayload(raw);
+        if (!payload) return;
+        if (!multiplexed || payload.history.length > 0) {
+          input.onSnapshot(payload);
+          return;
+        }
+        // Multiplexed summaries omit disks, processes and history. Fetch details only while the panel is subscribed.
+        if (detailInFlight) return;
+        detailInFlight = true;
+        void fetchSystemMetrics({
+          environmentId: input.environmentId,
+          signal: controller.signal,
+        }).then((result) => {
+          detailInFlight = false;
+          if (controller.signal.aborted) return;
+          if (result.ok) input.onSnapshot(result.data);
+          else if (isAuthFailureStatus(result.status))
+            stopForAuthFailure(systemMetricsText("Auth error"));
+          else input.onError?.(result.error);
+        });
+      },
     }).catch((error: unknown) => {
-      if (!disposed && !controller.signal.aborted) {
+      if (!controller.signal.aborted)
         input.onError?.(
           error instanceof Error ? error.message : systemMetricsText("Network error"),
         );
-      }
-      return null;
+      return 0;
     });
-
-    if (disposed || controller.signal.aborted) {
-      if (activeController === controller) {
-        activeController = null;
-      }
-      void response?.body?.cancel().catch(() => undefined);
-      return;
-    }
-    if (!response || !response.ok || !response.body) {
-      if (activeController === controller) {
-        activeController = null;
-      }
-      void response?.body?.cancel().catch(() => undefined);
-      // Do not fall back to 2s polling on 401/403 after fetchWebCustomApi has exhausted DPoP retry.
-      if (response && isAuthFailureStatus(response.status)) {
-        stopForAuthFailure(systemMetricsText("Auth error"));
-        return;
-      }
-      startPollingFallback();
-      return;
-    }
-
-    authBlocked = false;
-    retryDelayMs = SSE_INITIAL_RETRY_MS;
-    emitState("live");
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let carry = "";
-
-    const readLoop = async (): Promise<boolean> => {
-      for (;;) {
-        const chunk = await reader.read().catch(() => null);
-        if (disposed || controller.signal.aborted) {
-          return false;
-        }
-        if (chunk === null || chunk.done) {
-          return true;
-        }
-        const text = decoder.decode(chunk.value, { stream: true });
-        const parsedFrames = parseSseFrames(text, carry);
-        carry = parsedFrames.rest;
-        for (const frame of parsedFrames.events) {
-          if (frame.event !== "snapshot") continue;
-          try {
-            const parsedJson = JSON.parse(frame.data) as unknown;
-            const payload = parseSystemMetricsPayload(parsedJson);
-            if (payload) {
-              input.onSnapshot(payload);
-            }
-          } catch {
-            // Skip malformed SSE frames safely.
-          }
-        }
-      }
-    };
-
-    const endedUnexpectedly = await readLoop();
-    if (activeController === controller) {
-      activeController = null;
-    }
-    void reader.cancel().catch(() => {});
-    if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
-      emitState("reconnecting");
-      startPollingFallback();
-    }
+    if (disposed || controller.signal.aborted) return;
+    activeController = null;
+    if (isAuthFailureStatus(status)) stopForAuthFailure(systemMetricsText("Auth error"));
+    else startPollingFallback();
   };
 
   const recoverIfAuthBlocked = () => {

@@ -9,65 +9,34 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import {
   AuthOrchestrationOperateScope,
-  ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type EnvironmentId,
-  type ProviderApprovalDecision,
   type ProviderOptionSelection,
-  type RuntimeRequestId,
-  type ScopedThreadRef,
   type ThreadId,
   type UploadChatImageAttachment,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  ArrowUpRightIcon,
   AtSignIcon,
   CheckIcon,
-  Columns2Icon,
-  CopyIcon,
   EraserIcon,
-  FileTextIcon,
   FolderIcon,
-  ImageIcon,
-  ListTodoIcon,
   OctagonXIcon,
   PaperclipIcon,
-  PencilIcon,
   PlusIcon,
-  RotateCcwIcon,
   Settings2Icon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   StarIcon,
   Trash2Icon,
-  UnlinkIcon,
   UserPlusIcon,
-  Volume2Icon,
-  VolumeXIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-
-import type { UiLocale } from "~/i18n";
-import ChatMarkdown from "../components/ChatMarkdown";
-import { ApprovalText } from "../components/chat/ApprovalText";
-import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { TraitsPicker } from "../components/chat/TraitsPicker";
 import { PageTopBar } from "../components/shell/PageTopBar";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
@@ -97,22 +66,17 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { readFileAsDataUrl } from "../lib/imageCompression";
-import { cn, randomUUID } from "../lib/utils";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { cn } from "../lib/utils";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { environmentThreadStateAtom, threadEnvironment } from "../state/threads";
-import { useAtomCommand } from "../state/use-atom-command";
+import { readEnvironmentScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   appendComposerSnippet,
   markActiveComposerTarget,
   registerActiveComposerTarget,
 } from "./activeComposerRegistry";
-import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { AssistantAvatar } from "./AssistantAvatar";
 import {
   continueGroupRoomRun,
@@ -124,7 +88,6 @@ import {
   stopGroupRoomRun,
   summarizeGroupRoom,
   useGroupRoomRunSnapshot,
-  type GroupRoomMessagePendingRequests,
 } from "./groupRoomRunManager";
 import { collectRunningGroupRoomThreads } from "./groupRoomRuns";
 import { useGroupRoomsServerSync } from "./groupRoomsSyncClient";
@@ -132,21 +95,16 @@ import {
   buildModelCatalogOptions,
   createDefaultGroupRoom,
   GroupRoomDeleteDialog,
-  shortModelName,
   type ModelCatalogOption,
 } from "./GroupRoomsSidebarList";
-import { assistantPresetText, useAssistantText } from "./i18n/assistantText";
+import { useAssistantText } from "./i18n/assistantText";
 import {
   GROUP_ROOM_ALL_MENTION_TOKENS,
-  orchestratorRoomsText,
   useOrchestratorRoomsText,
-  type OrchestratorRoomsCopyKey,
 } from "./i18n/orchestratorRoomsText";
 import {
   addGroupRoomParticipant,
   applyMentionSuggestion,
-  bindGroupRoomParticipantThread,
-  buildAssistantRoomRolePrompt,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
   clearGroupRoomsStorageError,
@@ -156,7 +114,6 @@ import {
   GROUP_ROOM_MAX_PARTICIPANTS,
   GROUP_ROOM_MAX_ROUNDS,
   GROUP_ROOM_MIN_ROUNDS,
-  isGroupRoomPassReply,
   normalizeParticipantHandle,
   parseRoomProjectKey,
   removeGroupRoomParticipant,
@@ -169,567 +126,29 @@ import {
   useGroupRoomsStorageError,
   type GroupChatRoom,
   type GroupRoomExecutionMode,
-  type GroupRoomMessage,
   type GroupRoomMessageAttachment,
-  type GroupRoomMessageStatus,
   type GroupRoomMode,
   type GroupRoomParticipant,
 } from "./orchestratorRooms";
 import { dispatchOpenInSplitEvent } from "./panoramicDashboard.logic";
+import { GroupRoomTimeline } from "./GroupRoomTimeline";
+import {
+  buildDiscussionMetaMap,
+  copyTextToClipboard,
+  readAssistantDetailRolePrompt,
+  hydrateParticipantAssistantInstructions,
+} from "./groupRoomPageLogic";
+import {
+  type RoomComposerDraft,
+  type RoomDraftImageFile,
+  EMPTY_COMPOSER_DRAFT,
+  prepareDraftImageFiles,
+  prepareUploadAndTimelineAttachments,
+} from "./groupRoomAttachments";
+import { GroupRoomParticipantList } from "./GroupRoomParticipantList";
 
 const ROUND_BUDGET_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
-const MAX_INLINE_PREVIEW_DATA_URL_CHARS = 36_000;
 const SCROLL_PIN_THRESHOLD_PX = 48;
-
-const ROOM_TIME_FORMATTERS: Record<UiLocale, Intl.DateTimeFormat> = {
-  "zh-CN": new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }),
-  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
-};
-
-function formatRoomMessageTime(iso: string, locale: UiLocale): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return ROOM_TIME_FORMATTERS[locale].format(parsed);
-}
-
-function formatBytesShort(sizeBytes: number): string {
-  if (sizeBytes < 1024) return `${sizeBytes}B`;
-  if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)}KB`;
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)}MB`;
-}
-
-interface RoomDraftImageFile {
-  readonly id: string;
-  readonly file: File;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  readonly signature: string;
-  readonly previewUrl?: string | undefined;
-}
-
-interface RoomComposerDraft {
-  readonly text: string;
-  readonly files: readonly RoomDraftImageFile[];
-}
-
-const EMPTY_COMPOSER_DRAFT: RoomComposerDraft = Object.freeze({
-  text: "",
-  files: Object.freeze([]),
-});
-
-// Keeps high-res in-session previews for large images whose raw dataUrl exceeds localStorage cap.
-const sessionAttachmentPreviewById = new Map<string, string>();
-
-function hashBytesFnv1a(bytes: Uint8Array): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < bytes.length; index += 1) {
-    hash ^= bytes[index]!;
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-async function computeFileContentSignature(file: File): Promise<string> {
-  try {
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    return `${file.type}:${file.size}:${hashBytesFnv1a(bytes)}`;
-  } catch {
-    return `${file.type}:${file.size}:${file.lastModified}:${file.name}`;
-  }
-}
-
-async function buildCompactImageThumbnail(dataUrl: string): Promise<string | undefined> {
-  if (!dataUrl.startsWith("data:image/")) return undefined;
-  if (dataUrl.length <= MAX_INLINE_PREVIEW_DATA_URL_CHARS) return dataUrl;
-  if (typeof document === "undefined" || typeof Image === "undefined") return undefined;
-  return new Promise<string | undefined>((resolve) => {
-    const image = new Image();
-    image.onload = () => {
-      try {
-        const maxEdge = 220;
-        const scale = Math.min(1, maxEdge / Math.max(image.width || 1, image.height || 1));
-        const width = Math.max(1, Math.round(image.width * scale));
-        const height = Math.max(1, Math.round(image.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext("2d");
-        if (!context) {
-          resolve(undefined);
-          return;
-        }
-        context.drawImage(image, 0, 0, width, height);
-        const compressed = canvas.toDataURL("image/jpeg", 0.72);
-        resolve(compressed.length <= MAX_INLINE_PREVIEW_DATA_URL_CHARS ? compressed : undefined);
-      } catch {
-        resolve(undefined);
-      }
-    };
-    image.onerror = () => resolve(undefined);
-    image.src = dataUrl;
-  });
-}
-
-async function prepareDraftImageFiles(rawFiles: readonly File[]): Promise<{
-  readonly accepted: readonly RoomDraftImageFile[];
-  readonly rejectedCount: number;
-}> {
-  const validFiles: File[] = [];
-  let rejectedCount = 0;
-  for (const file of rawFiles) {
-    if (file.type.startsWith("image/") && file.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      validFiles.push(file);
-    } else {
-      rejectedCount += 1;
-    }
-  }
-  const accepted = await Promise.all(
-    validFiles.map(async (file): Promise<RoomDraftImageFile> => {
-      const signature = await computeFileContentSignature(file);
-      const previewUrl = await readFileAsDataUrl(file).catch(() => undefined);
-      return {
-        id: randomUUID(),
-        file,
-        name: file.name || "image.png",
-        mimeType: file.type,
-        sizeBytes: file.size,
-        signature,
-        ...(previewUrl ? { previewUrl } : {}),
-      };
-    }),
-  );
-  return { accepted, rejectedCount };
-}
-
-async function prepareUploadAndTimelineAttachments(
-  draftFiles: readonly RoomDraftImageFile[],
-): Promise<{
-  readonly uploadAttachments: readonly UploadChatImageAttachment[];
-  readonly messageAttachments: readonly GroupRoomMessageAttachment[];
-} | null> {
-  try {
-    const uploadAttachments: UploadChatImageAttachment[] = [];
-    const messageAttachments: GroupRoomMessageAttachment[] = [];
-    for (const item of draftFiles) {
-      const dataUrl = item.previewUrl ?? (await readFileAsDataUrl(item.file));
-      const id = ChatAttachmentId.make(randomUUID());
-      uploadAttachments.push({
-        type: "image",
-        id,
-        name: item.name,
-        mimeType: item.mimeType,
-        sizeBytes: item.sizeBytes,
-        dataUrl,
-      });
-      sessionAttachmentPreviewById.set(id, dataUrl);
-      const compactPreview = await buildCompactImageThumbnail(dataUrl);
-      messageAttachments.push({
-        id,
-        name: item.name,
-        mimeType: item.mimeType,
-        sizeBytes: item.sizeBytes,
-        ...(compactPreview ? { previewDataUrl: compactPreview } : {}),
-      });
-    }
-    return { uploadAttachments, messageAttachments };
-  } catch {
-    return null;
-  }
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function readAssistantDetailRolePrompt(
-  assistant: EnvironmentThreadShell,
-  locale: UiLocale,
-): { readonly rolePrompt: string; readonly hasFullProfile: boolean } {
-  const detailState = appAtomRegistry.get(
-    environmentThreadStateAtom(assistant.environmentId, assistant.id),
-  );
-  if (AsyncResult.isSuccess(detailState)) {
-    const projection = Option.getOrNull(detailState.value.data);
-    const fullProfile = projection?.thread.assistantProfile;
-    if (fullProfile) {
-      return {
-        rolePrompt: buildAssistantRoomRolePrompt(fullProfile, locale),
-        hasFullProfile: true,
-      };
-    }
-  }
-  const summary = assistant.assistantProfile;
-  const presetInstructions = summary?.preset
-    ? assistantPresetText(summary.preset, locale === "zh-CN" ? "zh" : "en").instructions
-    : undefined;
-  return {
-    rolePrompt: buildAssistantRoomRolePrompt(
-      {
-        role: summary?.role,
-        instructions: presetInstructions,
-      },
-      locale,
-    ),
-    hasFullProfile: false,
-  };
-}
-
-function hydrateParticipantAssistantInstructions(params: {
-  readonly roomId: string;
-  readonly participantId: string;
-  readonly initialRolePrompt: string;
-  readonly assistant: EnvironmentThreadShell;
-  readonly locale: UiLocale;
-}): void {
-  const { roomId, participantId, initialRolePrompt, assistant, locale } = params;
-  const stateAtom = environmentThreadStateAtom(assistant.environmentId, assistant.id);
-  let settled = false;
-  let unsubscribe: (() => void) | null = null;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-  const cleanup = () => {
-    if (settled) return;
-    settled = true;
-    if (timeoutId !== null) {
-      clearTimeout(timeoutId);
-      timeoutId = null;
-    }
-    unsubscribe?.();
-  };
-
-  unsubscribe = appAtomRegistry.subscribe(stateAtom, (nextState) => {
-    if (settled || !AsyncResult.isSuccess(nextState)) return;
-    const projection = Option.getOrNull(nextState.value.data);
-    const fullProfile = projection?.thread.assistantProfile;
-    if (!fullProfile) return;
-    const richPrompt = buildAssistantRoomRolePrompt(fullProfile, locale);
-    const liveMember = getGroupRoomsSnapshot()
-      .rooms.find((room) => room.id === roomId)
-      ?.participants.find((member) => member.id === participantId);
-    if (
-      liveMember &&
-      liveMember.rolePrompt === initialRolePrompt &&
-      richPrompt.length > 0 &&
-      richPrompt !== liveMember.rolePrompt
-    ) {
-      updateGroupRoomParticipant(roomId, participantId, { rolePrompt: richPrompt });
-    }
-    cleanup();
-  });
-
-  timeoutId = setTimeout(cleanup, 3000);
-}
-
-function formatParticipantEffortLabel(
-  options: readonly ProviderOptionSelection[] | undefined,
-): string | null {
-  if (!options || options.length === 0) return null;
-  const priorityIds = new Set([
-    "reasoningEffort",
-    "effort",
-    "thought_level",
-    "variant",
-    "thinking",
-  ]);
-  const primary = options.find((item) => priorityIds.has(item.id)) ?? options[0];
-  if (!primary) return null;
-  return typeof primary.value === "boolean"
-    ? `${primary.id}: ${primary.value ? "on" : "off"}`
-    : primary.value;
-}
-
-interface DiscussionContextMeta {
-  readonly topic: string;
-  readonly replies: readonly GroupRoomMessage[];
-  readonly hasRealSummary: boolean;
-}
-
-function buildDiscussionMetaMap(messages: readonly GroupRoomMessage[]): {
-  readonly byCompletionId: ReadonlyMap<string, DiscussionContextMeta>;
-  readonly topicBySummaryId: ReadonlyMap<string, string>;
-} {
-  const byCompletionId = new Map<string, DiscussionContextMeta>();
-  const topicBySummaryId = new Map<string, string>();
-  let topic = "";
-  let replies: GroupRoomMessage[] = [];
-  let hasRealSummary = false;
-
-  for (const message of messages) {
-    if (message.role === "user") {
-      topic = message.text;
-      replies = [];
-      hasRealSummary = false;
-    } else if (message.role === "assistant" && message.kind === "summary") {
-      hasRealSummary = true;
-      topicBySummaryId.set(message.id, topic);
-    } else if (
-      message.role === "assistant" &&
-      message.status === "done" &&
-      message.isPass !== true &&
-      message.text.trim().length > 0 &&
-      !isGroupRoomPassReply(message.text)
-    ) {
-      replies.push(message);
-    } else if (
-      message.role === "system" &&
-      (message.discussionCompleted ||
-        (["en", "zh-CN"] as const).some(
-          (loc) =>
-            message.text ===
-            orchestratorRoomsText("System budget finished notice", { max: message.round }, loc),
-        ))
-    ) {
-      const finalRound = Math.max(0, ...replies.map((reply) => reply.round));
-      byCompletionId.set(message.id, {
-        topic,
-        replies: replies.filter((reply) => reply.round === finalRound),
-        hasRealSummary,
-      });
-    }
-  }
-  return { byCompletionId, topicBySummaryId };
-}
-
-function statusBadgeMeta(status: GroupRoomMessageStatus): {
-  readonly variant: "secondary" | "info" | "success" | "error" | "warning";
-  readonly labelKey: OrchestratorRoomsCopyKey;
-} {
-  switch (status) {
-    case "pending":
-      return { variant: "secondary", labelKey: "Message status pending" };
-    case "streaming":
-      return { variant: "info", labelKey: "Message status streaming" };
-    case "done":
-      return { variant: "success", labelKey: "Message status done" };
-    case "error":
-      return { variant: "error", labelKey: "Message status error" };
-    case "aborted":
-      return { variant: "warning", labelKey: "Message status aborted" };
-  }
-}
-
-function memberAvatarChar(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed.length === 0) return "?";
-  return Array.from(trimmed)[0]!.toUpperCase();
-}
-
-function GroupRoomInlineApproval({
-  threadRef,
-  approval,
-  t,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly approval: ThreadPendingApproval;
-  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
-}) {
-  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
-  const [responding, setResponding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleRespond = async (requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => {
-    if (!canRespond || responding) return;
-    setResponding(true);
-    setError(null);
-    const result = await respond({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, requestId, decision },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : t("Failed to submit response"));
-    }
-    setResponding(false);
-    return result;
-  };
-
-  return (
-    <div
-      data-group-room-inline-approval={approval.requestId}
-      className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/8 p-2.5 text-xs"
-    >
-      <div className="flex items-center gap-1.5 font-medium text-warning-foreground">
-        <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
-        <span>{t("Approval required inline")}</span>
-      </div>
-      <ApprovalText
-        text={approval.detail || approval.requestKind}
-        className="rounded-md bg-background/80 px-2 py-1.5 font-mono text-2xs"
-      />
-      {approval.reason ? <p className="text-2xs text-muted-foreground">{approval.reason}</p> : null}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <ComposerPendingApprovalActions
-          requestId={approval.requestId}
-          isResponding={responding}
-          canRespond={approval.responseCapability === "live"}
-          disabled={!canRespond}
-          options={approval.options}
-          onRespondToApproval={handleRespond}
-        />
-      </div>
-      {error ? (
-        <p role="alert" className="text-2xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function GroupRoomInlineUserInput({
-  threadRef,
-  userInput,
-  t,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly userInput: ThreadPendingUserInput;
-  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
-}) {
-  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const canSubmit =
-    canRespond &&
-    userInput.responseCapability === "live" &&
-    !submitting &&
-    userInput.questions.every((question) => (answers[question.id] ?? "").trim().length > 0);
-
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
-    setSubmitting(true);
-    setError(null);
-    const trimmedAnswers: Record<string, string> = {};
-    for (const question of userInput.questions) {
-      const value = (answers[question.id] ?? "").trim();
-      if (value.length > 0) trimmedAnswers[question.id] = value;
-    }
-    const result = await respond({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        requestId: userInput.requestId,
-        answers: trimmedAnswers,
-      },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : t("Failed to submit response"));
-    }
-    setSubmitting(false);
-  };
-
-  return (
-    <div
-      data-group-room-inline-question={userInput.requestId}
-      className="flex flex-col gap-2 rounded-lg border border-info/35 bg-info/8 p-2.5 text-xs"
-    >
-      <div className="flex items-center gap-1.5 font-medium text-info-foreground">
-        <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
-        <span>{t("Question required inline")}</span>
-      </div>
-      {userInput.questions.map((question) => {
-        const currentValue = answers[question.id] ?? "";
-        return (
-          <div key={question.id} className="flex flex-col gap-1.5">
-            <p className="font-medium text-foreground">{question.question}</p>
-            {question.options && question.options.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {question.options.map((option) => {
-                  const selected = currentValue === option.label;
-                  return (
-                    <Button
-                      key={option.label}
-                      size="xs"
-                      variant={selected ? "default" : "outline"}
-                      disabled={!canRespond || submitting}
-                      onClick={() =>
-                        setAnswers((prev) => ({ ...prev, [question.id]: option.label }))
-                      }
-                    >
-                      {option.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            ) : null}
-            {question.allowCustomAnswer !== false ? (
-              <Input
-                size="compact"
-                value={currentValue}
-                disabled={!canRespond || submitting}
-                onChange={(event) =>
-                  setAnswers((prev) => ({
-                    ...prev,
-                    [question.id]: event.currentTarget.value,
-                  }))
-                }
-                placeholder={t("Custom answer placeholder")}
-                aria-label={question.question}
-              />
-            ) : null}
-          </div>
-        );
-      })}
-      <div className="flex items-center justify-end gap-2">
-        <Button
-          size="xs"
-          variant="default"
-          disabled={!canSubmit}
-          onClick={() => void handleSubmit()}
-        >
-          {submitting ? t("Submitting answer") : t("Submit answer")}
-        </Button>
-      </div>
-      {error ? (
-        <p role="alert" className="text-2xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function GroupRoomInlinePendingRequests({
-  pending,
-  t,
-}: {
-  readonly pending: GroupRoomMessagePendingRequests;
-  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
-}) {
-  if (pending.approvals.length === 0 && pending.userInputs.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-2">
-      {pending.approvals.map((approval) => (
-        <GroupRoomInlineApproval
-          key={approval.requestId}
-          threadRef={pending.threadRef}
-          approval={approval}
-          t={t}
-        />
-      ))}
-      {pending.userInputs.map((userInput) => (
-        <GroupRoomInlineUserInput
-          key={userInput.requestId}
-          threadRef={pending.threadRef}
-          userInput={userInput}
-          t={t}
-        />
-      ))}
-    </div>
-  );
-}
 
 interface MentionOptionItem {
   readonly key: string;
@@ -1862,184 +1281,14 @@ function GroupChatRoomsContent() {
                     </span>
                   </div>
 
-                  {activeRoom.participants.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {activeRoom.participants.map((member) => {
-                        const boundShell = member.threadRef
-                          ? (threadShellByKey.get(
-                              `${member.threadRef.environmentId}:${member.threadRef.threadId}`,
-                            ) ?? null)
-                          : null;
-                        const activeStatus = boundShell
-                          ? classifyPersonalActiveThread(boundShell)
-                          : null;
-                        const effortLabel = formatParticipantEffortLabel(member.modelOptions);
-                        return (
-                          <div
-                            key={member.id}
-                            className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-border/60 bg-background/85 p-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  aria-hidden
-                                  className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/60 text-xs font-semibold text-foreground"
-                                >
-                                  {memberAvatarChar(member.name)}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate text-stardust-body font-semibold text-foreground">
-                                      {member.name}
-                                    </span>
-                                    <span className="truncate font-mono text-2xs text-muted-foreground">
-                                      @{member.handle}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 truncate font-mono text-2xs text-muted-foreground">
-                                    <span className="truncate">{shortModelName(member.model)}</span>
-                                    {effortLabel ? (
-                                      <Badge size="sm" variant="secondary">
-                                        {effortLabel}
-                                      </Badge>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-0.5">
-                                <SharedTooltipTrigger
-                                  label={t(member.muted === true ? "Unmute member" : "Mute member")}
-                                  render={
-                                    <Button
-                                      size="icon-micro"
-                                      variant="ghost-muted"
-                                      aria-label={t(
-                                        member.muted === true ? "Unmute member" : "Mute member",
-                                      )}
-                                      aria-pressed={member.muted === true}
-                                      disabled={isActiveRoomRunning}
-                                      onClick={() =>
-                                        updateGroupRoomParticipant(activeRoom.id, member.id, {
-                                          muted: member.muted !== true,
-                                        })
-                                      }
-                                    >
-                                      {member.muted === true ? (
-                                        <VolumeXIcon aria-hidden />
-                                      ) : (
-                                        <Volume2Icon aria-hidden />
-                                      )}
-                                    </Button>
-                                  }
-                                />
-                                <SharedTooltipTrigger
-                                  label={t("Edit participant")}
-                                  render={
-                                    <Button
-                                      size="icon-micro"
-                                      variant="ghost-muted"
-                                      aria-label={t("Edit participant")}
-                                      disabled={isActiveRoomRunning}
-                                      onClick={() => handleStartEditParticipant(member)}
-                                    >
-                                      <PencilIcon aria-hidden />
-                                    </Button>
-                                  }
-                                />
-                                <SharedTooltipTrigger
-                                  label={t("Remove participant")}
-                                  render={
-                                    <Button
-                                      size="icon-micro"
-                                      variant="ghost-destructive"
-                                      aria-label={t("Remove participant")}
-                                      disabled={isActiveRoomRunning}
-                                      onClick={() => handleRemoveParticipant(member)}
-                                    >
-                                      <Trash2Icon aria-hidden />
-                                    </Button>
-                                  }
-                                />
-                              </div>
-                            </div>
-
-                            {member.rolePrompt.length > 0 ? (
-                              <p className="line-clamp-2 text-2xs text-muted-foreground">
-                                {member.rolePrompt}
-                              </p>
-                            ) : null}
-
-                            <div className="flex items-center justify-between gap-1.5 border-t border-border/50 pt-1.5 text-2xs">
-                              <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
-                                <span
-                                  aria-hidden
-                                  className={cn(
-                                    "size-1.5 shrink-0 rounded-full",
-                                    activeStatus?.kind === "running"
-                                      ? "bg-sidebar-running-dot"
-                                      : activeStatus?.kind === "error"
-                                        ? "bg-destructive"
-                                        : member.threadRef
-                                          ? "bg-success"
-                                          : "bg-muted-foreground/40",
-                                  )}
-                                />
-                                <span className="truncate">
-                                  {member.threadRef
-                                    ? t("Participant bound thread")
-                                    : t("Participant no thread yet")}
-                                </span>
-                              </span>
-
-                              {member.threadRef ? (
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  <SharedTooltipTrigger
-                                    label={t("Reset participant thread")}
-                                    render={
-                                      <Button
-                                        size="icon-micro"
-                                        variant="ghost-muted"
-                                        aria-label={t("Reset participant thread")}
-                                        disabled={isActiveRoomRunning}
-                                        onClick={() =>
-                                          bindGroupRoomParticipantThread(
-                                            activeRoom.id,
-                                            member.id,
-                                            null,
-                                          )
-                                        }
-                                      >
-                                        <UnlinkIcon aria-hidden />
-                                      </Button>
-                                    }
-                                  />
-                                  <SharedTooltipTrigger
-                                    label={t("Open source thread")}
-                                    render={
-                                      <Button
-                                        size="icon-micro"
-                                        variant="ghost-muted"
-                                        aria-label={t("Open source thread")}
-                                        onClick={() =>
-                                          openThreadPrimary(
-                                            member.threadRef!.environmentId as EnvironmentId,
-                                            member.threadRef!.threadId as ThreadId,
-                                          )
-                                        }
-                                      >
-                                        <ArrowUpRightIcon aria-hidden />
-                                      </Button>
-                                    }
-                                  />
-                                </div>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
+                  <GroupRoomParticipantList
+                    activeRoom={activeRoom}
+                    threadShellByKey={threadShellByKey}
+                    isActiveRoomRunning={isActiveRoomRunning}
+                    handleStartEditParticipant={handleStartEditParticipant}
+                    handleRemoveParticipant={handleRemoveParticipant}
+                    openThreadPrimary={openThreadPrimary}
+                  />
 
                   {/* Add / Edit participant inline form */}
                   {editingParticipantId !== null ||
@@ -2175,501 +1424,27 @@ function GroupChatRoomsContent() {
               ) : null}
 
               {/* Unified room message timeline */}
-              <div
-                ref={timelineScrollRef}
-                onScroll={handleTimelineScroll}
-                className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 py-4 scrollbar-gutter-both"
-              >
-                {activeRoom.messages.length === 0 ? (
-                  <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-12 text-center">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {t("Timeline empty title")}
-                    </h3>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {t("Timeline empty hint")}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">
-                    {activeRoom.messages.map((message) => {
-                      if (message.role === "system") {
-                        const completion = discussionMeta.byCompletionId.get(message.id);
-                        if (completion) {
-                          if (completion.hasRealSummary) {
-                            return (
-                              <div
-                                key={message.id}
-                                role="status"
-                                className="flex flex-col items-center gap-1 py-1 text-center"
-                              >
-                                <span className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
-                                  {t("Discussion complete")} ·{" "}
-                                  {t("{count} rounds", { count: message.round })}
-                                </span>
-                                {message.text ? (
-                                  <span className="text-2xs text-muted-foreground">
-                                    {message.text}
-                                  </span>
-                                ) : null}
-                              </div>
-                            );
-                          }
-                          const fallbackConclusionText = completion.replies
-                            .map((reply) => `${reply.authorName}\n${reply.text}`)
-                            .join("\n\n");
-                          return (
-                            <article key={message.id} className="ml-8 grid gap-2">
-                              <div className="mx-auto rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
-                                {t("Discussion complete")}
-                              </div>
-                              <section className="rounded-lg border border-border bg-background">
-                                <footer className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("Participants count", { count: completion.replies.length })}{" "}
-                                    · {t("{count} rounds", { count: message.round })}
-                                  </span>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {completion.replies.length > 0 ? (
-                                      <>
-                                        <Button
-                                          size="xs"
-                                          variant="ghost"
-                                          disabled={
-                                            isActiveRoomRunning ||
-                                            !activeProject ||
-                                            !activeEnvironmentOnline ||
-                                            !activeEnvironmentOperable
-                                          }
-                                          onClick={() => handleGenerateSummary()}
-                                        >
-                                          <FileTextIcon aria-hidden />
-                                          {t("Generate summary")}
-                                        </Button>
-                                        <Button
-                                          size="xs"
-                                          variant="ghost"
-                                          onClick={() =>
-                                            void handleCopySummaryMarkdown(fallbackConclusionText)
-                                          }
-                                        >
-                                          <CopyIcon aria-hidden />
-                                          {t("Copy markdown")}
-                                        </Button>
-                                        <Button
-                                          size="xs"
-                                          variant="outline"
-                                          disabled={
-                                            !activeProject ||
-                                            !activeEnvironmentOnline ||
-                                            !activeEnvironmentOperable
-                                          }
-                                          onClick={() =>
-                                            handleCreateTaskFromConclusion(
-                                              completion.topic,
-                                              fallbackConclusionText,
-                                            )
-                                          }
-                                        >
-                                          <ListTodoIcon aria-hidden />
-                                          {t("Create task from conclusion")}
-                                        </Button>
-                                      </>
-                                    ) : null}
-                                  </div>
-                                </footer>
-                              </section>
-                            </article>
-                          );
-                        }
-                        return (
-                          <div
-                            key={message.id}
-                            role="status"
-                            className="border-y border-border/60 px-3 py-1.5 text-center text-xs text-muted-foreground"
-                          >
-                            <span className="break-words">{message.text}</span>
-                          </div>
-                        );
-                      }
-
-                      if (message.role === "user") {
-                        return (
-                          <div key={message.id} className="flex justify-end">
-                            <article className="max-w-[90%] min-w-0 rounded-lg bg-muted px-3.5 py-2.5 text-foreground sm:max-w-2xl">
-                              <div className="mb-1 flex items-center justify-between gap-3 text-2xs text-muted-foreground">
-                                <span className="font-semibold text-foreground">
-                                  {message.authorName || t("You label")}
-                                </span>
-                                <span>{formatRoomMessageTime(message.createdAt, locale)}</span>
-                              </div>
-                              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed">
-                                {message.text}
-                              </p>
-                              {message.attachments && message.attachments.length > 0 ? (
-                                <div className="mt-2 flex flex-wrap gap-2">
-                                  {message.attachments.map((attachment) => {
-                                    const previewSrc =
-                                      attachment.previewDataUrl ??
-                                      sessionAttachmentPreviewById.get(attachment.id);
-                                    return (
-                                      <figure
-                                        key={attachment.id}
-                                        className="flex items-center gap-2 overflow-hidden rounded-md border border-border/70 bg-background/80 p-1.5 text-2xs text-muted-foreground"
-                                      >
-                                        {previewSrc ? (
-                                          <img
-                                            src={previewSrc}
-                                            alt={attachment.name}
-                                            className="size-10 shrink-0 rounded object-cover"
-                                          />
-                                        ) : (
-                                          <span className="grid size-10 shrink-0 place-items-center rounded bg-muted">
-                                            <ImageIcon aria-hidden className="size-4" />
-                                          </span>
-                                        )}
-                                        <figcaption className="min-w-0">
-                                          <span className="block max-w-36 truncate font-medium text-foreground">
-                                            {attachment.name}
-                                          </span>
-                                          <span>{formatBytesShort(attachment.sizeBytes)}</span>
-                                        </figcaption>
-                                      </figure>
-                                    );
-                                  })}
-                                </div>
-                              ) : null}
-                            </article>
-                          </div>
-                        );
-                      }
-
-                      const badge = statusBadgeMeta(message.status);
-                      const displayedText = liveReplyByMessageId[message.id] ?? message.text;
-                      const pendingRequests = pendingRequestsByMessageId[message.id];
-                      const participantAlive =
-                        message.participantId !== undefined &&
-                        activeRoom.participants.some(
-                          (member) => member.id === message.participantId,
-                        );
-                      const canRetryThisMessage =
-                        (message.status === "error" || message.status === "aborted") &&
-                        participantAlive &&
-                        !isActiveRoomRunning &&
-                        activeProject !== null &&
-                        activeEnvironmentOnline &&
-                        activeEnvironmentOperable;
-
-                      // Real host structured summary card
-                      if (message.kind === "summary") {
-                        const summaryTopic =
-                          discussionMeta.topicBySummaryId.get(message.id) ??
-                          latestDiscussion?.text ??
-                          "";
-                        return (
-                          <article key={message.id} className="ml-8 grid gap-2">
-                            <section
-                              aria-label={t("Discussion summary")}
-                              className="rounded-lg border border-primary/30 bg-background"
-                            >
-                              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-                                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                  <FileTextIcon
-                                    aria-hidden
-                                    className="size-3.5 shrink-0 text-primary"
-                                  />
-                                  <h3 className="text-stardust-body font-semibold text-foreground">
-                                    {t("Discussion summary")}
-                                  </h3>
-                                  <Badge size="sm" variant="info">
-                                    {t("Host summary badge")}
-                                  </Badge>
-                                  <span className="truncate text-xs text-muted-foreground">
-                                    {message.authorName}
-                                    {message.model ? ` · ${shortModelName(message.model)}` : ""}
-                                  </span>
-                                  {message.status !== "done" ? (
-                                    <Badge size="sm" variant={badge.variant}>
-                                      {t(badge.labelKey)}
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                                <div className="flex shrink-0 items-center gap-1">
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("{count} rounds", { count: message.round })}
-                                  </span>
-                                  {message.threadRef ? (
-                                    <Button
-                                      size="xs"
-                                      variant="ghost"
-                                      onClick={() =>
-                                        openThreadPrimary(
-                                          message.threadRef!.environmentId as EnvironmentId,
-                                          message.threadRef!.threadId as ThreadId,
-                                        )
-                                      }
-                                    >
-                                      <span>{t("Open source thread")}</span>
-                                      <ArrowUpRightIcon aria-hidden />
-                                    </Button>
-                                  ) : null}
-                                </div>
-                              </header>
-
-                              <div className="grid gap-2 px-3 py-2.5 text-stardust-body">
-                                {displayedText.length > 0 ? (
-                                  <ChatMarkdown
-                                    text={displayedText}
-                                    isStreaming={message.status === "streaming"}
-                                    streamingId={message.id}
-                                    cwd={activeProject?.workspaceRoot}
-                                    {...(activeProject?.environmentId
-                                      ? { environmentId: activeProject.environmentId }
-                                      : {})}
-                                  />
-                                ) : message.status === "streaming" ||
-                                  message.status === "pending" ? (
-                                  <p className="text-xs text-muted-foreground">
-                                    {t("Generating summary")}
-                                  </p>
-                                ) : null}
-                                {pendingRequests ? (
-                                  <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
-                                ) : null}
-                                {message.error ? (
-                                  <p className="break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
-                                    {message.error}
-                                  </p>
-                                ) : null}
-                              </div>
-
-                              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5">
-                                <span className="text-xs text-muted-foreground">
-                                  {formatRoomMessageTime(message.updatedAt, locale)}
-                                </span>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {canRetryThisMessage ? (
-                                    <Button
-                                      size="xs"
-                                      variant="outline"
-                                      onClick={() => handleGenerateSummary(message.id)}
-                                    >
-                                      <RotateCcwIcon aria-hidden />
-                                      {t("Retry summary")}
-                                    </Button>
-                                  ) : null}
-                                  {displayedText.length > 0 && message.status === "done" ? (
-                                    <>
-                                      <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        onClick={() =>
-                                          void handleCopySummaryMarkdown(displayedText)
-                                        }
-                                      >
-                                        <CopyIcon aria-hidden />
-                                        {t("Copy markdown")}
-                                      </Button>
-                                      <Button
-                                        size="xs"
-                                        variant="outline"
-                                        disabled={
-                                          !activeProject ||
-                                          !activeEnvironmentOnline ||
-                                          !activeEnvironmentOperable
-                                        }
-                                        onClick={() =>
-                                          handleCreateTaskFromConclusion(
-                                            summaryTopic,
-                                            displayedText,
-                                          )
-                                        }
-                                      >
-                                        <ListTodoIcon aria-hidden />
-                                        {t("Create task from conclusion")}
-                                      </Button>
-                                    </>
-                                  ) : null}
-                                </div>
-                              </footer>
-                            </section>
-                          </article>
-                        );
-                      }
-
-                      // Quiet collapsed display for pure [PASS] early-stop responses
-                      const isPassMessage =
-                        message.isPass === true ||
-                        (message.status === "done" && isGroupRoomPassReply(displayedText));
-                      if (isPassMessage) {
-                        return (
-                          <article
-                            key={message.id}
-                            data-group-room-pass-message={message.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground"
-                          >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <AssistantAvatar
-                                preset={roomMemberAvatar(
-                                  activeRoom.participants.find(
-                                    ({ id }) => id === message.participantId,
-                                  ),
-                                )}
-                                seed={message.participantId ?? message.authorName}
-                                size="sm"
-                                className="size-5"
-                              />
-                              <span className="truncate font-medium text-foreground">
-                                {message.authorName}
-                              </span>
-                              <span>· {t("Pass reply label")}</span>
-                              <span className="text-2xs">
-                                ({t("Round badge", { round: message.round })})
-                              </span>
-                            </div>
-                            {message.threadRef ? (
-                              <Button
-                                size="xs"
-                                variant="ghost-muted"
-                                onClick={() =>
-                                  openThreadPrimary(
-                                    message.threadRef!.environmentId as EnvironmentId,
-                                    message.threadRef!.threadId as ThreadId,
-                                  )
-                                }
-                              >
-                                <span>{t("Open source thread")}</span>
-                                <ArrowUpRightIcon aria-hidden />
-                              </Button>
-                            ) : null}
-                          </article>
-                        );
-                      }
-
-                      return (
-                        <article key={message.id} className="flex min-w-0 flex-col gap-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <AssistantAvatar
-                                preset={roomMemberAvatar(
-                                  activeRoom.participants.find(
-                                    ({ id }) => id === message.participantId,
-                                  ),
-                                )}
-                                seed={message.participantId ?? message.authorName}
-                                size="sm"
-                                mood={
-                                  message.status === "streaming"
-                                    ? "working"
-                                    : message.status === "error"
-                                      ? "error"
-                                      : "idle"
-                                }
-                              />
-                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                <span className="truncate text-stardust-body font-semibold text-foreground">
-                                  {message.authorName}
-                                </span>
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-                                  {t(
-                                    isRoomHost(message.participantId) ? "Room host" : "Room reply",
-                                  )}
-                                </span>
-                                <span className="text-xs text-muted-foreground">
-                                  {message.model ? `${shortModelName(message.model)} · ` : ""}
-                                  {formatRoomMessageTime(message.createdAt, locale)}
-                                </span>
-                                {message.status !== "done" ? (
-                                  <Badge size="sm" variant={badge.variant}>
-                                    {t(badge.labelKey)}
-                                  </Badge>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1">
-                              {canRetryThisMessage ? (
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={() => handleRetryMessage(message.id)}
-                                >
-                                  <RotateCcwIcon aria-hidden />
-                                  {t("Retry member")}
-                                </Button>
-                              ) : null}
-                              {message.threadRef ? (
-                                <>
-                                  <span className="hidden md:inline-flex">
-                                    <SharedTooltipTrigger
-                                      label={t("Open in split")}
-                                      render={
-                                        <Button
-                                          size="icon-xs"
-                                          variant="ghost-muted"
-                                          aria-label={t("Open in split")}
-                                          onClick={() =>
-                                            openThreadSplit(
-                                              message.threadRef!.environmentId as EnvironmentId,
-                                              message.threadRef!.threadId as ThreadId,
-                                              `[${activeRoom.name}] ${message.authorName}`,
-                                            )
-                                          }
-                                        >
-                                          <Columns2Icon aria-hidden />
-                                        </Button>
-                                      }
-                                    />
-                                  </span>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      openThreadPrimary(
-                                        message.threadRef!.environmentId as EnvironmentId,
-                                        message.threadRef!.threadId as ThreadId,
-                                      )
-                                    }
-                                  >
-                                    <span>{t("Open source thread")}</span>
-                                    <ArrowUpRightIcon aria-hidden />
-                                  </Button>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {displayedText.length > 0 ? (
-                            <ChatMarkdown
-                              text={displayedText}
-                              isStreaming={message.status === "streaming"}
-                              streamingId={message.id}
-                              cwd={activeProject?.workspaceRoot}
-                              {...(activeProject?.environmentId
-                                ? { environmentId: activeProject.environmentId }
-                                : {})}
-                              className="ml-8 max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background px-3 py-2 text-sm leading-relaxed"
-                            />
-                          ) : message.status === "streaming" || message.status === "pending" ? (
-                            <p className="ml-8 text-2xs text-muted-foreground">
-                              {t(badge.labelKey)}…
-                            </p>
-                          ) : null}
-
-                          {pendingRequests ? (
-                            <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
-                          ) : null}
-
-                          {message.error ? (
-                            <p className="ml-8 break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
-                              {message.error}
-                            </p>
-                          ) : null}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <GroupRoomTimeline
+                discussionMeta={discussionMeta}
+                latestDiscussion={latestDiscussion}
+                activeRoom={activeRoom}
+                activeProject={activeProject}
+                activeEnvironmentOnline={activeEnvironmentOnline}
+                activeEnvironmentOperable={activeEnvironmentOperable}
+                isActiveRoomRunning={isActiveRoomRunning}
+                timelineScrollRef={timelineScrollRef}
+                handleTimelineScroll={handleTimelineScroll}
+                liveReplyByMessageId={liveReplyByMessageId}
+                pendingRequestsByMessageId={pendingRequestsByMessageId}
+                roomMemberAvatar={roomMemberAvatar}
+                isRoomHost={isRoomHost}
+                handleGenerateSummary={handleGenerateSummary}
+                handleCopySummaryMarkdown={handleCopySummaryMarkdown}
+                handleCreateTaskFromConclusion={handleCreateTaskFromConclusion}
+                handleRetryMessage={handleRetryMessage}
+                openThreadPrimary={openThreadPrimary}
+                openThreadSplit={openThreadSplit}
+              />
 
               {/* Floating scroll-to-bottom button when user scrolls up */}
               {showScrollToBottom ? (

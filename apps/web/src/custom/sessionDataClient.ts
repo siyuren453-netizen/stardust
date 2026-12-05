@@ -1,75 +1,21 @@
+import type { CleanableBucketId, SessionDataOverview } from "@t3tools/shared/custom/session-data";
+export {
+  type CleanableBucketId,
+  type SessionDataBucketId,
+  type SessionDataBucket,
+  type SessionDataThread,
+  type SessionDataOverview,
+  type SessionThreadFilter,
+  type SessionThreadSort,
+  formatBytes,
+  isProtectedSessionThread,
+  sessionThreadBytes,
+  filterSessionThreads,
+  summarizeSelectedSessions,
+} from "@t3tools/shared/custom/session-data";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { formatBytes } from "../lib/formatBytes";
 import { fetchWebCustomApi } from "./customHttpClient";
-
-export { formatBytes };
-
-export type SessionDataBucketId =
-  | "antigravity-conversations"
-  | "antigravity-brain"
-  | "antigravity-tmp"
-  | "codex-cache"
-  | "attachments"
-  | "logs"
-  | "file-transfer";
-
-export type CleanableBucketId =
-  | Exclude<SessionDataBucketId, "attachments" | "file-transfer">
-  | "orphan-attachments";
-
-export interface SessionDataBucket {
-  readonly id: SessionDataBucketId;
-  readonly label: string;
-  readonly description: string;
-  readonly totalBytes: number;
-  readonly cleanableBytes: number;
-  readonly itemCount: number;
-  readonly cleanableItemCount: number;
-  readonly cleanable: boolean;
-  readonly olderThanDaysDefault: number;
-}
-
-export interface SessionDataThread {
-  readonly threadId: string;
-  readonly title: string;
-  readonly projectId: string;
-  readonly projectName: string;
-  readonly archived: boolean;
-  readonly pinned: boolean;
-  readonly active: boolean;
-  readonly isSubagent: boolean;
-  readonly protectedAssistant?: boolean;
-  readonly messageCount: number;
-  readonly turnItemCount: number;
-  readonly estimatedBytes: number;
-  readonly attachmentBytes: number;
-  readonly updatedAt: string;
-}
-
-export interface SessionDataOverview {
-  readonly scannedAt: string;
-  readonly totalBytes: number;
-  readonly database: {
-    readonly fileBytes: number;
-    readonly walBytes: number;
-    readonly reclaimableBytes: number;
-    readonly eventsBytes: number;
-    readonly projectionBytes: number;
-    readonly activeThreadCount: number;
-    readonly archivedThreadCount: number;
-    readonly deletedThreadCount: number;
-    readonly incrementalVacuumEnabled: boolean;
-  };
-  readonly buckets: ReadonlyArray<SessionDataBucket>;
-  readonly threads: ReadonlyArray<SessionDataThread>;
-  readonly retention: {
-    readonly archivedThreadsAfterDays: number | null;
-    readonly providerSessionDataAfterDays: number | null;
-    readonly logsAfterDays: number | null;
-    readonly browserArtifactsAfterDays: number | null;
-  };
-}
 
 export interface DeleteSessionThreadsInput {
   readonly threadIds?: ReadonlyArray<string>;
@@ -186,57 +132,4 @@ export function cleanProviderSessionData(
     readonly freedBytes: number;
     readonly skippedCount: number;
   }>(environmentId, "clean-provider-data", isCleanProviderResult, { body });
-}
-
-export type SessionThreadFilter = "all" | "archived" | "subagents";
-export type SessionThreadSort = "size" | "recent";
-
-export function isProtectedSessionThread(thread: SessionDataThread): boolean {
-  return thread.pinned || thread.active || thread.protectedAssistant === true;
-}
-
-export function sessionThreadBytes(thread: SessionDataThread): number {
-  return thread.estimatedBytes + thread.attachmentBytes;
-}
-
-export function filterSessionThreads(
-  threads: ReadonlyArray<SessionDataThread>,
-  {
-    filter,
-    search,
-    sort,
-  }: {
-    readonly filter: SessionThreadFilter;
-    readonly search: string;
-    readonly sort: SessionThreadSort;
-  },
-): SessionDataThread[] {
-  const terms = search.trim().toLowerCase().split(/\s+/u).filter(Boolean);
-  return threads
-    .filter((thread) => {
-      if (filter === "archived" && !thread.archived) return false;
-      if (filter === "subagents" && !thread.isSubagent) return false;
-      const text = `${thread.title} ${thread.projectName}`.toLowerCase();
-      return terms.every((term) => text.includes(term));
-    })
-    .sort(
-      (a, b) =>
-        (sort === "size" ? sessionThreadBytes(b) - sessionThreadBytes(a) : 0) ||
-        Date.parse(b.updatedAt) - Date.parse(a.updatedAt) ||
-        a.threadId.localeCompare(b.threadId),
-    );
-}
-
-export function summarizeSelectedSessions(
-  threads: ReadonlyArray<SessionDataThread>,
-  selected: ReadonlySet<string>,
-) {
-  const threadIds: string[] = [];
-  let bytes = 0;
-  for (const thread of threads) {
-    if (!selected.has(thread.threadId) || isProtectedSessionThread(thread)) continue;
-    threadIds.push(thread.threadId);
-    bytes += sessionThreadBytes(thread);
-  }
-  return { threadIds, count: threadIds.length, bytes };
 }

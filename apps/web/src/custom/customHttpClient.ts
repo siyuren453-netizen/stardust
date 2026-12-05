@@ -1,19 +1,17 @@
-import type { AuthorizedRemoteHttpEnvironment } from "@t3tools/client-runtime/authorization";
+import { createCustomHttpClient, CustomHttpError } from "@t3tools/client-runtime/custom-http";
 import {
-  type ConnectionAttemptError,
   DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
-  type DirectDpopConnection,
+  PrimaryConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "@t3tools/client-runtime/connection";
-import { DpopProof } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
-import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { prepareEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
+import { EnvironmentId } from "@t3tools/contracts";
+export { CustomHttpError };
 
-import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
+import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
+import type { HttpMethod } from "effect/http";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -67,6 +65,8 @@ export interface FetchWebCustomApiOptions extends Omit<
   readonly headers?: HeadersInit | undefined;
   readonly fallbackOrigin?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly throwOnHttpError?: boolean | undefined;
   readonly retryOnUnauthorized?: boolean | undefined;
   readonly nowMs?: (() => number) | undefined;
   readonly createDpopProof?: BuildWebCustomAuthHeadersOptions["createDpopProof"];
@@ -82,160 +82,11 @@ export interface FetchWebCustomApiOptions extends Omit<
     | undefined;
 }
 
-// client-runtime does not export the service class directly; Effect services resolve by key.
-class RemoteEnvironmentAuthorizationRef extends Context.Service<
-  RemoteEnvironmentAuthorizationRef,
-  {
-    readonly authorizeDpopHttp: (input: {
-      readonly expectedEnvironmentId: EnvironmentId;
-      readonly rejectedAccessToken?: string;
-    }) => Effect.Effect<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>;
-    readonly authorizeDirectDpopHttp: (
-      connection: DirectDpopConnection,
-      rejectedAccessToken?: string,
-    ) => Effect.Effect<
-      Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>,
-      ConnectionAttemptError
-    >;
-  }
-  // @effect-diagnostics-next-line deterministicKeys:off
->()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
-
-let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
-
 function readFallbackOrigin(): string {
   if (typeof window !== "undefined" && window.location?.href) {
     return window.location.href;
   }
   return "http://127.0.0.1";
-}
-
-function normalizeHeaders(input?: HeadersInit): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!input) return result;
-  if (input instanceof Headers) {
-    input.forEach((value, key) => {
-      result[key] = value;
-    });
-    return result;
-  }
-  if (Array.isArray(input)) {
-    for (const [key, value] of input) {
-      result[key] = value;
-    }
-    return result;
-  }
-  for (const [key, value] of Object.entries(input)) {
-    if (value !== undefined) {
-      result[key] = value;
-    }
-  }
-  return result;
-}
-
-function deleteHeaderCaseInsensitive(headers: Record<string, string>, targetName: string): void {
-  const lowered = targetName.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === lowered) {
-      delete headers[key];
-    }
-  }
-}
-
-function setHeaderCaseInsensitive(
-  headers: Record<string, string>,
-  name: string,
-  value: string,
-): void {
-  deleteHeaderCaseInsensitive(headers, name);
-  headers[name] = value;
-}
-
-function resolveAbsoluteUrl(url: string, fallbackOrigin: string): string {
-  try {
-    return new URL(url, fallbackOrigin).toString();
-  } catch {
-    return url;
-  }
-}
-
-async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
-  if (cachedDpopKeyPromise === null) {
-    cachedDpopKeyPromise = Effect.runPromise(
-      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
-    ).catch(() => {
-      cachedDpopKeyPromise = null;
-      return null;
-    });
-  }
-  return cachedDpopKeyPromise;
-}
-
-async function createBrowserDpopProof(input: DpopProofInput): Promise<string | null> {
-  const key = await loadBrowserDpopKey();
-  if (!key) return null;
-  return Effect.runPromise(
-    DpopProof.createProof({
-      method: input.method,
-      url: input.url,
-      accessToken: input.accessToken,
-      key,
-    }).pipe(Effect.provide(dpopLayer)),
-  ).catch(() => null);
-}
-
-async function refreshDpopTargetFromRuntime(
-  target: WebCustomApiTarget,
-  rejectedAccessToken?: string,
-): Promise<WebCustomApiTarget | null> {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  if (target.httpAuthorization?._tag !== "Dpop" || target.environmentId === null) {
-    return null;
-  }
-  const currentAuth = target.httpAuthorization;
-  try {
-    const runtimeResult = appAtomRegistry.get(connectionAtomRuntime);
-    if (!AsyncResult.isSuccess(runtimeResult)) {
-      return null;
-    }
-    const remoteOption = await Effect.runPromise(
-      Effect.serviceOption(RemoteEnvironmentAuthorizationRef).pipe(
-        Effect.provide(runtimeResult.value),
-      ),
-    );
-    if (Option.isNone(remoteOption)) {
-      return null;
-    }
-    const remote = remoteOption.value;
-    if (currentAuth.directConnection !== undefined) {
-      const nextAuth = await Effect.runPromise(
-        remote.authorizeDirectDpopHttp(currentAuth.directConnection, rejectedAccessToken),
-      );
-      return {
-        ...target,
-        httpAuthorization: nextAuth,
-      };
-    }
-    const nextEnv = await Effect.runPromise(
-      remote.authorizeDpopHttp({
-        expectedEnvironmentId: target.environmentId,
-        ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
-      }),
-    );
-    const nextBaseUrl =
-      target.connection?.target._tag === "RelayConnectionTarget"
-        ? nextEnv.httpBaseUrl
-        : target.httpBaseUrl;
-    return {
-      ...target,
-      httpBaseUrl: nextBaseUrl,
-      httpAuthorization: nextEnv.httpAuthorization,
-    };
-  } catch {
-    return null;
-  }
 }
 
 export function buildWebCustomApiUrl(
@@ -276,150 +127,232 @@ export function resolveWebCustomApiTarget(
   };
 }
 
+function normalizeMethod(method = "GET"): HttpMethod.HttpMethod {
+  const normalized = method.trim().toUpperCase() || "GET";
+  switch (normalized) {
+    case "GET":
+    case "POST":
+    case "PUT":
+    case "DELETE":
+    case "PATCH":
+    case "HEAD":
+    case "OPTIONS":
+    case "TRACE":
+      return normalized;
+    default:
+      throw new CustomHttpError({ message: "Unsupported custom HTTP method" });
+  }
+}
+
+function headerRecord(headers: Headers, extra?: HeadersInit) {
+  const originalNames = new Map<string, string>();
+  if (extra && !Array.isArray(extra) && !(extra instanceof Headers)) {
+    for (const key of Object.keys(extra)) originalNames.set(key.toLowerCase(), key);
+  }
+  originalNames.set("authorization", "Authorization");
+  originalNames.set("dpop", "DPoP");
+  return Object.fromEntries(
+    Array.from(headers, ([key, value]) => [originalNames.get(key) ?? key, value]),
+  );
+}
+
+function webClient(
+  target: WebCustomApiTarget,
+  options: FetchWebCustomApiOptions,
+  fetchImpl?: typeof fetch,
+) {
+  const fallback = new URL(options.fallbackOrigin ?? readFallbackOrigin());
+  const base = new URL(target.httpBaseUrl?.trim() || fallback.origin, fallback).href;
+  const environmentId = target.environmentId ?? EnvironmentId.make("primary");
+  const prepared = {
+    httpBaseUrl: base,
+    environmentId,
+    httpAuthorization: target.httpAuthorization,
+    target:
+      target.connection?.target ??
+      new PrimaryConnectionTarget({
+        environmentId,
+        label: environmentId,
+        httpBaseUrl: base,
+        wsBaseUrl: base.replace(/^http/u, "ws"),
+      }),
+  };
+  const desktop =
+    target.isPrimaryTarget &&
+    target.httpAuthorization === null &&
+    (options.hasDesktopBridge ??
+      (typeof window !== "undefined" && window.desktopBridge !== undefined));
+  const prepare: NonNullable<Parameters<typeof createCustomHttpClient>[2]> = (input) => {
+    if (desktop) {
+      return Effect.promise(async () => {
+        const readToken = options.readDesktopBearerToken ?? readDesktopPrimaryBearerToken;
+        const token = await readToken().catch(() => null);
+        return {
+          url: input.url(base),
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+          authorization: token ? { _tag: "Bearer" as const, token } : null,
+        };
+      });
+    }
+    const { createDpopProof, refreshDpopTarget } = options;
+    if (target.httpAuthorization?._tag !== "Dpop" || (!createDpopProof && !refreshDpopTarget)) {
+      return prepareEnvironmentHttpRequest(input);
+    }
+    return Effect.gen(function* () {
+      let current = target;
+      const auth = target.httpAuthorization;
+      if (
+        auth?._tag === "Dpop" &&
+        refreshDpopTarget &&
+        options.retryOnUnauthorized !== false &&
+        (input.rejectedAccessToken ||
+          auth.expiresAtEpochMs <=
+            (options.nowMs ?? Date.now)() + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS)
+      ) {
+        const next = yield* Effect.promise(() =>
+          refreshDpopTarget(target, input.rejectedAccessToken).catch(() => null),
+        );
+        if (
+          input.rejectedAccessToken &&
+          (!next ||
+            (next.httpAuthorization?._tag === "Dpop" &&
+              next.httpAuthorization.accessToken === input.rejectedAccessToken))
+        ) {
+          return yield* Effect.die(new CustomHttpError({ message: "Credential was not renewed" }));
+        }
+        current = next ?? target;
+      } else if (input.rejectedAccessToken) {
+        return yield* Effect.die(new CustomHttpError({ message: "Credential was not renewed" }));
+      }
+      const authorization = current.httpAuthorization;
+      if (!createDpopProof || authorization?._tag !== "Dpop") {
+        return yield* prepareEnvironmentHttpRequest({
+          ...input,
+          prepared: {
+            ...prepared,
+            httpAuthorization: authorization,
+            httpBaseUrl: current.httpBaseUrl ?? base,
+          },
+        });
+      }
+      const url = input.url(current.httpBaseUrl ?? base);
+      const proof = yield* Effect.promise(() =>
+        createDpopProof({
+          method: input.method,
+          url,
+          accessToken: authorization.accessToken,
+        }).catch(() => null),
+      );
+      return {
+        url,
+        authorization,
+        headers: {
+          authorization: `DPoP ${authorization.accessToken}`,
+          ...(proof ? { dpop: proof } : {}),
+        },
+      };
+    });
+  };
+  const make = createCustomHttpClient(prepared, fetchImpl, prepare);
+  if (target.httpAuthorization?._tag === "Dpop" && !options.createDpopProof) {
+    const runtime = appAtomRegistry.get(connectionAtomRuntime);
+    if (AsyncResult.isSuccess(runtime))
+      return Effect.runPromise(Effect.provide(make, runtime.value));
+  }
+  return Effect.runPromise(make);
+}
+
 export async function buildWebCustomAuthHeaders(
   target: WebCustomApiTarget,
   method: string,
   url: string,
-  options?: BuildWebCustomAuthHeadersOptions,
+  options: BuildWebCustomAuthHeadersOptions = {},
 ): Promise<WebCustomAuthHeadersResult> {
-  const headers = normalizeHeaders(options?.extraHeaders);
-  const normalizedMethod = method.trim().toUpperCase() || "GET";
-  const fallbackOrigin = options?.fallbackOrigin ?? readFallbackOrigin();
-
-  if (target.httpAuthorization?._tag === "Bearer") {
-    deleteHeaderCaseInsensitive(headers, "DPoP");
-    setHeaderCaseInsensitive(headers, "Authorization", `Bearer ${target.httpAuthorization.token}`);
-    return { headers, credentials: "omit", authKind: "bearer" };
-  }
-
-  if (target.httpAuthorization?._tag === "Dpop") {
-    const accessToken = target.httpAuthorization.accessToken;
-    const absoluteUrl = resolveAbsoluteUrl(url, fallbackOrigin);
-    const createProof = options?.createDpopProof ?? createBrowserDpopProof;
-    const proof = await createProof({
-      method: normalizedMethod,
-      url: absoluteUrl,
-      accessToken,
-    }).catch(() => null);
-    setHeaderCaseInsensitive(headers, "Authorization", `DPoP ${accessToken}`);
-    if (proof) {
-      setHeaderCaseInsensitive(headers, "DPoP", proof);
-    } else {
-      deleteHeaderCaseInsensitive(headers, "DPoP");
-    }
-    return { headers, credentials: "omit", authKind: "dpop" };
-  }
-
-  const hasDesktopBridge =
-    options?.hasDesktopBridge ??
-    (typeof window !== "undefined" && window.desktopBridge !== undefined);
-  if (hasDesktopBridge && target.isPrimaryTarget) {
-    const readDesktopToken = options?.readDesktopBearerToken ?? readDesktopPrimaryBearerToken;
-    const token = await readDesktopToken().catch(() => null);
-    if (token) {
-      deleteHeaderCaseInsensitive(headers, "DPoP");
-      setHeaderCaseInsensitive(headers, "Authorization", `Bearer ${token}`);
-      return { headers, credentials: "omit", authKind: "desktop-bearer" };
-    }
-  }
-
-  return { headers, credentials: "include", authKind: "cookie" };
-}
-
-function isBodyReplayable(body: BodyInit | null | undefined): boolean {
-  if (body === null || body === undefined) return true;
-  return typeof ReadableStream === "undefined" || !(body instanceof ReadableStream);
-}
-
-function didDpopTargetChange(previous: WebCustomApiTarget, next: WebCustomApiTarget): boolean {
-  if (next.httpBaseUrl !== previous.httpBaseUrl) return true;
-  if (next.httpAuthorization?._tag !== previous.httpAuthorization?._tag) return true;
-  if (previous.httpAuthorization?._tag === "Dpop" && next.httpAuthorization?._tag === "Dpop") {
-    return next.httpAuthorization.accessToken !== previous.httpAuthorization.accessToken;
-  }
-  return false;
+  const base = new URL(target.httpBaseUrl ?? options.fallbackOrigin ?? readFallbackOrigin());
+  const absolute = new URL(url, base);
+  if (absolute.origin !== base.origin)
+    throw new CustomHttpError({ message: "Unexpected custom API origin" });
+  const prefix = base.pathname.replace(/\/$/u, "");
+  const path = absolute.pathname.startsWith(prefix + "/api/custom/")
+    ? absolute.pathname.slice(prefix.length)
+    : absolute.pathname;
+  const client = await webClient(target, options);
+  const prepared = await client.prepareRequest(
+    path + absolute.search,
+    normalizeMethod(method),
+    options.extraHeaders,
+  );
+  const authKind =
+    target.httpAuthorization?._tag === "Dpop"
+      ? "dpop"
+      : target.httpAuthorization?._tag === "Bearer"
+        ? "bearer"
+        : prepared.credentials === "omit"
+          ? "desktop-bearer"
+          : "cookie";
+  return {
+    headers: headerRecord(prepared.headers, options.extraHeaders),
+    credentials: prepared.credentials,
+    authKind,
+  };
 }
 
 export async function fetchWebCustomApi(
   path: string,
-  options?: FetchWebCustomApiOptions,
+  options: FetchWebCustomApiOptions = {},
 ): Promise<Response> {
   const {
-    method: rawMethod,
+    method,
+    body,
+    headers,
+    signal,
     environmentId,
-    target: explicitTarget,
-    headers: extraHeaders,
-    fallbackOrigin,
+    target: explicit,
     fetchImpl = globalThis.fetch,
-    retryOnUnauthorized = true,
-    nowMs = Date.now,
-    createDpopProof,
-    readDesktopBearerToken,
-    hasDesktopBridge,
+    timeoutMs,
+    throwOnHttpError,
+    retryOnUnauthorized,
+    fallbackOrigin,
     readPrimaryEnvId,
     readConnection,
-    refreshDpopTarget = refreshDpopTargetFromRuntime,
-    ...requestInit
-  } = options ?? {};
-
-  const method = (rawMethod ?? "GET").trim().toUpperCase() || "GET";
-  let target =
-    explicitTarget ??
-    resolveWebCustomApiTarget(environmentId, {
-      readPrimaryEnvId,
-      readConnection,
-    });
-
-  if (
-    retryOnUnauthorized &&
-    !requestInit.signal?.aborted &&
-    target.httpAuthorization?._tag === "Dpop" &&
-    target.httpAuthorization.expiresAtEpochMs <= nowMs() + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
-  ) {
-    const refreshed = await refreshDpopTarget(target).catch(() => null);
-    if (refreshed !== null) {
-      target = refreshed;
-    }
-  }
-
-  const sendAttempt = async (attemptTarget: WebCustomApiTarget): Promise<Response> => {
-    const url = buildWebCustomApiUrl(path, attemptTarget.httpBaseUrl, fallbackOrigin);
-    const auth = await buildWebCustomAuthHeaders(attemptTarget, method, url, {
-      extraHeaders,
+    createDpopProof,
+    refreshDpopTarget,
+    nowMs,
+    readDesktopBearerToken,
+    hasDesktopBridge,
+    ...init
+  } = options;
+  const target =
+    explicit ?? resolveWebCustomApiTarget(environmentId, { readPrimaryEnvId, readConnection });
+  const client = await webClient(
+    target,
+    {
       fallbackOrigin,
       createDpopProof,
+      refreshDpopTarget,
+      nowMs,
       readDesktopBearerToken,
       hasDesktopBridge,
-    });
-    return fetchImpl(url, {
-      ...requestInit,
-      method,
-      headers: auth.headers,
-      credentials: auth.credentials,
-    });
-  };
-
-  const response = await sendAttempt(target);
-
-  if (
-    response.status === 401 &&
-    retryOnUnauthorized &&
-    !requestInit.signal?.aborted &&
-    isBodyReplayable(requestInit.body) &&
-    target.httpAuthorization?._tag === "Dpop"
-  ) {
-    const refreshed = await refreshDpopTarget(target, target.httpAuthorization.accessToken).catch(
-      () => null,
-    );
-    if (refreshed !== null && didDpopTargetChange(target, refreshed)) {
-      void response.body?.cancel().catch(() => undefined);
-      return sendAttempt(refreshed);
-    }
-  }
-
-  return response;
+      retryOnUnauthorized,
+    },
+    (url, request) =>
+      fetchImpl(target.httpBaseUrl ? url : path, {
+        ...init,
+        ...request,
+        headers: headerRecord(new Headers(request?.headers), headers),
+      }),
+  );
+  return client.request(path, {
+    method: normalizeMethod(method),
+    returnErrorResponse: !throwOnHttpError,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(retryOnUnauthorized === undefined ? {} : { retryOnUnauthorized }),
+    ...(headers ? { headers } : {}),
+    ...(body == null ? {} : { body }),
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export function __resetCustomHttpClientForTests(): void {
-  cachedDpopKeyPromise = null;
+  // The connection runtime owns the signer and its key cache.
 }

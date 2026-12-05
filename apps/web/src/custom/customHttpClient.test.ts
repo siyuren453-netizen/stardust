@@ -11,6 +11,7 @@ import {
   __resetCustomHttpClientForTests,
   buildWebCustomApiUrl,
   buildWebCustomAuthHeaders,
+  CustomHttpError,
   fetchWebCustomApi,
   resolveWebCustomApiTarget,
   type WebCustomApiTarget,
@@ -282,6 +283,66 @@ describe("customHttpClient", () => {
   });
 
   describe("fetchWebCustomApi", () => {
+    it("preserves structured HTTP diagnostics after an unsuccessful DPoP refresh", async () => {
+      const target = resolveWebCustomApiTarget(ENV_RELAY, {
+        readPrimaryEnvId: () => ENV_PRIMARY,
+        readConnection: () => makeRelayConnection(),
+      });
+      const fetchImpl = vi.fn<typeof fetch>(
+        async () =>
+          new Response(JSON.stringify({ error: { message: "Proof rejected", code: "auth" } }), {
+            status: 401,
+            headers: { "x-t3-trace-id": "trace-example", "x-dpop-failure-reason": "invalid_proof" },
+          }),
+      );
+      const refreshDpopTarget = vi.fn(async () => null);
+      const result = fetchWebCustomApi("/api/custom/events", {
+        target,
+        fetchImpl,
+        createDpopProof: async () => "proof",
+        refreshDpopTarget,
+        nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+        throwOnHttpError: true,
+      });
+
+      await expect(result).rejects.toBeInstanceOf(CustomHttpError);
+      await expect(result).rejects.toMatchObject({
+        message: "Proof rejected",
+        code: "auth",
+        status: 401,
+        traceId: "trace-example",
+        dpopFailureReason: "invalid_proof",
+        aborted: false,
+        timedOut: false,
+      });
+      expect(refreshDpopTarget).toHaveBeenCalledOnce();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
+    it("reports caller cancellation and timeout separately and aborts the underlying fetch", async () => {
+      for (const timedOut of [false, true]) {
+        const controller = new AbortController();
+        let notifyStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+          notifyStarted = resolve;
+        });
+        let fetchSignal: AbortSignal | null | undefined;
+        const response = fetchWebCustomApi("/api/custom/events", {
+          signal: controller.signal,
+          timeoutMs: timedOut ? 100 : 0,
+          fetchImpl: (_input, init) => {
+            fetchSignal = init?.signal;
+            notifyStarted();
+            return new Promise<Response>(() => {});
+          },
+        });
+        const rejected = expect(response).rejects.toMatchObject({ aborted: true, timedOut });
+        await started;
+        if (!timedOut) controller.abort();
+        await rejected;
+        expect(fetchSignal?.aborted).toBe(true);
+      }
+    });
     it("routes multi-environment requests to each environment's base URL and auth scheme", async () => {
       const connections = new Map<EnvironmentId, PreparedConnection>([
         [ENV_BEARER, makeBearerConnection()],

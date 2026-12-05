@@ -1,3 +1,7 @@
+import type {
+  BarkPushConfig,
+  BarkPushStoreState as SharedBarkPushStoreState,
+} from "@t3tools/shared/custom/bark-push";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -5,21 +9,10 @@ import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../state/envi
 import { fetchWebCustomApi } from "./customHttpClient";
 import { barkPushText } from "./i18n/barkPushText";
 
-export interface BarkPushConfigSnapshot {
-  readonly enabled: boolean;
-  readonly configured: boolean;
-  readonly serverUrl: string;
-  readonly maskedUrl: string;
-  readonly updatedAt: string;
-}
-
-export interface BarkPushStoreState {
-  readonly loading: boolean;
-  readonly loaded: boolean;
-  readonly loadError: string | null;
+export type BarkPushConfigSnapshot = BarkPushConfig & { readonly updatedAt: string };
+export type BarkPushStoreState = Omit<SharedBarkPushStoreState, "config"> & {
   readonly config: BarkPushConfigSnapshot;
-}
-
+};
 export type BarkPushConfigResult =
   | { readonly ok: true; readonly config: BarkPushConfigSnapshot }
   | { readonly ok: false; readonly message: string };

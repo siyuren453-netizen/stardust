@@ -4,7 +4,7 @@ import type { uiText } from "../i18n";
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { fetchWebCustomApi } from "./customHttpClient";
-import { parseHeavyLoadQueueSseFrames } from "./heavyLoadQueueClient";
+import { consumeCustomEvents } from "./customEventsClient";
 
 const API_BASE = "/api/custom/peer-dispatch";
 const INITIAL_RETRY_MS = 1_500;
@@ -114,59 +114,30 @@ function createSubscription(environmentId: EnvironmentId) {
     for (const listener of listeners) listener(snapshot, receivedAtMs);
   };
 
-  const readEvents = async (body: ReadableStream<Uint8Array>) => {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let carry = "";
+  const connect = async () => {
+    if (signal.aborted || endpointMissing || connecting) return;
+    connecting = true;
     try {
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        const parsed = parseHeavyLoadQueueSseFrames(decoder.decode(value, { stream: true }), carry);
-        carry = parsed.rest;
-        for (const frame of parsed.events) {
-          if (frame.event !== "snapshot") continue;
-          let payload: unknown;
-          try {
-            payload = JSON.parse(frame.data);
-          } catch {
-            continue;
-          }
+      const status = await consumeCustomEvents({
+        environmentId,
+        topic: "peer-dispatch",
+        signal,
+        onMessage(payload) {
           const snapshot = parseSnapshot(payload);
-          if (!snapshot) continue;
+          if (!snapshot) return;
           retryDelayMs = INITIAL_RETRY_MS;
           authBlocked = false;
           authFailureCount = 0;
           lastAuthFailureAtMs = null;
           publish(snapshot);
-        }
-      }
-    } finally {
-      void reader.cancel().catch(() => undefined);
-    }
-  };
-
-  const connect = async () => {
-    if (signal.aborted || endpointMissing || connecting) return;
-    connecting = true;
-    try {
-      const response = await fetchWebCustomApi(`${API_BASE}/events`, {
-        environmentId,
-        headers: { Accept: "text/event-stream" },
-        signal,
+        },
       });
-      if (response.ok && response.body && !signal.aborted) {
-        authBlocked = false;
-        authFailureCount = 0;
-        lastAuthFailureAtMs = null;
-        await readEvents(response.body);
-      } else {
-        void response.body?.cancel().catch(() => undefined);
-        if (response.status === 404) {
+      if (!signal.aborted) {
+        if (status === 404) {
           endpointMissing = true;
           return;
         }
-        if (response.status === 401 || response.status === 403) {
+        if (status === 401 || status === 403) {
           authBlocked = true;
           authFailureCount += 1;
           lastAuthFailureAtMs = Date.now();

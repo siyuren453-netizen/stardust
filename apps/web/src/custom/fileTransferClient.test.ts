@@ -937,7 +937,9 @@ describe("fileTransferClient pure logic", () => {
           if (!authorized) {
             return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
           }
-          const stream = createSseResponse(['event: ready\ndata: {"version":11}\n\n']);
+          const stream = createSseResponse([
+            'event: file-transfer\ndata: {"topic":"file-transfer","kind":"snapshot","payload":{"version":11},"timestamp":1}\n\n',
+          ]);
           openStreams.push(stream);
           return stream.response;
         }

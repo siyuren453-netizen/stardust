@@ -1,3 +1,26 @@
+import {
+  normalizeWebGroupRoom as sanitizeRoom,
+  type GroupRoomMode,
+  type GroupRoomExecutionMode,
+  type GroupRoomMessageStatus,
+  type GroupRoomMessageKind,
+  type GroupRoomThreadBinding,
+  type GroupRoomMessageAttachment,
+  type GroupRoomParticipant,
+  type GroupRoomMessage,
+  type GroupChatRoom,
+} from "@t3tools/shared/custom/group-rooms";
+export type {
+  GroupRoomMode,
+  GroupRoomExecutionMode,
+  GroupRoomMessageStatus,
+  GroupRoomMessageKind,
+  GroupRoomThreadBinding,
+  GroupRoomMessageAttachment,
+  GroupRoomParticipant,
+  GroupRoomMessage,
+  GroupChatRoom,
+};
 import type { ProviderOptionSelection } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -34,76 +57,6 @@ export interface ScopedThreadBinding {
 export interface MasterOrchestratorState {
   readonly pinnedThreadRef: ScopedThreadBinding | null;
   readonly templates: readonly OrchestratorQuickTemplate[];
-}
-
-export type GroupRoomMode = "parallel" | "turn-based";
-
-export type GroupRoomExecutionMode = "readonly" | "collaborative";
-
-export type GroupRoomMessageStatus = "pending" | "streaming" | "done" | "error" | "aborted";
-
-export type GroupRoomMessageKind = "reply" | "summary" | "notice";
-
-export interface GroupRoomThreadBinding {
-  readonly environmentId: string;
-  readonly threadId: string;
-}
-
-export interface GroupRoomMessageAttachment {
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  readonly previewDataUrl?: string | undefined;
-}
-
-export interface GroupRoomParticipant {
-  readonly id: string;
-  readonly name: string;
-  readonly handle: string;
-  readonly providerInstanceId: string;
-  readonly model: string;
-  readonly modelOptions?: readonly ProviderOptionSelection[] | undefined;
-  readonly rolePrompt: string;
-  readonly threadRef?: GroupRoomThreadBinding | undefined;
-  readonly assistantRef?: GroupRoomThreadBinding | undefined;
-  readonly lastSeenMessageId?: string | undefined;
-  readonly muted?: boolean | undefined;
-}
-
-export interface GroupRoomMessage {
-  readonly id: string;
-  readonly role: "user" | "assistant" | "system";
-  readonly kind?: GroupRoomMessageKind | undefined;
-  readonly participantId?: string | undefined;
-  readonly authorName: string;
-  readonly handle?: string | undefined;
-  readonly model?: string | undefined;
-  readonly text: string;
-  readonly round: number;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly status: GroupRoomMessageStatus;
-  readonly error?: string | undefined;
-  readonly threadRef?: GroupRoomThreadBinding | undefined;
-  readonly sourceRunId?: string | undefined;
-  readonly discussionCompleted?: true | undefined;
-  readonly isPass?: true | undefined;
-  readonly attachments?: readonly GroupRoomMessageAttachment[] | undefined;
-}
-
-export interface GroupChatRoom {
-  readonly id: string;
-  readonly name: string;
-  readonly projectKey: string;
-  readonly mode: GroupRoomMode;
-  readonly executionMode: GroupRoomExecutionMode;
-  readonly scoutFirst?: boolean | undefined;
-  readonly maxRounds: number;
-  readonly participants: readonly GroupRoomParticipant[];
-  readonly messages: readonly GroupRoomMessage[];
-  readonly createdAt: string;
-  readonly updatedAt: string;
 }
 
 export interface GroupRoomsState {
@@ -209,15 +162,6 @@ const DEFAULT_GROUP_ROOMS_STATE: GroupRoomsState = Object.freeze({
 
 const VALID_MODES = new Set<GroupRoomMode>(["parallel", "turn-based"]);
 const VALID_EXECUTION_MODES = new Set<GroupRoomExecutionMode>(["readonly", "collaborative"]);
-const VALID_MESSAGE_ROLES = new Set<GroupRoomMessage["role"]>(["user", "assistant", "system"]);
-const VALID_MESSAGE_KINDS = new Set<GroupRoomMessageKind>(["reply", "summary", "notice"]);
-const VALID_MESSAGE_STATUSES = new Set<GroupRoomMessageStatus>([
-  "pending",
-  "streaming",
-  "done",
-  "error",
-  "aborted",
-]);
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_CHARS = 48_000;
 const MAX_ASSISTANT_ROLE_PROMPT_CHARS = 1600;
 
@@ -557,177 +501,6 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(lastSeenMessageId !== undefined ? { lastSeenMessageId } : {}),
     ...(muted !== undefined ? { muted } : {}),
-  });
-}
-
-function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const record = raw as Record<string, unknown>;
-  const role =
-    typeof record.role === "string" &&
-    VALID_MESSAGE_ROLES.has(record.role as GroupRoomMessage["role"])
-      ? (record.role as GroupRoomMessage["role"])
-      : null;
-  if (role === null) return null;
-
-  const rawId = typeof record.id === "string" ? record.id.trim() : "";
-  const id = rawId.length > 0 ? rawId : `room-msg-${index + 1}`;
-  const kind =
-    typeof record.kind === "string" && VALID_MESSAGE_KINDS.has(record.kind as GroupRoomMessageKind)
-      ? (record.kind as GroupRoomMessageKind)
-      : undefined;
-  const authorName = typeof record.authorName === "string" ? record.authorName.trim() : "";
-  const text = typeof record.text === "string" ? record.text : "";
-  const round =
-    typeof record.round === "number" && Number.isFinite(record.round) && record.round >= 0
-      ? Math.floor(record.round)
-      : 0;
-  const createdAt =
-    typeof record.createdAt === "string" && record.createdAt.trim().length > 0
-      ? record.createdAt
-      : new Date(0).toISOString();
-  const updatedAt =
-    typeof record.updatedAt === "string" && record.updatedAt.trim().length > 0
-      ? record.updatedAt
-      : createdAt;
-  const status =
-    typeof record.status === "string" &&
-    VALID_MESSAGE_STATUSES.has(record.status as GroupRoomMessageStatus)
-      ? (record.status as GroupRoomMessageStatus)
-      : "done";
-
-  const participantId =
-    typeof record.participantId === "string" && record.participantId.trim().length > 0
-      ? record.participantId.trim()
-      : undefined;
-  const handle =
-    typeof record.handle === "string" && record.handle.trim().length > 0
-      ? record.handle.trim()
-      : undefined;
-  const model =
-    typeof record.model === "string" && record.model.trim().length > 0
-      ? record.model.trim()
-      : undefined;
-  const error =
-    typeof record.error === "string" && record.error.trim().length > 0
-      ? record.error.trim()
-      : undefined;
-  const sourceRunId =
-    typeof record.sourceRunId === "string" && record.sourceRunId.trim().length > 0
-      ? record.sourceRunId.trim()
-      : undefined;
-  const threadRef = sanitizeRoomThreadRef(record.threadRef);
-  const attachments = sanitizeMessageAttachments(record.attachments);
-
-  return Object.freeze({
-    id,
-    role,
-    ...(kind !== undefined ? { kind } : {}),
-    ...(participantId !== undefined ? { participantId } : {}),
-    authorName,
-    ...(handle !== undefined ? { handle } : {}),
-    ...(model !== undefined ? { model } : {}),
-    text,
-    round,
-    createdAt,
-    updatedAt,
-    status,
-    ...(error !== undefined ? { error } : {}),
-    ...(threadRef !== undefined ? { threadRef } : {}),
-    ...(sourceRunId !== undefined ? { sourceRunId } : {}),
-    ...(role === "system" && record.discussionCompleted === true
-      ? { discussionCompleted: true }
-      : {}),
-    ...(role === "assistant" && record.isPass === true ? { isPass: true } : {}),
-    ...(attachments !== undefined ? { attachments } : {}),
-  });
-}
-
-function sanitizeRoom(raw: unknown, index: number): GroupChatRoom | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const record = raw as Record<string, unknown>;
-  const rawName =
-    typeof record.name === "string" && record.name.trim().length > 0
-      ? record.name.trim()
-      : typeof record.title === "string"
-        ? record.title.trim()
-        : "";
-  const name = rawName;
-  if (name.length === 0) return null;
-
-  const rawId = typeof record.id === "string" ? record.id.trim() : "";
-  const id = rawId.length > 0 ? rawId : `room-${index + 1}`;
-  const projectKey = typeof record.projectKey === "string" ? record.projectKey.trim() : "";
-  const mode: GroupRoomMode =
-    typeof record.mode === "string" && VALID_MODES.has(record.mode as GroupRoomMode)
-      ? (record.mode as GroupRoomMode)
-      : "parallel";
-  const executionMode: GroupRoomExecutionMode =
-    typeof record.executionMode === "string" &&
-    VALID_EXECUTION_MODES.has(record.executionMode as GroupRoomExecutionMode)
-      ? (record.executionMode as GroupRoomExecutionMode)
-      : "readonly";
-  const scoutFirst = record.scoutFirst === true ? true : undefined;
-  const maxRounds = clampGroupRoomMaxRounds(record.maxRounds);
-
-  const parsedProject = parseRoomProjectKey(projectKey);
-  const rawParticipants = Array.isArray(record.participants) ? record.participants : [];
-  const seenParticipantIds = new Set<string>();
-  const participants: GroupRoomParticipant[] = [];
-  for (let i = 0; i < rawParticipants.length; i += 1) {
-    if (participants.length >= GROUP_ROOM_MAX_PARTICIPANTS) break;
-    const member = sanitizeParticipant(rawParticipants[i], i);
-    if (!member || seenParticipantIds.has(member.id)) continue;
-    seenParticipantIds.add(member.id);
-    if (
-      parsedProject !== null &&
-      member.threadRef !== undefined &&
-      member.threadRef.environmentId !== parsedProject.environmentId
-    ) {
-      const { threadRef: _stale, lastSeenMessageId: _staleCursor, ...rest } = member;
-      participants.push(Object.freeze(rest));
-      continue;
-    }
-    participants.push(member);
-  }
-
-  const rawMessages = Array.isArray(record.messages) ? record.messages : [];
-  const seenMessageIds = new Set<string>();
-  const messages: GroupRoomMessage[] = [];
-  for (let i = 0; i < rawMessages.length; i += 1) {
-    const message = sanitizeMessage(rawMessages[i], i);
-    if (!message || seenMessageIds.has(message.id)) continue;
-    seenMessageIds.add(message.id);
-    messages.push(message);
-  }
-  const trimmedMessages =
-    messages.length > MAX_ROOM_MESSAGES ? messages.slice(-MAX_ROOM_MESSAGES) : messages;
-
-  const createdAt =
-    typeof record.createdAt === "string" && record.createdAt.trim().length > 0
-      ? record.createdAt
-      : new Date(0).toISOString();
-  const updatedAt =
-    typeof record.updatedAt === "string" && record.updatedAt.trim().length > 0
-      ? record.updatedAt
-      : createdAt;
-
-  return Object.freeze({
-    id,
-    name,
-    projectKey,
-    mode,
-    executionMode,
-    ...(scoutFirst !== undefined ? { scoutFirst } : {}),
-    maxRounds,
-    participants: Object.freeze(participants),
-    messages: Object.freeze(trimmedMessages),
-    createdAt,
-    updatedAt,
   });
 }
 

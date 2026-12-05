@@ -513,7 +513,7 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
         return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
       }
       const stream = createSseStreamResponse([
-        `event: snapshot\ndata: ${JSON.stringify(makeRawMetricsResponsePayload(61.5))}\n\n`,
+        `event: system-metrics\ndata: ${JSON.stringify({ topic: "system-metrics", kind: "snapshot", timestamp: 1, payload: makeRawMetricsResponsePayload(61.5) })}\n\n`,
       ]);
       openStreams.push(stream);
       return stream.response;
@@ -553,7 +553,7 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
 
     // 1 initial SSE call + 1 DPoP refresh retry inside fetchWebCustomApi -> 2 raw fetches total.
     expect(customApiHarness.calls).toHaveLength(1);
-    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/system-metrics/events");
+    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/events?topics=system-metrics");
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(states).toEqual(["paused"]);
@@ -593,7 +593,7 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
           return new Response(JSON.stringify({ error: "service unavailable" }), { status: 503 });
         }
         const stream = createSseStreamResponse([
-          `event: snapshot\ndata: ${JSON.stringify(makeRawMetricsResponsePayload(48))}\n\n`,
+          `event: system-metrics\ndata: ${JSON.stringify({ topic: "system-metrics", kind: "snapshot", timestamp: 1, payload: makeRawMetricsResponsePayload(48) })}\n\n`,
         ]);
         openStreams.push(stream);
         return stream.response;

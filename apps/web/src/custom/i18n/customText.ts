@@ -1,14 +1,9 @@
+import type { PersonalSyncQuickPrompt as QuickPromptItem } from "@t3tools/shared/custom/personal-sync";
+export type { QuickPromptItem };
 import { useLocale } from "gt-react";
 
 import { isChineseLocale } from "~/i18n/customLocale";
 import { readUiLocale, type UiLocale } from "~/i18n";
-
-export interface QuickPromptItem {
-  readonly id: string;
-  readonly title: string;
-  readonly tag: string;
-  readonly content: string;
-}
 
 export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
   Object.freeze({

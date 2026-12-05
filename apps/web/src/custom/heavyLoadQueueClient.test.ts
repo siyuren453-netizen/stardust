@@ -134,7 +134,7 @@ function makeSnapshotPayload(overrides: Partial<HeavyLoadQueueSnapshot> = {}) {
   };
 }
 
-async function flushMicrotasks(rounds = 6): Promise<void> {
+async function flushMicrotasks(rounds = 40): Promise<void> {
   for (let i = 0; i < rounds; i += 1) {
     await Promise.resolve();
   }

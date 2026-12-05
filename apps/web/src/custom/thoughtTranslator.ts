@@ -1,3 +1,16 @@
+import {
+  DEFAULT_THOUGHT_TRANSLATOR_CONFIG as sharedTranslatorDefaults,
+  type ThoughtTranslatorMode,
+  type ThoughtTranslatorView,
+  type ThoughtTranslationKind,
+  type ThoughtTranslatorConfig,
+} from "@t3tools/shared/custom/custom-streams";
+export type {
+  ThoughtTranslatorMode,
+  ThoughtTranslatorView,
+  ThoughtTranslationKind,
+  ThoughtTranslatorConfig,
+};
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -12,31 +25,15 @@ import {
   type PersonalSyncThoughtTranslatorRemote,
 } from "./personalPreferences";
 
-export type ThoughtTranslatorMode = "off" | "machine" | "llm";
-export type ThoughtTranslatorView = "immersive" | "bilingual";
-export type ThoughtTranslationKind = "thought" | "title";
-
-export interface ThoughtTranslatorConfig {
-  readonly mode: ThoughtTranslatorMode;
-  readonly view: ThoughtTranslatorView;
-  readonly translateTitles: boolean;
-  readonly targetLang: string;
-  readonly baseUrl: string;
-  readonly model: string;
-}
-
 export const THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY = "stardust.custom.thoughtTranslator.v1";
 // Legacy key kept only to detect and purge historical plaintext API keys during server sync migration.
 export const THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY = "stardust.custom.thoughtTranslator.secret.v1";
 const THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY = "stardust.custom.thoughtTranslator.keyStatus.v1";
 
 export const DEFAULT_THOUGHT_TRANSLATOR_CONFIG: ThoughtTranslatorConfig = Object.freeze({
+  ...sharedTranslatorDefaults,
   mode: "off",
   view: "bilingual",
-  translateTitles: false,
-  targetLang: "zh-CN",
-  baseUrl: "http://127.0.0.1:11434/v1",
-  model: "",
 });
 
 const MAX_CACHE_ENTRIES = 300;

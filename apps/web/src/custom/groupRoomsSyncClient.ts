@@ -1,10 +1,19 @@
+import {
+  parseGroupRoomsSnapshotPayload,
+  parseGroupRoomsConflictPayload,
+  serializeWebGroupRoom,
+  type GroupRoomsRemoteSnapshot as ParsedGroupRoomsSnapshot,
+} from "@t3tools/shared/custom/group-rooms";
+export type RemoteGroupRoomsSnapshot = Omit<ParsedGroupRoomsSnapshot, "rooms"> & {
+  readonly rooms: readonly unknown[];
+};
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { useEffect } from "react";
 
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { fetchWebCustomApi } from "./customHttpClient";
-import { parseHeavyLoadQueueSseFrames } from "./heavyLoadQueueClient";
+import { consumeCustomEvents } from "./customEventsClient";
 import {
   getGroupRoomsSnapshot,
   mergeGroupRoomsFromRemoteSnapshot,
@@ -20,38 +29,10 @@ const AUTH_RETRY_MAX_MS = 60_000;
 const RECOVERY_DEBOUNCE_MS = 250;
 const PUSH_DEBOUNCE_MS = 500;
 
-export interface RemoteGroupRoomsSnapshot {
-  readonly version: number;
-  readonly updatedAt: string;
-  readonly rooms: readonly unknown[];
-}
-
-function parseRemoteGroupRoomsSnapshot(value: unknown): RemoteGroupRoomsSnapshot | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.version !== "number" ||
-    !Number.isSafeInteger(record.version) ||
-    record.version < 0 ||
-    typeof record.updatedAt !== "string" ||
-    !Array.isArray(record.rooms)
-  ) {
-    return null;
-  }
-  return {
-    version: record.version,
-    updatedAt: record.updatedAt,
-    rooms: record.rooms,
-  };
-}
-
-function serializeRoomsForServer(
-  rooms: readonly GroupChatRoom[],
-): readonly Record<string, unknown>[] {
-  return rooms.map((room) => ({
-    ...room,
-    title: room.name,
-  }));
+function parseRemoteGroupRoomsSnapshot(value: unknown) {
+  return value !== null && typeof value === "object"
+    ? parseGroupRoomsSnapshotPayload({ ...value, ok: true })
+    : null;
 }
 
 function roomsSyncFingerprint(rooms: readonly GroupChatRoom[]): string {
@@ -87,7 +68,7 @@ async function pushRoomsOnce(
   allowConflictRetry: boolean,
 ): Promise<void> {
   if (state.controller.signal.aborted || state.endpointMissing) return;
-  const payload = serializeRoomsForServer(rooms);
+  const payload = rooms.map(serializeWebGroupRoom);
   const fingerprint = roomsSyncFingerprint(rooms);
   if (fingerprint === state.lastSyncedFingerprint) return;
 
@@ -119,7 +100,8 @@ async function pushRoomsOnce(
       return;
     }
     if (response.status === 409 && allowConflictRetry && raw && typeof raw === "object") {
-      const conflictSnapshot = parseRemoteGroupRoomsSnapshot(raw.snapshot);
+      const conflictSnapshot =
+        parseGroupRoomsConflictPayload(raw) ?? parseRemoteGroupRoomsSnapshot(raw.snapshot);
       if (conflictSnapshot) {
         state.version = conflictSnapshot.version;
         const merged = mergeGroupRoomsFromRemoteSnapshot(conflictSnapshot.rooms);
@@ -219,61 +201,30 @@ function createSyncHostState(environmentId: EnvironmentId): SyncHostState {
     }, delayMs);
   };
 
-  const readEvents = async (body: ReadableStream<Uint8Array>) => {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let carry = "";
+  const connect = async () => {
+    if (signal.aborted || state.endpointMissing || state.connecting) return;
+    state.connecting = true;
     try {
-      while (!signal.aborted) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        const parsed = parseHeavyLoadQueueSseFrames(
-          carry + decoder.decode(chunk.value, { stream: true }),
-        );
-        carry = parsed.rest;
-        for (const frame of parsed.events) {
-          if (frame.event !== "snapshot") continue;
-          let payload: unknown;
-          try {
-            payload = JSON.parse(frame.data);
-          } catch {
-            continue;
-          }
+      const status = await consumeCustomEvents({
+        environmentId,
+        topic: "group-rooms",
+        signal,
+        onMessage(payload) {
           const snapshot = parseRemoteGroupRoomsSnapshot(payload);
-          if (!snapshot) continue;
+          if (!snapshot) return;
           state.retryDelayMs = INITIAL_RETRY_MS;
           state.authBlocked = false;
           state.authFailureCount = 0;
           state.lastAuthFailureAtMs = null;
           applyRemoteSnapshot(snapshot);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  };
-
-  const connect = async () => {
-    if (signal.aborted || state.endpointMissing || state.connecting) return;
-    state.connecting = true;
-    try {
-      const response = await fetchWebCustomApi(`${API_BASE}/events`, {
-        environmentId,
-        headers: { Accept: "text/event-stream" },
-        signal,
+        },
       });
-      if (response.ok && response.body && !signal.aborted) {
-        state.authBlocked = false;
-        state.authFailureCount = 0;
-        state.lastAuthFailureAtMs = null;
-        await readEvents(response.body);
-      } else {
-        void response.body?.cancel().catch(() => undefined);
-        if (response.status === 404) {
+      if (!signal.aborted) {
+        if (status === 404) {
           state.endpointMissing = true;
           return;
         }
-        if (response.status === 401 || response.status === 403) {
+        if (status === 401 || status === 403) {
           state.authBlocked = true;
           state.authFailureCount += 1;
           state.lastAuthFailureAtMs = Date.now();

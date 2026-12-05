@@ -1,10 +1,16 @@
+import {
+  parseBuildProgressSnapshot as parseSnapshot,
+  type BuildProgressJob,
+  type BuildProgressSnapshot,
+} from "@t3tools/shared/custom/custom-streams";
+export type { BuildProgressJob, BuildProgressSnapshot };
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 
 import type { uiText } from "../i18n";
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { fetchWebCustomApi } from "./customHttpClient";
-import { parseHeavyLoadQueueSseFrames } from "./heavyLoadQueueClient";
+import { consumeCustomEvents } from "./customEventsClient";
 
 const API_BASE = "/api/custom/build-progress";
 const INITIAL_RETRY_MS = 1_500;
@@ -12,69 +18,6 @@ const MAX_RETRY_MS = 30_000;
 const AUTH_RETRY_INITIAL_MS = 2_000;
 const AUTH_RETRY_MAX_MS = 60_000;
 const RECOVERY_DEBOUNCE_MS = 250;
-
-export interface BuildProgressJob {
-  readonly jobId: string;
-  readonly project: string;
-  readonly platform: string;
-  readonly version: string;
-  readonly label?: string;
-  readonly stage: string;
-  readonly percent: number;
-  readonly status: "running" | "succeeded" | "failed";
-  readonly startedAtMs: number;
-  readonly updatedAtMs: number;
-  readonly finishedAtMs?: number;
-  readonly estimatedTotalMs: number | null;
-  readonly estimatedRemainingMs: number | null;
-  readonly pid?: number;
-  readonly error?: string;
-  readonly sourceThreadId?: string;
-  readonly artifactPath?: string;
-  readonly tailError?: string;
-}
-
-export interface BuildProgressSnapshot {
-  readonly jobs: readonly BuildProgressJob[];
-  readonly history: readonly BuildProgressJob[];
-  readonly historyAvgDurationMs: Readonly<Record<string, number>>;
-  readonly serverNowMs: number;
-  readonly updatedAt: string;
-}
-
-const MAX_BUILD_HISTORY_ITEMS = 20;
-
-function parseSnapshot(value: unknown): BuildProgressSnapshot | null {
-  if (typeof value !== "object" || value === null) return null;
-  const record = value as Record<string, unknown>;
-  const rawJobs = Array.isArray(record.jobs)
-    ? (record.jobs as readonly BuildProgressJob[])
-    : Array.isArray(record.builds)
-      ? (record.builds as readonly BuildProgressJob[])
-      : null;
-  if (
-    !rawJobs ||
-    typeof record.serverNowMs !== "number" ||
-    !Number.isFinite(record.serverNowMs) ||
-    typeof record.updatedAt !== "string"
-  ) {
-    return null;
-  }
-  const historyAvgDurationMs =
-    typeof record.historyAvgDurationMs === "object" && record.historyAvgDurationMs !== null
-      ? (record.historyAvgDurationMs as Readonly<Record<string, number>>)
-      : {};
-  const history = Array.isArray(record.history)
-    ? (record.history as readonly BuildProgressJob[]).slice(0, MAX_BUILD_HISTORY_ITEMS)
-    : [];
-  return {
-    jobs: rawJobs,
-    history,
-    historyAvgDurationMs,
-    serverNowMs: record.serverNowMs,
-    updatedAt: record.updatedAt,
-  };
-}
 
 type SnapshotListener = (snapshot: BuildProgressSnapshot, receivedAtMs: number) => void;
 
@@ -107,59 +50,30 @@ function createSubscription(environmentId: EnvironmentId) {
     for (const listener of listeners) listener(snapshot, receivedAtMs);
   };
 
-  const readEvents = async (body: ReadableStream<Uint8Array>) => {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let carry = "";
+  const connect = async () => {
+    if (signal.aborted || endpointMissing || connecting) return;
+    connecting = true;
     try {
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        const parsed = parseHeavyLoadQueueSseFrames(decoder.decode(value, { stream: true }), carry);
-        carry = parsed.rest;
-        for (const frame of parsed.events) {
-          if (frame.event !== "snapshot") continue;
-          let payload: unknown;
-          try {
-            payload = JSON.parse(frame.data);
-          } catch {
-            continue;
-          }
+      const status = await consumeCustomEvents({
+        environmentId,
+        topic: "build-progress",
+        signal,
+        onMessage(payload) {
           const snapshot = parseSnapshot(payload);
-          if (!snapshot) continue;
+          if (!snapshot) return;
           retryDelayMs = INITIAL_RETRY_MS;
           authBlocked = false;
           authFailureCount = 0;
           lastAuthFailureAtMs = null;
           publish(snapshot);
-        }
-      }
-    } finally {
-      void reader.cancel().catch(() => undefined);
-    }
-  };
-
-  const connect = async () => {
-    if (signal.aborted || endpointMissing || connecting) return;
-    connecting = true;
-    try {
-      const response = await fetchWebCustomApi(`${API_BASE}/events`, {
-        environmentId,
-        headers: { Accept: "text/event-stream" },
-        signal,
+        },
       });
-      if (response.ok && response.body && !signal.aborted) {
-        authBlocked = false;
-        authFailureCount = 0;
-        lastAuthFailureAtMs = null;
-        await readEvents(response.body);
-      } else {
-        void response.body?.cancel().catch(() => undefined);
-        if (response.status === 404) {
+      if (!signal.aborted) {
+        if (status === 404) {
           endpointMissing = true;
           return;
         }
-        if (response.status === 401 || response.status === 403) {
+        if (status === 401 || status === 403) {
           authBlocked = true;
           authFailureCount += 1;
           lastAuthFailureAtMs = Date.now();

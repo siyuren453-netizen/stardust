@@ -1,3 +1,14 @@
+import {
+  parsePersonalSyncPayload,
+  sanitizeSyncQuickPrompts,
+  type PersonalSyncSnapshot,
+  type PersonalSyncPatch as PersonalSyncPatchPayload,
+} from "@t3tools/shared/custom/personal-sync";
+export type {
+  PersonalSyncThoughtTranslatorState as PersonalSyncThoughtTranslatorRemote,
+  PersonalSyncThoughtTranslatorPatch,
+  PersonalSyncPatch as PersonalSyncPatchPayload,
+} from "@t3tools/shared/custom/personal-sync";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -14,41 +25,7 @@ interface PersonalPreferences {
   readonly quickPrompts: readonly QuickPromptItem[];
 }
 
-export interface PersonalSyncThoughtTranslatorRemote {
-  readonly mode?: "off" | "machine" | "llm" | undefined;
-  readonly view?: "immersive" | "bilingual" | undefined;
-  readonly translateTitles?: boolean | undefined;
-  readonly targetLang?: string | undefined;
-  readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
-  readonly hasApiKey: boolean;
-}
-
-export interface PersonalSyncDocument {
-  readonly version: number;
-  readonly updatedAt: string;
-  readonly quickPrompts?: readonly QuickPromptItem[] | undefined;
-  readonly thoughtTranslator?: PersonalSyncThoughtTranslatorRemote | undefined;
-  readonly assistantReadWatermarks: Readonly<Record<string, number>>;
-}
-
-export interface PersonalSyncThoughtTranslatorPatch {
-  readonly mode?: "off" | "machine" | "llm" | undefined;
-  readonly view?: "immersive" | "bilingual" | undefined;
-  readonly translateTitles?: boolean | undefined;
-  readonly targetLang?: string | undefined;
-  readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
-  readonly apiKey?: string | undefined;
-  readonly clearApiKey?: boolean | undefined;
-}
-
-export interface PersonalSyncPatchPayload {
-  readonly quickPrompts?: readonly QuickPromptItem[] | undefined;
-  readonly thoughtTranslator?: PersonalSyncThoughtTranslatorPatch | undefined;
-  readonly assistantReadWatermarks?: Readonly<Record<string, number>> | undefined;
-}
-
+export type PersonalSyncDocument = Omit<PersonalSyncSnapshot, "ok">;
 export interface PersonalSyncRequestOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -77,10 +54,6 @@ let hasAutoSyncedQuickPrompts = false;
 let hasLocalQuickPromptMutationSinceBoot = false;
 let quickPromptPushInFlight = false;
 let pendingQuickPromptsPush: readonly QuickPromptItem[] | null = null;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function canAutoSyncPersonalState(): boolean {
   return (
@@ -115,34 +88,6 @@ function writeStorageRaw(serialized: string): boolean {
   }
 }
 
-function sanitizeQuickPrompt(entry: unknown, index: number): QuickPromptItem | null {
-  if (typeof entry !== "object" || entry === null) {
-    return null;
-  }
-  const candidate = entry as Record<string, unknown>;
-  const title = typeof candidate.title === "string" ? candidate.title.trim() : "";
-  const content = typeof candidate.content === "string" ? candidate.content.trim() : "";
-  if (title.length === 0 || content.length === 0) {
-    return null;
-  }
-  const rawId = typeof candidate.id === "string" ? candidate.id.trim() : "";
-  const id = rawId.length > 0 ? rawId : `custom-prompt-${index + 1}`;
-  const tag = typeof candidate.tag === "string" ? candidate.tag.trim() : "";
-  return { id, title, tag, content };
-}
-
-function normalizeQuickPrompts(entries: readonly unknown[]): readonly QuickPromptItem[] {
-  const seenIds = new Set<string>();
-  const normalized: QuickPromptItem[] = [];
-  for (const [index, entry] of entries.entries()) {
-    const item = sanitizeQuickPrompt(entry, index);
-    if (!item || seenIds.has(item.id)) continue;
-    seenIds.add(item.id);
-    normalized.push(item);
-  }
-  return normalized;
-}
-
 function quickPromptsEqual(
   left: readonly QuickPromptItem[],
   right: readonly QuickPromptItem[],
@@ -158,58 +103,11 @@ function quickPromptsEqual(
   return true;
 }
 
-function parseRemoteThoughtTranslator(
-  raw: unknown,
-): PersonalSyncThoughtTranslatorRemote | undefined {
-  if (!isRecord(raw)) return undefined;
-  const mode =
-    raw.mode === "off" || raw.mode === "machine" || raw.mode === "llm" ? raw.mode : undefined;
-  const view = raw.view === "immersive" || raw.view === "bilingual" ? raw.view : undefined;
-  const translateTitles =
-    typeof raw.translateTitles === "boolean" ? raw.translateTitles : undefined;
-  const targetLang =
-    typeof raw.targetLang === "string" && raw.targetLang.trim().length > 0
-      ? raw.targetLang.trim()
-      : undefined;
-  const baseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : undefined;
-  const model = typeof raw.model === "string" ? raw.model.trim() : undefined;
-  return {
-    ...(mode !== undefined ? { mode } : {}),
-    ...(view !== undefined ? { view } : {}),
-    ...(translateTitles !== undefined ? { translateTitles } : {}),
-    ...(targetLang !== undefined ? { targetLang } : {}),
-    ...(baseUrl !== undefined ? { baseUrl } : {}),
-    ...(model !== undefined ? { model } : {}),
-    hasApiKey: raw.hasApiKey === true,
-  };
-}
-
 function parsePersonalSyncDocument(raw: unknown): PersonalSyncDocument | null {
-  if (!isRecord(raw) || raw.ok !== true) {
-    return null;
-  }
-  const version =
-    typeof raw.version === "number" && Number.isFinite(raw.version) ? Math.max(0, raw.version) : 0;
-  const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : "";
-  const quickPrompts = Array.isArray(raw.quickPrompts)
-    ? normalizeQuickPrompts(raw.quickPrompts)
-    : undefined;
-  const thoughtTranslator = parseRemoteThoughtTranslator(raw.thoughtTranslator);
-  const assistantReadWatermarks: Record<string, number> = {};
-  if (isRecord(raw.assistantReadWatermarks)) {
-    for (const [key, value] of Object.entries(raw.assistantReadWatermarks)) {
-      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
-        assistantReadWatermarks[key] = Math.trunc(value);
-      }
-    }
-  }
-  return {
-    version,
-    updatedAt,
-    ...(quickPrompts !== undefined ? { quickPrompts } : {}),
-    ...(thoughtTranslator !== undefined ? { thoughtTranslator } : {}),
-    assistantReadWatermarks,
-  };
+  const snapshot = parsePersonalSyncPayload(raw);
+  if (!snapshot) return null;
+  const { ok: _ok, ...document } = snapshot;
+  return document;
 }
 
 export async function fetchPersonalSyncDocument(
@@ -313,7 +211,7 @@ function parsePersonalPreferences(raw: string | null): PersonalPreferences {
     }
     const record = parsed as Record<string, unknown>;
     const quickPrompts: readonly QuickPromptItem[] = Array.isArray(record.quickPrompts)
-      ? normalizeQuickPrompts(record.quickPrompts)
+      ? (sanitizeSyncQuickPrompts(record.quickPrompts) ?? [])
       : DEFAULT_QUICK_PROMPTS;
     return {
       compactSidebar:

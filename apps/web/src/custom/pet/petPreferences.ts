@@ -1,20 +1,25 @@
+import {
+  ALL_PET_IDS,
+  DEFAULT_PET_PREFERENCES as sharedDefaults,
+  sanitizePetPreferences,
+  type ActivePetMotionMode,
+  type PetId,
+  type PetMotionMode,
+  type PetPreferences as SharedPetPreferences,
+} from "@t3tools/shared/custom/pixel-pet";
+export {
+  ALL_PET_IDS,
+  resolvePetFaction,
+  type PetId,
+  type PetMotionMode,
+} from "@t3tools/shared/custom/pixel-pet";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useSyncExternalStore } from "react";
 
 import type { SessionPhase, Thread } from "~/types";
 
-export const ALL_PET_IDS = ["fox", "cat", "owl", "penguin"] as const;
-export type PetId = (typeof ALL_PET_IDS)[number];
-
-type ActivePetMotionMode = "vivid" | "quiet";
-export type PetMotionMode = ActivePetMotionMode | "off";
-
-interface PetPreferences {
-  readonly mode: PetMotionMode;
-  readonly lastActiveMode: ActivePetMotionMode;
-  readonly enabledPets: readonly PetId[];
-}
+type PetPreferences = Omit<SharedPetPreferences, "enabled">;
 
 export type PetSessionActivity = "idle" | "running" | "approval" | "error";
 
@@ -23,37 +28,13 @@ export const PET_PREFERENCES_STORAGE_KEY = "stardust:custom:pixel-pet:v1";
 export const DEFAULT_PET_PREFERENCES: PetPreferences = Object.freeze({
   mode: "vivid",
   lastActiveMode: "vivid",
-  enabledPets: Object.freeze([...ALL_PET_IDS]),
+  enabledPets: sharedDefaults.enabledPets,
 });
-
-const PET_ID_SET: ReadonlySet<string> = new Set(ALL_PET_IDS);
-const LEGACY_PET_ID_MAP: Readonly<Record<string, PetId>> = {
-  crab: "fox",
-  dragon: "owl",
-  whale: "penguin",
-};
 
 const listeners = new Set<() => void>();
 let cachedSnapshot: PetPreferences | null = null;
 let cachedRaw: string | null | undefined;
 let storageListenerAttached = false;
-
-function normalizePetId(value: unknown): PetId | null {
-  if (typeof value !== "string") return null;
-  if (PET_ID_SET.has(value)) return value as PetId;
-  return LEGACY_PET_ID_MAP[value] ?? null;
-}
-
-function normalizeActiveMode(value: unknown): ActivePetMotionMode | null {
-  if (value === "vivid" || value === "lively") return "vivid";
-  if (value === "quiet") return "quiet";
-  return null;
-}
-
-function normalizeMotionMode(value: unknown): PetMotionMode | null {
-  if (value === "off") return "off";
-  return normalizeActiveMode(value);
-}
 
 function readStorageRaw(): string | null {
   if (typeof localStorage === "undefined") {
@@ -79,48 +60,14 @@ function writeStorageRaw(serialized: string): boolean {
   }
 }
 
-function normalizeEnabledPets(raw: unknown): readonly PetId[] {
-  if (!Array.isArray(raw)) {
-    return DEFAULT_PET_PREFERENCES.enabledPets;
-  }
-  const seen = new Set<PetId>();
-  const normalized: PetId[] = [];
-  for (const entry of raw) {
-    const mapped = normalizePetId(entry);
-    if (!mapped || seen.has(mapped)) continue;
-    seen.add(mapped);
-    normalized.push(mapped);
-  }
-  if (normalized.length === 0) {
-    return DEFAULT_PET_PREFERENCES.enabledPets;
-  }
-  return Object.freeze(normalized);
-}
-
-function sanitizePetPreferences(raw: unknown): PetPreferences {
-  if (typeof raw !== "object" || raw === null) {
-    return DEFAULT_PET_PREFERENCES;
-  }
-  const record = raw as Record<string, unknown>;
-  const mode = normalizeMotionMode(record.mode) ?? DEFAULT_PET_PREFERENCES.mode;
-  const storedLastActive = normalizeActiveMode(record.lastActiveMode);
-  const lastActiveMode: ActivePetMotionMode =
-    mode === "off" ? (storedLastActive ?? DEFAULT_PET_PREFERENCES.lastActiveMode) : mode;
-
-  return Object.freeze({
-    mode,
-    lastActiveMode,
-    enabledPets: normalizeEnabledPets(record.enabledPets),
-  });
-}
-
 function parsePetPreferences(raw: string | null): PetPreferences {
   if (raw === null || raw.trim().length === 0) {
     return DEFAULT_PET_PREFERENCES;
   }
   try {
     const parsed: unknown = JSON.parse(raw);
-    return sanitizePetPreferences(parsed);
+    const { mode, lastActiveMode, enabledPets } = sanitizePetPreferences(parsed);
+    return Object.freeze({ mode, lastActiveMode, enabledPets });
   } catch {
     return DEFAULT_PET_PREFERENCES;
   }
@@ -244,88 +191,6 @@ export function togglePetEnabled(petId: PetId): PetPreferences {
   const nextSet = new Set<PetId>([...current.enabledPets, petId]);
   const ordered = ALL_PET_IDS.filter((id) => nextSet.has(id));
   return commitPetPreferences({ ...current, enabledPets: ordered });
-}
-
-export function resolvePetFaction(input: {
-  readonly provider?: string | null | undefined;
-  readonly model?: string | null | undefined;
-  readonly instanceId?: string | null | undefined;
-}): PetId {
-  const modelText = (input.model ?? "").toLowerCase();
-  const providerText = (input.provider ?? "").toLowerCase();
-  const instanceText = (input.instanceId ?? "").toLowerCase();
-
-  if (
-    modelText.includes("claude") ||
-    modelText.includes("sonnet") ||
-    modelText.includes("opus") ||
-    modelText.includes("haiku")
-  ) {
-    return "fox";
-  }
-  if (
-    modelText.includes("gemini") ||
-    modelText.includes("antigravity") ||
-    modelText.includes("gemma") ||
-    modelText.includes("neon") ||
-    modelText.includes("carbon") ||
-    modelText.includes("hydrogen")
-  ) {
-    return "cat";
-  }
-  if (
-    modelText.includes("deepseek") ||
-    modelText.includes("qwen") ||
-    modelText.includes("glm") ||
-    modelText.includes("kimi") ||
-    modelText.includes("moonshot") ||
-    modelText.includes("minimax") ||
-    modelText.includes("doubao") ||
-    modelText.includes("ollama") ||
-    modelText.includes("custom")
-  ) {
-    return "penguin";
-  }
-  if (
-    modelText.includes("gpt") ||
-    modelText.includes("codex") ||
-    modelText.includes("astra") ||
-    modelText.includes("sol") ||
-    /\bo[134](?:[-_.]|$)/.test(modelText)
-  ) {
-    return "owl";
-  }
-
-  const combinedProvider = `${providerText} ${instanceText}`;
-  if (combinedProvider.includes("claude")) {
-    return "fox";
-  }
-  if (combinedProvider.includes("antigravity") || combinedProvider.includes("gemini")) {
-    return "cat";
-  }
-  if (
-    combinedProvider.includes("deepseek") ||
-    combinedProvider.includes("opencode") ||
-    combinedProvider.includes("ollama") ||
-    combinedProvider.includes("custom") ||
-    combinedProvider.includes("pi") ||
-    combinedProvider.includes("muse")
-  ) {
-    return "penguin";
-  }
-  if (
-    combinedProvider.includes("codex") ||
-    combinedProvider.includes("openai") ||
-    combinedProvider.includes("cursor") ||
-    combinedProvider.includes("grok") ||
-    combinedProvider.includes("kiro") ||
-    combinedProvider.includes("fx") ||
-    combinedProvider.includes("devin")
-  ) {
-    return "owl";
-  }
-
-  return "penguin";
 }
 
 export function resolveOnDutyPetId(faction: PetId, enabledPets: readonly PetId[]): PetId {

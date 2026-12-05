@@ -1,3 +1,21 @@
+import {
+  parseHeavyLoadQueueSnapshot,
+  EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT,
+  type HeavyLoadQueueSnapshot,
+  type HeavyLoadWaitingItem as HeavyLoadQueueWaitingItem,
+} from "@t3tools/shared/custom/custom-streams";
+export {
+  DEFAULT_HEAVY_LOAD_MAX_CONCURRENT,
+  HEAVY_LOAD_MAX_CONCURRENT_OPTIONS,
+  type HeavyLoadReason,
+  type HeavyLoadActiveItem as HeavyLoadQueueActiveItem,
+} from "@t3tools/shared/custom/custom-streams";
+export {
+  parseHeavyLoadQueueSnapshot,
+  EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT,
+  type HeavyLoadQueueSnapshot,
+  type HeavyLoadQueueWaitingItem,
+};
 /* oxlint-disable t3code/no-untranslated-copy -- custom heavy-load queue HTTP client returns plain diagnostic fallback messages */
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
@@ -35,47 +53,6 @@ const TERMINAL_QUEUE_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "rolled_back",
 ]);
 
-export const DEFAULT_HEAVY_LOAD_MAX_CONCURRENT = 3;
-export const HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
-
-export type HeavyLoadReason = "high_effort" | "flagship_model" | "extended_thinking";
-
-export interface HeavyLoadQueueActiveItem {
-  readonly queueId: string;
-  readonly threadId: string;
-  readonly runId: string;
-  readonly title: string;
-  readonly model: string;
-  readonly effort: string | null;
-  readonly reason: HeavyLoadReason;
-  readonly startedAt: string;
-  readonly startedAtMs: number;
-  readonly bypassed: boolean;
-}
-
-export interface HeavyLoadQueueWaitingItem {
-  readonly queueId: string;
-  readonly threadId: string;
-  readonly runId: string;
-  readonly title: string;
-  readonly model: string;
-  readonly effort: string | null;
-  readonly reason: HeavyLoadReason;
-  readonly position: number;
-  readonly enqueuedAt: string;
-  readonly enqueuedAtMs: number;
-  readonly activeCountAhead: number;
-}
-
-export interface HeavyLoadQueueSnapshot {
-  readonly version: number;
-  readonly enabled: boolean;
-  readonly maxConcurrent: number;
-  readonly active: readonly HeavyLoadQueueActiveItem[];
-  readonly queued: readonly HeavyLoadQueueWaitingItem[];
-  readonly updatedAt: string;
-}
-
 export type HeavyLoadQueueFetchResult =
   | { readonly ok: true; readonly snapshot: HeavyLoadQueueSnapshot }
   | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
@@ -106,115 +83,12 @@ export interface HeavyLoadSseFrame {
   readonly data: string;
 }
 
-export const EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT: HeavyLoadQueueSnapshot = Object.freeze({
-  version: 0,
-  enabled: true,
-  maxConcurrent: DEFAULT_HEAVY_LOAD_MAX_CONCURRENT,
-  active: Object.freeze([]),
-  queued: Object.freeze([]),
-  updatedAt: "",
-});
-
 function isAuthFailureStatus(status: number | undefined): boolean {
   return status === 401 || status === 403;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function readFiniteNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function normalizeReason(value: unknown): HeavyLoadReason {
-  if (value === "high_effort" || value === "flagship_model" || value === "extended_thinking") {
-    return value;
-  }
-  return "flagship_model";
-}
-
-function parseActiveItem(raw: unknown): HeavyLoadQueueActiveItem | null {
-  if (!isRecord(raw)) return null;
-  const queueId = readString(raw.queueId).trim();
-  const threadId = readString(raw.threadId).trim();
-  if (!queueId || !threadId) return null;
-  const startedAt = readString(raw.startedAt);
-  const parsedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
-  const startedAtMs = readFiniteNumber(raw.startedAtMs, Number.isFinite(parsedMs) ? parsedMs : 0);
-  return {
-    queueId,
-    threadId,
-    runId: readString(raw.runId),
-    title: readString(raw.title),
-    model: readString(raw.model),
-    effort: typeof raw.effort === "string" && raw.effort.trim().length > 0 ? raw.effort : null,
-    reason: normalizeReason(raw.reason),
-    startedAt,
-    startedAtMs,
-    bypassed: raw.bypassed === true,
-  };
-}
-
-function parseWaitingItem(
-  raw: unknown,
-  fallbackPosition: number,
-): HeavyLoadQueueWaitingItem | null {
-  if (!isRecord(raw)) return null;
-  const queueId = readString(raw.queueId).trim();
-  const threadId = readString(raw.threadId).trim();
-  if (!queueId || !threadId) return null;
-  const enqueuedAt = readString(raw.enqueuedAt);
-  const parsedMs = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN;
-  const enqueuedAtMs = readFiniteNumber(raw.enqueuedAtMs, Number.isFinite(parsedMs) ? parsedMs : 0);
-  return {
-    queueId,
-    threadId,
-    runId: readString(raw.runId),
-    title: readString(raw.title),
-    model: readString(raw.model),
-    effort: typeof raw.effort === "string" && raw.effort.trim().length > 0 ? raw.effort : null,
-    reason: normalizeReason(raw.reason),
-    position: Math.max(1, Math.trunc(readFiniteNumber(raw.position, fallbackPosition))),
-    enqueuedAt,
-    enqueuedAtMs,
-    activeCountAhead: Math.max(0, Math.trunc(readFiniteNumber(raw.activeCountAhead, 0))),
-  };
-}
-
-export function parseHeavyLoadQueueSnapshot(raw: unknown): HeavyLoadQueueSnapshot | null {
-  if (!isRecord(raw)) return null;
-  const active = Array.isArray(raw.active)
-    ? raw.active
-        .map(parseActiveItem)
-        .filter((entry): entry is HeavyLoadQueueActiveItem => entry !== null)
-    : [];
-  const queued = Array.isArray(raw.queued)
-    ? raw.queued
-        .map((entry, index) => parseWaitingItem(entry, index + 1))
-        .filter((entry): entry is HeavyLoadQueueWaitingItem => entry !== null)
-    : [];
-  if (!Array.isArray(raw.active) && !Array.isArray(raw.queued)) {
-    return null;
-  }
-  return {
-    version: Math.max(0, Math.trunc(readFiniteNumber(raw.version, 0))),
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
-    maxConcurrent: Math.max(
-      1,
-      Math.min(
-        8,
-        Math.trunc(readFiniteNumber(raw.maxConcurrent, DEFAULT_HEAVY_LOAD_MAX_CONCURRENT)),
-      ),
-    ),
-    active,
-    queued,
-    updatedAt: readString(raw.updatedAt),
-  };
 }
 
 export function parseHeavyLoadQueueSseFrames(
@@ -749,6 +623,7 @@ function subscribeHeavyLoadQueueEvents(input: {
           "Cache-Control": "no-cache",
         },
         signal: controller.signal,
+        timeoutMs: 0,
         ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
         ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
       }).catch((error: unknown) => {
