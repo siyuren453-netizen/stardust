@@ -14,7 +14,7 @@ import baseline from "./tech-debt-ratchet-baseline.json" with { type: "json" };
 
 const SUPPRESSION = String.raw`(//|/\*|<!--|^[[:space:]]*\*)[[:space:]]*oxlint-disable(-next-line|-line)?([[:space:]]|$|\*/)`;
 const SOURCE = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/u;
-const SUPPRESSION_LIMIT = 1247;
+const SUPPRESSION_LIMIT = 1243;
 const ALLOWLIST_LIMIT = 101;
 
 it.live("keeps source lint debt within the existing limits", () =>

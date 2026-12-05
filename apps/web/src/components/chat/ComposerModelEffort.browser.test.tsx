@@ -95,8 +95,8 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
 
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
   await expect.element(slider).toHaveAttribute("aria-valuemax", "2");
-  const canvas = slider.element().querySelector(".pe-canvas")!;
-  const block = slider.element().closest(".pe")!;
+  const canvas = slider.element().querySelector('[data-pe="canvas"]')!;
+  const block = slider.element().closest('[data-pe="root"]')!;
   expect(slider.element().getBoundingClientRect().height).toBe(46);
   expect(canvas.getBoundingClientRect().width).toBeGreaterThan(
     block.getBoundingClientRect().width * 0.9,
@@ -175,9 +175,9 @@ it("selects reasoning levels by clicking tick buttons and keeps labels visible a
   container.style.cssText = "box-sizing:border-box;width:386px;padding:12px";
   await using screen = await render(<Column />, { container, router: false });
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
-  const block = slider.element().closest(".pe")!;
-  const title = block.querySelector(".pe-title") as HTMLElement;
-  const value = block.querySelector(".pe-val") as HTMLElement;
+  const block = slider.element().closest('[data-pe="root"]')!;
+  const title = block.querySelector('[data-pe="title"]') as HTMLElement;
+  const value = block.querySelector('[data-pe="val"]') as HTMLElement;
   expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
   expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth + 1);
   expect(

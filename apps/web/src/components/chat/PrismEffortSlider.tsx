@@ -1,4 +1,3 @@
-/* oxlint-disable shadcn/no-unknown-classes -- The optical prism slider uses the local prismEffort.css stylesheet. */
 import {
   useEffect,
   useRef,
@@ -62,7 +61,6 @@ export function PrismEffortSlider({
   const text = resolvePrismEffortLabel(choice, ui);
   const label = ui("Reasoning effort");
 
-  const hostRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const motionRef = useRef<PrismMotionController | null>(null);
   const dragBoundsRef = useRef<DOMRect | null>(null);
@@ -70,18 +68,17 @@ export function PrismEffortSlider({
   const initialStateRef = useRef({ position, index, count });
   const shiftTimerRef = useRef<number | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the Canvas 2D optical prism scene for the slider lifecycle
-  useEffect(() => {
-    if (!hostRef.current) return;
+  function attachHost(host: HTMLDivElement | null) {
+    if (!host) return;
     const init = initialStateRef.current;
-    const scene = mountPrismEffortMotion(hostRef.current, init.position, init.index, init.count);
+    const scene = mountPrismEffortMotion(host, init.position, init.index, init.count);
     motionRef.current = scene;
     return () => {
       if (shiftTimerRef.current !== null) window.clearTimeout(shiftTimerRef.current);
       scene.dispose();
       motionRef.current = null;
     };
-  }, []);
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs external option updates into the imperative Canvas 2D scene
   useEffect(() => {
@@ -143,43 +140,43 @@ export function PrismEffortSlider({
 
   return (
     <div
-      className="pe"
+      data-pe="root"
       data-mode={appearance}
-      ref={hostRef}
+      ref={attachHost}
       onPointerEnter={() => motionRef.current?.wake()}
       onFocus={() => motionRef.current?.wake()}
     >
-      <div className="pe-head">
-        <span className="pe-title">
-          <StardustMark className="pe-ico" />
+      <div data-pe="head">
+        <span data-pe="title">
+          <StardustMark className="size-[11px] shrink-0 opacity-92" />
           {label}
         </span>
         {choice?.description ? (
-          <SharedTooltipTrigger render={<span className="pe-pill" />} label={choice.description}>
+          <SharedTooltipTrigger render={<span data-pe="pill" />} label={choice.description}>
             <span
               aria-hidden="true"
-              className="pe-dot"
+              data-pe="dot"
               style={{ background: accentColor, boxShadow: `0 0 8px ${accentGlow}` }}
             />
-            <span className="pe-val">{text}</span>
-            {choice.isDefault ? <span className="pe-default-tag">{ui("Default")}</span> : null}
+            <span data-pe="val">{text}</span>
+            {choice.isDefault ? <span data-pe="default-tag">{ui("Default")}</span> : null}
           </SharedTooltipTrigger>
         ) : (
-          <span className="pe-pill">
+          <span data-pe="pill">
             <span
               aria-hidden="true"
-              className="pe-dot"
+              data-pe="dot"
               style={{ background: accentColor, boxShadow: `0 0 8px ${accentGlow}` }}
             />
-            <span className="pe-val">{text}</span>
-            {choice?.isDefault ? <span className="pe-default-tag">{ui("Default")}</span> : null}
+            <span data-pe="val">{text}</span>
+            {choice?.isDefault ? <span data-pe="default-tag">{ui("Default")}</span> : null}
           </span>
         )}
       </div>
 
       <div
         ref={stageRef}
-        className="pe-stage"
+        data-pe="stage"
         style={{ "--pe-pos": position } as CSSProperties}
         role="slider"
         tabIndex={disabled ? -1 : 0}
@@ -228,11 +225,11 @@ export function PrismEffortSlider({
           motionRef.current?.move(position, false, index, count);
         }}
       >
-        <canvas className="pe-canvas" aria-hidden="true" />
+        <canvas data-pe="canvas" aria-hidden="true" />
       </div>
 
       {options.length <= 6 ? (
-        <div className="pe-ticks">
+        <div data-pe="ticks">
           {options.map((option, i) => {
             const stopRatio = count <= 1 ? 0 : i / (count - 1);
             const optionText = resolvePrismEffortLabel(option, ui);
@@ -241,7 +238,7 @@ export function PrismEffortSlider({
               option.description ?? (option.isDefault ? `${optionText} · ${ui("Default")}` : null);
             const buttonProps = {
               type: "button" as const,
-              className: "pe-tick",
+              "data-pe": "tick",
               tabIndex: -1,
               disabled,
               "data-active": active || undefined,
@@ -254,7 +251,7 @@ export function PrismEffortSlider({
             const buttonContent = (
               <>
                 {optionText}
-                {option.isDefault ? <span className="pe-def-dot" aria-hidden="true" /> : null}
+                {option.isDefault ? <span data-pe="def-dot" aria-hidden="true" /> : null}
               </>
             );
             if (!tooltip) {

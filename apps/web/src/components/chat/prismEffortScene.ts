@@ -123,8 +123,8 @@ export function mountPrismEffortMotion(
   initialIndex: number,
   initialCount: number,
 ): PrismMotionController {
-  const stage = host.querySelector<HTMLElement>(".pe-stage")!;
-  const canvas = host.querySelector<HTMLCanvasElement>(".pe-canvas")!;
+  const stage = host.querySelector<HTMLElement>('[data-pe="stage"]')!;
+  const canvas = host.querySelector<HTMLCanvasElement>('[data-pe="canvas"]')!;
   const ctx = canvas.getContext("2d");
   const off = document.createElement("canvas");
   const octx = off.getContext("2d");
