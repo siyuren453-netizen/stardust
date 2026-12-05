@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -45,6 +46,7 @@ import {
 import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import type { ProviderDriverError } from "./Errors.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -145,17 +147,6 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
   return config.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
   );
-}
-
-function mergeLiveThinkingConfig(
-  existing: ThinkingConfig | null | undefined,
-  next: ThinkingConfig | null,
-): ThinkingConfig | null | undefined {
-  if (next === null) return null;
-  if (existing === undefined || existing === null) return undefined;
-  return selectOptionValues(next).includes(existing.currentValue)
-    ? { ...next, currentValue: existing.currentValue }
-    : next;
 }
 
 function sessionModelSlug(setup: SessionSetupResult): string | undefined {
@@ -272,6 +263,10 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly catalogProbe?: {
+    readonly isSignedIn: Effect.Effect<boolean>;
+    readonly refresh: Effect.Effect<void, ProviderDriverError>;
+  };
   readonly checkUsageLimits?: Effect.Effect<ServerProvider["usageLimits"]>;
   readonly clearUsageLimitsCache?: Effect.Effect<void>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
@@ -396,9 +391,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     );
     if (model?.type !== "select" || !model.currentValue) return;
     const current = thinkingLevels.get(model.currentValue);
-    const reported = antigravityThinkingConfig(configOptions) ?? null;
-    const next = authoritative ? reported : mergeLiveThinkingConfig(current, reported);
-    if (next === undefined || Equal.equals(current, next)) return false;
+    const reported = antigravityThinkingConfig(configOptions);
+    if (!authoritative && reported === undefined) return false;
+    const next =
+      !authoritative &&
+      current &&
+      reported &&
+      selectOptionValues(reported).includes(current.currentValue)
+        ? { ...reported, currentValue: current.currentValue }
+        : (reported ?? null);
+    if (Equal.equals(current, next)) return false;
     thinkingLevels.set(model.currentValue, next);
     return true;
   };
@@ -414,6 +416,36 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
   const scope = yield* Effect.scope;
+  const catalogProbeAttempts = new Set<string>();
+  const hasCompleteThinkingLevels = (models: ReadonlyArray<ServerProviderModel>) =>
+    models.length > 0 && models.every((model) => thinkingLevels.has(model.slug));
+  const backfillThinkingLevels = Effect.fn("AntigravityProvider.backfillThinkingLevels")(function* (
+    version: string,
+  ) {
+    const probe = options.catalogProbe;
+    if (!probe || !thinkingStore || catalogProbeAttempts.has(version)) return;
+    const eligible = (draft: ServerProviderDraft) =>
+      thinkingVersion === version &&
+      draft.supportsTextGeneration &&
+      draft.auth.status !== "unauthenticated" &&
+      !hasCompleteThinkingLevels(draft.models);
+    const { draft } = yield* SubscriptionRef.get(metadata);
+    if (!eligible(draft)) return;
+    if (draft.auth.status !== "authenticated" && !(yield* probe.isSignedIn)) return;
+    const { draft: current } = yield* SubscriptionRef.get(metadata);
+    if (!eligible(current) || catalogProbeAttempts.has(version)) return;
+    catalogProbeAttempts.add(version);
+    const warn = Effect.logWarning("Could not backfill Antigravity thinking levels.");
+    yield* probe.refresh.pipe(
+      Effect.andThen(SubscriptionRef.get(metadata)),
+      Effect.flatMap(({ draft: after }) =>
+        thinkingVersion === version && !hasCompleteThinkingLevels(after.models)
+          ? warn
+          : Effect.void,
+      ),
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : warn)),
+    );
+  });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
     if (!settings.enabled) return yield* getSnapshot;
@@ -515,6 +547,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
+    if (initialized && thinkingVersion) {
+      yield* backfillThinkingLevels(thinkingVersion).pipe(
+        Effect.forkIn(scope, { startImmediately: true }),
+      );
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -575,7 +612,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       readonly executableVersion?: string | null;
     },
     cwd?: string,
-    session?: { readonly resumed?: boolean },
+    session?: { readonly resumed?: boolean; readonly fromCatalogProbe?: boolean },
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
@@ -598,6 +635,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const version = started.executableVersion ?? started.initializeResult.agentInfo?.version;
         const previousVersion = thinkingVersion;
         setThinkingVersion(version);
+        if (session?.fromCatalogProbe && thinkingVersion) catalogProbeAttempts.add(thinkingVersion);
         if (authoritative) {
           const modelSlug = sessionModelSlug(started.sessionSetupResult);
           if (modelSlug) defaultModelSlug = modelSlug;
@@ -659,6 +697,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }),
     );
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (!session?.fromCatalogProbe && thinkingVersion) {
+      yield* backfillThinkingLevels(thinkingVersion).pipe(
+        Effect.forkIn(scope, { startImmediately: true }),
+      );
+    }
     if (options.checkUsageLimits !== undefined) {
       const currentLimits = (yield* SubscriptionRef.get(metadata)).draft.usageLimits;
       if (currentLimits === undefined || currentLimits.unavailable !== undefined) {

@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,7 @@ import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
+import { ProviderDriverError } from "./Errors.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
@@ -158,6 +160,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enableUsageLimits?: boolean;
     readonly profileDirectory?: string;
     readonly version?: string;
+    readonly catalogProbe?: Parameters<typeof makeAntigravityProvider>[1]["catalogProbe"];
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -179,6 +182,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       profileDirectory: options.profileDirectory,
+      ...(options.catalogProbe ? { catalogProbe: options.catalogProbe } : {}),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -415,6 +419,188 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  it.effect("learns and restores thinking levels from the first resumed session", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-thinking-",
+      });
+      const filePath = path.join(profileDirectory, "t3-thinking-levels.json");
+      const harness = yield* makeHarness({ profileDirectory });
+      yield* harness.initialize;
+      const model = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      };
+      const resume = (configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>) =>
+        harness.provider.onSessionStarted(
+          { ...started, sessionSetupResult: { sessionId: started.sessionId, configOptions } },
+          "/workspace",
+          { resumed: true },
+        );
+      const descriptor = (snapshot: ServerProvider) =>
+        snapshot.models[0]?.capabilities?.optionDescriptors?.[0];
+      yield* resume([model]);
+      const beforeReport = JSON.parse(yield* fs.readFileString(filePath));
+
+      const thinking = { ...neonThinking, currentValue: "xhigh" };
+      yield* resume([model, thinking]);
+      expect(descriptor(yield* harness.provider.snapshot.getSnapshot)).toMatchObject({
+        id: "thought_level",
+        currentValue: "xhigh",
+        options: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+      });
+      expect(JSON.parse(yield* fs.readFileString(filePath))).toMatchObject({
+        thinkingLevels: { "gemini-4-neon": thinking },
+      });
+      expect(beforeReport.thinkingLevels).toEqual({});
+
+      const restarted = yield* makeHarness({ profileDirectory });
+      yield* restarted.initialize;
+      expect(descriptor(yield* restarted.provider.snapshot.getSnapshot)).toMatchObject({
+        currentValue: "xhigh",
+      });
+      yield* restarted.provider.onSessionStarted({
+        ...started,
+        sessionSetupResult: {
+          sessionId: started.sessionId,
+          configOptions: [model, neonThinking],
+        },
+      });
+      expect(descriptor(yield* restarted.provider.snapshot.getSnapshot)).toMatchObject({
+        currentValue: "high",
+      });
+      expect(JSON.parse(yield* fs.readFileString(filePath))).toMatchObject({
+        thinkingLevels: { "gemini-4-neon": neonThinking },
+      });
+    }),
+  );
+
+  it.effect("backfills the signed-in catalog once, then skips a complete saved version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-thinking-",
+      });
+      const filePath = path.join(profileDirectory, "t3-thinking-levels.json");
+      const probeCalls = yield* Ref.make(0);
+      const signedIn = yield* Ref.make(false);
+      const releaseProbe = yield* Deferred.make<Effect.Effect<void>>();
+      const finishedProbe = yield* Deferred.make<void>();
+      const catalogProbe = {
+        isSignedIn: Ref.get(signedIn),
+        refresh: Ref.update(probeCalls, (count) => count + 1).pipe(
+          Effect.andThen(Deferred.await(releaseProbe)),
+          Effect.flatten,
+          Effect.andThen(Deferred.succeed(finishedProbe, undefined)),
+          Effect.asVoid,
+        ),
+      };
+      const model = {
+        ...modelConfig,
+        currentValue: "neon",
+        options: [
+          { value: "neon", name: "Neon" },
+          { value: "carbon", name: "Carbon" },
+          { value: "fixed", name: "Fixed effort" },
+        ],
+      };
+      const carbonThinking = { ...neonThinking, currentValue: "medium" };
+      yield* fs.writeFileString(
+        filePath,
+        JSON.stringify({
+          version: initializeResult.agentInfo.version,
+          authType: "oauth-personal",
+          models: model.options.map(({ value, name }) => ({ slug: value, name })),
+          thinkingLevels: { neon: { ...neonThinking, currentValue: "xhigh" } },
+        }),
+      );
+      const harness = yield* makeHarness({ profileDirectory, catalogProbe });
+      yield* harness.initialize;
+      expect(yield* Ref.get(probeCalls)).toBe(0);
+      yield* Ref.set(signedIn, true);
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(probeCalls)).toBe(1);
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(probeCalls)).toBe(1);
+      yield* Deferred.succeed(
+        releaseProbe,
+        Effect.gen(function* () {
+          yield* harness.provider.onSessionStarted(
+            {
+              ...started,
+              sessionSetupResult: {
+                sessionId: started.sessionId,
+                configOptions: [model, neonThinking],
+              },
+            },
+            undefined,
+            { fromCatalogProbe: true },
+          );
+          yield* harness.provider.onConfigOptionsUpdated(
+            [{ ...model, currentValue: "carbon" }, carbonThinking],
+            { fromCatalogProbe: true },
+          );
+          yield* harness.provider.onConfigOptionsUpdated([{ ...model, currentValue: "fixed" }], {
+            fromCatalogProbe: true,
+          });
+        }),
+      );
+      yield* Deferred.await(finishedProbe);
+      expect(JSON.parse(yield* fs.readFileString(filePath))).toMatchObject({
+        thinkingLevels: { neon: neonThinking, carbon: carbonThinking, fixed: null },
+      });
+
+      const restarted = yield* makeHarness({ profileDirectory, catalogProbe });
+      yield* restarted.initialize;
+      expect(yield* Ref.get(probeCalls)).toBe(1);
+      expect(
+        (yield* restarted.provider.snapshot.getSnapshot).models[1]?.capabilities,
+      ).toMatchObject({ optionDescriptors: [{ currentValue: "medium" }] });
+
+      const upgraded = yield* makeHarness({
+        profileDirectory,
+        catalogProbe: {
+          ...catalogProbe,
+          refresh: Ref.update(probeCalls, (count) => count + 1).pipe(Effect.andThen(Effect.never)),
+        },
+        version: "1.5.13",
+      });
+      yield* upgraded.initialize;
+      expect(yield* Ref.get(probeCalls)).toBe(2);
+    }),
+  );
+
+  it.effect("warns once when catalog backfill fails and still accepts sessions", () => {
+    const warnings: Array<unknown> = [];
+    const logCapture = Logger.make<unknown, void>(({ message, logLevel }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-thinking-",
+      });
+      const harness = yield* makeHarness({
+        profileDirectory,
+        catalogProbe: {
+          isSignedIn: Effect.succeed(true),
+          refresh: Effect.fail(
+            new ProviderDriverError({ driver, instanceId, detail: "Catalog fixture failed." }),
+          ),
+        },
+      });
+      yield* harness.initialize;
+      yield* harness.provider.snapshot.refresh;
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
+      expect(warnings.flat()).toEqual(["Could not backfill Antigravity thinking levels."]);
+    }).pipe(Effect.provide(Logger.layer([logCapture], { mergeWithExisting: false })));
+  });
+
   it.effect("restores version-matched thinking levels for MCP before the first session", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -744,7 +930,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
+        models: buildAntigravityModelsFromSession({ configOptions }, new Map(), {
+          defaultModel: "gemini-3.7-flash-high",
+          authoritative: false,
+        }),
         auth: before.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
@@ -758,7 +947,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     "does not let live session thinking-level or model changes overwrite catalog defaults",
     () =>
       Effect.gen(function* () {
-        const harness = yield* makeHarness();
+        const fs = yield* FileSystem.FileSystem;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-thinking-",
+        });
+        const harness = yield* makeHarness({ profileDirectory });
         yield* harness.initialize;
         const thinking = (
           currentValue: string,
@@ -814,7 +1007,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toBeUndefined();
+        expect(carbon?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+          id: "thought_level",
+          currentValue: "low",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        });
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.
@@ -862,9 +1059,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             ?.optionDescriptors?.[0],
         ).toMatchObject({ id: "thought_level", currentValue: "medium" });
 
-        // After a restart, resuming a session on another model at xhigh leaves unobserved
-        // models and default identity unset so the registry retains the cached defaults.
-        const restarted = yield* makeHarness();
+        // Restore the catalog before a resumed thread reports its own level.
+        const restarted = yield* makeHarness({ profileDirectory });
         yield* restarted.initialize;
         yield* restarted.provider.onSessionStarted(
           {
