@@ -1,4 +1,5 @@
 import { useUiText } from "~/i18n/useUiText";
+import { resolvePrismEffortLabel } from "./PrismEffortSlider";
 
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
@@ -248,6 +249,7 @@ function CascadingEffortColumn(props: {
   ) => void;
 }) {
   const t = useCustomApiText();
+  const uiText = useUiText();
   const stickyOptions = useComposerDraftStore((state) =>
     props.target
       ? state.stickyOptionsByModelByProvider[props.target.instanceId]?.[props.target.slug]
@@ -265,7 +267,7 @@ function CascadingEffortColumn(props: {
         )}
       >
         <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
-          {t("Reasoning effort")}
+          {uiText("Reasoning effort")}
         </div>
         <div className="px-2 py-1 text-2xs text-muted-foreground/80">
           {t("Hover or select a model")}
@@ -300,7 +302,7 @@ function CascadingEffortColumn(props: {
     >
       <div className="shrink-0 px-2 pb-1">
         <div className="truncate text-2xs font-medium text-foreground">{target.name}</div>
-        <div className="text-2xs text-muted-foreground">{t("Reasoning effort")}</div>
+        <div className="text-2xs text-muted-foreground">{uiText("Reasoning effort")}</div>
       </div>
       {descriptor && choices.length >= 2 ? (
         <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-0.5">
@@ -321,7 +323,9 @@ function CascadingEffortColumn(props: {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => props.onPickEffort(target, descriptor, choice.id)}
               >
-                <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {resolvePrismEffortLabel(choice, uiText)}
+                </span>
                 {choice.isDefault || isSelected ? (
                   <span className="flex shrink-0 items-center gap-1">
                     {choice.isDefault ? (

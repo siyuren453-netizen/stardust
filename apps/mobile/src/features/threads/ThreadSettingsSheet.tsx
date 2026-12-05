@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
+import { PrismEffortBar } from "./PrismEffortBar";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
@@ -1266,6 +1267,36 @@ function ThreadSettingsQuickControlsCard(props: {
                 onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
               />
             </View>
+          );
+        }
+        if (isReasoning && choices.length >= 2) {
+          const localizedChoices = choices.map((choice) => ({
+            id: choice.id,
+            label: localizeReasoningEffortLabel(choice.label, m) ?? choice.label,
+            isDefault: choice.isDefault,
+          }));
+          return (
+            <PrismEffortBar
+              key={descriptor.id}
+              title={descriptorTitle}
+              choices={localizedChoices}
+              currentValue={currentValue}
+              onSelect={(choiceId) => {
+                if (
+                  session.promptTraits.ultrathinkInBodyText &&
+                  descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                ) {
+                  Dialog.alert(
+                    gt("Reasoning controlled by prompt"),
+                    gt(
+                      'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
+                    ),
+                  );
+                  return;
+                }
+                session.applyOptionChange(descriptor.id, choiceId);
+              }}
+            />
           );
         }
         return (

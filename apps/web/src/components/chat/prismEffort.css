@@ -1,0 +1,202 @@
+.pe {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  user-select: none;
+  -webkit-user-select: none;
+  border-top: 0.5px solid var(--border);
+  padding: 9px 2px 5px;
+}
+
+.pe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pe-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pe-ico {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  opacity: 0.92;
+}
+
+.pe-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 66%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--v9-fill, color-mix(in srgb, var(--foreground) 7%, transparent));
+  border: 0.5px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.pe-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  transition:
+    background 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.pe-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pe-default-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.pe-stage {
+  --pe-pos: 0;
+  box-sizing: border-box;
+  position: relative;
+  width: 100%;
+  height: 46px;
+  border-radius: 14px;
+  padding: 3px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--foreground) 14%, var(--border)),
+    color-mix(in srgb, var(--foreground) 5%, var(--border))
+  );
+  box-shadow:
+    0 5px 16px -8px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  transition: transform 110ms ease;
+}
+
+.pe[data-mode="light"] .pe-stage {
+  background: linear-gradient(180deg, rgba(15, 23, 36, 0.12), rgba(15, 23, 36, 0.05));
+  box-shadow:
+    0 4px 12px -6px rgba(15, 23, 36, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.pe-stage[data-dragging] {
+  cursor: grabbing;
+}
+
+.pe-stage[data-shift-pop] {
+  transform: scale(1.006);
+}
+
+.pe-stage[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.pe-stage:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--popover),
+    0 0 0 3.5px var(--ring);
+}
+
+.pe-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  background: #0a0c14;
+  pointer-events: none;
+}
+
+.pe-ticks {
+  position: relative;
+  height: 20px;
+  width: 100%;
+  margin-top: -2px;
+}
+
+.pe-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 140ms ease,
+    background 140ms ease;
+}
+
+.pe-tick:first-child {
+  transform: translateX(0);
+  left: 2px !important;
+}
+
+.pe-tick:last-child {
+  transform: translateX(-100%);
+  left: calc(100% - 2px) !important;
+}
+
+.pe-tick:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--v9-fill, color-mix(in srgb, var(--foreground) 7%, transparent));
+}
+
+.pe-tick[data-active] {
+  color: var(--foreground);
+  font-weight: 700;
+}
+
+.pe-tick:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.pe-def-dot {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.55;
+  margin-inline-start: 3px;
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pe-stage,
+  .pe-dot,
+  .pe-tick {
+    transition: none;
+  }
+}

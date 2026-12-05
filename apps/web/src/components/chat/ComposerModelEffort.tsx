@@ -38,9 +38,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { GalaxyEffortSlider } from "./GalaxyEffortSlider";
+import { PrismEffortSlider } from "./PrismEffortSlider";
 import { galaxyEffortStops } from "./galaxyEffortLevels";
-import { cosmicColorAtRatio } from "./CosmicEffortSlider";
+import { prismColorAtRatio } from "./prismEffortScene";
 import {
   composerFloatingLayerProps,
   takeOpenTarget,
@@ -112,9 +112,9 @@ function columnControls(
   return { effort, others: controls.filter((control) => control !== effort) };
 }
 
-/** A small glowing dot coloured like the effort slider at this level (V9 model chip). */
+/** A small glowing dot coloured like the optical prism slider at this level. */
 function CosmicLevelDot(props: { ratio: number }) {
-  const color = cosmicColorAtRatio(props.ratio);
+  const color = prismColorAtRatio(props.ratio);
   return (
     <span
       aria-hidden="true"
@@ -530,14 +530,12 @@ function EffortRows(props: {
         </div>
       ) : null}
       {asSlider ? (
-        <div className="[&_.gx-ico]:!shrink-0 [&_.gx-row]:!gap-2.5 [&_.gx-stage]:!min-w-28 [&_.gx-stage]:!flex-[0_1_var(--gx-tw,58%)] [&_.gx-t]:!flex-[1_0_auto] [&_.gx-t]:!shrink-0 [&_.gx-t]:!pr-1 [&_.gx-v]:!flex-[1_0_auto] [&_.gx-v]:!shrink-0">
-          <GalaxyEffortSlider
-            options={choices}
-            value={value}
-            disabled={locked}
-            onChange={selectEffort}
-          />
-        </div>
+        <PrismEffortSlider
+          options={choices}
+          value={value}
+          disabled={locked}
+          onChange={selectEffort}
+        />
       ) : null}
       {asSlider
         ? null

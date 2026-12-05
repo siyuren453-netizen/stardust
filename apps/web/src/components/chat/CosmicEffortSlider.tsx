@@ -33,11 +33,6 @@ const IDLE_FRAME_MS = 1000 / 24;
 // Auto-sleep the canvas loop after 2s of settled idle to drop idle GPU/CPU cost to zero.
 const IDLE_SLEEP_MS = 2000;
 
-/** Accent colour for the effort level, shared by the slider dot and composer model chip. */
-export function cosmicColorAtRatio(ratio: number): string {
-  return sampleStarshipAccent(ratio);
-}
-
 let sharedAudioCtx: AudioContext | null = null;
 function playSubtleCosmicChime(ratio: number) {
   if (typeof window === "undefined") return;

@@ -95,14 +95,11 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
 
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
   await expect.element(slider).toHaveAttribute("aria-valuemax", "2");
-  const band = slider.element().querySelector(".gx-ch")!;
-  const row = slider.element().closest(".gx")!;
-  expect(band.getBoundingClientRect().height).toBe(32);
-  expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(62);
-  expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(64);
-  expect(band.getBoundingClientRect().width / row.getBoundingClientRect().width).toBeCloseTo(
-    0.58,
-    1,
+  const canvas = slider.element().querySelector(".pe-canvas")!;
+  const block = slider.element().closest(".pe")!;
+  expect(slider.element().getBoundingClientRect().height).toBe(46);
+  expect(canvas.getBoundingClientRect().width).toBeGreaterThan(
+    block.getBoundingClientRect().width * 0.9,
   );
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
@@ -151,48 +148,44 @@ it("selects reasoning levels with keyboard arrows and Home and End", async () =>
   await expect.element(slider).toHaveFocus();
 });
 
-it("follows a held pointer between stops and settles on the selected level after release", async () => {
+it("follows a held pointer across the full track and settles on the selected level after release", async () => {
   await using screen = await render(<Column />, { router: false });
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
   const stage = slider.element() as HTMLElement;
-  const thumb = stage.querySelector(".gx-thumb")!;
   const width = stage.getBoundingClientRect().width;
-  const x = Math.round(width * 0.44);
-  const thumbCenter = () => {
-    const box = thumb.getBoundingClientRect();
-    return box.left + box.width / 2 - stage.getBoundingClientRect().left;
-  };
-  const eye = stage.querySelector("[data-eye] path")!;
-  let heldExpression: string | null;
-  await userEvent.hover(slider, { position: { x: 22, y: 22 } });
+  const x = Math.round(width * 0.88);
+  const currentPos = () => Number.parseFloat(stage.style.getPropertyValue("--pe-pos") || "0");
+
+  await userEvent.hover(slider, { position: { x: 24, y: 23 } });
   await commands.pointerDown();
   try {
-    await userEvent.hover(slider, { position: { x, y: 22 } });
-    await expect.poll(thumbCenter).toBeCloseTo(x, 0);
-    heldExpression = eye.getAttribute("d");
+    await userEvent.hover(slider, { position: { x, y: 23 } });
+    await expect.poll(currentPos).toBeGreaterThan(0.75);
     await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
   } finally {
     await commands.pointerUp();
   }
-  await expect.poll(thumbCenter).toBeCloseTo(width / 2, 0);
-  // The same High selection has a different face between stops than at its detent.
-  expect(eye.getAttribute("d")).not.toEqual(heldExpression);
+  await expect.poll(currentPos).toBeCloseTo(1, 1);
   await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
   await expect.element(slider).toHaveFocus();
 });
 
-it("keeps the full reasoning label visible at the model picker's width", async () => {
+it("selects reasoning levels by clicking tick buttons and keeps labels visible at picker width", async () => {
   const container = document.createElement("div");
   container.style.cssText = "box-sizing:border-box;width:386px;padding:12px";
   await using screen = await render(<Column />, { container, router: false });
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
-  const row = slider.element().closest(".gx")!;
-  const label = row.querySelector(".gx-t") as HTMLElement;
-  const value = row.querySelector(".gx-v") as HTMLElement;
-  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+  const block = slider.element().closest(".pe")!;
+  const title = block.querySelector(".pe-title") as HTMLElement;
+  const value = block.querySelector(".pe-val") as HTMLElement;
+  expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
   expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth + 1);
   expect(
-    slider.element().querySelector(".gx-ch")!.getBoundingClientRect().width /
-      row.getBoundingClientRect().width,
-  ).toBeCloseTo(0.58, 1);
+    slider.element().getBoundingClientRect().width / block.getBoundingClientRect().width,
+  ).toBeGreaterThan(0.95);
+
+  await userEvent.click(screen.getByRole("button", { name: "High" }));
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.click(screen.getByRole("button", { name: "Low" }));
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
 });
