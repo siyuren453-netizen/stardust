@@ -226,6 +226,7 @@ function AssistantForkButton({
 
   return (
     <SharedTooltipTrigger
+      side="bottom"
       render={
         <Button
           type="button"
@@ -316,6 +317,7 @@ function AssistantMessageMeta({
       ) : null}
       {!message.streaming && (
         <SharedTooltipTrigger
+          side="bottom"
           render={
             <p className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
           }
@@ -358,6 +360,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
 
   return (
     <SharedTooltipTrigger
+      side="bottom"
       render={
         <Button
           type="button"
@@ -401,7 +404,9 @@ function AssistantCopyButton({
     return null;
   }
 
-  return <MessageCopyButton text={assistantCopyState.text ?? ""} variant="ghost" />;
+  return (
+    <MessageCopyButton text={assistantCopyState.text ?? ""} variant="ghost" tooltipSide="bottom" />
+  );
 }
 
 export function ProposedPlanTimelineRow({

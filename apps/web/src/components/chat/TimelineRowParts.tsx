@@ -1,5 +1,5 @@
 import { useMessages } from "gt-react";
-import { type ReactNode } from "react";
+import { type ComponentProps, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -16,15 +16,18 @@ export function TimelineRowTimestamp({
   timestampFormat,
   className,
   alwaysVisible = false,
+  tooltipSide,
 }: {
   createdAt: string;
   timestampFormat: TimestampFormat;
   className?: string;
   alwaysVisible?: boolean;
+  tooltipSide?: ComponentProps<typeof SharedTooltipTrigger>["side"];
 }) {
   const m = useMessages();
   return (
     <SharedTooltipTrigger
+      {...(tooltipSide ? { side: tooltipSide } : {})}
       render={
         <span
           className={cn(

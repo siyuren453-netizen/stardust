@@ -58,6 +58,7 @@ import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { CitedHistory } from "./citationProcedure";
 import type { TimelineNavigation } from "./timelineViewport";
@@ -3237,4 +3238,143 @@ it("localizes a real runtime notice in the Chinese timeline while retaining orig
     .element(screen.getByText("服务重启时任务尚未完成，已取消本次运行。", { exact: true }))
     .toBeVisible();
   expect(screen.container.innerText).not.toContain(original);
+});
+
+describe("MessagesTimeline action tooltips", () => {
+  it("places message action tooltips below their buttons without overlapping the message bubble", async () => {
+    const runId = RunId.make("run-tooltip");
+    const container = document.createElement("div");
+    container.style.cssText =
+      "position: fixed; inset: 0; display: flex; flex-direction: column; padding-bottom: 120px;";
+    const assistantEntry: Extract<Entry, { kind: "message" }> = {
+      id: "entry-assistant-tip",
+      kind: "message",
+      createdAt: CREATED_AT,
+      message: {
+        id: MessageId.make("assistant-tip"),
+        role: "assistant",
+        text: "Here is the assistant answer.",
+        runId,
+        createdAt: CREATED_AT,
+        updatedAt: CREATED_AT,
+        streaming: false,
+      },
+      projectedItem: v2Item("assistant_message", {
+        id: "assistant-tip",
+        runId,
+        text: "Here is the assistant answer.",
+      }),
+    };
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <MessagesTimeline
+          {...baseProps()}
+          approvalsInComposer
+          supportsConversationRollback
+          threadStartCheckpointAvailable
+          onReplyToResponse={vi.fn()}
+          turnDiffSummaries={[
+            {
+              runId,
+              checkpointTurnCount: 1,
+              checkpointRef: "checkpoint-tip" as never,
+              status: "ready",
+              files: [],
+              assistantMessageId: MessageId.make("assistant-tip"),
+              completedAt: CREATED_AT,
+            },
+          ]}
+          timelineEntries={[
+            message(
+              "Check the copy button tooltip placement.",
+              { runId, inputIntent: "turn_start" },
+              "user-tip",
+            ),
+            assistantEntry,
+          ]}
+        />
+      </SharedTooltipProvider>,
+      { container },
+    );
+
+    const expectTooltipBelow = async (
+      trigger: HTMLElement,
+      label: string | RegExp,
+      messageBoundsElement: HTMLElement,
+    ) => {
+      await userEvent.hover(page.elementLocator(trigger));
+      const tooltipText =
+        typeof label === "string" ? page.getByText(label, { exact: true }) : page.getByText(label);
+      await expect.element(tooltipText).toBeVisible();
+      await vi.waitFor(() => {
+        const popup = tooltipText.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+        expect(popup.getAttribute("data-side")).toBe("bottom");
+        const popupRect = popup.getBoundingClientRect();
+        expect(popupRect.top).toBeGreaterThanOrEqual(trigger.getBoundingClientRect().bottom);
+        expect(popupRect.top).toBeGreaterThanOrEqual(
+          messageBoundsElement.getBoundingClientRect().bottom,
+        );
+      });
+    };
+
+    const userRow = screen.container.querySelector<HTMLElement>('[data-message-role="user"]')!;
+    const userBubble = userRow.querySelector<HTMLElement>("[data-user-message-bubble]")!;
+    const userTimestamp = userRow.querySelector<HTMLElement>("p.tabular-nums")!;
+    await expectTooltipBelow(userTimestamp, /2026/, userBubble);
+    for (const label of ["Copy message", "Edit from here", "Copy prompt link"]) {
+      await expectTooltipBelow(
+        userRow.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!,
+        label,
+        userBubble,
+      );
+    }
+
+    const assistantRow = screen.container.querySelector<HTMLElement>(
+      '[data-message-role="assistant"]',
+    )!;
+    const assistantBody = assistantRow.querySelector<HTMLElement>(
+      "[data-assistant-citation-source]",
+    )!;
+    const assistantTimestamp = assistantRow.querySelector<HTMLElement>(
+      "[data-assistant-message-meta] p.tabular-nums",
+    )!;
+    await expectTooltipBelow(assistantTimestamp, /2026/, assistantBody);
+    for (const label of ["Copy message", "Reply to this response"]) {
+      await expectTooltipBelow(
+        assistantRow.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!,
+        label,
+        assistantBody,
+      );
+    }
+  });
+
+  it("flips a bottom message action tooltip upward when there is no room below in the viewport", async () => {
+    const container = document.createElement("div");
+    container.style.cssText =
+      "position: fixed; left: 0; right: 0; bottom: 0; height: 84px; display: flex; flex-direction: column;";
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <MessagesTimeline
+          {...baseProps()}
+          approvalsInComposer
+          timelineEntries={[message("Bottom edge message.", {}, "user-bottom")]}
+        />
+      </SharedTooltipProvider>,
+      { container },
+    );
+
+    const copyButton = page.elementLocator(
+      screen.container.querySelector<HTMLElement>('button[aria-label="Copy message"]')!,
+    );
+    await userEvent.hover(copyButton);
+    const tooltipText = page.getByText("Copy message", { exact: true });
+    await expect.element(tooltipText).toBeVisible();
+    const popup = tooltipText.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+    const buttonRect = copyButton.element().getBoundingClientRect();
+    const popupRect = popup.getBoundingClientRect();
+    expect(window.innerHeight - buttonRect.bottom).toBeLessThan(popupRect.height);
+    expect(popup.getAttribute("data-side")).toBe("top");
+    expect(popupRect.top).toBeGreaterThanOrEqual(0);
+    expect(popupRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
 });
