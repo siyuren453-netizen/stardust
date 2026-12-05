@@ -1765,7 +1765,7 @@ function qtSourceLabel(t: QuotaPanelTranslator): string {
   return t("Quota");
 }
 
-export function HttpQuotaSourceCard({
+function HttpQuotaSourceCard({
   source,
   now,
 }: {
@@ -1807,7 +1807,9 @@ export function HttpQuotaSourceCard({
         } else {
           groups.set(key, {
             key,
-            label: quotaWindowLabel(window.label, locale === "zh-CN"),
+            label:
+              quotaWindowDisplayTitle(window, undefined, locale, t) ??
+              quotaWindowLabel(window.label, locale === "zh-CN"),
             percents: [remaining],
             soonestWindow: window,
             soonestResetAt: normalizedReset,
@@ -1953,7 +1955,8 @@ export function HttpQuotaSourceCard({
                           className="flex items-center gap-2 pl-3 text-2xs tabular-nums"
                         >
                           <span className="w-16 shrink-0 truncate text-muted-foreground">
-                            {quotaWindowLabel(window.label, locale === "zh-CN")}
+                            {quotaWindowDisplayTitle(window, undefined, locale, t) ??
+                              quotaWindowLabel(window.label, locale === "zh-CN")}
                           </span>
                           <span className="quota-account-track quota-account-track-fluid">
                             <span

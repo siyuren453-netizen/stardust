@@ -620,16 +620,27 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
     box-shadow: inset 0 0 0 1.5px var(--glimmer-t2);
   }
 }
-@media (width < 906px) {
-  .shell-quota-service:not(:first-of-type) .shell-quota-window:not(:first-of-type) {
+@media (width < 1240px) {
+  .shell-quota-window ~ .shell-quota-window {
     display: none;
   }
 }
-@media (width < 520px) {
-  .shell-quota-window > span,
-  .shell-quota-window > i,
-  .shell-quota-window ~ .shell-quota-window {
+@media (width < 980px) {
+  .shell-quota-heading-label,
+  .shell-quota-window > i {
     display: none;
+  }
+}
+@media (width < 780px) {
+  .shell-quota-window > span {
+    display: none;
+  }
+}
+@media (width < 640px) {
+  .shell-quota-service-name {
+    max-width: 7rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

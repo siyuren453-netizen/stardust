@@ -24,6 +24,7 @@ vi.mock("../../state/session", async (importOriginal) => {
   };
 });
 import { render } from "../../../test/render";
+import { testUiLocale } from "../../../test/uiLocale";
 import { clearCustomApiBalanceCache } from "../../custom/customApiBalanceClient";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import "~/index.css";
@@ -885,8 +886,9 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     expect(onOpenUsage).toHaveBeenCalledOnce();
   });
 
-  it("keeps an unreadable Gemini visible and expands Magpie logins from the desktop footer", async () => {
+  it("keeps an unreadable Gemini visible and renders Magpie as a compact pooled section from the desktop footer", async () => {
     await page.viewport(906, 812);
+    const onOpenUsage = vi.fn();
     const gemini = {
       ...accounts[2]!,
       failed: true,
@@ -915,7 +917,13 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
                   id: label,
                   label,
                   windows: [
-                    { id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 10 },
+                    {
+                      id: "weekly",
+                      kind: "weekly" as const,
+                      label: "7 days",
+                      usedPercent: 10,
+                      resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
+                    },
                   ],
                 })),
               },
@@ -938,7 +946,6 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
             rows={rows}
             cards={[]}
             httpCards={buildSidebarHttpQuotaCards(presentations, now)}
-            httpSources={collectHttpQuotaSources(presentations)}
             now={now}
             variant="shell"
             side="top"
@@ -946,7 +953,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
             open={open}
             onOpenChange={setOpen}
             onRefresh={noop}
-            onOpenUsage={noop}
+            onOpenUsage={onOpenUsage}
           />
         </footer>
       );
@@ -957,9 +964,312 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     await expect.element(trigger.getByText("Quota read failed", { exact: true })).toBeVisible();
     await trigger.click();
     await expect.element(page.getByText("Upstream 503", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Show 2 accounts", exact: true }).click();
-    await expect.element(page.getByText("Work login", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("Backup login", { exact: true })).toBeVisible();
+    const popup = document.querySelector<HTMLElement>("[data-sidebar-quota-popup]")!;
+    const magpieCard = popup.querySelector<HTMLElement>(
+      '[data-sidebar-quota-card="custom:env:magpie"]',
+    )!;
+    expect(magpieCard.getAttribute("data-sidebar-quota-layout")).toBe("compact");
+    expect(popup.querySelector("[data-usage-card]")).toBeNull();
+    expect(
+      magpieCard.querySelector("[data-sidebar-quota-account-count]")?.textContent?.trim(),
+    ).toBe("2 accounts");
+    expect(magpieCard.querySelectorAll("[data-sidebar-quota-window]")).toHaveLength(1);
+    expect(magpieCard.querySelector("[data-sidebar-quota-window-label]")?.textContent?.trim()).toBe(
+      "Weekly",
+    );
+    expect(popup.textContent).not.toContain("Work login");
+    await page.getByRole("button", { name: "Full usage and costs" }).click();
+    expect(onOpenUsage).toHaveBeenCalledOnce();
+  });
+
+  it.each(["light", "dark"] as const)(
+    "renders pooled HTTP quota with the same compact rows, bar tones, and untruncated Chinese labels as Claude and Antigravity (%s)",
+    async (mode) => {
+      using _locale = testUiLocale("zh-CN");
+      using _theme = quotaTheme("stardust");
+      const root = document.documentElement;
+      const hadDark = root.classList.contains("dark");
+      const beforeStyle = root.getAttribute("style");
+      applyThemePalette("stardust", mode);
+      root.classList.toggle("dark", mode === "dark");
+
+      try {
+        const claude1: QuotaAccount = {
+          ...accounts[1]!,
+          id: "claude-1",
+          title: "Claude 1",
+          label: "Claude",
+          limits: {
+            checkedAt: new Date(now).toISOString(),
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 10,
+                windowDurationMins: 300,
+                resetsAt: new Date(now + (3 * 60 + 3) * 60_000).toISOString(),
+              },
+              {
+                id: "seven_day",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 72,
+                windowDurationMins: 10080,
+                resetsAt: new Date(now + (3 * 24 + 12) * 3_600_000).toISOString(),
+              },
+            ],
+          },
+        };
+        const agy: QuotaAccount = {
+          ...accounts[2]!,
+          id: "agy-1",
+          title: "Antigravity",
+          label: "Antigravity",
+          driver: ProviderDriverKind.make("antigravity"),
+          limits: {
+            checkedAt: new Date(now).toISOString(),
+            windows: [
+              {
+                id: "gemini-5h",
+                kind: "session",
+                label: "Gemini · 5-hour",
+                usedPercent: 0,
+                windowDurationMins: 300,
+                resetsAt: new Date(now + 4 * 3_600_000).toISOString(),
+              },
+              {
+                id: "gemini-weekly",
+                kind: "weekly",
+                label: "Gemini · Weekly",
+                usedPercent: 0,
+                windowDurationMins: 10080,
+                resetsAt: new Date(now + 6 * 86_400_000).toISOString(),
+              },
+            ],
+          },
+        };
+        const presentations = new Map([
+          [
+            EnvironmentId.make("env"),
+            {
+              entry: { target: { label: "Local" } },
+              connection: { phase: "connected" as const },
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    id: UsageLimitSourceId.make("magpie-codex-pool"),
+                    kind: "http" as const,
+                    label: "Magpie Codex 总池",
+                    checkedAt: new Date(now).toISOString(),
+                    accounts: [],
+                    quotaAccounts: Array.from({ length: 8 }, (_, index) => ({
+                      id: `codex-${index + 1}`,
+                      label: `账号 ${index + 1}`,
+                      windows: [
+                        {
+                          id: "primary",
+                          kind: "session" as const,
+                          label: "5 hours",
+                          usedPercent: 8,
+                          resetsAt: new Date(now + (2 * 60 + 19) * 60_000).toISOString(),
+                        },
+                        {
+                          id: "secondary",
+                          kind: "weekly" as const,
+                          label: "7 days",
+                          usedPercent: 39,
+                          resetsAt: new Date(now + (4 * 24 + 5) * 3_600_000).toISOString(),
+                        },
+                      ],
+                    })),
+                  },
+                ],
+              },
+            },
+          ],
+        ]);
+        const cards = buildSidebarQuotaCards({
+          accounts: [claude1, agy],
+          codexPool: null,
+          now,
+        });
+        const httpCards = buildSidebarHttpQuotaCards(presentations, now);
+        const rows = buildSidebarQuotaSummaryRows({
+          accounts: [claude1, agy],
+          codexPool: null,
+          presentations,
+          now,
+        });
+
+        function DesktopFooter() {
+          const [open, setOpen] = useState(false);
+          return (
+            <footer className="shell-status-bar">
+              <SidebarQuotaSummaryCardView
+                rows={rows}
+                cards={cards}
+                httpCards={httpCards}
+                now={now}
+                variant="shell"
+                side="top"
+                align="start"
+                open={open}
+                onOpenChange={setOpen}
+                onRefresh={noop}
+                onOpenUsage={noop}
+              />
+              <span className="shell-host-cpu" style={{ width: 210 }}>
+                CPU 18% · 内存 62%
+              </span>
+            </footer>
+          );
+        }
+
+        await page.viewport(1280, 812);
+        await using screen = await render(<DesktopFooter />);
+
+        const trigger = screen.container.querySelector<HTMLButtonElement>(
+          "[data-sidebar-quota-trigger]",
+        )!;
+        for (const width of [1280, 1100, 906, 760]) {
+          await page.viewport(width, 812);
+          await vi.waitFor(() => {
+            expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1);
+          });
+        }
+
+        await page.viewport(1280, 812);
+        trigger.click();
+        const popup = await vi.waitFor(() => {
+          const node = document.querySelector<HTMLElement>("[data-sidebar-quota-popup]");
+          expect(node).not.toBeNull();
+          return node!;
+        });
+
+        expect(popup.offsetWidth).toBe(348);
+        expect(popup.querySelector("[data-usage-card]")).toBeNull();
+
+        const providerCards = [...popup.querySelectorAll<HTMLElement>("[data-sidebar-quota-card]")];
+        expect(providerCards).toHaveLength(3);
+        for (const card of providerCards) {
+          expect(card.getAttribute("data-sidebar-quota-layout")).toBe("compact");
+          const windowRows = [...card.querySelectorAll<HTMLElement>("[data-sidebar-quota-window]")];
+          expect(windowRows).toHaveLength(2);
+          const labels = windowRows.map((row) =>
+            row.querySelector<HTMLElement>("[data-sidebar-quota-window-label]")!,
+          );
+          expect(labels.map((el) => el.textContent?.trim())).toEqual(["5 小时", "本周"]);
+          for (const label of labels) {
+            expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+          }
+        }
+
+        const poolCard = popup.querySelector<HTMLElement>(
+          '[data-sidebar-quota-card="custom:env:magpie-codex-pool"]',
+        )!;
+        expect(
+          poolCard.querySelector("[data-sidebar-quota-account-count]")?.textContent?.trim(),
+        ).toBe("8 个账号");
+        expect(poolCard.textContent).toContain("92%");
+        expect(poolCard.textContent).toContain("61%");
+        expect(poolCard.textContent).toContain("2 小时 19 分后");
+        expect(poolCard.textContent).not.toContain("7 天");
+        expect(poolCard.textContent).not.toContain("账号 1");
+
+        const claudeHealthyFill = popup.querySelector<HTMLElement>(
+          '[data-sidebar-quota-card="claude-1"] [data-driver="claudeAgent"][data-tone="healthy"]',
+        )!;
+        const poolHealthyFill = popup.querySelector<HTMLElement>(
+          '[data-sidebar-quota-card="custom:env:magpie-codex-pool"] [data-driver="custom"][data-tone="healthy"]',
+        )!;
+        expect(getComputedStyle(poolHealthyFill).backgroundColor).toBe(
+          getComputedStyle(claudeHealthyFill).backgroundColor,
+        );
+
+        const claudeWarningFill = popup.querySelector<HTMLElement>(
+          '[data-sidebar-quota-card="claude-1"] [data-tone="warning"]',
+        );
+        expect(claudeWarningFill).not.toBeNull();
+      } finally {
+        root.classList.toggle("dark", hadDark);
+        if (beforeStyle === null) root.removeAttribute("style");
+        else root.setAttribute("style", beforeStyle);
+      }
+    },
+  );
+
+  it("renders HTTP quota pools as compact rows inside the topbar HUD popover", async () => {
+    using _locale = testUiLocale("zh-CN");
+    using _theme = quotaTheme("stardust");
+    await page.viewport(1280, 800);
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env"),
+        {
+          entry: { target: { label: "Local" } },
+          connection: { phase: "connected" as const },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("magpie-codex-pool"),
+                kind: "http" as const,
+                label: "Magpie Codex 总池",
+                checkedAt: new Date(now).toISOString(),
+                accounts: [],
+                quotaAccounts: ["A", "B"].map((name) => ({
+                  id: name,
+                  label: name,
+                  windows: [
+                    {
+                      id: "primary",
+                      kind: "session" as const,
+                      label: "5 hours",
+                      usedPercent: 8,
+                      resetsAt: new Date(now + 3_600_000).toISOString(),
+                    },
+                    {
+                      id: "secondary",
+                      kind: "weekly" as const,
+                      label: "7 days",
+                      usedPercent: 39,
+                      resetsAt: new Date(now + 2 * 86_400_000).toISOString(),
+                    },
+                  ],
+                })),
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <QuotaTopbarView
+        accounts={[accounts[1]!]}
+        httpSources={collectHttpQuotaSources(presentations)}
+        now={now}
+        preferences={DEFAULT_QUOTA_PREFERENCES}
+        onPreferences={noop}
+        onRefresh={noop}
+        onUsage={noop}
+      />,
+    );
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
+    const popup = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLElement>("[data-liquid-quota-popup]");
+      expect(node?.hasAttribute("data-open")).toBe(true);
+      return node!;
+    });
+    expect(popup.querySelector("[data-usage-card]")).toBeNull();
+    const poolGroup = popup.querySelector<HTMLElement>(
+      '[role="group"][aria-label="Magpie Codex 总池"]',
+    )!;
+    expect(poolGroup.textContent).toContain("2 个账号");
+    expect(poolGroup.textContent).toContain("92%");
+    expect(poolGroup.textContent).toContain("本周");
+    expect(poolGroup.textContent).not.toContain("7 天");
   });
 
   it("renders a compact loading row and empty usage link", async () => {
