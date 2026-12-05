@@ -5,7 +5,10 @@ import type { CustomEventTopic } from "@t3tools/shared/custom/custom-streams";
 import { RemoteEnvironmentAuthorization } from "./authorization/service.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import { ManagedRelayDpopSigner } from "./relay/managedRelay.ts";
-import { prepareEnvironmentHttpRequest } from "./state/environmentHttpAuth.ts";
+import {
+  prepareEnvironmentHttpRequest,
+  type EnvironmentHttpAuthHeaders,
+} from "./state/environmentHttpAuth.ts";
 
 type Target = Pick<
   PreparedConnection,
@@ -18,6 +21,8 @@ export interface CustomHttpOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly parseJson?: boolean;
+  readonly retryOnUnauthorized?: boolean;
+  readonly returnErrorResponse?: boolean;
 }
 
 const defaultFalse = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
@@ -93,9 +98,21 @@ function eventsPath(topics: readonly CustomEventTopic[]) {
   return list ? "/api/custom/events?topics=" + encodeURIComponent(list) : "/api/custom/events";
 }
 
+type CustomHttpRequestPreparer = (
+  input: Parameters<typeof prepareEnvironmentHttpRequest>[0],
+) => Effect.Effect<
+  {
+    readonly url: string;
+    readonly headers: EnvironmentHttpAuthHeaders | Readonly<Record<string, string | undefined>>;
+    readonly authorization: PreparedConnection["httpAuthorization"];
+  },
+  Effect.Error<ReturnType<typeof prepareEnvironmentHttpRequest>>
+>;
+
 export const createCustomHttpClient = Effect.fn("customHttp.createClient")(function* (
   prepared: Target,
   fetchImpl: typeof fetch = globalThis.fetch,
+  prepareRequestImpl: CustomHttpRequestPreparer = prepareEnvironmentHttpRequest,
 ) {
   const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
   const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
@@ -155,7 +172,7 @@ export const createCustomHttpClient = Effect.fn("customHttp.createClient")(funct
     rejectedAccessToken?: string,
   ) {
     const target = await runPromise(
-      prepareEnvironmentHttpRequest({
+      prepareRequestImpl({
         prepared,
         signer,
         remoteAuthorization,
@@ -169,7 +186,9 @@ export const createCustomHttpClient = Effect.fn("customHttp.createClient")(funct
     const headers = new Headers(extra);
     headers.delete("authorization");
     headers.delete("dpop");
-    for (const [key, value] of Object.entries(target.headers)) headers.set(key, value);
+    for (const [key, value] of Object.entries(target.headers)) {
+      if (value !== undefined) headers.set(key, value);
+    }
     const credentials: RequestCredentials = target.authorization === null ? "include" : "omit";
     const request = { url: target.url, headers, credentials };
     const token =
@@ -187,12 +206,17 @@ export const createCustomHttpClient = Effect.fn("customHttp.createClient")(funct
       const method = options.method ?? "GET";
       let rejected: string | undefined;
       let firstFailure: CustomHttpError | undefined;
+      let firstResponse: Response | undefined;
       for (;;) {
-        const attempt = await prepare(path, method, options.headers, signal, rejected).catch(
-          (cause: unknown) => {
-            throw firstFailure ?? cause;
-          },
-        );
+        let attempt: Awaited<ReturnType<typeof prepare>>;
+        try {
+          attempt = await prepare(path, method, options.headers, signal, rejected);
+        } catch (cause: unknown) {
+          if (!signal.aborted && options.returnErrorResponse && firstResponse) {
+            return firstResponse;
+          }
+          throw firstFailure ?? cause;
+        }
         if (signal.aborted) throw abortError(false);
         const response = await fetchImpl(attempt.request.url, {
           method,
@@ -217,26 +241,39 @@ export const createCustomHttpClient = Effect.fn("customHttp.createClient")(funct
             });
           }
         }
-        const failure = await responseError(response);
-        if (
-          response.status !== 401 ||
-          !attempt.token ||
-          rejected !== undefined ||
-          (typeof ReadableStream !== "undefined" && options.body instanceof ReadableStream)
-        )
-          throw failure;
-        firstFailure = failure;
+        const canRetryUnauthorized =
+          options.retryOnUnauthorized !== false &&
+          response.status === 401 &&
+          Boolean(attempt.token) &&
+          rejected === undefined &&
+          !(typeof ReadableStream !== "undefined" && options.body instanceof ReadableStream);
+        if (!canRetryUnauthorized) {
+          if (options.returnErrorResponse) return response;
+          throw await responseError(response);
+        }
+        if (options.returnErrorResponse) {
+          firstResponse = response;
+        } else {
+          firstFailure = await responseError(response);
+        }
         rejected = attempt.token;
       }
     });
   }
 
-  const prepareEvents = (topics: readonly CustomEventTopic[], signal?: AbortSignal) =>
+  const prepareRequest = (
+    path: string,
+    method: HttpMethod.HttpMethod = "GET",
+    headers?: HeadersInit,
+    signal?: AbortSignal,
+  ) =>
     withCancellation(
       signal ? { signal } : {},
-      async (active) =>
-        (await prepare(eventsPath(topics), "GET", { Accept: "text/event-stream" }, active)).request,
+      async (active) => (await prepare(path, method, headers, active)).request,
     );
+
+  const prepareEvents = (topics: readonly CustomEventTopic[], signal?: AbortSignal) =>
+    prepareRequest(eventsPath(topics), "GET", { Accept: "text/event-stream" }, signal);
 
   // Native EventSource and browser fetch expose different stream readers. The adapter owns one connection until EOF.
   async function runEventStream(
@@ -291,5 +328,5 @@ export const createCustomHttpClient = Effect.fn("customHttp.createClient")(funct
     }
   }
 
-  return { request, prepareEvents, runEventStream };
+  return { request, prepareRequest, prepareEvents, runEventStream };
 });

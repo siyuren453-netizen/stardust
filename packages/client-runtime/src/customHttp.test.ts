@@ -203,3 +203,67 @@ it.effect("prepares a multiplex stream and renews a rejected handshake", () =>
     });
   }),
 );
+
+it.effect(
+  "supports prepareRequest, raw error responses, retryOnUnauthorized=false, and injected request preparation",
+  () =>
+    Effect.gen(function* () {
+      const send = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ conflict: true, rev: 7 }, { status: 409 }))
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(Response.json({ renewed: true }, { status: 200 }));
+      const prepareImpl = vi.fn<NonNullable<Parameters<typeof createCustomHttpClient>[2]>>(
+        ({ method, url, rejectedAccessToken }) =>
+          Effect.succeed({
+            url: url(
+              rejectedAccessToken ? "https://injected-renewed.test" : "https://injected.test",
+            ),
+            headers: {
+              authorization: rejectedAccessToken ? "DPoP renewed" : "DPoP current",
+              "x-prepared-method": method,
+            },
+            authorization: {
+              _tag: "Dpop" as const,
+              accessToken: rejectedAccessToken ? "renewed" : "current",
+              expiresAtEpochMs: 10_000,
+            },
+          }),
+      );
+      const api = yield* createCustomHttpClient(
+        { ...base, httpAuthorization: auth("initial") },
+        send,
+        prepareImpl,
+      );
+      yield* Effect.promise(async () => {
+        const prepared = await api.prepareRequest(path, "POST", { "X-Custom": "yes" });
+        expect(prepared.url).toBe("https://injected.test" + path);
+        expect(prepared.headers.get("authorization")).toBe("DPoP current");
+        expect(prepared.headers.get("x-prepared-method")).toBe("POST");
+        expect(prepared.headers.get("x-custom")).toBe("yes");
+        expect(prepared.credentials).toBe("omit");
+
+        const conflict = await api.request(path, {
+          method: "PUT",
+          returnErrorResponse: true,
+        });
+        expect(conflict.status).toBe(409);
+        expect(await conflict.json()).toEqual({ conflict: true, rev: 7 });
+
+        const noRetry = await api.request(path, {
+          retryOnUnauthorized: false,
+          returnErrorResponse: true,
+        });
+        expect(noRetry.status).toBe(401);
+        expect(send).toHaveBeenCalledTimes(2);
+
+        const retried = await api.request(path, {
+          returnErrorResponse: true,
+          parseJson: true,
+        });
+        expect(retried).toEqual({ renewed: true });
+        expect(send).toHaveBeenCalledTimes(4);
+      });
+    }),
+);
