@@ -10,15 +10,21 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { SessionConfigSelectOptions } from "effect-acp/schema";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { parseSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
@@ -56,6 +62,75 @@ type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
 
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
+
+const SavedThinkingLevels = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.String,
+    authType: Schema.String,
+    models: Schema.Array(
+      Schema.Struct({
+        slug: Schema.String,
+        name: Schema.String,
+        isDefault: Schema.optional(Schema.Boolean),
+      }),
+    ),
+    thinkingLevels: Schema.Record(
+      Schema.String,
+      Schema.NullOr(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          category: Schema.Literal("thought_level"),
+          type: Schema.Literal("select"),
+          currentValue: Schema.String,
+          options: SessionConfigSelectOptions,
+        }),
+      ),
+    ),
+  }),
+);
+
+const openThinkingLevels = Effect.fn("AntigravityProvider.openThinkingLevels")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = path.join(profileDirectory, "t3-thinking-levels.json");
+  const saved = yield* fs.readFileString(filePath).pipe(
+    Effect.flatMap(Schema.decodeEffect(SavedThinkingLevels)),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
+    }),
+    Effect.catch(() =>
+      Effect.logWarning("Could not read Antigravity thinking levels.").pipe(Effect.as(undefined)),
+    ),
+  );
+  return {
+    saved,
+    write: (input: {
+      readonly version: string;
+      readonly authType: string;
+      readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name" | "isDefault">>;
+      readonly thinkingLevels: AntigravityThinkingLevels;
+    }) =>
+      writeFileStringAtomically({
+        filePath,
+        contents: JSON.stringify({
+          ...input,
+          thinkingLevels: Object.fromEntries(input.thinkingLevels),
+        }),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.catch(() => Effect.logWarning("Could not save Antigravity thinking levels.")),
+      ),
+    clear: fs
+      .remove(filePath, { force: true })
+      .pipe(Effect.catch(() => Effect.logWarning("Could not clear Antigravity thinking levels."))),
+  };
+});
 
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   if (config === undefined) return null;
@@ -190,6 +265,7 @@ interface AntigravityProviderState {
 
 interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
+  readonly profileDirectory?: string | undefined;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
     EffectAcpSchema.InitializeResponse,
@@ -226,6 +302,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   settings: AntigravitySettings,
   options: AntigravityProviderOptions,
 ) {
+  const authType = options.auth?.type ?? "oauth-personal";
   const usesCredentials =
     options.auth?.type === "gemini-api-key" || options.auth?.type === "agent-platform";
   const signInMessage = usesCredentials
@@ -268,8 +345,48 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
+  const thinkingStore =
+    settings.enabled && options.profileDirectory !== undefined
+      ? yield* openThinkingLevels(options.profileDirectory)
+      : undefined;
+  let savedThinkingLevels = thinkingStore?.saved;
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
+  let thinkingVersion: string | undefined;
   let defaultModelSlug: string | undefined;
+  const setThinkingVersion = (version: string | null | undefined) => {
+    if (!version || version === "unknown" || version === thinkingVersion) return undefined;
+    thinkingLevels.clear();
+    defaultModelSlug = undefined;
+    thinkingVersion = version;
+    const saved = savedThinkingLevels;
+    savedThinkingLevels = undefined;
+    if (saved?.version !== version || saved.authType !== authType) return undefined;
+    for (const [slug, config] of Object.entries(saved.thinkingLevels)) {
+      thinkingLevels.set(slug, config);
+    }
+    defaultModelSlug = saved.models.find((model) => model.isDefault)?.slug;
+    return saved.models.map((model): ServerProviderModel => ({
+      ...model,
+      isCustom: false,
+      ...(model.isDefault ? { aliases: [ANTIGRAVITY_DEFAULT_MODEL] } : {}),
+      capabilities: thinkingCapabilities(thinkingLevels.get(model.slug)),
+    }));
+  };
+  const saveThinkingLevels = Effect.fn("AntigravityProvider.saveThinkingLevels")(function* (
+    models: ReadonlyArray<ServerProviderModel>,
+  ) {
+    if (!thinkingStore || !thinkingVersion) return;
+    yield* thinkingStore.write({
+      version: thinkingVersion,
+      authType,
+      models: models.map(({ slug, name, isDefault }) => ({
+        slug,
+        name,
+        ...(isDefault ? { isDefault } : {}),
+      })),
+      thinkingLevels,
+    });
+  });
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
@@ -278,15 +395,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       (option) => option.id === "model" || option.category === "model",
     );
     if (model?.type !== "select" || !model.currentValue) return;
-    const next = antigravityThinkingConfig(configOptions) ?? null;
-    if (authoritative) {
-      thinkingLevels.set(model.currentValue, next);
-      return;
-    }
-    const merged = mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next);
-    if (merged !== undefined) {
-      thinkingLevels.set(model.currentValue, merged);
-    }
+    const current = thinkingLevels.get(model.currentValue);
+    const reported = antigravityThinkingConfig(configOptions) ?? null;
+    const next = authoritative ? reported : mergeLiveThinkingConfig(current, reported);
+    if (next === undefined || Equal.equals(current, next)) return false;
+    thinkingLevels.set(model.currentValue, next);
+    return true;
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
     previous: ReadonlyArray<RuntimeMode> | undefined,
@@ -341,6 +455,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, usageLimits: previousUsageLimits, ...draft } = state.draft;
+      const previousThinkingVersion = thinkingVersion;
+      const restoredModels = setThinkingVersion(version);
+      const models =
+        restoredModels ??
+        (previousThinkingVersion === thinkingVersion
+          ? draft.models
+          : draft.models.map((model) => ({ ...model, capabilities: EMPTY_MODEL_CAPABILITIES })));
       const authenticated = draft.auth.status === "authenticated";
       const message =
         errorMessage ??
@@ -361,6 +482,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
+          models,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? draft.version : version || draft.version,
@@ -449,71 +571,93 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
-    started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+    started: AcpSessionRuntime.AcpSessionRuntimeStartResult & {
+      readonly executableVersion?: string | null;
+    },
     cwd?: string,
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes =
       antigravityRuntimeModes(started.sessionSetupResult) ?? RUNTIME_MODES_WITHOUT_AUTO;
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
-        return [supportedRuntimeModes, state] as const;
-      }
-      const { message: _previousMessage, ...draft } = state.draft;
-      const workspaces = draft.workspaceSnapshots ?? [];
-      const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
-      const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-      const next = {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...draft,
-          installed: true,
-          status: "ready",
-          version: started.initializeResult.agentInfo?.version || draft.version,
-          auth: {
-            status: "authenticated",
-            type: options.auth?.type ?? "oauth-personal",
-            label: options.auth?.label ?? "Google account",
-          },
-          checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+    // Persist within the snapshot update so sign-out cannot race a pending save.
+    const previousModes = yield* SubscriptionRef.modifyEffect(
+      metadata,
+      Effect.fnUntraced(function* (state) {
+        if (
+          state.authRevision !== before.authRevision &&
+          state.draft.auth.status === "unauthenticated"
+        ) {
+          return [supportedRuntimeModes, state] as const;
+        }
+        const { message: _previousMessage, ...draft } = state.draft;
+        const version = started.executableVersion ?? started.initializeResult.agentInfo?.version;
+        const previousVersion = thinkingVersion;
+        setThinkingVersion(version);
+        if (authoritative) {
+          const modelSlug = sessionModelSlug(started.sessionSetupResult);
+          if (modelSlug) defaultModelSlug = modelSlug;
+        }
+        const changed = observeThinkingLevels(
+          started.sessionSetupResult.configOptions,
+          authoritative,
+        );
+        const models = buildAntigravityModelsFromSession(
+          started.sessionSetupResult,
+          thinkingLevels,
+          {
             defaultModel: defaultModelSlug,
             authoritative,
-          }),
-          supportedRuntimeModes,
-          supportsTextGeneration,
-          ...(cwd
-            ? {
-                workspaceSnapshots: [
-                  ...workspaces.filter((entry) => entry.cwd !== cwd),
-                  {
-                    cwd,
-                    checkedAt: updatedAt,
-                    slashCommands:
-                      workspace?.slashCommands ?? workspaceCommands.get(cwd) ?? draft.slashCommands,
-                    skills: skills ?? workspace?.skills ?? [],
-                    ...(skills ? {} : { slashCommandsPending: true }),
-                  },
-                ].slice(-MAX_WORKSPACE_SNAPSHOTS),
-              }
-            : {}),
-        },
-      } satisfies AntigravityProviderState;
-      return [draft.supportedRuntimeModes, next] as const;
-    });
+          },
+        );
+        if (changed || previousVersion !== thinkingVersion || !Equal.equals(models, draft.models)) {
+          yield* saveThinkingLevels(models);
+        }
+        const workspaces = draft.workspaceSnapshots ?? [];
+        const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
+        const skills = cwd ? discoveredSkills.get(cwd) : undefined;
+        const next = {
+          authRevision: state.authRevision + 1,
+          draft: {
+            ...draft,
+            installed: true,
+            status: "ready",
+            version: version || draft.version,
+            auth: {
+              status: "authenticated",
+              type: authType,
+              label: options.auth?.label ?? "Google account",
+            },
+            checkedAt: updatedAt,
+            models,
+            supportedRuntimeModes,
+            supportsTextGeneration,
+            ...(cwd
+              ? {
+                  workspaceSnapshots: [
+                    ...workspaces.filter((entry) => entry.cwd !== cwd),
+                    {
+                      cwd,
+                      checkedAt: updatedAt,
+                      slashCommands:
+                        workspace?.slashCommands ??
+                        workspaceCommands.get(cwd) ??
+                        draft.slashCommands,
+                      skills: skills ?? workspace?.skills ?? [],
+                      ...(skills ? {} : { slashCommandsPending: true }),
+                    },
+                  ].slice(-MAX_WORKSPACE_SNAPSHOTS),
+                }
+              : {}),
+          },
+        } satisfies AntigravityProviderState;
+        return [draft.supportedRuntimeModes, next] as const;
+      }),
+    );
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
     if (options.checkUsageLimits !== undefined) {
       const currentLimits = (yield* SubscriptionRef.get(metadata)).draft.usageLimits;
@@ -533,26 +677,35 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    observeThinkingLevels(configOptions, authoritative);
-    const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
-      defaultModel: defaultModelSlug,
-      authoritative,
-    });
     const supportedRuntimeModes = antigravityRuntimeModes({ configOptions });
-    const updated = yield* SubscriptionRef.modify(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated") return [undefined, state] as const;
-      return [
-        { previousModes: state.draft.supportedRuntimeModes },
-        {
-          ...state,
-          draft: {
-            ...state.draft,
-            models,
-            ...(supportedRuntimeModes === undefined ? {} : { supportedRuntimeModes }),
+    const updated = yield* SubscriptionRef.modifyEffect(
+      metadata,
+      Effect.fnUntraced(function* (state) {
+        if (state.draft.auth.status !== "authenticated") return [undefined, state] as const;
+        const changed = observeThinkingLevels(configOptions, authoritative);
+        const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+          defaultModel: defaultModelSlug,
+          authoritative,
+        });
+        if (
+          changed ||
+          ((authoritative || models.length > 0) && !Equal.equals(models, state.draft.models))
+        ) {
+          yield* saveThinkingLevels(models);
+        }
+        return [
+          { previousModes: state.draft.supportedRuntimeModes },
+          {
+            ...state,
+            draft: {
+              ...state.draft,
+              models,
+              ...(supportedRuntimeModes === undefined ? {} : { supportedRuntimeModes }),
+            },
           },
-        },
-      ] as const;
-    });
+        ] as const;
+      }),
+    );
     if (updated !== undefined && supportedRuntimeModes !== undefined) {
       yield* rememberRuntimeModes(updated.previousModes, supportedRuntimeModes);
     }
@@ -601,36 +754,41 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.clearUsageLimitsCache;
     }
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
-      const { usageLimits: _previousUsageLimits, ...draft } = state.draft;
-      return [
-        state.draft.supportedRuntimeModes,
-        {
-          authRevision: state.authRevision + 1,
-          draft: {
-            ...draft,
-            auth: {
-              status: "unauthenticated",
-              ...(usesCredentials ? options.auth : {}),
+    const previousModes = yield* SubscriptionRef.modifyEffect(
+      metadata,
+      Effect.fnUntraced(function* (state) {
+        const { usageLimits: _previousUsageLimits, ...draft } = state.draft;
+        discoveredSkills.clear();
+        workspaceCommands.clear();
+        thinkingLevels.clear();
+        savedThinkingLevels = undefined;
+        defaultModelSlug = undefined;
+        yield* thinkingStore?.clear ?? Effect.void;
+        return [
+          state.draft.supportedRuntimeModes,
+          {
+            authRevision: state.authRevision + 1,
+            draft: {
+              ...draft,
+              auth: {
+                status: "unauthenticated",
+                ...(usesCredentials ? options.auth : {}),
+              },
+              status: "warning",
+              message: signInMessage,
+              checkedAt: updatedAt,
+              models: [],
+              slashCommands: [],
+              skills: [],
+              workspaceSnapshots: [],
+              supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+              supportsTextGeneration: false,
             },
-            status: "warning",
-            message: signInMessage,
-            checkedAt: updatedAt,
-            models: [],
-            slashCommands: [],
-            skills: [],
-            workspaceSnapshots: [],
-            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-            supportsTextGeneration: false,
-          },
-        } satisfies AntigravityProviderState,
-      ] as const;
-    });
+          } satisfies AntigravityProviderState,
+        ] as const;
+      }),
+    );
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
-    discoveredSkills.clear();
-    workspaceCommands.clear();
-    thinkingLevels.clear();
-    defaultModelSlug = undefined;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (

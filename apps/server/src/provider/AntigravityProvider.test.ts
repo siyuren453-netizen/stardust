@@ -13,7 +13,9 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -23,6 +25,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import { validateModelOptions } from "../mcp/OrchestratorMcpService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -33,6 +36,7 @@ import {
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
+import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const instanceId = ProviderInstanceId.make("antigravity-test");
@@ -74,6 +78,15 @@ const modelConfig = {
   type: "select",
   currentValue: "gemini-3.7-flash-high",
   options: modelOptions,
+} satisfies EffectAcpSchema.SessionConfigOption;
+
+const neonThinking = {
+  id: "thought_level",
+  name: "Thinking Level",
+  category: "thought_level",
+  type: "select",
+  currentValue: "high",
+  options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
 } satisfies EffectAcpSchema.SessionConfigOption;
 
 const sessionSetupResult = {
@@ -129,6 +142,7 @@ const makeLayerTest = (runBackgroundWork: boolean) =>
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
+    Layer.provideMerge(NodeServices.layer),
   );
 const layerTest = makeLayerTest(false);
 
@@ -142,6 +156,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
     readonly usageLimits?: ServerProvider["usageLimits"];
     readonly enableUsageLimits?: boolean;
+    readonly profileDirectory?: string;
+    readonly version?: string;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -162,6 +178,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
+      profileDirectory: options.profileDirectory,
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -191,10 +208,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       Stream.filter((snapshot) => snapshot.installed || snapshot.status === "error"),
     ),
   );
-  const initialize = Deferred.succeed(initialProbe, initializeResult).pipe(
-    Effect.andThen(initialUpdate),
-    Effect.asVoid,
-  );
+  const initialize = Deferred.succeed(initialProbe, {
+    ...initializeResult,
+    agentInfo: {
+      ...initializeResult.agentInfo,
+      version: options.version ?? initializeResult.agentInfo.version,
+    },
+  }).pipe(Effect.andThen(initialUpdate), Effect.asVoid);
   // Subscribe before the trigger; yield the returned pull to await the publish.
   const nextPublish = (predicate: (snapshot: ServerProvider) => boolean) =>
     Stream.toPull(provider.snapshot.streamChanges.pipe(Stream.filter(predicate))).pipe(
@@ -395,6 +415,88 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  it.effect("restores version-matched thinking levels for MCP before the first session", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-thinking-",
+      });
+      yield* fs.writeFileString(
+        path.join(profileDirectory, "t3-thinking-levels.json"),
+        JSON.stringify({
+          version: initializeResult.agentInfo.version,
+          authType: "oauth-personal",
+          models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon", isDefault: true }],
+          thinkingLevels: { "gemini-4-neon": neonThinking },
+        }),
+      );
+      const restarted = yield* makeHarness({ profileDirectory });
+      yield* restarted.initialize;
+      const snapshot = yield* restarted.provider.snapshot.getSnapshot;
+      const options = [{ id: "thought_level", value: "xhigh" }];
+      expect(
+        snapshot.models.find((model) => model.slug === "gemini-4-neon")?.capabilities
+          ?.optionDescriptors,
+      ).toMatchObject([
+        {
+          id: "thought_level",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+        },
+      ]);
+      expect(yield* validateModelOptions(snapshot, "gemini-4-neon", options)).toEqual(options);
+
+      const upgraded = yield* makeHarness({ profileDirectory, version: "1.5.13" });
+      yield* upgraded.initialize;
+      const upgradedSnapshot = yield* upgraded.provider.snapshot.getSnapshot;
+      expect(upgradedSnapshot.models).toEqual([]);
+      expect(
+        hydrateCachedProvider({ cachedProvider: snapshot, fallbackProvider: upgradedSnapshot })
+          .models[0]?.capabilities,
+      ).toBeNull();
+      const merged = mergeProviderSnapshot(snapshot, upgradedSnapshot);
+      expect(merged.models[0]?.capabilities?.optionDescriptors).toBeUndefined();
+    }),
+  );
+
+  it.effect("writes updated thinking levels and clears the saved record on sign-out", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-thinking-",
+      });
+      const filePath = path.join(profileDirectory, "t3-thinking-levels.json");
+      const harness = yield* makeHarness({ profileDirectory });
+      yield* harness.initialize;
+      const model = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      };
+      yield* harness.provider.onSessionStarted({
+        ...started,
+        sessionSetupResult: { sessionId: started.sessionId, configOptions: [model, neonThinking] },
+      });
+      expect(JSON.parse(yield* fs.readFileString(filePath))).toMatchObject({
+        version: initializeResult.agentInfo.version,
+        thinkingLevels: { "gemini-4-neon": neonThinking },
+      });
+
+      yield* harness.provider.onConfigOptionsUpdated([model], { fromCatalogProbe: true });
+      expect(JSON.parse(yield* fs.readFileString(filePath))).toMatchObject({
+        thinkingLevels: { "gemini-4-neon": null },
+      });
+      const restarted = yield* makeHarness({ profileDirectory });
+      yield* restarted.initialize;
+      expect(
+        (yield* restarted.provider.snapshot.getSnapshot).models[0]?.capabilities?.optionDescriptors,
+      ).toEqual([]);
+      yield* restarted.provider.onSignedOut;
+      expect(yield* fs.exists(filePath)).toBe(false);
+    }),
+  );
+
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });

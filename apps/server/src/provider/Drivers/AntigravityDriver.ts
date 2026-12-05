@@ -355,7 +355,8 @@ export const AntigravityDriver: ProviderDriver<
         if (refused) {
           return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
         }
-        return yield* runtime.start();
+        const started = yield* runtime.start();
+        return { ...started, executableVersion: executable.version };
       });
       return {
         ...runtime,
@@ -578,6 +579,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
+      profileDirectory,
       stampIdentity: classifyModels,
       probe,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
