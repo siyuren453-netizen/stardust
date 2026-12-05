@@ -410,6 +410,8 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// How long a closed CLI may take to exit before it, or on Windows its tree, is killed.
+const CLAUDE_CLOSE_KILL_GRACE = "3 seconds";
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
 const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 // The process group is killed on exit, so its stderr closes promptly.
@@ -1865,6 +1867,8 @@ export const layerQueryRunner: Layer.Layer<
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
+      // What the CLI left running is stopped once it exits; a close waits for that to finish.
+      let descendantsStopped: Fiber.Fiber<void> | undefined;
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
@@ -1881,7 +1885,9 @@ export const layerQueryRunner: Layer.Layer<
             );
             if (unit === undefined && child.pid !== undefined) {
               const tracker = trackDescendants(child.pid);
-              child.once("exit", () => runFork(tracker.stop));
+              child.once("exit", () => {
+                descendantsStopped = runFork(tracker.stop);
+              });
               descendants = tracker;
             }
             return child;
@@ -1893,6 +1899,18 @@ export const layerQueryRunner: Layer.Layer<
             windowsHide: true,
           });
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
+          // Recorded once its pid is known, as the POSIX group is, so a restarted server can reap it.
+          let forget: (() => void) | undefined;
+          child.once("spawn", () => {
+            try {
+              if (child.pid !== undefined) forget = providerProcesses.register?.(child.pid);
+            } catch {}
+          });
+          child.once("exit", () => {
+            try {
+              forget?.();
+            } catch {}
+          });
           return child;
         });
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
@@ -1916,6 +1934,31 @@ export const layerQueryRunner: Layer.Layer<
         });
         return child;
       };
+      // The SDK's close can return before its CLI exits. One that outlives the grace period is
+      // killed (on Windows with its tree), and what it left running is stopped before close ends.
+      const awaitProcessStopped = Effect.gen(function* () {
+        const child = spawnedProcess;
+        const exit = processExit;
+        if (child === undefined || exit === undefined) return;
+        if (!processExited) {
+          const exitedInGrace = yield* Effect.promise(() => exit).pipe(
+            Effect.timeoutOption(CLAUDE_CLOSE_KILL_GRACE),
+          );
+          if (Option.isNone(exitedInGrace) && !processExited) {
+            yield* Effect.logWarning("orchestration-v2.claude-process-close-timeout", {
+              threadId: input.threadId,
+              providerSessionId: input.providerSessionId,
+            });
+            yield* Effect.sync(() => {
+              try {
+                child.kill("SIGKILL");
+              } catch {}
+            });
+            yield* Effect.promise(() => exit).pipe(Effect.timeoutOption(CLAUDE_CLOSE_KILL_GRACE));
+          }
+        }
+        if (descendantsStopped !== undefined) yield* Fiber.join(descendantsStopped);
+      });
       const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
         Effect.try({
           try: () =>
@@ -2331,6 +2374,7 @@ export const layerQueryRunner: Layer.Layer<
               },
             }),
           ),
+          Effect.andThen(awaitProcessStopped),
         ),
       } satisfies ClaudeAgentSdkQuerySession;
     });
@@ -15084,6 +15128,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             if (Option.isSome(closed)) {
               return;
+            }
+            // The close above killed the CLI and what it left running, so its background tasks
+            // are gone; they are cleared now rather than waiting on a stream that has not ended.
+            if (existing.query === (yield* Ref.get(queryContext))?.query) {
+              yield* resetBackgroundTaskStateForNativeThreadProcess(existing.nativeThreadId);
             }
             // The turn stays open: the CLI may still be working, and the user decides
             // whether to Force stop it.

@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Pty from "@t3tools/shared/PtyAdapter";
 import type { HookCallback, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -70,7 +71,12 @@ async function nextResult(query: ClaudeTerminalQueryRuntime) {
   }
 }
 
-async function fixture(failStart = false, rejectSpawn = false, finishWithSteering = false) {
+async function fixture(
+  failStart = false,
+  rejectSpawn = false,
+  finishWithSteering = false,
+  ignoreGracefulKill = false,
+) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tui-runtime-test-")),
   );
@@ -91,6 +97,7 @@ async function fixture(failStart = false, rejectSpawn = false, finishWithSteerin
   };
   const spawns: Pty.PtySpawnInput[] = [];
   const kills: number[] = [];
+  const signals: Array<string | undefined> = [];
   const drains: Array<() => Promise<void>> = [];
   const submitted = Promise.withResolvers<void>();
   const approvals: unknown[] = [];
@@ -154,8 +161,11 @@ async function fixture(failStart = false, rejectSpawn = false, finishWithSteerin
               };
             },
             resize() {},
-            kill() {
+            kill(signal) {
               kills.push(child.pid);
+              signals.push(signal);
+              // A CLI that ignores the polite request ends only when it is killed outright.
+              if (ignoreGracefulKill && signal !== "SIGKILL") return;
               for (const listener of exitListeners) listener({ exitCode: 0, signal: null });
             },
             write(data) {
@@ -194,6 +204,55 @@ async function fixture(failStart = false, rejectSpawn = false, finishWithSteerin
                   submitted.resolve();
                   if (text === "WAIT") {
                     waitingForSteering = finishWithSteering;
+                    return;
+                  }
+                  if (text === "BG") {
+                    const shellId = crypto.randomUUID();
+                    const shellInput = { command: "sleep 600", run_in_background: true };
+                    await hook("pre-tool-use", {
+                      tool_name: "Bash",
+                      tool_use_id: shellId,
+                      tool_input: shellInput,
+                    });
+                    append({
+                      type: "assistant",
+                      uuid: crypto.randomUUID(),
+                      message: {
+                        id: crypto.randomUUID(),
+                        role: "assistant",
+                        model: "offline-model",
+                        content: [
+                          { type: "tool_use", id: shellId, name: "Bash", input: shellInput },
+                        ],
+                        stop_reason: "tool_use",
+                        usage: { input_tokens: 10, output_tokens: 2 },
+                      },
+                    });
+                    append({
+                      type: "user",
+                      uuid: crypto.randomUUID(),
+                      toolUseResult: { backgroundTaskId: "background-shell" },
+                      message: {
+                        role: "user",
+                        content: [
+                          { type: "tool_result", tool_use_id: shellId, content: "started" },
+                        ],
+                      },
+                    });
+                    append({
+                      type: "assistant",
+                      uuid: crypto.randomUUID(),
+                      message: {
+                        id: crypto.randomUUID(),
+                        role: "assistant",
+                        model: "offline-model",
+                        content: [{ type: "text", text: "DONE:BG" }],
+                        stop_reason: "end_turn",
+                        usage: { input_tokens: 12, output_tokens: 3 },
+                      },
+                    });
+                    append({ type: "system", subtype: "turn_duration", durationMs: 10 });
+                    await hook("stop");
                     return;
                   }
                   const toolId = crypto.randomUUID();
@@ -335,6 +394,7 @@ async function fixture(failStart = false, rejectSpawn = false, finishWithSteerin
     spawns,
     tracking,
     kills,
+    signals,
     approvals,
     submitted,
     append,
@@ -473,6 +533,74 @@ describe("Claude terminal runtime (offline PTY fixture)", () => {
       query.close();
       expect(f.spawns).toHaveLength(1);
       expect(f.kills).toEqual([12346]);
+    }),
+  );
+
+  it.live("kills a terminal that outlives the close grace period", () =>
+    Effect.promise(async () => {
+      const f = await fixture(false, false, false, true);
+      const { input, query } = f.open();
+      input.offer("ONE");
+      await nextResult(query);
+      await f.drain();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        query.close();
+        expect(f.signals).toEqual(["SIGTERM"]);
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(f.signals).toEqual(["SIGTERM"]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.signals).toEqual(["SIGTERM", "SIGKILL"]);
+        expect(f.tracking.active).toBe(0);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(f.signals).toEqual(["SIGTERM", "SIGKILL"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it.live("does not kill a terminal that exits within the close grace period", () =>
+    Effect.promise(async () => {
+      const f = await fixture();
+      const { input, query } = f.open();
+      input.offer("ONE");
+      await nextResult(query);
+      await f.drain();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        query.close();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(f.signals).toEqual(["SIGTERM"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it.live("reports background tasks still running as stopped when the terminal closes", () =>
+    Effect.promise(async () => {
+      const f = await fixture();
+      const { input, query } = f.open();
+      input.offer("BG");
+      const { result, messages } = await nextResult(query);
+      expect(result).toMatchObject({ subtype: "success", result: "DONE:BG" });
+      expect(messages).toContainEqual(
+        expect.objectContaining({ subtype: "task_started", task_id: "background-shell" }),
+      );
+      await f.drain();
+      query.close();
+      const remaining: SDKMessage[] = [];
+      for (let next = await query.next(); !next.done; next = await query.next())
+        remaining.push(next.value);
+      expect(remaining).toContainEqual(
+        expect.objectContaining({
+          subtype: "task_notification",
+          task_id: "background-shell",
+          status: "stopped",
+        }),
+      );
+      expect(remaining.at(-1)).toMatchObject({ subtype: "background_tasks_changed", tasks: [] });
     }),
   );
 

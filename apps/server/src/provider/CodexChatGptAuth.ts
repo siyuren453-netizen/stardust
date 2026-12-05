@@ -20,6 +20,8 @@ import * as Exit from "effect/Exit";
 import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
@@ -93,6 +95,12 @@ const Discovery = Schema.Struct({
 });
 const OAuthError = Schema.Struct({ error: Schema.String });
 const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+// Access tokens are renewed this long before they expire, on demand and in the background.
+const REFRESH_AHEAD_MS = 5 * 60_000;
+const REFRESH_RETRY_BASE = "2 seconds";
+const REFRESH_RETRIES = 4;
+// After the retries give out, the background renewal rests this long before trying again.
+const REFRESH_COOLDOWN = "1 minute";
 const IdTokenClaims = Schema.Struct({
   sub: Schema.String,
   nonce: Schema.optionalKey(Schema.Unknown),
@@ -114,6 +122,11 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   readonly defaultReturnUrl?: string;
   readonly reconnectProfile?: ChatGptReconnectProfile | null;
   readonly expectedProfileKey?: string;
+  /**
+   * Renew the saved connection ahead of expiry for as long as this scope is open. Off by default
+   * for short-lived instances: a broker request bound to a profile, or a sign-in handoff.
+   */
+  readonly backgroundRefresh?: boolean;
 }) {
   const http = yield* HttpClient.HttpClient;
   const store = yield* ProviderCredentialStore.make("codex-chatgpt", options.instanceId);
@@ -136,6 +149,8 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   const resource = options.resource ?? RESOURCE;
   const failure = (operation: string, detail: string) =>
     new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
+  // Signals a saved connection, so the background renewal reschedules for it.
+  const credentialsChanged = yield* Queue.sliding<void>(1);
   let metadata: typeof Discovery.Type | undefined;
   const discover = Effect.gen(function* () {
     if (metadata) return metadata;
@@ -239,6 +254,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   const writeSessions = (saved: typeof Sessions.Type) =>
     encodeSessions(saved).pipe(
       Effect.flatMap((json) => store.set(new TextEncoder().encode(json))),
+      Effect.tap(() => Effect.sync(() => Queue.offerUnsafe(credentialsChanged, undefined))),
       Effect.mapError(() => failure("save", "Could not save the ChatGPT connection.")),
     );
   const readRegistrations = registrationStore.get.pipe(
@@ -724,7 +740,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
       );
     const now = yield* Clock.currentTimeMillis;
-    if (record.expiresAt - now > 60_000) return record;
+    if (record.expiresAt - now > REFRESH_AHEAD_MS) return record;
     if (record.earliestRefreshAt !== null && record.earliestRefreshAt > now) {
       if (record.expiresAt > now) return record;
       return yield* failure(
@@ -771,6 +787,47 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       );
     return record;
   }).pipe(Effect.uninterruptible, withSessionLock, lock.withPermit);
+  // Never before ChatGPT allows a renewal; a connection without a refresh token is left to expire.
+  const refreshDueAt = (record: CodexChatGptCredentials) =>
+    record.refreshToken === null || !record.scopes.includes(REQUIRED_SCOPE)
+      ? undefined
+      : Math.max(record.earliestRefreshAt ?? 0, record.expiresAt - REFRESH_AHEAD_MS);
+  // Renews through `access`, so it shares its single flight and never clears a connection that a
+  // temporary failure left valid. Without a connection it waits for one to be saved.
+  const refreshAhead = Effect.gen(function* () {
+    for (;;) {
+      const saved = yield* read.pipe(
+        Effect.orElseSucceed(() => Option.none<CodexChatGptCredentials>()),
+      );
+      const dueAt = Option.isSome(saved) ? refreshDueAt(saved.value) : undefined;
+      if (dueAt === undefined) {
+        yield* Queue.take(credentialsChanged);
+        continue;
+      }
+      const now = yield* Clock.currentTimeMillis;
+      if (dueAt > now) {
+        yield* Queue.take(credentialsChanged).pipe(Effect.timeoutOption(dueAt - now));
+        continue;
+      }
+      const renewed = yield* access.pipe(
+        Effect.retry({
+          schedule: Schedule.exponential(REFRESH_RETRY_BASE),
+          times: REFRESH_RETRIES,
+          while: (error) => error.operation === "refresh" || error.operation === "credential-lock",
+        }),
+        Effect.option,
+      );
+      const after = yield* Clock.currentTimeMillis;
+      const nextDueAt = Option.isSome(renewed) ? refreshDueAt(renewed.value) : after;
+      // A failed renewal, or a token that is due again at once, must not spin.
+      if (nextDueAt !== undefined && nextDueAt <= after) yield* Effect.sleep(REFRESH_COOLDOWN);
+    }
+  });
+  if (
+    options.backgroundRefresh ??
+    (options.expectedProfileKey === undefined && options.reconnectProfile === undefined)
+  )
+    yield* Effect.forkScoped(refreshAhead, { startImmediately: true });
   const logout = Effect.gen(function* () {
     const credentials = Option.getOrUndefined(yield* read);
     let confirmed = !credentials?.refreshToken;

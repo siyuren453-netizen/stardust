@@ -76,6 +76,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
   });
   let authorize: URL | undefined;
   let refreshes = 0;
+  const refreshWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
   let revoked = false;
   let refreshError: string | undefined;
   let revocationStatus = 200;
@@ -139,6 +140,10 @@ const makeHarnessFor = Effect.fnUntraced(function* (
               exchanges.push(body);
               if (body.get("grant_type") === "refresh_token") {
                 refreshes++;
+                for (const waiter of refreshWaiters.filter((entry) => entry.count <= refreshes)) {
+                  refreshWaiters.splice(refreshWaiters.indexOf(waiter), 1);
+                  waiter.resolve();
+                }
                 if (transient) {
                   response.statusCode = 503;
                   response.end(JSON.stringify({ error: "temporarily_unavailable" }));
@@ -286,14 +291,17 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         callbackResponses.push({ body: await response.text(), headers: response.headers });
       });
     });
-  const seedExpired = Effect.gen(function* () {
-    const stored = yield* auth.read;
-    const record = Option.getOrThrow(stored);
-    const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId).pipe(
-      Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-    );
-    yield* store.set(new TextEncoder().encode(JSON.stringify({ ...record, expiresAt: 0 })));
-  });
+  // Writes the store directly, as another server would, so no background renewal is rescheduled.
+  const seedExpiresAt = (expiresAt: number) =>
+    Effect.gen(function* () {
+      const stored = yield* auth.read;
+      const record = Option.getOrThrow(stored);
+      const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId).pipe(
+        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+      );
+      yield* store.set(new TextEncoder().encode(JSON.stringify({ ...record, expiresAt })));
+    });
+  const seedExpired = seedExpiresAt(0);
   return {
     auth,
     jwksRequests: () => jwksRequests,
@@ -367,6 +375,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     reconnectProfile: (clientId: string) => signInWithMethod(`chatgpt-profile:${clientId}`),
     phase,
     seedExpired,
+    seedExpiresAt,
     exchanges,
     authorizationRequests,
     callbackResponses,
@@ -390,6 +399,15 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       codeError = value;
     },
     refreshes: () => refreshes,
+    /** Resolves once the token endpoint has received `count` refresh requests in total. */
+    awaitRefreshes: (count: number) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            if (refreshes >= count) resolve();
+            else refreshWaiters.push({ count, resolve });
+          }),
+      ),
     setRevoked: () => {
       revoked = true;
     },
@@ -809,6 +827,72 @@ it.effect(
         assert.strictEqual(h.exchanges.at(-1)?.get("refresh_token"), "initial-refresh");
       }),
     ),
+);
+
+it.effect("renews on demand within five minutes of expiry and not before", () =>
+  provision(
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
+      yield* h.seedExpiresAt(6 * 60_000);
+      assert.strictEqual((yield* h.auth.access).accessToken, "initial-access");
+      assert.strictEqual(h.refreshes(), 0);
+      yield* h.seedExpiresAt(4 * 60_000);
+      const renewed = yield* h.auth.access;
+      assert.strictEqual(h.refreshes(), 1);
+      assert.strictEqual(renewed.accessToken, "access-1");
+      assert.strictEqual(renewed.expiresAt, 3_600_000);
+    }),
+  ),
+);
+
+it.effect("renews the saved connection in the background five minutes before it expires", () =>
+  provision(
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
+      assert.strictEqual(Option.getOrThrow(yield* h.auth.read).expiresAt, 3_600_000);
+      yield* TestClock.adjust("54 minutes");
+      assert.strictEqual(h.refreshes(), 0);
+      yield* TestClock.adjust("1 minute");
+      yield* h.awaitRefreshes(1);
+      // The background renewal holds the permit, so this waits for it and does not refresh again.
+      const renewed = yield* h.auth.access;
+      assert.strictEqual(h.refreshes(), 1);
+      assert.strictEqual(renewed.accessToken, "access-1");
+      assert.strictEqual(Option.getOrThrow(yield* h.auth.read).refreshToken, "refresh-1");
+      assert.strictEqual(renewed.expiresAt, 3_300_000 + 3_600_000);
+    }),
+  ),
+);
+
+it.effect("a background renewal retries temporary failures without clearing the connection", () =>
+  provision(
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
+      h.setTransient(true);
+      yield* TestClock.adjust("55 minutes");
+      yield* h.awaitRefreshes(1);
+      // Waits for the failed background attempt; this caller's own attempt fails the same way.
+      const failed = yield* h.auth.access.pipe(Effect.flip);
+      assert.strictEqual(failed.operation, "refresh");
+      assert.strictEqual(h.refreshes(), 2);
+      const kept = Option.getOrThrow(yield* h.auth.read);
+      assert.strictEqual(kept.accessToken, "initial-access");
+      assert.strictEqual(kept.refreshToken, "initial-refresh");
+      h.setTransient(false);
+      yield* TestClock.adjust("2 seconds");
+      yield* h.awaitRefreshes(3);
+      const renewed = yield* h.auth.access;
+      assert.strictEqual(h.refreshes(), 3);
+      assert.strictEqual(renewed.accessToken, "access-3");
+      assert.strictEqual(h.exchanges.at(-1)?.get("refresh_token"), "initial-refresh");
+    }),
+  ),
 );
 
 it.effect(
@@ -1805,7 +1889,8 @@ const makeRenewalBroker = Effect.gen(function* () {
   return yield* Effect.gen(function* () {
     const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
     yield* store.set(new TextEncoder().encode(JSON.stringify(credentials)));
-    const auth = yield* makeCodexChatGptAuth({ instanceId });
+    // The broker owns this renewal; a background one would spend the single-use token first.
+    const auth = yield* makeCodexChatGptAuth({ instanceId, backgroundRefresh: false });
     const profileKey = yield* auth.profileKey(credentials);
     const scope = yield* Scope.make();
     yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));

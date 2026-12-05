@@ -428,6 +428,72 @@ it.effect.each([true, false])("only retries after confirmed process exit: %s", (
   }).pipe(Effect.provide(realQueryRunner)),
 );
 
+it.effect.each([true, false])(
+  "a closed session kills a CLI that outlives the grace period: exits early %s",
+  (exitsOnClose) =>
+    Effect.gen(function* () {
+      const events = new NodeEvents.EventEmitter();
+      const stdin = new NodeStream.PassThrough();
+      const stdout = new NodeStream.PassThrough();
+      let exitCode: number | null = null;
+      const exit = () => {
+        if (exitCode !== null) return;
+        exitCode = 0;
+        events.emit("exit", 0, null);
+      };
+      const child = {
+        stdin,
+        stdout,
+        killed: false,
+        get exitCode() {
+          return exitCode;
+        },
+        kill: vi.fn(() => {
+          exit();
+          return true;
+        }),
+        on: events.on.bind(events),
+        once: events.once.bind(events),
+        off: events.off.bind(events),
+      } satisfies ClaudeSdk.SpawnedProcess;
+      const closed = Promise.withResolvers<void>();
+      const signal = yield* Effect.abortSignal;
+      const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+        options?.spawnClaudeCodeProcess?.({ command: "claude", args: [], env: {}, signal });
+        return {
+          initializationResult: async () => ({}),
+          close: vi.fn(() => {
+            if (exitsOnClose) exit();
+            closed.resolve();
+          }),
+          [Symbol.asyncDispose]: async () => {},
+        } as unknown as ClaudeSdk.Query;
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          querySpy.mockRestore();
+          stdin.destroy();
+          stdout.destroy();
+        }),
+      );
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+      const session = yield* runner.open({
+        ...resumedMcpQueryInput,
+        options: { ...options, spawnClaudeCodeProcess: () => child },
+      });
+      const closing = yield* session.close.pipe(Effect.forkChild);
+      yield* Effect.promise(() => closed.promise);
+      yield* TestClock.adjust("2999 millis");
+      // A CLI that exits on close ends the close at once; one that keeps running holds it.
+      assert.equal(closing.pollUnsafe() !== undefined, exitsOnClose);
+      assert.equal(child.kill.mock.calls.length, 0);
+      yield* TestClock.adjust("1 millis");
+      yield* Fiber.join(closing);
+      assert.deepEqual(child.kill.mock.calls, exitsOnClose ? [] : [["SIGKILL"]]);
+    }).pipe(Effect.provide(realQueryRunner)),
+);
+
 it.effect("stops retrying MCP registration after two timeouts and reports the cause", () =>
   Effect.gen(function* () {
     const firstRegistration = Promise.withResolvers<void>();

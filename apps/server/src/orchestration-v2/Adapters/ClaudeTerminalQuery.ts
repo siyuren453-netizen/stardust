@@ -77,6 +77,8 @@ const POLL_INTERVAL_MS = 100;
 const STARTUP_TIMEOUT_MS = 90_000;
 const RESUME_TRANSCRIPT_TAIL_BYTES = 64 * 1024;
 const SUBMIT_TIMEOUT_MS = 10_000;
+// How long a closed terminal may take to exit before it is killed outright.
+const CLOSE_KILL_GRACE_MS = 3_000;
 /** How long a busy terminal may take to report a prompt before T3 gives up on it. */
 const SUBMIT_GIVE_UP_MS = 120_000;
 /** How much of a prompt is looked for on screen to tell whether it still sits in the input box. */
@@ -2775,7 +2777,8 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     this.#abort.abort();
     if (this.#pollTimer) clearInterval(this.#pollTimer);
     this.#outboxWaiter?.();
-    if (this.#exitCode === undefined) this.#process?.kill();
+    this.#stopProcess();
+    this.#endBackgroundTasks();
     this.#hookServer?.close();
     // An approval hook still open keeps its socket, and the curl behind it, alive.
     this.#hookServer?.closeAllConnections();
@@ -2784,6 +2787,50 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     this.#command?.done();
     this.#removeWorkDir(0);
   };
+
+  /**
+   * Asks the terminal to end, then kills it if it outlives the grace period. node-pty ends the
+   * whole tree on Windows; elsewhere the PTY session's group goes with its leader.
+   */
+  #stopProcess() {
+    const child = this.#process;
+    if (!child || this.#exitCode !== undefined) return;
+    let exited = false;
+    const stopWatching = child.onExit(() => {
+      exited = true;
+      clearTimeout(escalation);
+    });
+    const escalation = setTimeout(() => {
+      stopWatching();
+      if (exited) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+    }, CLOSE_KILL_GRACE_MS);
+    escalation.unref?.();
+    try {
+      child.kill("SIGTERM");
+    } catch {}
+  }
+
+  /** Background work runs inside the terminal, so closing it stops every task still listed. */
+  #endBackgroundTasks() {
+    if (this.#backgroundTasks.size === 0) return;
+    const tasks = [...this.#backgroundTasks.values()];
+    this.#backgroundTasks.clear();
+    for (const task of tasks) {
+      this.#notifiedTaskIds.add(task.taskId);
+      this.#emitSystem({
+        subtype: "task_notification",
+        task_id: task.taskId,
+        tool_use_id: task.toolUseId,
+        status: "stopped",
+        output_file: "",
+        summary: task.description,
+      });
+    }
+    this.#emitBackgroundTasks();
+  }
 
   /** settings.json holds the hook token and mcp.json may hold credentials, so a failed delete is retried. */
   #removeWorkDir(attempt: number) {
