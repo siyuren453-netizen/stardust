@@ -45,18 +45,17 @@ const UNREAD_DOT_CLASS =
   "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-accent,var(--primary))";
 
 export function isDedicatedDockPath(pathname: string): boolean {
-  return (
-    pathname === "/overview" ||
-    pathname === "/board" ||
-    isSidebarUtilityPage(pathname) ||
-    pathname.startsWith("/bots/")
-  );
+  return isSidebarUtilityPage(pathname);
+}
+
+function isBotsPath(pathname: string): boolean {
+  return pathname === "/bots" || pathname.startsWith("/bots/");
 }
 
 export function resolvePrimaryNavigationActiveFlags(pathname: string) {
   const isOverview = pathname === "/overview";
   const isBoard = pathname === "/board";
-  const isBots = pathname === "/bots" || pathname.startsWith("/bots/") || pathname === "/rooms";
+  const isBots = isBotsPath(pathname) || pathname === "/rooms";
   const isTransfer = pathname === "/transfer";
   const isSchedule = pathname === "/schedule" || pathname === "/settings/scheduled-tasks";
   const isMetrics = pathname === "/metrics";
@@ -284,7 +283,7 @@ export interface ActiveAssistantHostBadge {
 function useAssistantSidebarEntryState(enabled: boolean) {
   const { targets, primaryEnvironmentId, isMultiHost, labelById } = useMultiHostEnvironments();
   const host = useLocation({
-    select: (location) => (location.pathname === "/bots" ? location.search.host : undefined),
+    select: (location) => (isBotsPath(location.pathname) ? location.search.host : undefined),
   });
   const explicitHostId =
     typeof host === "string" && host.trim().length > 0 ? EnvironmentId.make(host) : null;

@@ -16,6 +16,7 @@ import {
 } from "./mainAppLocation";
 
 const THREAD_PATH = "/environment-one/thread-one";
+const BOT_SETTINGS_PATH = "/bots/assistant-one/settings?host=environment-one";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -57,6 +58,44 @@ async function settled(router: AnyRouter, navigation: Promise<void>) {
 }
 
 describe("main app return location", () => {
+  it.each([
+    { page: "the Bot list", paths: [BOT_SETTINGS_PATH, "/bots"] },
+    { page: "Bot settings", paths: [BOT_SETTINGS_PATH] },
+  ])("returns to the prior thread from $page", async ({ paths }) => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    for (const href of paths) {
+      await settled(router, router.navigate({ href }));
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    await vi.waitFor(() => expect(router.state.location.href).toBe(THREAD_PATH));
+  });
+
+  it("falls back to root when Bot settings opened directly", async () => {
+    await using screen = await render(<ReturnControls />, { router: BOT_SETTINGS_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    await vi.waitFor(() => expect(router.state.location.href).toBe("/"));
+  });
+
+  it.each(["/welcome", "/approve-agent"])(
+    "retains the prior thread after visiting %s",
+    async (href) => {
+      await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+      const router = screen.router!;
+      using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+      await settled(router, router.navigate({ href }));
+      await settled(router, router.navigate({ href: "/bots" }));
+      await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+      await vi.waitFor(() => expect(router.state.location.href).toBe(THREAD_PATH));
+    },
+  );
+
   it("closes Usage without leaving the current document when the app started with history", async () => {
     await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;

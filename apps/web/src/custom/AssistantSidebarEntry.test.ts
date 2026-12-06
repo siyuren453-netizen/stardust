@@ -344,6 +344,15 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     });
   });
 
+  it("keeps Bots active when viewing Bot settings", () => {
+    const pathname = "/bots/assistant-one/settings";
+    expect(isSidebarUtilityPage(pathname)).toBe(true);
+    expect(resolvePrimaryNavigationActiveFlags(pathname)).toMatchObject({
+      isBots: true,
+      isChat: false,
+    });
+  });
+
   it("resolves overview board activity dot prioritizing attention over running and respecting readable environments", () => {
     const readable = new Set([ENV_ID]);
     const idleThread = makeThread({ id: ThreadId.make("t-idle"), title: "Idle" });
