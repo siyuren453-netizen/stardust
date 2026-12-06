@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufWriter, Write};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{
@@ -106,6 +106,7 @@ impl Command {
 enum Input {
     Command(Command),
     Invalid(String),
+    Closed,
 }
 
 #[derive(Debug, Serialize)]
@@ -468,6 +469,12 @@ impl Collector {
         self.discover(config);
     }
 
+    fn earliest_sample_at(&self, now: Instant) -> Instant {
+        self.cpu_baseline_refreshed_at.map_or(now, |baseline| {
+            (baseline + MINIMUM_CPU_UPDATE_INTERVAL).max(now)
+        })
+    }
+
     fn discover(&mut self, config: &CollectorConfig) -> Discovery {
         let (rows, scanned_process_count) = self.discovery_rows(config);
         let start_time_ms_by_pid = rows
@@ -668,12 +675,7 @@ impl Collector {
         processes
     }
 
-    fn sample(&mut self, config: &CollectorConfig, request_id: Option<String>) -> SnapshotEvent {
-        if let Some(delay) =
-            remaining_cpu_measurement_delay(self.cpu_baseline_refreshed_at.take(), Instant::now())
-        {
-            thread::sleep(delay);
-        }
+    fn sample(&mut self, config: &CollectorConfig) -> SnapshotEvent {
         let collection_started = Instant::now();
         let Discovery {
             external_processes,
@@ -779,7 +781,7 @@ impl Collector {
                 tracked_process_count,
                 processes.len(),
             ),
-            request_id,
+            request_id: None,
             external_processes,
             processes,
         }
@@ -890,15 +892,6 @@ fn matches_process_start_time(discovered: u64, detail: u64, epoch_offset: i128) 
     i128::from(detail) - epoch_offset == i128::from(discovered)
 }
 
-fn remaining_cpu_measurement_delay(
-    baseline_refreshed_at: Option<Instant>,
-    now: Instant,
-) -> Option<Duration> {
-    baseline_refreshed_at
-        .and_then(|baseline| MINIMUM_CPU_UPDATE_INTERVAL.checked_sub(now.duration_since(baseline)))
-        .filter(|delay| !delay.is_zero())
-}
-
 fn matches_external_identity(
     actual_start_time_ms: u64,
     expected_start_time_ms: Option<u64>,
@@ -984,8 +977,7 @@ fn clamp_sample_interval(sample_interval_ms: u64) -> Option<Duration> {
     })
 }
 
-fn spawn_input_reader() -> Receiver<Input> {
-    let (sender, receiver) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
+fn spawn_input_reader(sender: SyncSender<Input>) {
     thread::spawn(move || {
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
@@ -995,7 +987,7 @@ fn spawn_input_reader() -> Receiver<Input> {
                     let _ = sender.send(Input::Invalid(format!(
                         "failed reading command stream: {error}"
                     )));
-                    return;
+                    break;
                 }
             };
             if line.trim().is_empty() {
@@ -1017,11 +1009,23 @@ fn spawn_input_reader() -> Receiver<Input> {
                 }
             }
         }
+        let _ = sender.send(Input::Closed);
     });
-    receiver
 }
 
-fn sample_now_deadline(
+fn next_sampling_deadline(
+    next_sample_at: Option<Instant>,
+    has_pending_sample_now: bool,
+    earliest_sample_at: Instant,
+) -> Option<Instant> {
+    if has_pending_sample_now {
+        Some(earliest_sample_at)
+    } else {
+        next_sample_at.map(|deadline| deadline.max(earliest_sample_at))
+    }
+}
+
+fn next_periodic_deadline(
     current: Option<Instant>,
     interval: Option<Duration>,
     now: Instant,
@@ -1111,37 +1115,54 @@ fn main() -> io::Result<()> {
         },
     )?;
 
-    let receiver = spawn_input_reader();
+    let (sender, receiver) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
+    // Keep the channel open after stdin closes so pending requests can reach their deadline.
+    spawn_input_reader(sender.clone());
     let mut collector = Collector::new();
     let mut history = HistoryRecorder::default();
     let mut config: Option<CollectorConfig> = None;
     let mut next_sample_at: Option<Instant> = None;
+    let mut pending_sample_now = Vec::new();
     let mut streaming_enabled = false;
+    let mut input_closed = false;
 
-    loop {
-        if next_sample_at.is_some_and(|deadline| deadline <= Instant::now()) {
-            if let Some(current) = config.as_ref() {
-                if let Some(interval) = current.sample_interval {
-                    let event = collector.sample(current, None);
-                    history.record(&event);
-                    if streaming_enabled {
-                        write_event(&mut writer, &event)?;
-                    }
-                    next_sample_at = Some(Instant::now() + interval);
-                } else {
-                    next_sample_at = None;
-                }
-            } else {
-                next_sample_at = None;
+    while !input_closed || !pending_sample_now.is_empty() {
+        let now = Instant::now();
+        let deadline = next_sampling_deadline(
+            next_sample_at,
+            !pending_sample_now.is_empty(),
+            collector.earliest_sample_at(now),
+        );
+        if deadline.is_some_and(|deadline| deadline <= now)
+            && let Some(current) = config.as_ref()
+        {
+            let periodic_due = next_sample_at.is_some_and(|deadline| deadline <= now);
+            let mut event = collector.sample(current);
+            history.record(&event);
+            if periodic_due && streaming_enabled {
+                write_event(&mut writer, &event)?;
             }
+            for request_id in pending_sample_now.drain(..) {
+                event.request_id = Some(request_id);
+                write_event(&mut writer, &event)?;
+            }
+            next_sample_at = next_periodic_deadline(
+                next_sample_at.filter(|_| !periodic_due),
+                current.sample_interval,
+                Instant::now(),
+            );
             continue;
         }
 
-        let timeout = next_sample_at
+        let timeout = deadline
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
             .unwrap_or(Duration::from_secs(60));
 
         match receiver.recv_timeout(timeout) {
+            Ok(Input::Closed) => {
+                input_closed = true;
+                next_sample_at = None;
+            }
             Ok(Input::Invalid(message)) => {
                 write_error(&mut writer, "invalid-command", message, true)?;
             }
@@ -1167,18 +1188,18 @@ fn main() -> io::Result<()> {
                         ..
                     } => {
                         let sample_interval = clamp_sample_interval(sample_interval_ms);
-                        config = Some(CollectorConfig {
+                        let current = CollectorConfig {
                             root_pid,
                             sample_interval,
                             external_processes: external_processes
                                 .into_iter()
                                 .map(|process| (process.pid, process.start_time_ms))
                                 .collect(),
-                        });
-                        if let Some(current) = config.as_ref() {
-                            collector.prime_cpu_usage(current);
-                        }
-                        next_sample_at = sample_interval.map(|_| Instant::now());
+                        };
+                        collector.prime_cpu_usage(&current);
+                        next_sample_at =
+                            sample_interval.map(|_| collector.earliest_sample_at(Instant::now()));
+                        config = Some(current);
                     }
                     Command::SetExternalProcesses { processes, .. } => {
                         if let Some(current) = config.as_mut() {
@@ -1216,15 +1237,8 @@ fn main() -> io::Result<()> {
                         streaming_enabled = enabled;
                     }
                     Command::SampleNow { request_id, .. } => {
-                        if let Some(current) = config.as_ref() {
-                            let event = collector.sample(current, Some(request_id));
-                            history.record(&event);
-                            write_event(&mut writer, &event)?;
-                            next_sample_at = sample_now_deadline(
-                                next_sample_at,
-                                current.sample_interval,
-                                Instant::now(),
-                            );
+                        if config.is_some() {
+                            pending_sample_now.push(request_id);
                         } else {
                             write_error(
                                 &mut writer,
@@ -1283,6 +1297,7 @@ fn main() -> io::Result<()> {
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1350,10 +1365,10 @@ mod tests {
             sample_interval: None,
             external_processes: HashMap::new(),
         };
-        assert!(collector.sample(&config, None).processes.is_empty());
+        assert!(collector.sample(&config).processes.is_empty());
 
         config.root_pid = std::process::id();
-        let snapshot = collector.sample(&config, None);
+        let snapshot = collector.sample(&config);
         let process = snapshot
             .processes
             .iter()
@@ -1374,7 +1389,7 @@ mod tests {
             sample_interval: None,
             external_processes: HashMap::new(),
         };
-        let snapshot = collector.sample(&config, None);
+        let snapshot = collector.sample(&config);
         let own_pid = std::process::id();
 
         assert!(snapshot.scanned_process_count > 1);
@@ -1404,7 +1419,7 @@ mod tests {
             sample_interval: None,
             external_processes: HashMap::new(),
         };
-        assert!(collector.sample(&config, None).processes.is_empty());
+        assert!(collector.sample(&config).processes.is_empty());
 
         let pid = Pid::from_u32(std::process::id());
         let unselected = collector.system.process(pid).expect("discovered process");
@@ -1419,7 +1434,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let snapshot = collector.sample(&config, None);
+        let snapshot = collector.sample(&config);
         let selected = snapshot
             .processes
             .iter()
@@ -1439,7 +1454,7 @@ mod tests {
 
         config.root_pid = pid.as_u32();
         config.external_processes.insert(pid.as_u32(), Some(0));
-        let snapshot = collector.sample(&config, None);
+        let snapshot = collector.sample(&config);
         assert!(snapshot.external_processes.is_empty());
         assert_eq!(
             snapshot
@@ -1533,16 +1548,55 @@ mod tests {
     #[test]
     fn waits_for_a_cpu_measurement_window_after_priming() {
         let baseline = Instant::now();
+        let mut collector = Collector::new();
+        assert_eq!(collector.earliest_sample_at(baseline), baseline);
+        collector.cpu_baseline_refreshed_at = Some(baseline);
+        let earliest = baseline + MINIMUM_CPU_UPDATE_INTERVAL;
 
+        assert_eq!(collector.earliest_sample_at(baseline), earliest);
         assert_eq!(
-            remaining_cpu_measurement_delay(Some(baseline), baseline),
-            Some(MINIMUM_CPU_UPDATE_INTERVAL)
+            next_sampling_deadline(
+                Some(baseline),
+                false,
+                collector.earliest_sample_at(baseline)
+            ),
+            Some(earliest)
+        );
+        assert_eq!(collector.earliest_sample_at(earliest), earliest);
+        assert!(
+            !include_str!("main.rs").contains(concat!("thread::", "sleep")),
+            "wait for the CPU baseline in the command loop instead of sleeping"
+        );
+    }
+
+    #[test]
+    fn pending_sample_now_uses_the_latest_baseline_without_waiting_for_periodic_sampling() {
+        let baseline = Instant::now();
+        let mut collector = Collector::new();
+        collector.cpu_baseline_refreshed_at = Some(baseline);
+        let periodic_at = baseline + Duration::from_secs(1);
+        let earliest = baseline + MINIMUM_CPU_UPDATE_INTERVAL;
+        let deadline = next_sampling_deadline(
+            Some(periodic_at),
+            true,
+            collector.earliest_sample_at(baseline),
+        );
+        assert_eq!(deadline, Some(earliest));
+        assert!(deadline.is_some_and(|deadline| deadline > baseline));
+
+        let reconfigured_at = baseline + Duration::from_millis(1);
+        collector.cpu_baseline_refreshed_at = Some(reconfigured_at);
+        let ready_at = reconfigured_at + MINIMUM_CPU_UPDATE_INTERVAL;
+        let deadline = next_sampling_deadline(None, true, collector.earliest_sample_at(earliest));
+        assert_eq!(deadline, Some(ready_at));
+        assert_eq!(
+            next_sampling_deadline(None, true, collector.earliest_sample_at(ready_at)),
+            Some(ready_at)
         );
         assert_eq!(
-            remaining_cpu_measurement_delay(Some(baseline), baseline + MINIMUM_CPU_UPDATE_INTERVAL),
+            next_sampling_deadline(None, false, collector.earliest_sample_at(ready_at)),
             None
         );
-        assert_eq!(remaining_cpu_measurement_delay(None, baseline), None);
     }
 
     #[test]
@@ -1784,7 +1838,7 @@ mod tests {
         let deadline = now + Duration::from_secs(1);
 
         assert_eq!(
-            sample_now_deadline(
+            next_periodic_deadline(
                 Some(deadline),
                 Some(Duration::from_secs(5)),
                 now + Duration::from_millis(100)
