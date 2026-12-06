@@ -678,7 +678,6 @@ const layerTelemetry = Layer.unwrap(
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
           sink,
           sampleRoutineSpans: true,
-          minSuccessDurationMs: SharedObservability.DEFAULT_FAST_SUCCESS_SPAN_DROP_MS,
           ...(delegate ? { delegate } : {}),
         });
 
