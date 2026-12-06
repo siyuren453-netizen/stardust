@@ -1,10 +1,4 @@
-import { BoardHostAndProjectStrip, TouchSafeFilterChip } from "./BoardFilterControls";
-import { OfflineCachedBanner, BoardSearchHitBanner, BoardStateEmptyCard } from "./BoardStatusCards";
-import { SwarmBoardCard } from "./SwarmBoardCard";
-import { BoardKpiGrid } from "./BoardKpiGrid";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { LegendList } from "@legendapp/list/react-native";
-
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -13,40 +7,22 @@ import {
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
-
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Keyboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text as RNText,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { Keyboard, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText } from "../../components/ui/AppText";
+import { AppBar } from "../../components/ui/AppBar";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
-
-import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentBottomInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
-import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
-import { BuildProgressBanner } from "../../custom/BuildProgressBanner";
 import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import {
   buildPanoramicBoard,
   fetchSwarmBoardsSnapshot,
   formatBoardRelativeTime,
-  matchSwarmThreadTarget,
   partitionSwarmBoards,
   type BoardBucket,
   type BoardItem,
@@ -57,7 +33,6 @@ import { fetchMobileSubagentStatuses } from "../../custom/threadSwarm";
 import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
@@ -66,7 +41,7 @@ import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { environmentShell, shellCachesReadAtom } from "../../state/shell";
 import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
+import { useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -75,14 +50,13 @@ import { openSettings } from "../settings/settings-navigation";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { BoardFilterSheet, type BoardFilterSheetHostOption } from "./BoardFilterSheet";
 import { BoardSwarmDetailSheet } from "./BoardSwarmDetailSheet";
-import { BoardTaskCard, type BoardThreadActionHandlers } from "./BoardTaskCard";
+import type { BoardThreadActionHandlers } from "./BoardTaskCard";
 import {
   BOARD_HORIZONTAL_INSET,
   DEFAULT_BOARD_TAB_FILTERS,
   MIN_TOUCH_TARGET_HEIGHT,
   RANGE_OPTIONS,
   SWARM_POLL_INTERVAL_MS,
-  TABULAR_NUM_TEXT_STYLE,
   TASK_REFRESH_TIMEOUT_MS,
   createMultiHostSubagentController,
   createMultiHostSwarmController,
@@ -121,6 +95,10 @@ import {
   type TaskBoardRefreshController,
   type TaskShellObservation,
 } from "./boardHelpers";
+import { triggerLightSelectionHaptic } from "./boardHaptics";
+import { BoardTaskLists } from "./BoardTaskLists";
+import { BoardCollaborationList } from "./BoardCollaborationList";
+import { useBoardFilterMenus } from "./useBoardFilterMenus";
 
 export {
   BOARD_HORIZONTAL_INSET,
@@ -156,14 +134,6 @@ export {
   type TaskBoardRefreshController,
   type TaskShellObservation,
 };
-
-import { triggerLightSelectionHaptic } from "./boardHaptics";
-
-function taskKeyExtractor(item: BoardItem): string {
-  return item.threadKey;
-}
-
-import { BoardSegmentedControl } from "./BoardSegmentedControl";
 
 function readTaskShellObservation(environmentId: EnvironmentId): TaskShellObservation {
   const shell = appAtomRegistry.get(environmentShell.stateValueAtom(environmentId));
@@ -253,7 +223,6 @@ export function PanoramicBoardScreen() {
     () => resolveBoardSurface(themeAppearance, isRainyWindow, themeVariables),
     [isRainyWindow, themeAppearance, themeVariables],
   );
-  const { tokens } = surface;
 
   const hostOptions = useMemo<readonly BoardFilterSheetHostOption[]>(
     () =>
@@ -756,87 +725,16 @@ export function PanoramicBoardScreen() {
     openSettings(navigation as never, "SettingsEnvironmentNew");
   };
 
-  const taskFilterMenu: AppBarMenu = useMemo(() => {
-    const customized =
-      activeFilters.range !== "all" ||
-      activeFilters.environmentId !== null ||
-      activeFilters.projectKey !== null ||
-      activeFilters.bucket !== "all";
-    const items: AppBarMenuItem[] = [
-      {
-        id: "range-group",
-        title: gt("Time range"),
-        inline: true,
-        items: RANGE_OPTIONS.map((option) => ({
-          id: `range:${option.value}`,
-          title: option.label,
-          selected: activeFilters.range === option.value,
-          onPress: () => {
-            triggerLightSelectionHaptic();
-            setActiveFilters((prev) => ({ ...prev, range: option.value }));
-            setNowMs(Date.now());
-          },
-        })),
-      },
-      {
-        id: "open-filter-sheet",
-        title: gt("More filters…"),
-        icon: "slider.horizontal.3",
-        onPress: () => {
-          triggerLightSelectionHaptic();
-          Keyboard.dismiss();
-          setFilterSheetOpen(true);
-        },
-      },
-      ...(customized
-        ? [
-            {
-              id: "reset-filters",
-              title: gt("Reset all filters"),
-              icon: "arrow.counterclockwise",
-              destructive: true,
-              onPress: () => {
-                triggerLightSelectionHaptic();
-                setActiveFilters(DEFAULT_BOARD_TAB_FILTERS);
-              },
-            } satisfies AppBarMenuItem,
-          ]
-        : []),
-    ];
-    return {
-      title: gt("Filters · {range}", { range: currentRangeOption.shortLabel }),
-      icon: customized
-        ? "line.3.horizontal.decrease.circle.fill"
-        : "line.3.horizontal.decrease.circle",
-      items,
-    };
-  }, [activeFilters, currentRangeOption.shortLabel, gt, setActiveFilters]);
-
-  const collabHostMenu: AppBarMenu | null = useMemo(() => {
-    if (hostOptions.length <= 1) return null;
-    const customized = collabHostId !== null;
-    return {
-      title: gt("Filter hosts"),
-      icon: customized
-        ? "line.3.horizontal.decrease.circle.fill"
-        : "line.3.horizontal.decrease.circle",
-      items: [
-        {
-          id: "collab-host:all",
-          title: gt("All online hosts"),
-          selected: collabHostId === null,
-          onPress: () => setCollabHostId(null),
-        },
-        ...hostOptions.map((host) => ({
-          id: `collab-host:${host.environmentId}`,
-          title: host.label,
-          subtitle: host.online ? gt("Online") : gt("Offline"),
-          selected: collabHostId === host.environmentId,
-          onPress: () => setCollabHostId(host.environmentId),
-        })),
-      ],
-    };
-  }, [collabHostId, gt, hostOptions]);
+  const { taskFilterMenu, collabHostMenu } = useBoardFilterMenus({
+    activeFilters,
+    setActiveFilters,
+    rangeShortLabel: currentRangeOption.shortLabel,
+    setNowMs,
+    setFilterSheetOpen,
+    hostOptions,
+    collabHostId,
+    setCollabHostId,
+  });
 
   const activeSearchValue = segment === "collaboration" ? collabQuery : activeFilters.query;
   const handleActiveSearchChange = (value: string) => {
@@ -926,669 +824,77 @@ export function PanoramicBoardScreen() {
         }
         hideBottomBorder
       />
-
-      {segment === "overview" ? (
-        <SwipeableScrollGateProvider enabled={swipeEnabled}>
-          <LegendList
-            className="flex-1"
-            renderScrollComponent={NativeScrollView}
-            contentInsetAdjustmentBehavior="automatic"
-            automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-            data={overviewBoard.items}
-            extraData={listExtraData}
-            keyExtractor={taskKeyExtractor}
-            estimatedItemSize={148}
-            drawDistance={500}
-            recycleItems
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            {...scrollGateHandlers}
-            contentContainerStyle={{ paddingBottom: bottomPadding }}
-            refreshControl={
-              <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
-            }
-            ListHeaderComponent={
-              <View style={{ paddingBottom: 10 }}>
-                <BoardSegmentedControl
-                  options={segmentOptions}
-                  selected={segment}
-                  surface={surface}
-                  onSelect={handleSelectSegment}
-                />
-
-                {overviewScreenState.showOfflineBanner ? (
-                  <OfflineCachedBanner
-                    lastSyncLabel={lastSyncLabel}
-                    refreshing={taskRefreshing}
-                    surface={surface}
-                    onRetry={handleTaskRefresh}
-                  />
-                ) : null}
-
-                {overviewScreenState.state !== "unpaired" &&
-                overviewScreenState.state !== "offline_empty" ? (
-                  <BoardKpiGrid
-                    tiles={kpiTiles}
-                    activeBucket={overviewFilters.bucket}
-                    surface={surface}
-                    onSelectBucket={handleSelectOverviewBucket}
-                  />
-                ) : null}
-
-                {bannerEnvironmentId !== null ? (
-                  <View style={{ marginTop: 2 }}>
-                    <View style={{ marginHorizontal: BOARD_HORIZONTAL_INSET, marginTop: 8 }}>
-                      <BuildProgressBanner
-                        environmentId={bannerEnvironmentId}
-                        appearance={themeAppearance}
-                        visible={screenVisible}
-                        variant="strip"
-                        stacked
-                      />
-                    </View>
-                    <ActiveWaitsBanner
-                      environmentId={bannerEnvironmentId}
-                      appearance={themeAppearance}
-                      visible={screenVisible}
-                      variant="card"
-                      onNavigateThread={(threadId) => openThread(bannerEnvironmentId, threadId)}
-                    />
-                  </View>
-                ) : null}
-
-                <BoardHostAndProjectStrip
-                  hostOptions={hostOptions}
-                  projectOptions={overviewBoard.projectOptions}
-                  selectedEnvironmentId={overviewFilters.environmentId}
-                  selectedProjectKey={overviewFilters.projectKey}
-                  surface={surface}
-                  onSelectEnvironmentId={(envId) =>
-                    setOverviewFilters((prev) => ({
-                      ...prev,
-                      environmentId: envId,
-                      projectKey: null,
-                    }))
-                  }
-                  onSelectProjectKey={(projectKey) =>
-                    setOverviewFilters((prev) => ({ ...prev, projectKey }))
-                  }
-                />
-
-                {overviewScreenState.state === "searching" ? (
-                  <BoardSearchHitBanner
-                    query={overviewFilters.query}
-                    hitCount={overviewBoard.items.length}
-                    surface={surface}
-                    onClear={() => setOverviewFilters((prev) => ({ ...prev, query: "" }))}
-                  />
-                ) : null}
-
-                {overviewBoard.items.length > 0 ? (
-                  <View
-                    style={{
-                      marginTop: 14,
-                      paddingHorizontal: BOARD_HORIZONTAL_INSET,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <AppText
-                      style={{
-                        fontSize: 13,
-                        lineHeight: 18,
-                        fontWeight: "600",
-                        color: tokens.t2,
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {gt("Tasks ({count})", { count: overviewBoard.items.length })}
-                    </AppText>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Open filters")}
-                      onPress={() => {
-                        triggerLightSelectionHaptic();
-                        setFilterSheetOpen(true);
-                      }}
-                      style={{
-                        minHeight: MIN_TOUCH_TARGET_HEIGHT,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        paddingHorizontal: 4,
-                      }}
-                      className="active:opacity-65"
-                    >
-                      <AppText
-                        style={{
-                          fontSize: 12.5,
-                          lineHeight: 17,
-                          fontWeight: "500",
-                          color: overviewFilters.range !== "all" ? tokens.lampText : tokens.t3,
-                          includeFontPadding: false,
-                        }}
-                      >
-                        {
-                          (
-                            RANGE_OPTIONS.find((opt) => opt.value === overviewFilters.range) ??
-                            RANGE_OPTIONS[3]!
-                          ).label
-                        }
-                      </AppText>
-                      <SymbolView
-                        name="chevron.down"
-                        size={10}
-                        tintColor={overviewFilters.range !== "all" ? tokens.lampText : tokens.t3}
-                      />
-                    </Pressable>
-                  </View>
-                ) : null}
-              </View>
-            }
-            ListEmptyComponent={
-              <BoardStateEmptyCard
-                state={overviewScreenState.state}
-                activeFilterLabels={describeActiveBoardFilters({
-                  filters: overviewFilters,
-                  environmentLabelById,
-                  projectNameByKey: activeProjectNameByKey,
-                })}
-                surface={surface}
-                onPairHost={handlePairHost}
-                onRetryConnect={handleTaskRefresh}
-                onResetFilters={() => setOverviewFilters(DEFAULT_BOARD_TAB_FILTERS)}
-              />
-            }
-            renderItem={({ item }) => (
-              <BoardTaskCard
-                item={item}
-                hostLabel={environmentLabelById.get(String(item.thread.environmentId)) ?? null}
-                showHost={showHostMeta}
-                isHostOnline={onlineEnvironmentIds.has(String(item.thread.environmentId))}
-                serverConfigs={serverConfigs}
-                onlineEnvironmentIds={onlineEnvironmentIds}
-                nowMs={effectiveNowMs}
-                timerActive={screenVisible}
-                query={overviewFilters.query}
-                fullSwipeWidth={fullSwipeWidth}
-                errorExpanded={expandedErrorKeySet.has(item.threadKey)}
-                childrenExpanded={expandedTreeKeySet.has(item.threadKey)}
-                surface={surface}
-                onToggleErrorDetail={handleToggleErrorDetail}
-                onToggleExpandChildren={handleToggleExpandChildren}
-                actions={threadActions}
-              />
-            )}
-          />
-        </SwipeableScrollGateProvider>
-      ) : segment === "trees" ? (
-        <SwipeableScrollGateProvider enabled={swipeEnabled}>
-          <LegendList
-            className="flex-1"
-            renderScrollComponent={NativeScrollView}
-            contentInsetAdjustmentBehavior="automatic"
-            automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-            data={treesItems}
-            extraData={listExtraData}
-            keyExtractor={taskKeyExtractor}
-            estimatedItemSize={210}
-            drawDistance={500}
-            recycleItems
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            {...scrollGateHandlers}
-            contentContainerStyle={{ paddingBottom: bottomPadding }}
-            refreshControl={
-              <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
-            }
-            ListHeaderComponent={
-              <View style={{ paddingBottom: 10 }}>
-                <BoardSegmentedControl
-                  options={segmentOptions}
-                  selected={segment}
-                  surface={surface}
-                  onSelect={handleSelectSegment}
-                />
-
-                {treesScreenState.showOfflineBanner ? (
-                  <OfflineCachedBanner
-                    lastSyncLabel={lastSyncLabel}
-                    refreshing={taskRefreshing}
-                    surface={surface}
-                    onRetry={handleTaskRefresh}
-                  />
-                ) : null}
-
-                <BoardHostAndProjectStrip
-                  hostOptions={hostOptions}
-                  projectOptions={treesBoard.projectOptions}
-                  selectedEnvironmentId={treesFilters.environmentId}
-                  selectedProjectKey={treesFilters.projectKey}
-                  surface={surface}
-                  onSelectEnvironmentId={(envId) =>
-                    setTreesFilters((prev) => ({
-                      ...prev,
-                      environmentId: envId,
-                      projectKey: null,
-                    }))
-                  }
-                  onSelectProjectKey={(projectKey) =>
-                    setTreesFilters((prev) => ({ ...prev, projectKey }))
-                  }
-                />
-
-                {treesHasFilter ? (
-                  <View
-                    style={{
-                      marginHorizontal: BOARD_HORIZONTAL_INSET,
-                      marginTop: 8,
-                      paddingLeft: 12,
-                      paddingRight: 6,
-                      borderRadius: 12,
-                      backgroundColor: tokens.seg,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <AppText
-                      numberOfLines={1}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontSize: 12.5,
-                        lineHeight: 17,
-                        color: tokens.t2,
-                        includeFontPadding: false,
-                      }}
-                    >
-                      {gt("Delegation filters")}
-                      {describeActiveBoardFilters({
-                        filters: treesFilters,
-                        environmentLabelById,
-                        projectNameByKey: activeProjectNameByKey,
-                      }).join(" · ")}
-                    </AppText>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        triggerLightSelectionHaptic();
-                        setTreesFilters(DEFAULT_BOARD_TAB_FILTERS);
-                      }}
-                      style={{
-                        minHeight: MIN_TOUCH_TARGET_HEIGHT,
-                        paddingHorizontal: 10,
-                        justifyContent: "center",
-                      }}
-                      className="active:opacity-70"
-                    >
-                      <AppText
-                        style={{
-                          fontSize: 12.5,
-                          lineHeight: 17,
-                          fontWeight: "600",
-                          color: tokens.lampText,
-                          includeFontPadding: false,
-                        }}
-                      >
-                        {gt("Reset")}
-                      </AppText>
-                    </Pressable>
-                  </View>
-                ) : null}
-
-                <View
-                  style={{
-                    marginTop: 14,
-                    paddingHorizontal: BOARD_HORIZONTAL_INSET,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <AppText
-                    style={{
-                      fontSize: 13,
-                      lineHeight: 18,
-                      fontWeight: "600",
-                      color: tokens.t2,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    {gt("Delegation trees ({count})", { count: treesBoard.delegationTrees.length })}
-                  </AppText>
-                  <RNText
-                    style={[
-                      TABULAR_NUM_TEXT_STYLE,
-                      {
-                        fontSize: 12.5,
-                        lineHeight: 17,
-                        fontWeight: "500",
-                        color: treesBoard.totalActiveSubagents > 0 ? tokens.lampText : tokens.t3,
-                      },
-                    ]}
-                  >
-                    {treesBoard.totalActiveSubagents > 0
-                      ? gt("{count} subtasks running", { count: treesBoard.totalActiveSubagents })
-                      : gt("Grouped by parent conversation")}
-                  </RNText>
-                </View>
-              </View>
-            }
-            ListEmptyComponent={
-              <BoardStateEmptyCard
-                state={treesScreenState.state}
-                activeFilterLabels={describeActiveBoardFilters({
-                  filters: treesFilters,
-                  environmentLabelById,
-                  projectNameByKey: activeProjectNameByKey,
-                })}
-                emptyTitle={gt("No delegation trees yet")}
-                emptyDescription={gt("Delegated work appears here under its parent conversation.")}
-                surface={surface}
-                onPairHost={handlePairHost}
-                onRetryConnect={handleTaskRefresh}
-                onResetFilters={() => setTreesFilters(DEFAULT_BOARD_TAB_FILTERS)}
-              />
-            }
-            renderItem={({ item, index }) => (
-              <View>
-                {treesItems[index - 1]?.projectKey !== item.projectKey ? (
-                  <AppText className="mx-4 mb-1 mt-3 font-t3-semibold text-foreground">
-                    {item.thread.projectId === null ? gt("No project") : item.projectName}
-                  </AppText>
-                ) : null}
-                <BoardTaskCard
-                  item={item}
-                  hostLabel={environmentLabelById.get(String(item.thread.environmentId)) ?? null}
-                  showHost={showHostMeta}
-                  isHostOnline={onlineEnvironmentIds.has(String(item.thread.environmentId))}
-                  serverConfigs={serverConfigs}
-                  onlineEnvironmentIds={onlineEnvironmentIds}
-                  nowMs={effectiveNowMs}
-                  timerActive={screenVisible}
-                  query={treesFilters.query}
-                  fullSwipeWidth={fullSwipeWidth}
-                  expandAllChildrenByDefault
-                  errorExpanded={expandedErrorKeySet.has(item.threadKey)}
-                  childrenExpanded
-                  surface={surface}
-                  onToggleErrorDetail={handleToggleErrorDetail}
-                  onToggleExpandChildren={handleToggleExpandChildren}
-                  actions={threadActions}
-                />
-              </View>
-            )}
-          />
-        </SwipeableScrollGateProvider>
+      {segment === "collaboration" ? (
+        <BoardCollaborationList
+          bottomPadding={bottomPadding}
+          effectiveNowMs={effectiveNowMs}
+          surface={surface}
+          segment={segment}
+          segmentOptions={segmentOptions}
+          hostOptions={hostOptions}
+          handleSelectSegment={handleSelectSegment}
+          showHostMeta={showHostMeta}
+          openThread={openThread}
+          swarmRefreshing={swarmRefreshing}
+          handleSwarmRefresh={handleSwarmRefresh}
+          onlineSwarmTargets={onlineSwarmTargets}
+          collabHostId={collabHostId}
+          setCollabHostId={setCollabHostId}
+          activeSwarms={activeSwarms}
+          visibleFailedHosts={visibleFailedHosts}
+          threads={threads}
+          setSelectedSwarmKey={setSelectedSwarmKey}
+          emptySwarmTitle={emptySwarmTitle}
+          emptySwarmDetail={emptySwarmDetail}
+          completedSwarms={completedSwarms}
+          historyExpanded={historyExpanded}
+          setHistoryExpanded={setHistoryExpanded}
+        />
       ) : (
-        <NativeScrollView
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: bottomPadding }}
-          refreshControl={
-            <RefreshControl refreshing={swarmRefreshing} onRefresh={handleSwarmRefresh} />
-          }
-        >
-          <BoardSegmentedControl
-            options={segmentOptions}
-            selected={segment}
-            surface={surface}
-            onSelect={handleSelectSegment}
-          />
-
-          {hostOptions.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ marginTop: 6 }}
-              contentContainerStyle={{
-                paddingHorizontal: BOARD_HORIZONTAL_INSET,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <TouchSafeFilterChip
-                label={gt("All hosts ({count} online)", { count: onlineSwarmTargets.length })}
-                selected={collabHostId === null}
-                surface={surface}
-                onPress={() => setCollabHostId(null)}
-              />
-              {hostOptions.map((host) => (
-                <TouchSafeFilterChip
-                  key={host.environmentId}
-                  label={host.label}
-                  dotColor={host.online ? tokens.ok : tokens.t4}
-                  selected={collabHostId === host.environmentId}
-                  surface={surface}
-                  onPress={() =>
-                    setCollabHostId((current) =>
-                      current === host.environmentId ? null : host.environmentId,
-                    )
-                  }
-                />
-              ))}
-            </ScrollView>
-          ) : null}
-
-          <View
-            style={{
-              marginTop: 14,
-              marginBottom: 8,
-              paddingHorizontal: BOARD_HORIZONTAL_INSET,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <AppText
-                style={{
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: "600",
-                  color: tokens.t2,
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("Active collaboration")}
-              </AppText>
-              {activeSwarms.length > 0 ? (
-                <RNText
-                  style={[
-                    TABULAR_NUM_TEXT_STYLE,
-                    {
-                      fontSize: 13,
-                      lineHeight: 18,
-                      fontWeight: "600",
-                      color: tokens.lampText,
-                    },
-                  ]}
-                >
-                  {activeSwarms.length}
-                </RNText>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Refresh collaboration")}
-              onPress={() => {
-                triggerLightSelectionHaptic();
-                handleSwarmRefresh();
-              }}
-              style={{
-                minHeight: MIN_TOUCH_TARGET_HEIGHT,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                paddingHorizontal: 6,
-              }}
-              className="active:opacity-65"
-            >
-              {swarmRefreshing ? (
-                <AppActivityIndicator color={tokens.lampText} />
-              ) : (
-                <SymbolView name="arrow.clockwise" size={13} tintColor={tokens.t3} />
-              )}
-              <AppText
-                style={{
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: "500",
-                  color: tokens.t3,
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("Refresh")}
-              </AppText>
-            </Pressable>
-          </View>
-
-          {visibleFailedHosts.length > 0 ? (
-            <AppText
-              accessibilityLiveRegion="polite"
-              style={{
-                marginHorizontal: BOARD_HORIZONTAL_INSET,
-                marginBottom: 8,
-                fontSize: 13,
-                color: tokens.t2,
-              }}
-            >
-              {gt("Could not refresh collaboration for {hosts}.", {
-                hosts: visibleFailedHosts.map((host) => host.environmentLabel).join(", "),
-              })}
-            </AppText>
-          ) : null}
-
-          {activeSwarms.length > 0 ? (
-            activeSwarms.map((swarm) => (
-              <SwarmBoardCard
-                key={`${swarm.environmentId ?? ""}:${swarm.swarmId}`}
-                swarm={swarm}
-                showHost={showHostMeta}
-                matchedThread={matchSwarmThreadTarget(
-                  swarm.conversationId,
-                  threads,
-                  swarm.environmentId,
-                )}
-                nowMs={effectiveNowMs}
-                surface={surface}
-                onOpenDetail={(target) =>
-                  setSelectedSwarmKey(`${target.environmentId ?? ""}:${target.swarmId}`)
-                }
-                onOpenThread={openThread}
-              />
-            ))
-          ) : visibleFailedHosts.length === 0 ? (
-            <View
-              style={[
-                surface.cardStyle,
-                {
-                  marginHorizontal: BOARD_HORIZONTAL_INSET,
-                  paddingHorizontal: 20,
-                  paddingVertical: 28,
-                  alignItems: "center",
-                  gap: 8,
-                },
-              ]}
-            >
-              <SymbolView name="person.2" size={24} tintColor={tokens.t3} />
-              <AppText
-                style={{
-                  fontSize: 15,
-                  lineHeight: 20,
-                  fontWeight: "600",
-                  color: tokens.t1,
-                  includeFontPadding: false,
-                }}
-              >
-                {emptySwarmTitle}
-              </AppText>
-              <AppText
-                style={{
-                  fontSize: 13,
-                  lineHeight: 18,
-                  color: tokens.t3,
-                  textAlign: "center",
-                  includeFontPadding: false,
-                }}
-              >
-                {emptySwarmDetail}
-              </AppText>
-            </View>
-          ) : null}
-
-          {completedSwarms.length > 0 ? (
-            <View style={{ marginTop: 10 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: historyExpanded }}
-                accessibilityLabel={gt("Past collaborations ({count})", {
-                  count: completedSwarms.length,
-                })}
-                onPress={() => {
-                  triggerLightSelectionHaptic();
-                  setHistoryExpanded((current) => !current);
-                }}
-                style={{
-                  minHeight: MIN_TOUCH_TARGET_HEIGHT,
-                  paddingHorizontal: BOARD_HORIZONTAL_INSET,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-                className="active:opacity-65"
-              >
-                <AppText
-                  style={{
-                    fontSize: 13,
-                    lineHeight: 18,
-                    fontWeight: "600",
-                    color: tokens.t2,
-                    includeFontPadding: false,
-                  }}
-                >
-                  {gt("Past collaborations ({count})", { count: completedSwarms.length })}
-                </AppText>
-                <SymbolView
-                  name={historyExpanded ? "chevron.down" : "chevron.right"}
-                  size={11}
-                  tintColor={tokens.t3}
-                />
-              </Pressable>
-
-              {historyExpanded
-                ? completedSwarms.map((swarm) => (
-                    <SwarmBoardCard
-                      key={`${swarm.environmentId ?? ""}:${swarm.swarmId}`}
-                      swarm={swarm}
-                      showHost={showHostMeta}
-                      matchedThread={matchSwarmThreadTarget(
-                        swarm.conversationId,
-                        threads,
-                        swarm.environmentId,
-                      )}
-                      nowMs={effectiveNowMs}
-                      surface={surface}
-                      onOpenDetail={(target) =>
-                        setSelectedSwarmKey(`${target.environmentId ?? ""}:${target.swarmId}`)
-                      }
-                      onOpenThread={openThread}
-                    />
-                  ))
-                : null}
-            </View>
-          ) : null}
-        </NativeScrollView>
+        <BoardTaskLists
+          bottomPadding={bottomPadding}
+          effectiveNowMs={effectiveNowMs}
+          surface={surface}
+          segment={segment}
+          segmentOptions={segmentOptions}
+          hostOptions={hostOptions}
+          handleSelectSegment={handleSelectSegment}
+          showHostMeta={showHostMeta}
+          openThread={openThread}
+          swipeEnabled={swipeEnabled}
+          scrollGateHandlers={scrollGateHandlers}
+          overviewBoard={overviewBoard}
+          treesBoard={treesBoard}
+          treesItems={treesItems}
+          listExtraData={listExtraData}
+          taskRefreshing={taskRefreshing}
+          handleTaskRefresh={handleTaskRefresh}
+          overviewScreenState={overviewScreenState}
+          treesScreenState={treesScreenState}
+          lastSyncLabel={lastSyncLabel}
+          kpiTiles={kpiTiles}
+          overviewFilters={overviewFilters}
+          treesFilters={treesFilters}
+          handleSelectOverviewBucket={handleSelectOverviewBucket}
+          bannerEnvironmentId={bannerEnvironmentId}
+          themeAppearance={themeAppearance}
+          screenVisible={screenVisible}
+          setOverviewFilters={setOverviewFilters}
+          setTreesFilters={setTreesFilters}
+          setFilterSheetOpen={setFilterSheetOpen}
+          environmentLabelById={environmentLabelById}
+          activeProjectNameByKey={activeProjectNameByKey}
+          handlePairHost={handlePairHost}
+          onlineEnvironmentIds={onlineEnvironmentIds}
+          serverConfigs={serverConfigs}
+          fullSwipeWidth={fullSwipeWidth}
+          expandedErrorKeySet={expandedErrorKeySet}
+          expandedTreeKeySet={expandedTreeKeySet}
+          handleToggleErrorDetail={handleToggleErrorDetail}
+          handleToggleExpandChildren={handleToggleExpandChildren}
+          threadActions={threadActions}
+          treesHasFilter={treesHasFilter}
+        />
       )}
 
       <BoardFilterSheet

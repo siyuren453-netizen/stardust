@@ -13,6 +13,11 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
   useNavigation: () => ({ dispatch: vi.fn(), navigate: vi.fn() }),
 }));
+vi.mock("gt-react-native", () => ({
+  msg: (message: string) => message,
+  useGT: () => (message: string) => message,
+  useMessages: () => (message: string) => message,
+}));
 vi.mock("react-native", () => ({
   Keyboard: { dismiss: vi.fn() },
   Platform: { OS: "ios" },
@@ -341,6 +346,9 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       NodePath.resolve(import.meta.dirname, "../../components/ui/WorkspaceAppBar.android.tsx"),
       "utf8",
     );
+    const listSources = ["BoardTaskLists.tsx", "BoardCollaborationList.tsx"].map((file) =>
+      NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, file), "utf8"),
+    );
     const components = [
       "BoardFilterControls.tsx",
       "BoardKpiGrid.tsx",
@@ -348,7 +356,13 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       "BoardStatusCards.tsx",
       "SwarmBoardCard.tsx",
     ].map((file) => NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, file), "utf8"));
-    const combinedBoardSource = [screenSource, cardSource, helpersSource, ...components].join("\n");
+    const combinedBoardSource = [
+      screenSource,
+      cardSource,
+      helpersSource,
+      ...listSources,
+      ...components,
+    ].join("\n");
 
     // Zero continuous looping animations.
     expect(combinedBoardSource).not.toContain("withRepeat");
@@ -362,11 +376,14 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(screenSource).not.toContain('title: ""');
 
     // iOS scroll containers use NativeScrollView + automatic inset adjustment so the expanded AppBar search bar never covers BoardSegmentedControl.
-    expect(screenSource).toContain("<NativeScrollView");
-    expect(screenSource).toContain('contentInsetAdjustmentBehavior="automatic"');
-    expect(screenSource).not.toContain('contentInsetAdjustmentBehavior="never"');
-    expect(screenSource).not.toContain("iosTopContentInset");
-    expect(screenSource).not.toContain("headerTopPadding");
+    for (const source of listSources) {
+      expect(source).toContain('contentInsetAdjustmentBehavior="automatic"');
+      expect(source).not.toContain('contentInsetAdjustmentBehavior="never"');
+    }
+    expect(listSources[0]).toContain("renderScrollComponent={NativeScrollView}");
+    expect(listSources[1]).toContain("<NativeScrollView");
+    expect(combinedBoardSource).not.toContain("iosTopContentInset");
+    expect(combinedBoardSource).not.toContain("headerTopPadding");
 
     // Zero nonsense copy or redundant status filter pill bar.
     expect(combinedBoardSource).not.toContain("没有子任务");
