@@ -800,4 +800,30 @@ describe("subagentArchiveRoute", () => {
       await harness.dispose();
     }
   });
+
+  it("short-circuits recently modified directories during GET scan while still listing stale ones", async () => {
+    const stateDir = await makeTempDir("subagent-fast-skip-");
+    const archiveRoot = NodePath.join(stateDir, "subagent-archives");
+    const freshDir = NodePath.join(stateDir, "scratch", "fresh-nested");
+    const staleDir = NodePath.join(stateDir, "scratch", "stale-candidate");
+    await writeAgedFile(NodePath.join(freshDir, "sub", "deep.txt"), "recent", 1);
+    await writeAgedFile(NodePath.join(staleDir, "old.txt"), "expired", 12);
+    await ageTree(staleDir, 12);
+
+    const harness = makeHarness({
+      auth: "full",
+      scanRoots: [stateDir],
+      archiveRoot,
+    });
+    try {
+      const response = await harness.handler(
+        new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`),
+      );
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as SubagentArchivesResponse;
+      expect(payload.candidates.map((c) => c.name)).toEqual(["stale-candidate"]);
+    } finally {
+      await harness.dispose();
+    }
+  });
 });

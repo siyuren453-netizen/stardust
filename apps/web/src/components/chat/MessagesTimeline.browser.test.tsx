@@ -121,6 +121,19 @@ it("expands a work log with Enter and Space while keeping row actions independen
   expect(openChat).toHaveBeenCalledTimes(2);
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
 });
+
+it("keeps WorkLogRow icon wrapper overflow-visible so status lamp glow is not clipped to a square", async () => {
+  await using screen = await render(
+    <WorkLogRow
+      icon={<span data-testid="lamp-icon" className="fable-lamp-dot-sm" />}
+      label="Working"
+    />,
+  );
+  const lamp = screen.getByTestId("lamp-icon").element();
+  const slot = lamp.parentElement?.parentElement;
+  expect(slot).not.toBeNull();
+  expect(getComputedStyle(slot!).overflow).toBe("visible");
+});
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({

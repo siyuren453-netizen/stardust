@@ -387,7 +387,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   return (
     <div className="border-b border-border/50 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-center gap-2.5 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+      <div className="flex h-6 min-w-0 items-center gap-2.5 px-2.5 font-sans text-sm leading-relaxed text-muted-foreground tabular-nums">
         <span aria-hidden className={STATIC_LAMP_DOT_CLASS_NAME} />
         <span className="relative shrink-0 overflow-hidden whitespace-nowrap">{label}</span>
         {backgroundWorktreeSetup ? (
@@ -512,6 +512,7 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
+  fullWidth = false,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -520,13 +521,19 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
+  fullWidth?: boolean;
 }) {
   const isRunning = active && !failed;
   const uiText = useUiText();
   const visibleLabel =
     typeof label === "string" && mentionsInternalBrand(label) ? uiText("Activity details") : label;
   return (
-    <div className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
+    <div
+      className={cn(
+        "relative min-h-6 max-w-full min-w-0 overflow-visible rounded-md text-sm leading-relaxed",
+        fullWidth ? "w-full" : "w-fit",
+      )}
+    >
       <LiveActivityContent
         label={visibleLabel}
         iconName={iconName}
@@ -641,12 +648,55 @@ export function LiveWorkEntryTimelineRow({
     row.entry.itemType === "reasoning" ? sliceThoughtPreviewSource(row.entry.detail ?? label) : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
+  const liveActivity = (
+    <LiveActivityRow
+      label={
+        thoughtIsStatus ? (
+          row.active ? (
+            gt("Thinking")
+          ) : (
+            gt("Thought")
+          )
+        ) : row.entry.itemType === "reasoning" ? (
+          <ChatMarkdown
+            inline
+            text={mentionsInternalBrand(thoughtPreview) ? gt("Thought") : thoughtPreview}
+            cwd={ctx.markdownCwd}
+            parseRawHtml={false}
+            extensions={
+              row.active
+                ? thoughtPreviewMarkdown(gt("Thinking"))
+                : thoughtPreviewMarkdown(gt("Thought"))
+            }
+          />
+        ) : threadLabel ? (
+          <ThreadReadLabel
+            label={threadLabel}
+            environmentId={ctx.activeThreadEnvironmentId}
+            linked={false}
+          />
+        ) : noMatches ? (
+          <>
+            {label} <span className="text-xs text-muted-foreground">· {uiText("No matches")}</span>
+          </>
+        ) : (
+          label
+        )
+      }
+      iconName={workEntryIconName(row.entry)}
+      toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+      failed={failed}
+      active={row.active}
+      fullWidth={Boolean(thoughtLine)}
+    />
+  );
+
   return (
     <button
       type="button"
       className={cn(
         "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
+        thoughtLine ? "flex-col items-stretch" : "min-h-6 items-center",
       )}
       aria-label={
         failed
@@ -660,71 +710,36 @@ export function LiveWorkEntryTimelineRow({
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
       {thoughtLine ? (
-        <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
-          label={
-            <span className="line-clamp-4">
-              <ChatMarkdown
-                inline
-                text={thoughtLine}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt("Thought"))}
-              />
-            </span>
-          }
-          wrapLabel
-        />
-      ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              gt("Thinking")
-            ) : (
-              gt("Thought")
-            )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={mentionsInternalBrand(thoughtPreview) ? gt("Thought") : thoughtPreview}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt("Thinking"))
-                  : thoughtPreviewMarkdown(gt("Thought"))
-              }
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel
-              label={threadLabel}
-              environmentId={ctx.activeThreadEnvironmentId}
-              linked={false}
-            />
-          ) : noMatches ? (
-            <>
-              {label}{" "}
-              <span className="text-xs text-muted-foreground">· {uiText("No matches")}</span>
-            </>
-          ) : (
-            label
-          )
-        }
-        iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
-        failed={failed}
-        active={row.active}
-      />
+        <WorkLogList>
+          <WorkLogRow
+            icon={
+              <span className="flex size-4 items-center justify-center text-icon-muted">
+                <ToolActivityIconView
+                  icon={undefined}
+                  fallbackName="brain"
+                  className="block size-4 shrink-0 stroke-2"
+                  muted
+                />
+              </span>
+            }
+            label={
+              <span className="line-clamp-4">
+                <ChatMarkdown
+                  inline
+                  text={thoughtLine}
+                  cwd={ctx.markdownCwd}
+                  parseRawHtml={false}
+                  extensions={thoughtPreviewMarkdown(gt("Thought"))}
+                />
+              </span>
+            }
+            wrapLabel
+          />
+          {liveActivity}
+        </WorkLogList>
+      ) : (
+        liveActivity
+      )}
     </button>
   );
 }

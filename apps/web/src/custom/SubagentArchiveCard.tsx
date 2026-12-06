@@ -48,6 +48,7 @@ const ARCHIVES_ENDPOINT = "/api/custom/subagent-archives";
 const ARCHIVE_ACTION_ENDPOINT = "/api/custom/subagent-archives/archive";
 const RESTORE_ACTION_ENDPOINT = "/api/custom/subagent-archives/restore";
 const DELETE_ACTION_ENDPOINT = "/api/custom/subagent-archives/delete";
+const ARCHIVES_TIMEOUT_MS = 60_000;
 
 function formatArchiveDate(iso: string, locale: string): string {
   const parsed = Date.parse(iso);
@@ -75,6 +76,7 @@ async function fetchArchiveInventory(
     const response = await fetchWebCustomApi(ARCHIVES_ENDPOINT, {
       method: "GET",
       environmentId,
+      timeoutMs: ARCHIVES_TIMEOUT_MS,
       headers: { Accept: "application/json" },
       ...(signal !== undefined ? { signal } : {}),
     });
@@ -112,6 +114,7 @@ async function postArchiveJson(
     const response = await fetchWebCustomApi(endpoint, {
       method: "POST",
       environmentId,
+      timeoutMs: ARCHIVES_TIMEOUT_MS,
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",

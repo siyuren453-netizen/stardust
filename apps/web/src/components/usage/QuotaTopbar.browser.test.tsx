@@ -1499,4 +1499,58 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       }
     },
   );
+
+  it("keeps HUD popover footer actions on a single row and avoids hardcoded cobalt text on non-stardust themes", async () => {
+    using _theme = quotaTheme("ember");
+    document.documentElement.classList.add("dark");
+    await page.viewport(1440, 900);
+    const sixAccounts: readonly QuotaAccount[] = [
+      ...accounts,
+      { ...accounts[0]!, id: "claude-extra-1", alias: "2", limits: undefined },
+      { ...accounts[1]!, id: "codex-extra-1", alias: "2", limits: undefined },
+      { ...accounts[2]!, id: "gemini-extra-1", alias: "2", limits: undefined },
+    ];
+    try {
+      await using screen = await render(
+        <QuotaTopbarView
+          accounts={sixAccounts}
+          now={now}
+          preferences={{
+            ...DEFAULT_QUOTA_PREFERENCES,
+            pinsEdited: true,
+            pins: [accounts[0]!.id, accounts[1]!.id],
+          }}
+          onPreferences={noop}
+          onRefresh={noop}
+          onUsage={noop}
+        />,
+      );
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
+      const popup = await vi.waitFor(() => {
+        const node = document.querySelector<HTMLElement>("[data-liquid-quota-popup]");
+        expect(node?.hasAttribute("data-open")).toBe(true);
+        return node!;
+      });
+
+      const footerButtons = [...popup.querySelectorAll<HTMLButtonElement>("button")].filter((btn) =>
+        /Customize|All \d+ sources|Full usage|常显设置|全部 \d+ 个来源|完整用量/.test(
+          btn.textContent ?? "",
+        ),
+      );
+      expect(footerButtons.length).toBeGreaterThanOrEqual(3);
+      const firstTop = footerButtons[0]!.getBoundingClientRect().top;
+      for (const btn of footerButtons) {
+        expect(Math.abs(btn.getBoundingClientRect().top - firstTop)).toBeLessThanOrEqual(2);
+      }
+
+      const cobaltText = getComputedStyle(popup)
+        .getPropertyValue("--q-cobalt-text")
+        .trim()
+        .toLowerCase();
+      expect(cobaltText).not.toBe("#66b3ff");
+      expect(cobaltText).not.toBe("#005bb5");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
 });

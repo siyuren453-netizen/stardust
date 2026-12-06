@@ -107,6 +107,7 @@ describe("session data helpers", () => {
     const overview = await getSessionDataOverview(environmentId);
     expect(fetchWebCustomApi).toHaveBeenLastCalledWith("/api/custom/session-data/overview", {
       environmentId,
+      timeoutMs: 60_000,
       headers: { Accept: "application/json" },
     });
     expect(overview).toEqual({ ok: true, data: overviewPayload });
@@ -125,6 +126,7 @@ describe("session data helpers", () => {
     });
     expect(fetchWebCustomApi).toHaveBeenLastCalledWith("/api/custom/session-data/delete-threads", {
       environmentId,
+      timeoutMs: 60_000,
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ threadIds: ["t1", "t2"], includeSubagentsOnly: false }),
@@ -146,6 +148,7 @@ describe("session data helpers", () => {
       "/api/custom/session-data/compact-database",
       {
         environmentId,
+        timeoutMs: 60_000,
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({}),
@@ -168,6 +171,7 @@ describe("session data helpers", () => {
       "/api/custom/session-data/clean-provider-data",
       {
         environmentId,
+        timeoutMs: 60_000,
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ bucketIds: ["logs", "orphan-attachments"], olderThanDays: 14 }),

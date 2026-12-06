@@ -486,14 +486,23 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   border: 0;
   gap: 0;
 }
+[data-shell-folder-list][data-empty]::before {
+  content: none !important;
+  display: none !important;
+}
 [data-shell-folder-list]:not([data-empty])::before,
 [data-thread-item]:has([data-sidebar-parent^="folder:"])::before {
-  content: "";
+  content: "" !important;
   position: absolute;
   left: 18.5px;
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden;
+  pointer-events: none;
   background: var(--glimmer-line-strong);
 }
 [data-thread-item]:has([data-sidebar-parent^="folder:"]) {
@@ -506,7 +515,7 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   padding-inline-end: var(--shell-thread-inset-x);
 }
 [data-app-sidebar] [data-shell-thread] {
-  --row-background: var(--glimmer-bg);
+  --row-background: var(--sidebar, var(--glimmer-bg));
   display: grid;
   grid-template-columns: var(--shell-thread-mark-width) minmax(0, 1fr);
   column-gap: var(--shell-thread-column-gap);
@@ -522,7 +531,7 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   line-height: 18px;
 }
 [data-shell-thread]:hover {
-  --row-background: var(--glimmer-hover);
+  --row-background: var(--sidebar-row-hover, var(--glimmer-hover));
 }
 [data-app-sidebar] [data-shell-thread][data-selected] {
   --row-background: var(--glimmer-desk);

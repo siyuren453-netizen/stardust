@@ -261,7 +261,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -3252,6 +3253,9 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   font-size: calc(var(--font-size-sidebar) * 0.6875);
 }
 
+.messages-timeline-scroll {
+  font-family: var(--font-sans);
+}
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }

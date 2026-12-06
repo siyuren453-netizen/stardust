@@ -25,6 +25,8 @@ export interface DeleteSessionThreadsInput {
 
 type SessionDataResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false };
 
+const SESSION_DATA_TIMEOUT_MS = 60_000;
+
 async function fetchSessionData<T>(
   environmentId: EnvironmentId,
   action: string,
@@ -34,6 +36,7 @@ async function fetchSessionData<T>(
   try {
     const response = await fetchWebCustomApi(`/api/custom/session-data/${action}`, {
       environmentId,
+      timeoutMs: SESSION_DATA_TIMEOUT_MS,
       ...(options?.signal === undefined ? {} : { signal: options.signal }),
       ...(options?.body === undefined
         ? { headers: { Accept: "application/json" } }

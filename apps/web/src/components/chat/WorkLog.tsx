@@ -40,7 +40,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex min-w-0 flex-col overflow-clip rounded-lg border border-border [&>div+div]:border-t [&>div+div]:border-border">
+      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-lg border border-border [&>div+div]:border-t [&>div+div]:border-border">
         {children}
       </div>
     </GroupedRows>
@@ -69,7 +69,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel }: RowContent) {
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
         {icon ? (
           <span className="relative w-6 shrink-0 leading-0">
-            <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
+            <span className="inline-block size-6 overflow-visible align-[calc(0.5cap_-_0.75rem)]">
               <span className="flex size-full items-center justify-center">{icon}</span>
             </span>
           </span>

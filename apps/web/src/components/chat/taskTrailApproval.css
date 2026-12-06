@@ -124,9 +124,10 @@
   border-radius: 9999px;
   background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
   box-shadow:
-    0 0 0 3px var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
-    0 0 9px 1px
-      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.42), rgba(255, 255, 255, 0.58)));
+    0 0 0 2.5px
+      var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
+    0 0 7px 0.5px
+      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.4), rgba(255, 255, 255, 0.5)));
 }
 
 .fable-lamp-dot-sm {
@@ -137,10 +138,9 @@
   border-radius: 9999px;
   background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
   box-shadow:
-    0 0 0 2.5px
-      var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
-    0 0 8px 1px
-      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.42), rgba(255, 255, 255, 0.58)));
+    0 0 0 2px var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
+    0 0 6px 0.5px
+      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.4), rgba(255, 255, 255, 0.5)));
 }
 
 .fable-lamp-text {

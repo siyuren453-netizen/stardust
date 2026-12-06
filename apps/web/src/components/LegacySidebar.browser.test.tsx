@@ -189,4 +189,44 @@ describe("LegacySidebar empty project row alignment", () => {
       expect(getComputedStyle(filledFolderList!, "::before").content).toBe('""');
     },
   );
+
+  it("keeps the folder guide line 1px wide even when a custom theme styles :has(>li[data-thread-item])::before", async () => {
+    const style = document.createElement("style");
+    style.textContent =
+      ':has(>li[data-thread-item])::before { content: "Recents"; display: block; padding: 12px 14px 4px; }';
+    document.head.append(style);
+    try {
+      await using screen = await render(
+        <CommandDialog open={false}>
+          <SidebarProvider
+            data-glimmer-shell=""
+            style={{ "--sidebar-width": "260px" } as React.CSSProperties}
+          >
+            <Sidebar side="left" collapsible="none" data-app-sidebar="">
+              <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+            </Sidebar>
+          </SidebarProvider>
+        </CommandDialog>,
+      );
+
+      const filledProjectButton = screen.getByRole("button", { name: /^stardust/ });
+      await expect.element(filledProjectButton).toBeVisible();
+      if (filledProjectButton.element().getAttribute("aria-expanded") !== "true") {
+        await userEvent.click(filledProjectButton);
+      }
+
+      const threadTitle = screen.getByTestId("thread-title-thread-1");
+      await expect.element(threadTitle).toBeVisible();
+      const filledFolderList = threadTitle
+        .element()
+        .closest<HTMLElement>("[data-shell-folder-list]")!;
+      const beforeStyle = getComputedStyle(filledFolderList, "::before");
+      expect(beforeStyle.content).toBe('""');
+      expect(Number.parseFloat(beforeStyle.width)).toBeLessThanOrEqual(1.5);
+      expect(Number.parseFloat(beforeStyle.paddingLeft)).toBe(0);
+      expect(Number.parseFloat(beforeStyle.paddingRight)).toBe(0);
+    } finally {
+      style.remove();
+    }
+  });
 });

@@ -112,6 +112,8 @@ interface RequestOptions {
   readonly fetchImpl?: typeof fetch | undefined;
 }
 
+const SESSION_DATA_TIMEOUT_MS = 60_000;
+
 async function requestSessionData<A>(
   connection: CustomServerConnection,
   action: "overview" | "delete-threads" | "compact-database" | "clean-provider-data",
@@ -125,6 +127,7 @@ async function requestSessionData<A>(
     method: input === undefined ? "GET" : "POST",
     includeJsonContentType: input !== undefined,
     body: input === undefined ? undefined : JSON.stringify(input),
+    timeoutMs: SESSION_DATA_TIMEOUT_MS,
     fetchImpl: options?.fetchImpl,
     signal: options?.signal,
   });
@@ -248,6 +251,7 @@ export async function fetchSubagentArchives(
     connection,
     pathname: SUBAGENT_ARCHIVES_API_PATH,
     method: "GET",
+    timeoutMs: SESSION_DATA_TIMEOUT_MS,
     fetchImpl: options?.fetchImpl,
     signal: options?.signal,
   });
@@ -275,6 +279,7 @@ export async function archiveSubagentCandidate(
     method: "POST",
     includeJsonContentType: true,
     body: JSON.stringify({ candidateId }),
+    timeoutMs: SESSION_DATA_TIMEOUT_MS,
     fetchImpl: options?.fetchImpl,
     signal: options?.signal,
   });
@@ -295,6 +300,7 @@ export async function restoreSubagentArchive(
     method: "POST",
     includeJsonContentType: true,
     body: JSON.stringify({ archiveId }),
+    timeoutMs: SESSION_DATA_TIMEOUT_MS,
     fetchImpl: options?.fetchImpl,
     signal: options?.signal,
   });
@@ -315,6 +321,7 @@ export async function deleteSubagentArchive(
     method: "POST",
     includeJsonContentType: true,
     body: JSON.stringify({ archiveId }),
+    timeoutMs: SESSION_DATA_TIMEOUT_MS,
     fetchImpl: options?.fetchImpl,
     signal: options?.signal,
   });
