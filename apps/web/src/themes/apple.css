@@ -2,7 +2,7 @@
 html:root[data-theme-id="apple"] {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "SF Pro Text", "PingFang SC", "Segoe UI",
-    system-ui, sans-serif;
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --surface-grain: none;
   --radius: 0.75rem;
   --control-radius: 0.5rem;

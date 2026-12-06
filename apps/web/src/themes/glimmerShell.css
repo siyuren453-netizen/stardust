@@ -95,7 +95,8 @@ html:root:is(
 .shell-secondary-heading,
 .shell-status-bar {
   font-family:
-    "Segoe UI Variable Text", "Segoe UI", -apple-system, "Microsoft YaHei UI", sans-serif;
+    "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", sans-serif;
   color: var(--glimmer-t1);
 }
 .shell-brand {

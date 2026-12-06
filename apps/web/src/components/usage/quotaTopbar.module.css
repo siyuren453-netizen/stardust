@@ -2,6 +2,7 @@
 
 /* Theme-adaptive defaults so non-Glimmer themes (Ink/Pine/Graphite/Classic Chat) inherit their own palette. */
 .quota-topbar-host,
+.quota-topbar,
 .quota-sidebar-card,
 :global([data-liquid-quota-popup]),
 :global([data-sidebar-quota-popup]) {
@@ -32,6 +33,7 @@
 }
 
 :global(html.dark) .quota-topbar-host,
+:global(html.dark) .quota-topbar,
 :global(html.dark) .quota-sidebar-card,
 :global(html.dark [data-liquid-quota-popup]),
 :global(html.dark [data-sidebar-quota-popup]) {
@@ -53,6 +55,7 @@
 
 /* Glimmer B-Cobalt palette scoped strictly to [data-theme-id="stardust"]. */
 :global(html:root[data-theme-id="stardust"]) .quota-topbar-host,
+:global(html:root[data-theme-id="stardust"]) .quota-topbar,
 :global(html:root[data-theme-id="stardust"]) .quota-sidebar-card,
 :global(html:root[data-theme-id="stardust"] [data-liquid-quota-popup]),
 :global(html:root[data-theme-id="stardust"] [data-sidebar-quota-popup]) {
@@ -82,6 +85,7 @@
 }
 
 :global(html:root[data-theme-id="stardust"].dark) .quota-topbar-host,
+:global(html:root[data-theme-id="stardust"].dark) .quota-topbar,
 :global(html:root[data-theme-id="stardust"].dark) .quota-sidebar-card,
 :global(html:root[data-theme-id="stardust"].dark [data-liquid-quota-popup]),
 :global(html:root[data-theme-id="stardust"].dark [data-sidebar-quota-popup]) {
@@ -203,11 +207,11 @@
   height: 13px;
   flex-shrink: 0;
   display: inline-block;
-  --qs-ring-color: var(--q-cobalt);
+  --qs-ring-color: var(--q-healthy-bar);
 }
 
 .qs-ring[data-driver="claudeAgent"] {
-  --qs-ring-color: var(--q-cobalt);
+  --qs-ring-color: var(--q-healthy-bar);
 }
 
 .qs-ring[data-driver="codex"] {
@@ -215,7 +219,7 @@
 }
 
 .qs-ring[data-driver="antigravity"] {
-  --qs-ring-color: var(--q-cobalt);
+  --qs-ring-color: var(--q-healthy-bar);
 }
 
 .qs-ring[data-tone="warning"] {
@@ -272,6 +276,9 @@
     -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
     system-ui,
     sans-serif
   );
@@ -467,6 +474,9 @@
     -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
     system-ui,
     sans-serif
   );
@@ -554,7 +564,15 @@
 }
 
 .qh-sub-window-pct {
-  font-family: var(--glimmer-font-num, "SF Pro Rounded", "SF Pro Text", sans-serif);
+  font-family: var(
+    --glimmer-font-num,
+    "SF Pro Rounded",
+    "SF Pro Text",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif
+  );
   font-weight: 600;
   text-align: right;
   color: var(--q-ink-2);
@@ -622,7 +640,15 @@
 }
 
 .qh-bal {
-  font-family: var(--glimmer-font-num, "SF Pro Rounded", "SF Pro Text", sans-serif);
+  font-family: var(
+    --glimmer-font-num,
+    "SF Pro Rounded",
+    "SF Pro Text",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif
+  );
   font-size: 11.5px;
   font-weight: 600;
   color: var(--q-cobalt-text);
@@ -780,7 +806,15 @@
 }
 
 .quota-summary-pct {
-  font-family: var(--glimmer-font-num, "SF Pro Rounded", "SF Pro Text", sans-serif);
+  font-family: var(
+    --glimmer-font-num,
+    "SF Pro Rounded",
+    "SF Pro Text",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif
+  );
   font-weight: 600;
   text-align: right;
   color: var(--q-ink-1);

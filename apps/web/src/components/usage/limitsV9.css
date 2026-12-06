@@ -11,7 +11,7 @@
   --spring-flip: ease-out;
 
   --ac: var(--primary);
-  --ac-text: #005bb5;
+  --ac-text: color-mix(in srgb, var(--ac) 88%, var(--fg));
   --ac-soft: color-mix(in srgb, var(--ac) 11%, transparent);
   --ac-glow: color-mix(in srgb, var(--ac) 24%, transparent);
 
@@ -36,12 +36,12 @@
   --warn-bg: rgba(154, 67, 6, 0.13);
   --bad: var(--glimmer-bad, #b91c1c);
   --bad-bg: rgba(185, 28, 28, 0.12);
-  --blue: var(--glimmer-lamp-text, #0066cc);
+  --blue: var(--glimmer-lamp-text, var(--ac));
   --violet: #6d4cd4;
   --violet-bg: rgba(109, 76, 212, 0.12);
   --v9-red: #b91c1c;
   --v9-green: #15803d;
-  --v9-blue: #0066cc;
+  --v9-blue: var(--ac);
   --v9-amber: #9a4306;
   --v9-on-ac: var(--primary-foreground, #ffffff);
 
@@ -52,6 +52,19 @@
     0 4px 12px rgba(0, 0, 0, 0.05);
   --shadow-elevated: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 12px 30px -6px rgba(0, 0, 0, 0.13);
 
+  font-family: var(
+    --font-sans,
+    "Inter Variable",
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Display",
+    "SF Pro Text",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif
+  );
   font-size: 13px;
   line-height: 1.5;
   color: var(--fg);
@@ -70,7 +83,7 @@
     --fill-hover: color-mix(in srgb, var(--foreground, #ffffff) 14.5%, transparent);
     --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
     --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #1c1c1e));
-    --ac-text: #66b3ff;
+    --ac-text: color-mix(in srgb, var(--ac) 88%, var(--fg));
     --ok: var(--glimmer-ok, #34d399);
     --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, 0.16);
@@ -78,12 +91,12 @@
     --warn-bg: rgba(251, 191, 36, 0.18);
     --bad: var(--glimmer-bad, #f97066);
     --bad-bg: rgba(249, 112, 102, 0.16);
-    --blue: var(--glimmer-lamp-text, #3b9eff);
+    --blue: var(--glimmer-lamp-text, var(--ac));
     --violet: #a78bfa;
     --violet-bg: rgba(167, 139, 250, 0.16);
     --v9-red: #f97066;
     --v9-green: #34d399;
-    --v9-blue: #3b9eff;
+    --v9-blue: var(--ac);
     --v9-amber: #fbbf24;
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
     --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.65);
@@ -103,6 +116,7 @@ html:root[data-theme-id="stardust"] [data-lv9-root] {
   --warn: #9a4306;
   --bad: #b91c1c;
   --blue: #005bb5;
+  --v9-blue: #0066cc;
 }
 
 html:root[data-theme-id="stardust"].dark [data-lv9-root] {
@@ -117,6 +131,7 @@ html:root[data-theme-id="stardust"].dark [data-lv9-root] {
   --warn: #fbbf24;
   --bad: #f97066;
   --blue: #66b3ff;
+  --v9-blue: #3b9eff;
 }
 
 /* V9 base resets, zero specificity so they never beat a rule below. */

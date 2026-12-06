@@ -17,6 +17,8 @@
     "SF Pro Text",
     "PingFang SC",
     "Hiragino Sans GB",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
     sans-serif
   );
   --mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
@@ -26,7 +28,7 @@
   --ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
 
   --ac: var(--primary);
-  --ac-text: #005bb5;
+  --ac-text: color-mix(in srgb, var(--ac) 88%, var(--fg));
   --ac-2: color-mix(in srgb, var(--ac) 74%, var(--surface));
   --ac-3: color-mix(in srgb, var(--ac) 48%, var(--surface));
   --ac-4: color-mix(in srgb, var(--ac) 24%, var(--surface));
@@ -71,7 +73,7 @@
   --warn-bg: rgba(154, 67, 6, 0.13);
   --bad: var(--glimmer-bad, #b91c1c);
   --bad-bg: rgba(185, 28, 28, 0.12);
-  --blue: var(--glimmer-lamp-text, #0066cc);
+  --blue: var(--glimmer-lamp-text, var(--ac));
   --blue-bg: color-mix(in srgb, var(--blue) 12%, transparent);
   --violet: #6d4cd4;
   --violet-bg: rgba(109, 76, 212, 0.12);
@@ -116,7 +118,7 @@
     --tok-output-dot: #2a2f3a;
     --tok-output-stroke: #f0f3f8;
 
-    --ac-text: #66b3ff;
+    --ac-text: color-mix(in srgb, var(--ac) 88%, var(--fg));
     --ok: var(--glimmer-ok, #34d399);
     --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, 0.16);
@@ -124,7 +126,7 @@
     --warn-bg: rgba(251, 191, 36, 0.18);
     --bad: var(--glimmer-bad, #f97066);
     --bad-bg: rgba(249, 112, 102, 0.16);
-    --blue: var(--glimmer-lamp-text, #3b9eff);
+    --blue: var(--glimmer-lamp-text, var(--ac));
     --blue-bg: color-mix(in srgb, var(--blue) 18%, transparent);
     --violet: #a78bfa;
     --violet-bg: rgba(167, 139, 250, 0.16);

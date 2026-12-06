@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { applyThemeCss } from "./themeCss";
+import { appendCjkFallbackToFontStack, applyThemeCss } from "./themeCss";
 
 it("applies theme CSS and drops every rule that would load a remote file", () => {
   const probe = document.createElement("div");
@@ -88,4 +88,64 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
 
   applyThemeCss(undefined);
   expect(getComputedStyle(probe).color).not.toBe("rgb(1, 2, 3)");
+});
+
+it("appends CJK sans fallbacks to third-party theme font stacks without touching monospace or explicit CJK fonts", () => {
+  const probe = document.createElement("div");
+  probe.dataset.themeFontProbe = "";
+  const serifProbe = document.createElement("div");
+  serifProbe.dataset.themeSerifProbe = "";
+  const monoProbe = document.createElement("code");
+  monoProbe.dataset.themeMonoProbe = "";
+  const explicitCjkProbe = document.createElement("div");
+  explicitCjkProbe.dataset.themeCjkProbe = "";
+  document.body.append(probe, serifProbe, monoProbe, explicitCjkProbe);
+  using _probes = {
+    [Symbol.dispose]: () => {
+      probe.remove();
+      serifProbe.remove();
+      monoProbe.remove();
+      explicitCjkProbe.remove();
+    },
+  };
+  using _css = { [Symbol.dispose]: () => applyThemeCss(undefined) };
+
+  applyThemeCss(`
+    :root {
+      --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", Consolas, monospace;
+    }
+    [data-theme-font-probe] { font-family: "Styrene B", -apple-system, "Segoe UI", system-ui, sans-serif; }
+    [data-theme-serif-probe] { font-family: ui-serif, Georgia, "Times New Roman", serif; }
+    [data-theme-mono-probe] { font-family: "JetBrains Mono", monospace; }
+    [data-theme-cjk-probe] { font-family: "Inter", "Noto Sans SC", sans-serif; }
+  `);
+
+  const rootSans = getComputedStyle(document.documentElement).getPropertyValue("--font-sans");
+  expect(rootSans).toContain('"Plus Jakarta Sans"');
+  expect(rootSans).toContain('"Microsoft YaHei UI"');
+  expect(rootSans.indexOf('"Microsoft YaHei UI"')).toBeLessThan(rootSans.indexOf("system-ui"));
+
+  const rootMono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono");
+  expect(rootMono).not.toContain("Microsoft YaHei");
+
+  const sansFont = getComputedStyle(probe).fontFamily;
+  expect(sansFont).toContain("Styrene B");
+  expect(sansFont).toContain("Microsoft YaHei UI");
+  expect(sansFont.indexOf("Styrene B")).toBeLessThan(sansFont.indexOf("Microsoft YaHei UI"));
+
+  const serifFont = getComputedStyle(serifProbe).fontFamily;
+  expect(serifFont).toContain("Georgia");
+  expect(serifFont).toContain("Microsoft YaHei UI");
+  expect(serifFont.indexOf("Microsoft YaHei UI")).toBeLessThan(serifFont.indexOf("ui-serif"));
+
+  expect(getComputedStyle(monoProbe).fontFamily).not.toContain("Microsoft YaHei");
+  expect(getComputedStyle(explicitCjkProbe).fontFamily).not.toContain("Microsoft YaHei");
+
+  expect(appendCjkFallbackToFontStack("system-ui, sans-serif")).toBe(
+    'system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+  );
+  expect(appendCjkFallbackToFontStack("var(--font-sans)")).toBeNull();
+  expect(appendCjkFallbackToFontStack("inherit")).toBeNull();
+  expect(appendCjkFallbackToFontStack("14px")).toBeNull();
 });

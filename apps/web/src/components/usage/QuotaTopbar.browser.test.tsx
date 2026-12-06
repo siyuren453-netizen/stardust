@@ -1549,6 +1549,14 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         .toLowerCase();
       expect(cobaltText).not.toBe("#66b3ff");
       expect(cobaltText).not.toBe("#005bb5");
+
+      const claudeRing = screen.container.querySelector<SVGSVGElement>(
+        '[data-quota-capsule-trigger] svg[data-driver="claudeAgent"]',
+      );
+      expect(claudeRing).not.toBeNull();
+      const ringColor = getComputedStyle(claudeRing!).getPropertyValue("--qs-ring-color").trim();
+      const healthyColor = getComputedStyle(popup).getPropertyValue("--q-ok").trim();
+      expect(ringColor).toBe(healthyColor);
     } finally {
       document.documentElement.classList.remove("dark");
     }

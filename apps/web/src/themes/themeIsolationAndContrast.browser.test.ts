@@ -83,6 +83,15 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     expect(stardustLightRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#8b8d94");
     expect(getComputedStyle(lv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
     expect(getComputedStyle(ctv9).getPropertyValue("--ac").trim().toLowerCase()).toBe("#2563eb");
+    expect(getComputedStyle(lv9).getPropertyValue("--ac-text").trim().toLowerCase()).toBe(
+      "#005bb5",
+    );
+    expect(getComputedStyle(ctv9).getPropertyValue("--ac-text").trim().toLowerCase()).toBe(
+      "#005bb5",
+    );
+    expect(getComputedStyle(lv9).getPropertyValue("--v9-blue").trim().toLowerCase()).toBe(
+      "#0066cc",
+    );
 
     applyThemeMode("stardust", "dark");
     const stardustDarkRoot = getComputedStyle(root);
@@ -100,19 +109,41 @@ describe("cross-theme isolation, AA tokens, and responsive usage layout", () => 
     );
     expect(stardustDarkRoot.getPropertyValue("--glimmer-t3").trim().toLowerCase()).toBe("#9699a0");
     expect(stardustDarkRoot.getPropertyValue("--glimmer-t4").trim().toLowerCase()).toBe("#5d6068");
+    expect(getComputedStyle(lv9).getPropertyValue("--ac-text").trim().toLowerCase()).toBe(
+      "#66b3ff",
+    );
+    expect(getComputedStyle(ctv9).getPropertyValue("--ac-text").trim().toLowerCase()).toBe(
+      "#66b3ff",
+    );
+    expect(getComputedStyle(lv9).getPropertyValue("--v9-blue").trim().toLowerCase()).toBe(
+      "#3b9eff",
+    );
 
-    for (const themeId of ["ink", "pine", "graphite"] as const) {
+    for (const themeId of ["ink", "pine", "graphite", "grove", "t3-chat"] as const) {
       for (const appearance of ["light", "dark"] as const) {
         applyThemeMode(themeId, appearance);
         const rootPrimary = getComputedStyle(root).getPropertyValue("--primary").trim();
-        const lv9Ac = getComputedStyle(lv9).getPropertyValue("--ac").trim();
-        const ctv9Ac = getComputedStyle(ctv9).getPropertyValue("--ac").trim();
+        const lv9Style = getComputedStyle(lv9);
+        const ctv9Style = getComputedStyle(ctv9);
+        const lv9Ac = lv9Style.getPropertyValue("--ac").trim();
+        const ctv9Ac = ctv9Style.getPropertyValue("--ac").trim();
+        const lv9AcText = lv9Style.getPropertyValue("--ac-text").trim().toLowerCase();
+        const ctv9AcText = ctv9Style.getPropertyValue("--ac-text").trim().toLowerCase();
+        const lv9Blue = lv9Style.getPropertyValue("--v9-blue").trim().toLowerCase();
         expect(lv9Ac).toBe(rootPrimary);
         expect(ctv9Ac).toBe(rootPrimary);
         expect(lv9Ac.toLowerCase()).not.toBe("#2563eb");
         expect(lv9Ac.toLowerCase()).not.toBe("#6ea2ff");
         expect(lv9Ac.toLowerCase()).not.toBe("#ff5a1f");
         expect(ctv9Ac.toLowerCase()).not.toBe("#ff5a1f");
+        expect(lv9AcText).not.toBe("#005bb5");
+        expect(lv9AcText).not.toBe("#66b3ff");
+        expect(ctv9AcText).not.toBe("#005bb5");
+        expect(ctv9AcText).not.toBe("#66b3ff");
+        expect(lv9Blue).not.toBe("#0066cc");
+        expect(lv9Blue).not.toBe("#3b9eff");
+        expect(lv9Style.fontFamily).toContain("Microsoft YaHei");
+        expect(ctv9Style.fontFamily).toContain("Microsoft YaHei");
       }
     }
   });
