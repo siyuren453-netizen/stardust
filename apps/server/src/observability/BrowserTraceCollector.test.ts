@@ -189,3 +189,45 @@ it.effect("keeps browser failures, interruptions, events and all records in diag
     assert.deepEqual(written, records);
   }),
 );
+
+it.effect(
+  "drops fast silent successful browser spans below minSuccessDurationMs while preserving slow and error spans",
+  () =>
+    Effect.gen(function* () {
+      const fastOk = browserRecord("web.backgroundActivity.report", "1".repeat(16), 5_000_000n);
+      const slowOk = browserRecord("EnvironmentRpc.request", "2".repeat(16), 250_000_000n);
+      const failed = { ...fastOk, spanId: "3".repeat(16), status: { code: "2" } };
+      const httpErr = {
+        ...fastOk,
+        spanId: "4".repeat(16),
+        attributes: { "http.response.status_code": 502 },
+      };
+      const interrupted = {
+        ...fastOk,
+        spanId: "5".repeat(16),
+        attributes: { "effect.fiber.interrupted": true },
+      };
+      const withEvent = {
+        ...fastOk,
+        spanId: "6".repeat(16),
+        events: [{ name: "diagnostic", timeUnixNano: String(start), attributes: {} }],
+      };
+      const written: Array<TraceRecord> = [];
+      const sink: TraceSink = {
+        filePath: "unused",
+        push: (record) => written.push(record),
+        flush: Effect.void,
+        flushSync: () => {},
+        close: () => Effect.void,
+      };
+      yield* BrowserTraceCollector.make(sink, true, 200).record([
+        fastOk,
+        slowOk,
+        failed,
+        httpErr,
+        interrupted,
+        withEvent,
+      ]);
+      assert.deepEqual(written, [slowOk, failed, httpErr, interrupted, withEvent]);
+    }),
+);

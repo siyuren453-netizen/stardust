@@ -68,6 +68,9 @@ export const layer = Layer.unwrap(
         const sampleRoutineSpans =
           config.traceTimingEnabled &&
           LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
+        const minSuccessDurationMs = sampleRoutineSpans
+          ? SharedObservability.DEFAULT_FAST_SUCCESS_SPAN_DROP_MS
+          : 0;
         const tracer = yield* makeLocalFileTracer({
           filePath: config.serverTracePath,
           maxBytes: config.traceMaxBytes,
@@ -75,6 +78,7 @@ export const layer = Layer.unwrap(
           batchWindowMs: config.traceBatchWindowMs,
           sink,
           sampleRoutineSpans,
+          minSuccessDurationMs,
           ...(delegate ? { delegate } : {}),
         });
 
@@ -85,7 +89,7 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          BrowserTraceCollector.layer(sink, sampleRoutineSpans),
+          BrowserTraceCollector.layer(sink, sampleRoutineSpans, minSuccessDurationMs),
         );
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher), Layer.provideMerge(layerSerialization));

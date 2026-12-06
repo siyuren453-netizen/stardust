@@ -19,14 +19,33 @@ const routineSpanNames = new Set([
 
 const successfulStatusCodes = new Set(["0", "1", "STATUS_CODE_UNSET", "STATUS_CODE_OK"]);
 
+function isSuccessfulOtlpSpan(record: OtlpTraceRecord): boolean {
+  const httpStatus = record.attributes["http.response.status_code"];
+  const isHttpError = typeof httpStatus === "number" && httpStatus >= 400;
+  return (
+    // Effect's OTLP exporter leaves the status unset for interruptions.
+    record.attributes["effect.fiber.interrupted"] !== true &&
+    !isHttpError &&
+    !record.status?.message &&
+    successfulStatusCodes.has(record.status?.code ?? "0")
+  );
+}
+
 function isDroppableRoutine(record: OtlpTraceRecord): boolean {
   return (
     routineSpanNames.has(record.name) &&
-    // Effect's OTLP exporter leaves the status unset for interruptions.
-    record.attributes["effect.fiber.interrupted"] !== true &&
-    !record.status?.message &&
-    successfulStatusCodes.has(record.status?.code ?? "0") &&
+    isSuccessfulOtlpSpan(record) &&
     shouldDropFastRoutineSpan(record.spanId, record.durationMs, record.events.length)
+  );
+}
+
+function isDroppableFastSuccess(record: OtlpTraceRecord, minSuccessDurationMs: number): boolean {
+  return (
+    minSuccessDurationMs > 0 &&
+    record.events.length === 0 &&
+    record.durationMs >= 0 &&
+    record.durationMs < minSuccessDurationMs &&
+    isSuccessfulOtlpSpan(record)
   );
 }
 
@@ -40,12 +59,17 @@ export class BrowserTraceCollector extends Context.Service<
 export const make = (
   sink: TraceSink,
   sampleRoutineSpans: boolean,
+  minSuccessDurationMs = 0,
 ): BrowserTraceCollector["Service"] =>
   BrowserTraceCollector.of({
     record: Effect.fn("BrowserTraceCollector.record")(function (records) {
       return Effect.sync(() => {
         for (const record of records) {
-          if (sampleRoutineSpans && record.type === "otlp-span" && isDroppableRoutine(record)) {
+          if (
+            record.type === "otlp-span" &&
+            ((sampleRoutineSpans && isDroppableRoutine(record)) ||
+              isDroppableFastSuccess(record, minSuccessDurationMs))
+          ) {
             continue;
           }
           sink.push(record);
@@ -54,5 +78,5 @@ export const make = (
     }),
   });
 
-export const layer = (sink: TraceSink, sampleRoutineSpans: boolean) =>
-  Layer.succeed(BrowserTraceCollector, make(sink, sampleRoutineSpans));
+export const layer = (sink: TraceSink, sampleRoutineSpans: boolean, minSuccessDurationMs = 0) =>
+  Layer.succeed(BrowserTraceCollector, make(sink, sampleRoutineSpans, minSuccessDurationMs));

@@ -184,6 +184,7 @@ export interface TraceSink {
 
 export interface LocalFileTracerOptions extends TraceSinkOptions {
   readonly sampleRoutineSpans?: boolean;
+  readonly minSuccessDurationMs?: number;
   readonly delegate?: Tracer.Tracer;
   readonly sink?: TraceSink;
 }
@@ -639,6 +640,7 @@ function redactExitCredentials(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unk
 
 const BACKGROUND_ATTRIBUTE = "t3.trace.background";
 export const backgroundSpan = { [BACKGROUND_ATTRIBUTE]: true } as const;
+export const DEFAULT_FAST_SUCCESS_SPAN_DROP_MS = 200;
 const SLOW_BACKGROUND_SPAN_NANOS = 200_000_000n;
 
 const ROUTINE_ATTRIBUTE = "t3.trace.routine";
@@ -683,6 +685,7 @@ class LocalFileSpan implements Tracer.Span {
   events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]>;
   private readonly delegate: Tracer.Span;
   private readonly sampleRoutineSpans: boolean;
+  private readonly minSuccessDurationNanos: bigint;
   private readonly push: (record: EffectTraceRecord) => void;
 
   constructor(
@@ -690,9 +693,12 @@ class LocalFileSpan implements Tracer.Span {
     delegate: Tracer.Span,
     push: (record: EffectTraceRecord) => void,
     sampleRoutineSpans: boolean,
+    minSuccessDurationMs: number,
   ) {
     this.delegate = delegate;
     this.sampleRoutineSpans = sampleRoutineSpans;
+    this.minSuccessDurationNanos =
+      minSuccessDurationMs > 0 ? BigInt(Math.round(minSuccessDurationMs)) * 1_000_000n : 0n;
     this.push = push;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
@@ -721,14 +727,25 @@ class LocalFileSpan implements Tracer.Span {
     };
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
+    const durationNanos = endTime - this.status.startTime;
     const dropBackground =
       this.attributes.get(BACKGROUND_ATTRIBUTE) === true &&
       ExitRuntime.isSuccess(traceExit) &&
       this.events.length === 0 &&
-      endTime - this.status.startTime < SLOW_BACKGROUND_SPAN_NANOS;
+      durationNanos < SLOW_BACKGROUND_SPAN_NANOS;
+    const httpStatus = this.attributes.get("http.response.status_code");
+    const isHttpError = typeof httpStatus === "number" && httpStatus >= 400;
+    const dropFastSuccess =
+      this.minSuccessDurationNanos > 0n &&
+      ExitRuntime.isSuccess(traceExit) &&
+      !isHttpError &&
+      this.events.length === 0 &&
+      durationNanos >= 0n &&
+      durationNanos < this.minSuccessDurationNanos;
     if (
       this.sampled &&
       !dropBackground &&
+      !dropFastSuccess &&
       !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))
     ) {
       this.push(spanToTraceRecord(this));
@@ -793,6 +810,7 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
         delegate.span(spanOptions),
         sink.push,
         options.sampleRoutineSpans === true,
+        options.minSuccessDurationMs ?? 0,
       );
     },
     ...(delegate.context ? { context: delegate.context } : {}),

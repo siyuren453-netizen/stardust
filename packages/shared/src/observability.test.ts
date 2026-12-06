@@ -236,6 +236,59 @@ describe("observability", () => {
   );
 
   it.effect(
+    "drops fast silent successful spans below minSuccessDurationMs while keeping slow, failed, interrupted, event and HTTP error spans",
+    () =>
+      Effect.gen(function* () {
+        const names: Array<string> = [];
+        const tracer = yield* makeLocalFileTracer({
+          filePath: "unused",
+          maxBytes: 1024,
+          maxFiles: 1,
+          batchWindowMs: 1000,
+          minSuccessDurationMs: 200,
+          sink: {
+            filePath: "unused",
+            push: (r) => names.push(r.name),
+            flush: Effect.void,
+            flushSync: () => {},
+            close: () => Effect.void,
+          },
+        });
+        for (const name of [
+          "fast-ok",
+          "fast-http-ok",
+          "fast-http-err",
+          "slow-ok",
+          "fast-failed",
+          "fast-interrupted",
+          "fast-event",
+        ]) {
+          const span = yield* Effect.makeSpan(name).pipe(
+            Effect.provideService(Tracer.Tracer, tracer),
+          );
+          if (name === "fast-http-ok") span.attribute("http.response.status_code", 200);
+          if (name === "fast-http-err") span.attribute("http.response.status_code", 500);
+          if (name === "fast-event") span.event("diagnostic", span.status.startTime);
+          span.end(
+            span.status.startTime + (name === "slow-ok" ? 200_000_000n : 50_000_000n),
+            name === "fast-failed"
+              ? Exit.fail("boom")
+              : name === "fast-interrupted"
+                ? Exit.interrupt()
+                : Exit.void,
+          );
+        }
+        assert.deepEqual(names, [
+          "fast-http-err",
+          "slow-ok",
+          "fast-failed",
+          "fast-interrupted",
+          "fast-event",
+        ]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "preserves successful results without retaining them in sampled or unsampled spans",
     () =>
       Effect.gen(function* () {
