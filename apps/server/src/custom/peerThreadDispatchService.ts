@@ -4,10 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import { CommandId, MessageId, ThreadId, type OrchestrationV2Run } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -16,10 +14,50 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 
+import {
+  MAX_SUMMARY_CHARS,
+  PeerThreadDispatchConflictError,
+  PeerThreadDispatchCycleError,
+  PeerThreadDispatchDepthExceededError,
+  PeerThreadDispatchStorageError,
+  PeerThreadDispatchValidationError,
+  PeerThreadWakeDeliveryError,
+  makePeerDispatchState,
+  mapSqlError,
+  readOptionalTrimmed,
+  toRoundRecord,
+  toTaskRecord,
+  truncateText,
+  type ActiveEdgeRow,
+  type ActivePeerWaitStatus,
+  type CancelThreadDispatchesResult,
+  type CompletePeerRoundInput,
+  type CompletePeerRoundResult,
+  type MakePeerThreadDispatchServiceOptions,
+  type PeerDispatchWaitsSnapshot,
+  type PeerThreadDispatchInput,
+  type PeerThreadDispatchResult,
+  type PeerThreadWakeDeliverer,
+  type PeerThreadWakePayload,
+  type RecoverPendingWakesResult,
+  type RoundRow,
+  type TaskRow,
+  type UnwatchPeerTaskResult,
+} from "./peerThreadDispatchState.ts";
+import { makePeerDispatchWakes } from "./peerThreadDispatchWakes.ts";
+
+export {
+  PeerThreadDispatchConflictError,
+  PeerThreadDispatchCycleError,
+  PeerThreadDispatchDepthExceededError,
+  PeerThreadDispatchStorageError,
+  PeerThreadDispatchValidationError,
+  PeerThreadWakeDeliveryError,
+  type ActivePeerWait,
+  type PeerThreadWakePayload,
+} from "./peerThreadDispatchState.ts";
+
 export const MAX_CHAIN_DEPTH = 5;
-const MAX_SUMMARY_CHARS = 120;
-const MAX_RESULT_SUMMARY_CHARS = 4_000;
-const MAX_ERROR_CHARS = 500;
 const peerTerminalMessages: Partial<Record<OrchestrationV2Run["status"], string>> = {
   completed: "目标会话已完成。",
   failed: "目标会话执行失败。",
@@ -27,342 +65,6 @@ const peerTerminalMessages: Partial<Record<OrchestrationV2Run["status"], string>
   interrupted: "目标会话已中断。",
   rolled_back: "目标会话已回退。",
 };
-
-export class PeerThreadDispatchValidationError extends Schema.TaggedError<PeerThreadDispatchValidationError>()(
-  "PeerThreadDispatchValidationError",
-  {
-    field: Schema.String,
-    reason: Schema.String,
-  },
-) {
-  override get message(): string {
-    return this.reason;
-  }
-}
-
-export class PeerThreadDispatchCycleError extends Schema.TaggedError<PeerThreadDispatchCycleError>()(
-  "PeerThreadDispatchCycleError",
-  {
-    sourceThreadId: Schema.String,
-    targetThreadId: Schema.String,
-    cyclePath: Schema.Array(Schema.String),
-  },
-) {
-  override get message(): string {
-    if (this.sourceThreadId === this.targetThreadId) {
-      return "检测到跨会话循环派单：源会话不能向自身派单。";
-    }
-    return `检测到跨会话循环派单（${this.cyclePath.join(" → ")}），已拦截以防止死循环。`;
-  }
-}
-
-export class PeerThreadDispatchDepthExceededError extends Schema.TaggedError<PeerThreadDispatchDepthExceededError>()(
-  "PeerThreadDispatchDepthExceededError",
-  {
-    depth: Schema.Number,
-    maxDepth: Schema.Number,
-  },
-) {
-  override get message(): string {
-    return `跨会话派单链深度已达上限（当前第 ${this.depth} 层，最大允许 ${this.maxDepth} 层），已拦截以防止死循环。`;
-  }
-}
-
-export class PeerThreadDispatchConflictError extends Schema.TaggedError<PeerThreadDispatchConflictError>()(
-  "PeerThreadDispatchConflictError",
-  {
-    taskId: Schema.String,
-    reason: Schema.Literals(["stop_fenced", "thread_mismatch"]),
-  },
-) {
-  override get message(): string {
-    return this.reason === "stop_fenced"
-      ? "该跨会话派单任务已被手动停止围栏，请新建任务重新派单。"
-      : "复用的任务编号与已有源会话或目标会话不匹配。";
-  }
-}
-
-export class PeerThreadDispatchStorageError extends Schema.TaggedError<PeerThreadDispatchStorageError>()(
-  "PeerThreadDispatchStorageError",
-  {
-    operation: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `跨会话派单数据读写失败（${this.operation}）。`;
-  }
-}
-
-export class PeerThreadWakeDeliveryError extends Schema.TaggedError<PeerThreadWakeDeliveryError>()(
-  "PeerThreadWakeDeliveryError",
-  {
-    wakeId: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `跨会话唤醒投递失败（${this.wakeId}）。`;
-  }
-}
-
-type ActivePeerWaitStatus = "dispatched" | "waiting" | "waking";
-
-export interface ActivePeerWait {
-  readonly taskId: string;
-  readonly roundId: string;
-  readonly sourceThreadId: string;
-  readonly sourceTitle: string;
-  readonly targetThreadId: string;
-  readonly targetTitle: string;
-  readonly status: ActivePeerWaitStatus;
-  readonly depth: number;
-  readonly maxDepth: number;
-  readonly summary: string;
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-}
-
-interface PeerDispatchWaitsSnapshot {
-  readonly waits: ReadonlyArray<ActivePeerWait>;
-  readonly serverNowMs: number;
-  readonly updatedAt: string;
-}
-
-type PeerTaskStatus = "active" | "completed" | "unwatched" | "cancelled";
-type PeerRoundStatus =
-  | "dispatched"
-  | "waiting"
-  | "waking"
-  | "completed"
-  | "cancelled"
-  | "discarded";
-type PeerWakeStatus = "pending" | "delivered" | "cancelled";
-
-interface PeerThreadTaskRecord {
-  readonly taskId: string;
-  readonly sourceThreadId: string;
-  readonly sourceTitle: string;
-  readonly targetThreadId: string;
-  readonly targetTitle: string;
-  readonly status: PeerTaskStatus;
-  readonly activeRoundId: string | null;
-  readonly roundCount: number;
-  readonly depth: number;
-  readonly maxDepth: number;
-  readonly stopFenced: boolean;
-  readonly stopFencedAtMs: number | null;
-  readonly stopFenceReason: string | null;
-  readonly summary: string;
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-}
-
-interface PeerThreadRoundRecord {
-  readonly roundId: string;
-  readonly taskId: string;
-  readonly roundIndex: number;
-  readonly fingerprint: string | null;
-  readonly prompt: string;
-  readonly summary: string;
-  readonly targetRunId: string | null;
-  readonly status: PeerRoundStatus;
-  readonly depth: number;
-  readonly resultSummary: string | null;
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-  readonly completedAtMs: number | null;
-}
-
-export interface PeerThreadWakePayload {
-  readonly wakeId: string;
-  readonly taskId: string;
-  readonly roundId: string;
-  readonly sourceThreadId: string;
-  readonly sourceTitle: string;
-  readonly targetThreadId: string;
-  readonly targetTitle: string;
-  readonly targetRunId: string | null;
-  readonly resultSummary: string;
-  readonly depth: number;
-  readonly maxDepth: number;
-  readonly createdAtMs: number;
-}
-
-interface PeerThreadWakeRecord {
-  readonly wakeId: string;
-  readonly taskId: string;
-  readonly roundId: string;
-  readonly sourceThreadId: string;
-  readonly targetThreadId: string;
-  readonly targetRunId: string | null;
-  readonly payload: PeerThreadWakePayload;
-  readonly status: PeerWakeStatus;
-  readonly attempts: number;
-  readonly lastError: string | null;
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-  readonly deliveredAtMs: number | null;
-}
-
-interface PeerThreadDispatchInput {
-  readonly taskId?: string | undefined;
-  readonly sourceThreadId: string;
-  readonly sourceTitle?: string | undefined;
-  readonly targetThreadId: string;
-  readonly targetTitle?: string | undefined;
-  readonly targetRunId?: string | undefined;
-  readonly prompt: string;
-  readonly fingerprint?: string | undefined;
-  readonly maxDepth?: number | undefined;
-}
-
-interface PeerThreadDispatchResult extends PeerDispatchWaitsSnapshot {
-  readonly task: PeerThreadTaskRecord;
-  readonly round: PeerThreadRoundRecord;
-  readonly deduplicated: boolean;
-}
-
-interface CompletePeerRoundInput {
-  readonly taskId: string;
-  readonly roundId: string;
-  readonly targetRunId?: string | null | undefined;
-  readonly resultSummary: string;
-  readonly redirected?: boolean | undefined;
-}
-
-type CompletePeerRoundRejectionReason =
-  | "task_not_found"
-  | "task_stop_fenced"
-  | "round_not_active"
-  | "target_run_mismatch"
-  | "redirected";
-
-interface CompletePeerRoundResult extends PeerDispatchWaitsSnapshot {
-  readonly accepted: boolean;
-  readonly reason?: CompletePeerRoundRejectionReason | undefined;
-  readonly wake?: PeerThreadWakeRecord | undefined;
-  readonly delivered: boolean;
-}
-
-interface UnwatchPeerTaskResult extends PeerDispatchWaitsSnapshot {
-  readonly removed: boolean;
-}
-
-interface CancelThreadDispatchesResult extends PeerDispatchWaitsSnapshot {
-  readonly cancelledTaskIds: ReadonlyArray<string>;
-  readonly cancelledCount: number;
-}
-
-interface RecoverPendingWakesResult {
-  readonly attempted: number;
-  readonly delivered: number;
-  readonly cancelled: number;
-  readonly failed: number;
-}
-
-type PeerThreadWakeDeliverer = (
-  payload: PeerThreadWakePayload,
-) => Effect.Effect<void, PeerThreadWakeDeliveryError>;
-
-interface MakePeerThreadDispatchServiceOptions {
-  readonly deliverWake?: PeerThreadWakeDeliverer | undefined;
-}
-
-const PeerWakePayloadSchema = Schema.fromJsonString(
-  Schema.Struct({
-    wakeId: Schema.String,
-    taskId: Schema.String,
-    roundId: Schema.String,
-    sourceThreadId: Schema.String,
-    sourceTitle: Schema.String,
-    targetThreadId: Schema.String,
-    targetTitle: Schema.String,
-    targetRunId: Schema.NullOr(Schema.String),
-    resultSummary: Schema.String,
-    depth: Schema.Number,
-    maxDepth: Schema.Number,
-    createdAtMs: Schema.Number,
-  }),
-);
-const encodeWakePayloadJson = Schema.encodeSync(PeerWakePayloadSchema);
-const decodeWakePayloadJson = Schema.decodeUnknownSync(PeerWakePayloadSchema);
-
-interface TaskRow {
-  readonly task_id: string;
-  readonly source_thread_id: string;
-  readonly source_title: string;
-  readonly target_thread_id: string;
-  readonly target_title: string;
-  readonly status: PeerTaskStatus;
-  readonly active_round_id: string | null;
-  readonly round_count: number;
-  readonly depth: number;
-  readonly max_depth: number;
-  readonly stop_fenced: number;
-  readonly stop_fenced_at_ms: number | null;
-  readonly stop_fence_reason: string | null;
-  readonly summary: string;
-  readonly created_at_ms: number;
-  readonly updated_at_ms: number;
-}
-
-interface RoundRow {
-  readonly round_id: string;
-  readonly task_id: string;
-  readonly round_index: number;
-  readonly fingerprint: string | null;
-  readonly prompt: string;
-  readonly summary: string;
-  readonly target_run_id: string | null;
-  readonly status: PeerRoundStatus;
-  readonly depth: number;
-  readonly result_summary: string | null;
-  readonly created_at_ms: number;
-  readonly updated_at_ms: number;
-  readonly completed_at_ms: number | null;
-}
-
-interface WakeRow {
-  readonly wake_id: string;
-  readonly task_id: string;
-  readonly round_id: string;
-  readonly source_thread_id: string;
-  readonly target_thread_id: string;
-  readonly target_run_id: string | null;
-  readonly payload_json: string;
-  readonly status: PeerWakeStatus;
-  readonly attempts: number;
-  readonly last_error: string | null;
-  readonly created_at_ms: number;
-  readonly updated_at_ms: number;
-  readonly delivered_at_ms: number | null;
-}
-
-interface ActiveEdgeRow {
-  readonly edge_id: string;
-  readonly task_id: string;
-  readonly round_id: string;
-  readonly source_thread_id: string;
-  readonly target_thread_id: string;
-}
-
-interface ActiveWaitRow {
-  readonly task_id: string;
-  readonly round_id: string;
-  readonly source_thread_id: string;
-  readonly source_title: string;
-  readonly target_thread_id: string;
-  readonly target_title: string;
-  readonly round_status: ActivePeerWaitStatus;
-  readonly round_depth: number;
-  readonly max_depth: number;
-  readonly task_summary: string;
-  readonly round_summary: string;
-  readonly round_created_at_ms: number;
-  readonly round_updated_at_ms: number;
-  readonly task_updated_at_ms: number;
-}
 
 export class PeerThreadDispatchService extends Context.Service<
   PeerThreadDispatchService,
@@ -409,103 +111,6 @@ export class PeerThreadDispatchService extends Context.Service<
     readonly subscribe: (listener: (snapshot: PeerDispatchWaitsSnapshot) => void) => () => void;
   }
 >()("t3/custom/peerThreadDispatchService") {}
-
-function formatIsoSafe(epochMs: number): string {
-  return DateTime.formatIso(DateTime.makeUnsafe(epochMs));
-}
-
-function readOptionalTrimmed(value: string | null | undefined): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function truncateText(text: string, maxChars: number): string {
-  const normalized = text.replace(/\s+/gu, " ").trim();
-  if (normalized.length <= maxChars) return normalized;
-  const codePoints = Array.from(normalized);
-  let output = "";
-  for (const cp of codePoints) {
-    if (output.length + cp.length > maxChars - 1) break;
-    output += cp;
-  }
-  return `${output}…`;
-}
-
-function toTaskRecord(row: TaskRow): PeerThreadTaskRecord {
-  return {
-    taskId: row.task_id,
-    sourceThreadId: row.source_thread_id,
-    sourceTitle: row.source_title,
-    targetThreadId: row.target_thread_id,
-    targetTitle: row.target_title,
-    status: row.status,
-    activeRoundId: row.active_round_id,
-    roundCount: row.round_count,
-    depth: row.depth,
-    maxDepth: row.max_depth,
-    stopFenced: row.stop_fenced === 1,
-    stopFencedAtMs: row.stop_fenced_at_ms,
-    stopFenceReason: row.stop_fence_reason,
-    summary: row.summary,
-    createdAtMs: row.created_at_ms,
-    updatedAtMs: row.updated_at_ms,
-  };
-}
-
-function toRoundRecord(row: RoundRow): PeerThreadRoundRecord {
-  return {
-    roundId: row.round_id,
-    taskId: row.task_id,
-    roundIndex: row.round_index,
-    fingerprint: row.fingerprint,
-    prompt: row.prompt,
-    summary: row.summary,
-    targetRunId: row.target_run_id,
-    status: row.status,
-    depth: row.depth,
-    resultSummary: row.result_summary,
-    createdAtMs: row.created_at_ms,
-    updatedAtMs: row.updated_at_ms,
-    completedAtMs: row.completed_at_ms,
-  };
-}
-
-function toWakeRecord(row: WakeRow): PeerThreadWakeRecord {
-  return {
-    wakeId: row.wake_id,
-    taskId: row.task_id,
-    roundId: row.round_id,
-    sourceThreadId: row.source_thread_id,
-    targetThreadId: row.target_thread_id,
-    targetRunId: row.target_run_id,
-    payload: decodeWakePayloadJson(row.payload_json),
-    status: row.status,
-    attempts: row.attempts,
-    lastError: row.last_error,
-    createdAtMs: row.created_at_ms,
-    updatedAtMs: row.updated_at_ms,
-    deliveredAtMs: row.delivered_at_ms,
-  };
-}
-
-function toActiveWait(row: ActiveWaitRow): ActivePeerWait {
-  const summary = truncateText(row.task_summary || row.round_summary, MAX_SUMMARY_CHARS);
-  return {
-    taskId: row.task_id,
-    roundId: row.round_id,
-    sourceThreadId: row.source_thread_id,
-    sourceTitle: row.source_title,
-    targetThreadId: row.target_thread_id,
-    targetTitle: row.target_title,
-    status: row.round_status,
-    depth: row.round_depth,
-    maxDepth: row.max_depth,
-    summary,
-    createdAtMs: row.round_created_at_ms,
-    updatedAtMs: Math.max(row.round_updated_at_ms, row.task_updated_at_ms),
-  };
-}
 
 function findDirectedPath(
   edges: ReadonlyArray<ActiveEdgeRow>,
@@ -602,10 +207,6 @@ function computeChainDepths(
   };
 }
 
-function mapSqlError(operation: string) {
-  return (cause: unknown) => new PeerThreadDispatchStorageError({ operation, cause });
-}
-
 function formatPeerWakeMessage(payload: PeerThreadWakePayload): string {
   const peerLabel = payload.targetTitle || payload.targetThreadId;
   return [
@@ -619,224 +220,10 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
 ): Effect.fn.Return<PeerThreadDispatchService["Service"], never, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const writeGate = yield* Semaphore.make(1);
-  const listeners = new Set<(snapshot: PeerDispatchWaitsSnapshot) => void>();
-  const inflightWakeIds = new Set<string>();
-  let wakeDeliverer: PeerThreadWakeDeliverer | null = options?.deliverWake ?? null;
-  let lastUpdatedAtMs = yield* Clock.currentTimeMillis;
-
-  const notifyListeners = (snapshot: PeerDispatchWaitsSnapshot) => {
-    if (listeners.size === 0) return;
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener(snapshot);
-      } catch {
-        // Subscriber failures must never affect peer dispatch transitions.
-      }
-    }
-  };
-
-  // Internal DB queries run inside service spans; keeping them untraced avoids noisy per-query spans.
-  const queryActiveWaitsSnapshot = Effect.fnUntraced(function* (nowMs: number) {
-    const rows = yield* sql<ActiveWaitRow>`
-      SELECT
-        t.task_id,
-        r.round_id,
-        t.source_thread_id,
-        t.source_title,
-        t.target_thread_id,
-        t.target_title,
-        r.status AS round_status,
-        r.depth AS round_depth,
-        t.max_depth,
-        t.summary AS task_summary,
-        r.summary AS round_summary,
-        r.created_at_ms AS round_created_at_ms,
-        r.updated_at_ms AS round_updated_at_ms,
-        t.updated_at_ms AS task_updated_at_ms
-      FROM peer_thread_tasks t
-      INNER JOIN peer_thread_task_rounds r ON r.round_id = t.active_round_id
-      WHERE t.stop_fenced = 0
-        AND t.active_round_id IS NOT NULL
-        AND r.status IN ('dispatched', 'waiting', 'waking')
-      ORDER BY t.updated_at_ms DESC, r.created_at_ms DESC
-    `.pipe(Effect.mapError(mapSqlError("queryActiveWaits")));
-    const waits = rows.map(toActiveWait);
-    const latestWaitUpdateMs = waits.reduce(
-      (maxMs, wait) => Math.max(maxMs, wait.updatedAtMs),
-      lastUpdatedAtMs,
-    );
-    const effectiveUpdatedAtMs = Math.max(latestWaitUpdateMs, nowMs);
-    return {
-      waits,
-      serverNowMs: nowMs,
-      updatedAt: formatIsoSafe(effectiveUpdatedAtMs),
-    } satisfies PeerDispatchWaitsSnapshot;
-  });
-
-  const deliverSingleWake = Effect.fn("PeerThreadDispatchService.deliverSingleWake")(function* (
-    wakeId: string,
-  ): Effect.fn.Return<
-    {
-      readonly outcome: "delivered" | "cancelled" | "failed" | "skipped";
-      readonly wake?: PeerThreadWakeRecord | undefined;
-    },
-    PeerThreadDispatchStorageError
-  > {
-    const claim = yield* writeGate.withPermits(1)(
-      Effect.gen(function* () {
-        if (inflightWakeIds.has(wakeId)) {
-          return { action: "skip" as const };
-        }
-        const nowMs = yield* Clock.currentTimeMillis;
-        const rows = yield* sql<
-          WakeRow & {
-            readonly task_stop_fenced: number;
-            readonly task_status: PeerTaskStatus;
-          }
-        >`
-          SELECT
-            w.*,
-            t.stop_fenced AS task_stop_fenced,
-            t.status AS task_status
-          FROM peer_thread_task_wakes w
-          INNER JOIN peer_thread_tasks t ON t.task_id = w.task_id
-          WHERE w.wake_id = ${wakeId}
-          LIMIT 1
-        `.pipe(Effect.mapError(mapSqlError("loadPendingWake")));
-        const row = rows[0];
-        if (row === undefined || row.status !== "pending") {
-          return { action: "skip" as const };
-        }
-        if (
-          row.task_stop_fenced === 1 ||
-          row.task_status === "unwatched" ||
-          row.task_status === "cancelled"
-        ) {
-          yield* sql`
-            UPDATE peer_thread_task_wakes
-            SET status = 'cancelled', updated_at_ms = ${nowMs}
-            WHERE wake_id = ${wakeId} AND status = 'pending'
-          `.pipe(Effect.mapError(mapSqlError("cancelFencedWake")));
-          lastUpdatedAtMs = nowMs;
-          const snapshot = yield* queryActiveWaitsSnapshot(nowMs);
-          return { action: "cancelled" as const, snapshot };
-        }
-        const deliverer = wakeDeliverer;
-        if (deliverer === null) {
-          return { action: "no_deliverer" as const, wake: toWakeRecord(row) };
-        }
-        inflightWakeIds.add(wakeId);
-        return { action: "deliver" as const, deliverer, wake: toWakeRecord(row) };
-      }),
-    );
-
-    if (claim.action === "skip") {
-      return { outcome: "skipped" };
-    }
-    if (claim.action === "cancelled") {
-      notifyListeners(claim.snapshot);
-      return { outcome: "cancelled" };
-    }
-    if (claim.action === "no_deliverer") {
-      return { outcome: "skipped", wake: claim.wake };
-    }
-
-    return yield* Effect.gen(function* () {
-      const deliveryExit = yield* Effect.exit(claim.deliverer(claim.wake.payload));
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (deliveryExit._tag === "Success") {
-        const finalized = yield* writeGate.withPermits(1)(
-          sql
-            .withTransaction(
-              Effect.gen(function* () {
-                yield* sql`
-                  UPDATE peer_thread_task_wakes
-                  SET status = 'delivered',
-                      attempts = attempts + 1,
-                      last_error = NULL,
-                      delivered_at_ms = ${nowMs},
-                      updated_at_ms = ${nowMs}
-                  WHERE wake_id = ${wakeId} AND status = 'pending'
-                `;
-                yield* sql`
-                  UPDATE peer_thread_task_rounds
-                  SET status = 'completed',
-                      completed_at_ms = ${nowMs},
-                      updated_at_ms = ${nowMs}
-                  WHERE round_id = ${claim.wake.roundId} AND status = 'waking'
-                `;
-                yield* sql`
-                  UPDATE peer_thread_tasks
-                  SET active_round_id = CASE
-                        WHEN active_round_id = ${claim.wake.roundId} THEN NULL
-                        ELSE active_round_id
-                      END,
-                      status = CASE
-                        WHEN stop_fenced = 0 AND active_round_id = ${claim.wake.roundId} THEN 'completed'
-                        ELSE status
-                      END,
-                      updated_at_ms = ${nowMs}
-                  WHERE task_id = ${claim.wake.taskId}
-                `;
-                yield* sql`
-                  UPDATE peer_thread_causal_edges
-                  SET active = 0, closed_at_ms = ${nowMs}
-                  WHERE round_id = ${claim.wake.roundId} AND active = 1
-                `;
-                const [updatedWakeRow] = yield* sql<WakeRow>`
-                  SELECT * FROM peer_thread_task_wakes WHERE wake_id = ${wakeId} LIMIT 1
-                `;
-                lastUpdatedAtMs = nowMs;
-                const snapshot = yield* queryActiveWaitsSnapshot(nowMs);
-                return {
-                  snapshot,
-                  wake: updatedWakeRow === undefined ? claim.wake : toWakeRecord(updatedWakeRow),
-                };
-              }),
-            )
-            .pipe(Effect.mapError(mapSqlError("markWakeDelivered"))),
-        );
-        notifyListeners(finalized.snapshot);
-        return { outcome: "delivered" as const, wake: finalized.wake };
-      }
-
-      const errorText = truncateText(String(deliveryExit.cause), MAX_ERROR_CHARS);
-      const updatedWake = yield* writeGate.withPermits(1)(
-        Effect.gen(function* () {
-          yield* sql`
-            UPDATE peer_thread_task_wakes
-            SET attempts = attempts + 1,
-                last_error = ${errorText},
-                updated_at_ms = ${nowMs}
-            WHERE wake_id = ${wakeId} AND status = 'pending'
-          `.pipe(Effect.mapError(mapSqlError("recordWakeFailure")));
-          const [row] = yield* sql<WakeRow>`
-            SELECT * FROM peer_thread_task_wakes WHERE wake_id = ${wakeId} LIMIT 1
-          `.pipe(Effect.mapError(mapSqlError("reloadFailedWake")));
-          return row === undefined ? claim.wake : toWakeRecord(row);
-        }),
-      );
-      return { outcome: "failed" as const, wake: updatedWake };
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          inflightWakeIds.delete(wakeId);
-        }),
-      ),
-    );
-  });
-
-  const deliverWakeWithBackoff = Effect.fn("PeerThreadDispatchService.deliverWakeWithBackoff")(
-    function* (wakeId: string) {
-      let result = yield* deliverSingleWake(wakeId);
-      for (const delay of [250, 1_000, 4_000]) {
-        if (result.outcome !== "failed") break;
-        yield* Effect.sleep(delay);
-        result = yield* deliverSingleWake(wakeId);
-      }
-      return result;
-    },
-  );
+  const state = makePeerDispatchState(sql, yield* Clock.currentTimeMillis);
+  const { notifyListeners, queryActiveWaitsSnapshot, recordUpdate, subscribe } = state;
+  const { completeRound, completeTargetRun, recoverPendingWakes, registerWakeDeliverer } =
+    makePeerDispatchWakes(sql, writeGate, state, options?.deliverWake ?? null);
 
   const listActiveWaits = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
@@ -1074,7 +461,7 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
                 cause: new Error("Failed to read back reserved peer dispatch task."),
               });
             }
-            lastUpdatedAtMs = nowMs;
+            recordUpdate(nowMs);
             const snapshot = yield* queryActiveWaitsSnapshot(nowMs);
             return {
               task: toTaskRecord(savedTask),
@@ -1108,171 +495,6 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
     };
   });
 
-  const completeRound = Effect.fn("PeerThreadDispatchService.completeRound")(function* (
-    input: CompletePeerRoundInput,
-  ): Effect.fn.Return<CompletePeerRoundResult, PeerThreadDispatchStorageError> {
-    const taskId = readOptionalTrimmed(input.taskId) ?? "";
-    const roundId = readOptionalTrimmed(input.roundId) ?? "";
-    const incomingTargetRunId = readOptionalTrimmed(input.targetRunId) ?? null;
-
-    const committed = yield* writeGate.withPermits(1)(
-      sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const nowMs = yield* Clock.currentTimeMillis;
-            const [task] = yield* sql<TaskRow>`
-              SELECT * FROM peer_thread_tasks WHERE task_id = ${taskId} LIMIT 1
-            `;
-            if (task === undefined) {
-              return {
-                accepted: false as const,
-                reason: "task_not_found" as const,
-                snapshot: yield* queryActiveWaitsSnapshot(nowMs),
-              };
-            }
-            if (
-              task.stop_fenced === 1 ||
-              task.status === "unwatched" ||
-              task.status === "cancelled"
-            ) {
-              return {
-                accepted: false as const,
-                reason: "task_stop_fenced" as const,
-                snapshot: yield* queryActiveWaitsSnapshot(nowMs),
-              };
-            }
-            if (input.redirected === true) {
-              return {
-                accepted: false as const,
-                reason: "redirected" as const,
-                snapshot: yield* queryActiveWaitsSnapshot(nowMs),
-              };
-            }
-            const [round] = yield* sql<RoundRow>`
-              SELECT * FROM peer_thread_task_rounds
-              WHERE task_id = ${taskId} AND round_id = ${roundId}
-              LIMIT 1
-            `;
-            if (
-              round === undefined ||
-              task.active_round_id !== roundId ||
-              (round.status !== "dispatched" && round.status !== "waiting")
-            ) {
-              return {
-                accepted: false as const,
-                reason: "round_not_active" as const,
-                snapshot: yield* queryActiveWaitsSnapshot(nowMs),
-              };
-            }
-            if (round.target_run_id !== null && round.target_run_id !== incomingTargetRunId) {
-              return {
-                accepted: false as const,
-                reason: "target_run_mismatch" as const,
-                snapshot: yield* queryActiveWaitsSnapshot(nowMs),
-              };
-            }
-
-            const resolvedTargetRunId = round.target_run_id ?? incomingTargetRunId;
-            const frozenResultSummary = truncateText(input.resultSummary, MAX_RESULT_SUMMARY_CHARS);
-            const waitSummary =
-              truncateText(input.resultSummary, MAX_SUMMARY_CHARS) || round.summary;
-            const wakeId = `pwake_${NodeCrypto.randomUUID()}`;
-            const payload: PeerThreadWakePayload = {
-              wakeId,
-              taskId: task.task_id,
-              roundId: round.round_id,
-              sourceThreadId: task.source_thread_id,
-              sourceTitle: task.source_title,
-              targetThreadId: task.target_thread_id,
-              targetTitle: task.target_title,
-              targetRunId: resolvedTargetRunId,
-              resultSummary: frozenResultSummary,
-              depth: round.depth,
-              maxDepth: task.max_depth,
-              createdAtMs: nowMs,
-            };
-            const payloadJson = encodeWakePayloadJson(payload);
-
-            yield* sql`
-              INSERT INTO peer_thread_task_wakes (
-                wake_id, task_id, round_id, source_thread_id, target_thread_id,
-                target_run_id, payload_json, status, attempts, last_error,
-                created_at_ms, updated_at_ms, delivered_at_ms
-              ) VALUES (
-                ${wakeId}, ${task.task_id}, ${round.round_id},
-                ${task.source_thread_id}, ${task.target_thread_id},
-                ${resolvedTargetRunId}, ${payloadJson}, 'pending', 0, NULL,
-                ${nowMs}, ${nowMs}, NULL
-              )
-            `;
-            yield* sql`
-              UPDATE peer_thread_task_rounds
-              SET status = 'waking',
-                  target_run_id = ${resolvedTargetRunId},
-                  result_summary = ${frozenResultSummary},
-                  updated_at_ms = ${nowMs}
-              WHERE round_id = ${round.round_id}
-            `;
-            yield* sql`
-              UPDATE peer_thread_tasks
-              SET summary = ${waitSummary},
-                  updated_at_ms = ${nowMs}
-              WHERE task_id = ${task.task_id}
-            `;
-
-            const [wakeRow] = yield* sql<WakeRow>`
-              SELECT * FROM peer_thread_task_wakes WHERE wake_id = ${wakeId} LIMIT 1
-            `;
-            lastUpdatedAtMs = nowMs;
-            const snapshot = yield* queryActiveWaitsSnapshot(nowMs);
-            return {
-              accepted: true as const,
-              wake:
-                wakeRow === undefined
-                  ? {
-                      wakeId,
-                      taskId: task.task_id,
-                      roundId: round.round_id,
-                      sourceThreadId: task.source_thread_id,
-                      targetThreadId: task.target_thread_id,
-                      targetRunId: resolvedTargetRunId,
-                      payload,
-                      status: "pending" as const,
-                      attempts: 0,
-                      lastError: null,
-                      createdAtMs: nowMs,
-                      updatedAtMs: nowMs,
-                      deliveredAtMs: null,
-                    }
-                  : toWakeRecord(wakeRow),
-              snapshot,
-            };
-          }),
-        )
-        .pipe(Effect.mapError(mapSqlError("completeRound"))),
-    );
-
-    if (!committed.accepted) {
-      return {
-        accepted: false,
-        reason: committed.reason,
-        delivered: false,
-        ...committed.snapshot,
-      };
-    }
-
-    notifyListeners(committed.snapshot);
-    const delivery = yield* deliverWakeWithBackoff(committed.wake.wakeId);
-    const nowMs = yield* Clock.currentTimeMillis;
-    const latestSnapshot = yield* queryActiveWaitsSnapshot(nowMs);
-    return {
-      accepted: true,
-      wake: delivery.wake ?? committed.wake,
-      delivered: delivery.outcome === "delivered",
-      ...latestSnapshot,
-    };
-  });
-
   const hasActiveWait = Effect.fn("PeerThreadDispatchService.hasActiveWait")(function* (
     threadId: string,
   ) {
@@ -1284,59 +506,6 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
     `.pipe(Effect.mapError(mapSqlError("hasActiveWait")));
     return rows.length > 0;
   });
-
-  const completeTargetRun = Effect.fn("PeerThreadDispatchService.completeTargetRun")(
-    function* (input: {
-      readonly threadId: ThreadId;
-      readonly runIds: ReadonlyArray<string>;
-      readonly resultSummary: string;
-    }) {
-      if (input.runIds.length === 0) return;
-      const rows = yield* sql<Pick<RoundRow, "task_id" | "round_id" | "target_run_id">>`
-      SELECT r.task_id, r.round_id, r.target_run_id
-      FROM peer_thread_task_rounds r
-      INNER JOIN peer_thread_tasks t ON t.active_round_id = r.round_id
-      WHERE t.target_thread_id = ${input.threadId} AND t.stop_fenced = 0
-        AND r.status IN ('dispatched', 'waiting')
-        AND r.target_run_id IN ${sql.in(input.runIds)}
-    `.pipe(Effect.mapError(mapSqlError("completeTargetRun")));
-      yield* Effect.forEach(
-        rows,
-        (row) =>
-          completeRound({
-            taskId: row.task_id,
-            roundId: row.round_id,
-            targetRunId: row.target_run_id,
-            resultSummary: input.resultSummary,
-          }),
-        { discard: true },
-      );
-    },
-  );
-
-  const recoverPendingWakes = Effect.gen(function* () {
-    const pendingRows = yield* sql<{ readonly wake_id: string }>`
-      SELECT wake_id FROM peer_thread_task_wakes
-      WHERE status = 'pending'
-      ORDER BY created_at_ms ASC
-    `.pipe(Effect.mapError(mapSqlError("listPendingWakes")));
-
-    let delivered = 0;
-    let cancelled = 0;
-    let failed = 0;
-    for (const row of pendingRows) {
-      const result = yield* deliverSingleWake(row.wake_id);
-      if (result.outcome === "delivered") delivered += 1;
-      else if (result.outcome === "cancelled") cancelled += 1;
-      else if (result.outcome === "failed") failed += 1;
-    }
-    return {
-      attempted: pendingRows.length,
-      delivered,
-      cancelled,
-      failed,
-    } satisfies RecoverPendingWakesResult;
-  }).pipe(Effect.withSpan("PeerThreadDispatchService.recoverPendingWakes"));
 
   const unwatch = Effect.fn("PeerThreadDispatchService.unwatch")(function* (
     rawTaskId: string,
@@ -1403,7 +572,7 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
               SET active = 0, closed_at_ms = ${nowMs}
               WHERE task_id = ${taskId} AND active = 1
             `;
-            lastUpdatedAtMs = nowMs;
+            recordUpdate(nowMs);
             return {
               removed: wasActive,
               changed: true,
@@ -1483,7 +652,7 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
                 WHERE task_id = ${taskId} AND active = 1
               `;
             }
-            lastUpdatedAtMs = nowMs;
+            recordUpdate(nowMs);
             return {
               cancelledTaskIds,
               snapshot: yield* queryActiveWaitsSnapshot(nowMs),
@@ -1503,18 +672,6 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
       ...result.snapshot,
     };
   });
-
-  const registerWakeDeliverer = (deliverer: PeerThreadWakeDeliverer | null) =>
-    Effect.sync(() => {
-      wakeDeliverer = deliverer;
-    });
-
-  const subscribe = (listener: (snapshot: PeerDispatchWaitsSnapshot) => void) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  };
 
   return PeerThreadDispatchService.of({
     listActiveWaits,
