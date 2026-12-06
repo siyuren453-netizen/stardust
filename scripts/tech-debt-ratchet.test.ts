@@ -4,6 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import { it } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Stream from "effect/Stream";
@@ -14,8 +16,18 @@ import baseline from "./tech-debt-ratchet-baseline.json" with { type: "json" };
 
 const SUPPRESSION = String.raw`(//|/\*|<!--|^[[:space:]]*\*)[[:space:]]*oxlint-disable(-next-line|-line)?([[:space:]]|$|\*/)`;
 const SOURCE = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/u;
+const CUSTOM_SOURCE = /\.tsx?$/u;
+const TEST_FILE = /\.(?:test|browser\.test)\.tsx?$/u;
 const SUPPRESSION_LIMIT = 1243;
 const ALLOWLIST_LIMIT = 101;
+const CUSTOM_MODULE_LINE_LIMIT = 1000;
+const CUSTOM_MODULE_DIRS = [
+  "apps/server/src/custom",
+  "apps/web/src/custom",
+  "apps/mobile/src/custom",
+  "apps/mobile/src/features/assistants",
+  "apps/mobile/src/features/board",
+] as const;
 
 it.live("keeps source lint debt within the existing limits", () =>
   Effect.gen(function* () {
@@ -100,5 +112,62 @@ it.live("keeps source lint debt within the existing limits", () =>
         "请直接修复问题而非新增 oxlint-disable 或放宽白名单。",
       ].join("\n"),
     ).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("keeps custom core modules within the line-count limit", () =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = path.resolve(import.meta.dirname, "..");
+    const ls = yield* spawner.spawn(
+      ChildProcess.make(
+        "git",
+        [
+          "-c",
+          "core.quotePath=false",
+          "ls-files",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "--",
+          ...CUSTOM_MODULE_DIRS,
+        ],
+        { cwd: root, stderr: "inherit" },
+      ),
+    );
+    const [output, exitCode] = yield* Effect.all(
+      [Stream.mkString(Stream.decodeText(ls.stdout)), ls.exitCode],
+      { concurrency: "unbounded" },
+    );
+    expect(exitCode, "Git 无法列出自研核心模块文件。").toBe(0);
+
+    const lineBaseline: Readonly<Record<string, number>> = baseline.customMaxLines;
+    const files = output
+      .split(/\r?\n/u)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0 && CUSTOM_SOURCE.test(entry) && !TEST_FILE.test(entry));
+
+    const violations: string[] = [];
+    for (const relativePath of files) {
+      const content = yield* fs.readFileString(path.join(root, relativePath));
+      const lines =
+        content.length === 0 ? 0 : content.replace(/\r?\n$/u, "").split(/\r?\n/u).length;
+      const limit = lineBaseline[relativePath] ?? CUSTOM_MODULE_LINE_LIMIT;
+      if (lines > limit) {
+        violations.push(`${relativePath} (${lines} 行 / 上限 ${limit} 行)`);
+      }
+    }
+
+    expect(
+      violations,
+      [
+        `自研目录新增或已拆分模块默认上限为 ${CUSTOM_MODULE_LINE_LIMIT} 行，存量超长文件只许减不许增。`,
+        "以下文件超出上限：",
+        ...violations,
+        "请按职责拆分成独立子模块，不要放宽 scripts/tech-debt-ratchet-baseline.json 的行数基线。",
+      ].join("\n"),
+    ).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
