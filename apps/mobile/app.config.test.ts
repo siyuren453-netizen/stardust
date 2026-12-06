@@ -1,6 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { ExpoConfig } from "expo/config";
+import { withPlugins, type ExportedConfig, type StaticPlugin } from "expo/config-plugins";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
@@ -353,21 +354,24 @@ it("uses Glimmer Chinese permission and widget copy under Glimmer builds while p
   ).toContain("微光");
   expect(
     Array.isArray(glimmerPicker)
-      ? (glimmerPicker[1] as { microphonePermission?: string }).microphonePermission
+      ? (glimmerPicker[1] as { photosPermission?: string; microphonePermission?: string })
       : undefined,
-  ).toContain("微光");
+  ).toMatchObject({
+    photosPermission: expect.stringContaining("微光"),
+    microphonePermission: expect.stringContaining("微光"),
+  });
   expect(
     Array.isArray(glimmerMediaLibrary)
       ? (glimmerMediaLibrary[1] as {
           photosPermission?: string;
-          savePhotosPermission?: boolean;
+          savePhotosPermission?: string;
           preventAutomaticLimitedAccessAlert?: boolean;
           granularPermissions?: string[];
         })
       : undefined,
   ).toMatchObject({
     photosPermission: expect.stringContaining("微光"),
-    savePhotosPermission: false,
+    savePhotosPermission: expect.stringContaining("微光"),
     preventAutomaticLimitedAccessAlert: true,
     granularPermissions: ["photo"],
   });
@@ -427,4 +431,59 @@ it("extracts native libraries so the arm64-only APK runs on x86_64 emulators", a
   const entry = findPluginEntry(config.plugins, "expo-build-properties");
   const options = Array.isArray(entry) ? entry[1] : undefined;
   expect(options?.android?.useLegacyPackaging).toBe(true);
+});
+
+it("keeps all required iOS Info.plist privacy descriptions after executing permission config plugins", async () => {
+  const config = await loadConfig({ APP_VARIANT: "production" });
+  const permissionPlugins: Array<string | StaticPlugin> = [];
+  for (const entry of config.plugins ?? []) {
+    const name = Array.isArray(entry) ? entry[0] : entry;
+    if (
+      name === "expo-audio" ||
+      name === "expo-camera" ||
+      name === "expo-image-picker" ||
+      name === "expo-media-library"
+    ) {
+      permissionPlugins.push(Array.isArray(entry) ? ([name, entry[1]] as StaticPlugin) : name);
+    }
+  }
+  const withMods: ExportedConfig = withPlugins(
+    { ...config, _internal: { projectRoot: import.meta.dirname } },
+    permissionPlugins,
+  );
+  const infoPlistMod = withMods.mods?.ios?.infoPlist;
+  expect(infoPlistMod).toBeDefined();
+  const resolved = await infoPlistMod!({
+    ...withMods,
+    modRequest: {
+      projectRoot: import.meta.dirname,
+      platformProjectRoot: NodePath.join(import.meta.dirname, "ios"),
+      modName: "infoPlist",
+      platform: "ios",
+      introspect: false,
+    },
+    modResults: { ...config.ios?.infoPlist },
+    modRawConfig: config,
+  });
+
+  // Never pass `false` for shared iOS privacy keys (photosPermission/savePhotosPermission/microphonePermission):
+  // Expo config-plugins run LIFO and `false` deletes the key set by another plugin, causing an immediate iOS TCC crash.
+  expect(
+    resolved.modResults.NSPhotoLibraryUsageDescription,
+    "Missing NSPhotoLibraryUsageDescription in resolved Info.plist — do not pass photosPermission: false in expo-image-picker or expo-media-library.",
+  ).toContain("微光");
+  expect(
+    resolved.modResults.NSPhotoLibraryAddUsageDescription,
+    "Missing NSPhotoLibraryAddUsageDescription in resolved Info.plist — do not pass savePhotosPermission: false in expo-media-library.",
+  ).toContain("微光");
+  expect(
+    resolved.modResults.NSCameraUsageDescription,
+    "Missing NSCameraUsageDescription in resolved Info.plist.",
+  ).toContain("微光");
+  expect(
+    resolved.modResults.NSMicrophoneUsageDescription,
+    "Missing NSMicrophoneUsageDescription in resolved Info.plist — do not pass microphonePermission: false in expo-camera.",
+  ).toContain("微光");
+  expect(resolved.modResults.NSLocalNetworkUsageDescription).toContain("微光");
+  expect(resolved.modResults.PHPhotoLibraryPreventAutomaticLimitedAccessAlert).toBe(true);
 });

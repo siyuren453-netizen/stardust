@@ -266,6 +266,16 @@ const androidVersionCode =
     ? parsedAndroidVersionCode
     : undefined;
 
+const photoLibraryPermission = isGlimmerBrand
+  ? "允许微光访问你的相册，以便在聊天时快速预览和选择最近照片。"
+  : "Allow T3 Code to access your photos so you can preview and attach recent photos.";
+const photoLibraryAddPermission = isGlimmerBrand
+  ? "允许微光将图片保存到你的相册。"
+  : "Allow T3 Code to save images to your photo library.";
+const microphonePermission = isGlimmerBrand
+  ? "允许微光使用你的麦克风进行语音输入。"
+  : "Allow T3 Code to use your microphone for voice input.";
+
 const config: ExpoConfig = {
   name: isGlimmerBrand ? "Glimmer" : variant.appName,
   slug: "t3-code",
@@ -309,9 +319,8 @@ const config: ExpoConfig = {
         : "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
-      NSPhotoLibraryAddUsageDescription: isGlimmerBrand
-        ? "允许微光将图片保存到你的相册。"
-        : "Allow T3 Code to save images to your photo library.",
+      NSPhotoLibraryUsageDescription: photoLibraryPermission,
+      NSPhotoLibraryAddUsageDescription: photoLibraryAddPermission,
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -420,9 +429,7 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: isGlimmerBrand
-          ? "允许微光使用你的麦克风进行语音输入。"
-          : "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission,
         recordAudioAndroid: true,
         enableBackgroundPlayback: false,
         enableBackgroundRecording: false,
@@ -434,7 +441,8 @@ const config: ExpoConfig = {
         cameraPermission: isGlimmerBrand
           ? "允许微光访问你的相机以扫描配对二维码。"
           : "Allow T3 Code to access your camera so you can scan pairing QR codes.",
-        microphonePermission: false,
+        // Keep the shared iOS prompt so LIFO config-plugin execution cannot delete NSMicrophoneUsageDescription.
+        microphonePermission,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
       },
@@ -442,20 +450,18 @@ const config: ExpoConfig = {
     [
       "expo-image-picker",
       {
-        photosPermission: false,
+        // Keep the shared iOS prompt so LIFO config-plugin execution cannot delete NSPhotoLibraryUsageDescription.
+        photosPermission: photoLibraryPermission,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: isGlimmerBrand
-          ? "允许微光使用你的麦克风进行语音输入。"
-          : "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission,
       },
     ],
     [
       "expo-media-library",
       {
-        photosPermission: isGlimmerBrand
-          ? "允许微光访问你的相册，以便在聊天时快速预览和选择最近照片。"
-          : "Allow T3 Code to access your photos so you can preview and attach recent photos.",
-        savePhotosPermission: false,
+        photosPermission: photoLibraryPermission,
+        // Keep the shared iOS prompt so expo-media-library does not delete NSPhotoLibraryAddUsageDescription.
+        savePhotosPermission: photoLibraryAddPermission,
         preventAutomaticLimitedAccessAlert: true,
         granularPermissions: ["photo"],
       },
