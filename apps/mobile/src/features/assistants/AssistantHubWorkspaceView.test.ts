@@ -43,8 +43,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
-  StyleSheet: { hairlineWidth: 0.5 },
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 0.5 },
   TextInput: () => null,
+  TurboModuleRegistry: { getEnforcing: () => null },
   useColorScheme: () => "light",
   View: () => null,
 }));
@@ -328,6 +329,10 @@ function makeRuntime(status: NonNullable<EnvironmentThreadShell["runtime"]>["sta
 function readAssistantWorkspaceSource() {
   return [
     "AssistantHubWorkspaceView.tsx",
+    "AssistantHubMenus.tsx",
+    "AssistantConversationComposer.tsx",
+    "AssistantConversationView.tsx",
+    "use-assistant-conversation.ts",
     "AssistantConversationSheet.tsx",
     "AssistantMessageAttachments.tsx",
     "assistantHubWorkspaceLogic.ts",
