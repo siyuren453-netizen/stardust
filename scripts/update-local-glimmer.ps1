@@ -67,24 +67,11 @@ New-Item -ItemType Directory -Path $LiveParent -Force | Out-Null
 $HasBackup = Test-Path -LiteralPath $LiveExe -PathType Leaf
 $OldVersion = if ($HasBackup) { (Get-Item -LiteralPath $LiveExe).VersionInfo.ProductVersion } else { 'unknown' }
 $Backup = Join-Path $LiveParent "win-unpacked.before-v$OldVersion"
-if ($HasBackup) {
-    if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -Recurse -Force }
-    # Windows can hold file handles for a few seconds after the app exits.
-    for ($Attempt = 1; ; $Attempt++) {
-        try { Move-Item -LiteralPath $Live -Destination $Backup; break }
-        catch {
-            if ($Attempt -ge 15) { throw '旧版文件还被占用，请确认微光已完全退出后重跑。' }
-            Start-Sleep -Seconds 2
-        }
-    }
+$SwapMode = Sync-GlimmerPortableDirectory -SourceDir $Next -TargetDir $Live -BackupDir $Backup -MoveRetries 10 -RetryDelaySeconds 1
+if (-not (Test-GlimmerPortableVersion $LiveExe $NewVersion)) {
+    throw "切换后的便携版版本与 $NewVersion 不符，请重新构建便携版。"
 }
-try {
-    Move-Item -LiteralPath $Next -Destination $Live
-} catch {
-    if ($HasBackup) { Move-Item -LiteralPath $Backup -Destination $Live }
-    throw
-}
-Write-Host "已切换到 $NewVersion，正在打开微光。"
+Write-Host "已切换到 $NewVersion（模式：$SwapMode），正在打开微光。"
 Start-Process -FilePath explorer.exe -ArgumentList ('"' + $LiveExe + '"')
 
 $ResolvedParent = (Resolve-Path -LiteralPath $LiveParent).Path.TrimEnd('\') + '\'

@@ -738,3 +738,55 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "immediate manual prune removes old projected terminal command_execution and reasoning events without waiting on the 24h mark while keeping recent events and stream head",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:immediate-prune");
+      const runId = RunId.make("run:immediate-prune");
+
+      yield* sink.write({
+        events: [{ ...threadCreated(makeThread(threadId, now), now), id: EventId.make("imm:t") }],
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+        ) VALUES (${runId}, ${threadId}, 1, 'codex', 'completed', ${nowIso}, ${nowIso}, '{}')
+      `;
+      const oldFrames = [
+        itemEvent(threadId, now, itemSpecs[0], 0, "imm:cmd:0"),
+        itemEvent(threadId, now, itemSpecs[0], 69, "imm:cmd:69"),
+        itemEvent(threadId, now, itemSpecs[1], 69, "imm:reason:69"),
+      ].map((event) =>
+        event.type === "turn-item.updated"
+          ? { ...event, payload: { ...event.payload, runId } }
+          : event,
+      );
+      yield* sink.write({ events: oldFrames });
+
+      // Move 25 hours forward, write a recent event (becomes stream head), and leave a fresh mark.
+      yield* TestClock.adjust("25 hours");
+      const later = yield* DateTime.now;
+      const recentEvent = itemEvent(threadId, later, itemSpecs[2], 69, "imm:recent:head");
+      yield* sink.write({
+        events: [
+          recentEvent.type === "turn-item.updated"
+            ? { ...recentEvent, payload: { ...recentEvent.payload, runId } }
+            : recentEvent,
+        ],
+      });
+
+      // Normal first pass only sets a fresh mark (0 deleted).
+      assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
+      // Manual immediate compaction prunes all 3 old projected frames (>24h) immediately.
+      const compacted = yield* maintenance.pruneEventStore(Effect.void, { immediate: true });
+      assert.equal(compacted.deletedEventCount, 3);
+      assert.deepEqual(yield* remainingEventIds(threadId), ["imm:t", "imm:recent:head"]);
+    }).pipe(Effect.provide(layerTest)),
+);

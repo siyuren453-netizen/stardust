@@ -29,6 +29,7 @@ import {
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
 import {
   bucketRoots,
   checkedStat,
@@ -887,8 +888,12 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     (yield* tryFs(() => safeFileSize(config.dbPath))) +
     (yield* tryFs(() => safeFileSize(`${config.dbPath}-wal`)));
 
-  const pruned = yield* projectionMaintenance.pruneEventStore();
+  const pruned = yield* projectionMaintenance.pruneEventStore(Effect.void, { immediate: true });
   const completedTurnItemDeleted = yield* pruneCompletedTurnItemHistory();
+  const trimmedArchivedItems = yield* trimArchivedToolOutput(
+    yield* Clock.currentTimeMillis,
+    Effect.void,
+  ).pipe(Effect.orElseSucceed(() => 0));
   const deletedEventCount = pruned.deletedEventCount + completedTurnItemDeleted;
 
   const [freelistBeforeRows, autoVacuumRows] = yield* Effect.all([
@@ -903,8 +908,10 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     const reclaimPage = sql`PRAGMA incremental_vacuum(1)`;
     while (freelistAfter > 0) {
       const previous = freelistAfter;
-      // The SQLite driver steps once per PRAGMA, so one transaction batches up to 64 pages.
-      yield* sql.withTransaction(Effect.repeat(reclaimPage, { times: Math.min(previous, 64) - 1 }));
+      // The SQLite driver steps once per PRAGMA, so one transaction batches up to 256 pages.
+      yield* sql.withTransaction(
+        Effect.repeat(reclaimPage, { times: Math.min(previous, 256) - 1 }),
+      );
       const rows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       freelistAfter = rows[0]?.freelist_count ?? previous;
       if (freelistAfter >= previous) break;
@@ -924,7 +931,7 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     afterBytes,
     freedBytes: Math.max(0, beforeBytes - afterBytes),
     deletedEventCount,
-    purgedRowCount: pruned.purgedRowCount,
+    purgedRowCount: pruned.purgedRowCount + trimmedArchivedItems,
     reclaimedPages: Math.max(0, freelistBefore - freelistAfter),
   };
 });

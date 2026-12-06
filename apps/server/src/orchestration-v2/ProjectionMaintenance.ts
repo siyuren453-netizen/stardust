@@ -28,7 +28,10 @@ export interface ProjectionMaintenanceV2Shape {
    * Deletes events the projections already cover once they are older than the retained history,
    * then purges any deleted thread that still holds conversation content.
    */
-  readonly pruneEventStore: (betweenPages?: Effect.Effect<void>) => Effect.Effect<
+  readonly pruneEventStore: (
+    betweenPages?: Effect.Effect<void>,
+    options?: { readonly immediate?: boolean },
+  ) => Effect.Effect<
     {
       readonly deletedEventCount: number;
       readonly deletedReceiptCount: number;
@@ -135,6 +138,23 @@ const completedTurnItem = (sql: SqlClient.SqlClient, cutoff: string) => sql`
       AND json_extract(final.payload_json, '$.id') = json_extract(event.payload_json, '$.id')
       AND json_extract(final.payload_json, '$.runId') = json_extract(event.payload_json, '$.runId')
       AND json_extract(final.payload_json, '$.status') IN ('completed', 'failed', 'cancelled', 'interrupted')
+  )
+`;
+
+const terminalCompletedTurnItem = (sql: SqlClient.SqlClient, cutoff: string) => sql`
+  json_extract(event.payload_json, '$.status') IN ('completed', 'failed', 'cancelled', 'interrupted')
+  AND EXISTS (
+    SELECT 1
+    FROM orchestration_v2_projection_turn_items AS item
+    JOIN orchestration_v2_projection_runs AS run
+      ON run.run_id = item.run_id AND run.thread_id = item.thread_id
+    WHERE item.thread_id = event.stream_id
+      AND item.turn_item_id = json_extract(event.payload_json, '$.id')
+      AND item.run_id = json_extract(event.payload_json, '$.runId')
+      AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+      AND item.updated_at <= ${cutoff}
+      AND run.status IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')
+      AND run.completed_at <= ${cutoff}
   )
 `;
 
@@ -295,7 +315,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN ${activeRunOwnsEvent(sql)} THEN 0
               WHEN event.event_type = 'turn-item.updated'
                 AND json_extract(event.payload_json, '$.type') IN ('command_execution', 'reasoning')
-                AND NOT (${completedTurnItem(sql, cutoff)} AND ${streamIsProjected(sql)}) THEN 0
+                AND NOT (
+                  (${completedTurnItem(sql, cutoff)} OR ${terminalCompletedTurnItem(sql, cutoff)})
+                  AND ${streamIsProjected(sql)}
+                ) THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
               WHEN event.sequence = (
                 SELECT MAX(newer.sequence) FROM orchestration_events AS newer
@@ -358,7 +381,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   AND NOT COALESCE((${activeRunOwnsEvent(sql)}), 0)
                   AND CASE WHEN event.event_type = 'turn-item.updated'
                     AND json_extract(event.payload_json, '$.type') IN ('command_execution', 'reasoning')
-                    THEN ${completedTurnItem(sql, cutoff)} AND ${streamIsProjected(sql)}
+                    THEN (${completedTurnItem(sql, cutoff)} OR ${terminalCompletedTurnItem(sql, cutoff)})
+                      AND ${streamIsProjected(sql)}
                     ELSE 1 END
                 RETURNING sequence
               `;
@@ -680,7 +704,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
-      function* (betweenPages: Effect.Effect<void> = Effect.void) {
+      function* (
+        betweenPages: Effect.Effect<void> = Effect.void,
+        options?: { readonly immediate?: boolean },
+      ) {
         const now = yield* DateTime.now;
         const metadata = yield* sql<MetadataRow>`
           SELECT projection_name, last_sequence, updated_at
@@ -702,21 +729,31 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
+        const cutoff = DateTime.formatIso(
+          DateTime.makeUnsafe(
+            DateTime.toEpochMillis(now) - Duration.toMillis(RETAINED_EVENT_HISTORY),
+          ),
+        );
         const markIsDue =
           mark !== undefined &&
           DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
             Duration.toMillis(RETAINED_EVENT_HISTORY);
+        let throughSequence = 0;
         if (mark !== undefined && markIsDue) {
-          const throughSequence = Math.min(Math.max(mark.last_sequence, prunedThrough), projected);
+          throughSequence = Math.min(Math.max(mark.last_sequence, prunedThrough), projected);
+        } else if (options?.immediate === true && projected > 0) {
+          const [older] = yield* sql<{ readonly sequence: number }>`
+            SELECT COALESCE(MAX(sequence), 0) AS sequence
+            FROM orchestration_events
+            WHERE occurred_at <= ${cutoff} AND sequence <= ${projected}
+          `.pipe(NodeSqliteClient.readOnly);
+          throughSequence = Math.min(Math.max(older?.sequence ?? 0, prunedThrough), projected);
+        }
+        if (throughSequence > 0) {
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(sql, EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
-          const cutoff = DateTime.formatIso(
-            DateTime.makeUnsafe(
-              DateTime.toEpochMillis(now) - Duration.toMillis(RETAINED_EVENT_HISTORY),
-            ),
-          );
           deletedEventCount += yield* pruneEvents(throughSequence, head, cutoff, betweenPages);
         }
         if (mark === undefined || markIsDue)

@@ -124,3 +124,77 @@ function Start-GlimmerDetachedUpdate {
         throw "启动本机更新失败（Windows 返回 $($Process.ReturnValue)）。"
     }
 }
+
+function Sync-GlimmerPortableDirectory {
+    param(
+        [string]$SourceDir,
+        [string]$TargetDir,
+        [string]$BackupDir,
+        [int]$MoveRetries = 5,
+        [int]$RetryDelaySeconds = 1
+    )
+    $HasTarget = Test-Path -LiteralPath $TargetDir -PathType Container
+    if (-not $HasTarget) {
+        Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+        return 'moved'
+    }
+    if ($BackupDir -and (Test-Path -LiteralPath $BackupDir)) {
+        Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $MovedTarget = $false
+    for ($Attempt = 1; $Attempt -le $MoveRetries; $Attempt++) {
+        try {
+            Move-Item -LiteralPath $TargetDir -Destination $BackupDir
+            $MovedTarget = $true
+            break
+        } catch {
+            if ($Attempt -lt $MoveRetries) { Start-Sleep -Seconds $RetryDelaySeconds }
+        }
+    }
+    if ($MovedTarget) {
+        try {
+            Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+            return 'swapped'
+        } catch {
+            if (-not (Test-Path -LiteralPath $TargetDir) -and (Test-Path -LiteralPath $BackupDir)) {
+                Move-Item -LiteralPath $BackupDir -Destination $TargetDir
+            }
+            throw
+        }
+    }
+
+    # Anti-cheat or antivirus tools (e.g. SGuard64.exe) can keep read handles on unchanged native
+    # DLL/.node files. Fall back to a hash-verified in-place overlay so identical locked files stay
+    # intact while every changed file must update cleanly.
+    $SourceResolved = (Resolve-Path -LiteralPath $SourceDir).ProviderPath.TrimEnd('\')
+    $SourceFiles = @(Get-ChildItem -LiteralPath $SourceResolved -Recurse -File)
+    $ExpectedRelative = @{}
+    foreach ($File in $SourceFiles) {
+        $Relative = $File.FullName.Substring($SourceResolved.Length + 1)
+        $ExpectedRelative[$Relative.ToLowerInvariant()] = $true
+        $Destination = Join-Path $TargetDir $Relative
+        $ParentDir = [IO.Path]::GetDirectoryName($Destination)
+        if (-not (Test-Path -LiteralPath $ParentDir)) {
+            New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
+        }
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            $SourceHash = (Get-FileHash -LiteralPath $File.FullName).Hash
+            $TargetHash = (Get-FileHash -LiteralPath $Destination).Hash
+            if ($SourceHash -ceq $TargetHash) { continue }
+        }
+        try {
+            Copy-Item -LiteralPath $File.FullName -Destination $Destination -Force
+        } catch {
+            throw "目标文件被外部程序占用且内容已变更，无法安全原地更新：$Relative（$($_.Exception.Message)）"
+        }
+    }
+    $TargetResolved = (Resolve-Path -LiteralPath $TargetDir).ProviderPath.TrimEnd('\')
+    foreach ($Existing in @(Get-ChildItem -LiteralPath $TargetResolved -Recurse -File)) {
+        $Relative = $Existing.FullName.Substring($TargetResolved.Length + 1).ToLowerInvariant()
+        if (-not $ExpectedRelative.ContainsKey($Relative)) {
+            Remove-Item -LiteralPath $Existing.FullName -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Remove-Item -LiteralPath $SourceDir -Recurse -Force -ErrorAction SilentlyContinue
+    return 'overlay'
+}

@@ -183,5 +183,62 @@ try {
     } '没有报告 WMI 启动失败。'
 }
 
+$SyncRoot = Join-Path ([IO.Path]::GetTempPath()) ("glimmer-sync-test-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $SyncRoot | Out-Null
+try {
+    # 1. Normal atomic directory swap
+    $Target1 = Join-Path $SyncRoot 'live1'
+    $Source1 = Join-Path $SyncRoot 'next1'
+    $Backup1 = Join-Path $SyncRoot 'backup1'
+    New-Item -ItemType Directory -Path $Target1, $Source1 | Out-Null
+    [IO.File]::WriteAllText((Join-Path $Target1 'app.bin'), 'old')
+    [IO.File]::WriteAllText((Join-Path $Source1 'app.bin'), 'new')
+    $Mode1 = Sync-GlimmerPortableDirectory -SourceDir $Source1 -TargetDir $Target1 -BackupDir $Backup1 -MoveRetries 1 -RetryDelaySeconds 0
+    if ($Mode1 -cne 'swapped' -or (Get-Content -LiteralPath (Join-Path $Target1 'app.bin') -Raw) -cne 'new' -or -not (Test-Path -LiteralPath $Backup1)) {
+        throw "常规整目录切换验证失败（mode=$Mode1）。"
+    }
+
+    # 2. Locked identical native file falls back to hash-verified in-place overlay
+    $Target2 = Join-Path $SyncRoot 'live2'
+    $Source2 = Join-Path $SyncRoot 'next2'
+    $Backup2 = Join-Path $SyncRoot 'backup2'
+    New-Item -ItemType Directory -Path (Join-Path $Target2 'native'), (Join-Path $Source2 'native') | Out-Null
+    $LockedIdentical = Join-Path $Target2 'native\ffi.node'
+    [IO.File]::WriteAllText($LockedIdentical, 'same-native-bytes')
+    [IO.File]::WriteAllText((Join-Path $Target2 'app.bin'), 'old-app')
+    [IO.File]::WriteAllText((Join-Path $Target2 'obsolete.bin'), 'drop-me')
+    [IO.File]::WriteAllText((Join-Path $Source2 'native\ffi.node'), 'same-native-bytes')
+    [IO.File]::WriteAllText((Join-Path $Source2 'app.bin'), 'new-app')
+    $LockHandle = [IO.File]::Open($LockedIdentical, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $Mode2 = Sync-GlimmerPortableDirectory -SourceDir $Source2 -TargetDir $Target2 -BackupDir $Backup2 -MoveRetries 1 -RetryDelaySeconds 0
+        if ($Mode2 -cne 'overlay') { throw "预期文件锁场景走原地覆盖，实际为 $Mode2。" }
+        if ((Get-Content -LiteralPath (Join-Path $Target2 'app.bin') -Raw) -cne 'new-app') { throw '原地覆盖未更新已变更文件。' }
+        if (Test-Path -LiteralPath (Join-Path $Target2 'obsolete.bin')) { throw '原地覆盖未清理已废弃文件。' }
+        if (Test-Path -LiteralPath $Source2) { throw '原地覆盖后未清理待更新目录。' }
+    } finally {
+        $LockHandle.Dispose()
+    }
+
+    # 3. Locked changed file must fail instead of leaving mixed binaries
+    $Target3 = Join-Path $SyncRoot 'live3'
+    $Source3 = Join-Path $SyncRoot 'next3'
+    $Backup3 = Join-Path $SyncRoot 'backup3'
+    New-Item -ItemType Directory -Path $Target3, $Source3 | Out-Null
+    $LockedChanged = Join-Path $Target3 'changed.dll'
+    [IO.File]::WriteAllText($LockedChanged, 'old-dll')
+    [IO.File]::WriteAllText((Join-Path $Source3 'changed.dll'), 'new-dll')
+    $LockHandle3 = [IO.File]::Open($LockedChanged, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        Assert-Fails {
+            Sync-GlimmerPortableDirectory -SourceDir $Source3 -TargetDir $Target3 -BackupDir $Backup3 -MoveRetries 1 -RetryDelaySeconds 0
+        } '已变更的目标文件被锁时应报错阻止混合版本。'
+    } finally {
+        $LockHandle3.Dispose()
+    }
+} finally {
+    Remove-Item -LiteralPath $SyncRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 & (Join-Path $PSScriptRoot 'prune-glimmer-old-releases.test.ps1')
 Write-Host '微光发版版本、更新记录、安装包命名和最新发布检查通过。'
