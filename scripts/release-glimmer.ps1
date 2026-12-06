@@ -5,7 +5,8 @@ param(
     [string[]]$Platforms = @('win', 'android', 'ios'),
     [switch]$DryRun,
     [switch]$UpdateLocal,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$LocalAndroid
 )
 
 Set-StrictMode -Version Latest
@@ -17,7 +18,20 @@ $ReleaseDir = 'D:\ai\releases\Glimmer'
 $MobileDir = 'D:\ai\mobile-releases'
 $SessionPath = 'D:\ai\stardust-home\userdata\secrets\agent-shared-session.json'
 $Branch = 'my-custom'
-$Workflow = 'glimmer-ios-ipa.yml'
+$CloudWorkflows = @{
+    android = @{
+        Workflow     = 'glimmer-android-apk.yml'
+        TitlePrefix  = 'Glimmer Android'
+        ArtifactName = 'Glimmer-Android-apk'
+        Label        = 'Android'
+    }
+    ios     = @{
+        Workflow     = 'glimmer-ios-ipa.yml'
+        TitlePrefix  = 'Glimmer iOS'
+        ArtifactName = 'Glimmer-iOS-unsigned'
+        Label        = 'iOS'
+    }
+}
 
 function Invoke-ReleaseCommand {
     param([string]$Command, [string[]]$Arguments, [switch]$AllowMissing)
@@ -35,6 +49,58 @@ function Read-GitHub {
     param([string]$Endpoint, [switch]$AllowMissing)
     $Json = Invoke-ReleaseCommand gh @('api', "repos/$Repository/$Endpoint") -AllowMissing:$AllowMissing
     if ($Json) { return ($Json | ConvertFrom-Json) }
+}
+
+function Start-GlimmerCloudRun {
+    param([hashtable]$Spec, [string]$Version, [string]$Head)
+    $DisplayTitle = "$($Spec.TitlePrefix) $Version"
+    $RunListArgs = @('run', 'list', '-R', $Repository, '-w', $Spec.Workflow, '-b', $Branch,
+        '-c', $Head, '-e', 'workflow_dispatch', '-L', '30', '--json', 'databaseId,status,conclusion,displayTitle')
+    $Run = (Invoke-ReleaseCommand gh $RunListArgs | ConvertFrom-Json) |
+        Where-Object displayTitle -CEQ $DisplayTitle |
+        Select-Object -First 1
+    if ($Run -and $Run.conclusion -eq 'success') {
+        $Artifacts = Read-GitHub "actions/runs/$($Run.databaseId)/artifacts?name=$($Spec.ArtifactName)"
+        if (-not ($Artifacts.artifacts | Where-Object { -not $_.expired })) { $Run = $null }
+    }
+    if ($Run) {
+        if ($Run.status -eq 'completed' -and $Run.conclusion -ne 'success') {
+            $null = Invoke-ReleaseCommand gh @('run', 'rerun', "$($Run.databaseId)", '-R', $Repository)
+        }
+        return [string]$Run.databaseId
+    }
+    $Dispatch = Invoke-ReleaseCommand gh @('workflow', 'run', $Spec.Workflow, '-R', $Repository, '--ref', $Branch, '-f', "app_version=$Version")
+    if ($Dispatch -match '/actions/runs/([0-9]+)') { return [string]$Matches[1] }
+    for ($Attempt = 0; $Attempt -lt 12; $Attempt++) {
+        Start-Sleep -Seconds 5
+        $Run = (Invoke-ReleaseCommand gh $RunListArgs | ConvertFrom-Json) |
+            Where-Object displayTitle -CEQ $DisplayTitle |
+            Select-Object -First 1
+        if ($Run) { return [string]$Run.databaseId }
+    }
+    throw "GitHub 尚未显示 $($Spec.Label) 打包任务。任务出现后原样重跑即可接着等。"
+}
+
+function Wait-GlimmerCloudRun {
+    param([string]$RunId, [string]$Label)
+    Write-Host "[微光] 等待 $Label 打包任务 $RunId 完成。"
+    $TransientFailures = 0
+    while ($true) {
+        try {
+            $RunDetails = Read-GitHub "actions/runs/$RunId"
+            $TransientFailures = 0
+        } catch {
+            $TransientFailures++
+            if ($TransientFailures -ge 6) { throw }
+            Write-Host "[微光] 查询 $Label 打包状态遇到临时网络波动，15 秒后自动重试（第 $TransientFailures 次）。"
+            Start-Sleep -Seconds 15
+            continue
+        }
+        if ($RunDetails.status -eq 'completed') {
+            return $RunDetails
+        }
+        Start-Sleep -Seconds 15
+    }
 }
 
 function Copy-ReleaseArtifact {
@@ -156,6 +222,10 @@ try {
         foreach ($Platform in $Platforms) { Write-Host "将构建或复用 $($Names[$Platform])。" }
         if ('win' -in $Platforms) { Write-Host '将生成 release\custom-win-next，校验安装包上传成功后才设为最新发布。' }
         else { Write-Host '这次只发布手机包；本版发布里已有核对过的 Windows 安装包时保持最新，否则不设为最新。' }
+        if ('android' -in $Platforms) {
+            if ($LocalAndroid) { Write-Host '将在本机编译并签名 Android 安装包。' }
+            else { Write-Host '将触发 Android 云端打包并下载固定签名产物。' }
+        }
         if ('ios' -in $Platforms) { Write-Host '将触发 iOS 打包并下载产物，截图流程独立运行。' }
         Write-Host "将以「$Title」发布，使用本版更新记录，并把产物存入 $ReleaseDir。"
         if ($Platforms | Where-Object { $_ -in @('android', 'ios') }) {
@@ -253,33 +323,14 @@ try {
         }
     }
 
-    $RunId = $null
-    if ('ios' -in $Platforms -and -not $Hashes.ContainsKey('ios')) {
-        $Step = '启动或续跑 iOS 云端打包'
-        Write-Host "[微光] $Step"
-        $RunListArgs = @('run', 'list', '-R', $Repository, '-w', $Workflow, '-b', $Branch,
-            '-c', $Head, '-e', 'workflow_dispatch', '-L', '30', '--json', 'databaseId,status,conclusion,displayTitle')
-        $Run = (Invoke-ReleaseCommand gh $RunListArgs | ConvertFrom-Json) | Where-Object displayTitle -CEQ "Glimmer iOS $Version" | Select-Object -First 1
-        if ($Run -and $Run.conclusion -eq 'success') {
-            $Artifacts = Read-GitHub "actions/runs/$($Run.databaseId)/artifacts?name=Glimmer-iOS-unsigned"
-            if (-not ($Artifacts.artifacts | Where-Object { -not $_.expired })) { $Run = $null }
-        }
-        if ($Run) {
-            $RunId = $Run.databaseId
-            if ($Run.status -eq 'completed' -and $Run.conclusion -ne 'success') {
-                $null = Invoke-ReleaseCommand gh @('run', 'rerun', "$RunId", '-R', $Repository)
-            }
-        } else {
-            $Dispatch = Invoke-ReleaseCommand gh @('workflow', 'run', $Workflow, '-R', $Repository, '--ref', $Branch, '-f', "app_version=$Version")
-            if ($Dispatch -match '/actions/runs/([0-9]+)') { $RunId = $Matches[1] }
-            else {
-                for ($Attempt = 0; $Attempt -lt 12 -and -not $RunId; $Attempt++) {
-                    Start-Sleep -Seconds 5
-                    $Run = (Invoke-ReleaseCommand gh $RunListArgs | ConvertFrom-Json) | Where-Object displayTitle -CEQ "Glimmer iOS $Version" | Select-Object -First 1
-                    if ($Run) { $RunId = $Run.databaseId }
-                }
-                if (-not $RunId) { throw 'GitHub 尚未显示 iOS 打包任务。任务出现后原样重跑即可接着等。' }
-            }
+    $CloudRunIds = @{}
+    foreach ($CloudPlatform in @('android', 'ios')) {
+        if ($CloudPlatform -eq 'android' -and $LocalAndroid) { continue }
+        if ($CloudPlatform -in $Platforms -and -not $Hashes.ContainsKey($CloudPlatform)) {
+            $Spec = $CloudWorkflows[$CloudPlatform]
+            $Step = "启动或续跑 $($Spec.Label) 云端打包"
+            Write-Host "[微光] $Step"
+            $CloudRunIds[$CloudPlatform] = Start-GlimmerCloudRun $Spec $Version $Head
         }
     }
 
@@ -315,16 +366,30 @@ try {
             Write-Host "[微光] $Step"
         }
         switch ($Platform) {
-            'android' { & (Join-Path $PSScriptRoot 'build-android-custom.ps1') -Version $Version -OutApk $BuiltArtifact }
+            'android' {
+                if ($LocalAndroid) {
+                    & (Join-Path $PSScriptRoot 'build-android-custom.ps1') -Version $Version -OutApk $BuiltArtifact
+                } else {
+                    $Spec = $CloudWorkflows['android']
+                    $RunId = $CloudRunIds['android']
+                    $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
+                    if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
+                        throw "Android 云端打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
+                    }
+                    $DownloadDir = Join-Path $StageDir ("android-" + [guid]::NewGuid().ToString('N'))
+                    $null = Invoke-ReleaseCommand gh @('run', 'download', "$RunId", '-R', $Repository, '-n', $Spec.ArtifactName, '-D', $DownloadDir)
+                    $BuiltArtifact = Join-Path $DownloadDir $Name
+                }
+            }
             'ios' {
-                Write-Host "[微光] 等待 iOS 打包任务 $RunId 完成。"
-                $null = Invoke-ReleaseCommand gh @('run', 'watch', "$RunId", '-R', $Repository, '--exit-status')
-                $RunDetails = Read-GitHub "actions/runs/$RunId"
+                $Spec = $CloudWorkflows['ios']
+                $RunId = $CloudRunIds['ios']
+                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
                 if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
-                    throw 'iOS 打包任务与当前发版提交不符，无法使用它的产物。'
+                    throw "iOS 打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
                 }
                 $DownloadDir = Join-Path $StageDir ("ios-" + [guid]::NewGuid().ToString('N'))
-                $null = Invoke-ReleaseCommand gh @('run', 'download', "$RunId", '-R', $Repository, '-n', 'Glimmer-iOS-unsigned', '-D', $DownloadDir)
+                $null = Invoke-ReleaseCommand gh @('run', 'download', "$RunId", '-R', $Repository, '-n', $Spec.ArtifactName, '-D', $DownloadDir)
                 $BuiltArtifact = Join-Path $DownloadDir $Name
             }
         }
@@ -458,6 +523,7 @@ try {
     if ($DryRun) { $Retry += ' -DryRun' }
     if ($UpdateLocal) { $Retry += ' -UpdateLocal' }
     if ($SkipTests) { $Retry += ' -SkipTests' }
+    if ($LocalAndroid) { $Retry += ' -LocalAndroid' }
     throw "微光发版在「$Step」失败。$($_.Exception.Message) 修好后可原样重跑：$Retry"
 } finally {
     if ($Lock) { $Lock.Dispose() }

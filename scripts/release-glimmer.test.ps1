@@ -111,6 +111,17 @@ if (-not (0 -le $BranchPush -and $BranchPush -lt $WindowsBuild -and $BranchPush 
 if ([regex]::Matches($ReleaseScript, "'build-win-custom.ps1'").Count -ne 1) {
     throw 'Windows 便携版和安装包应共用一次构建。'
 }
+if ($ReleaseScript -notmatch '\$LocalAndroid' -or
+    $ReleaseScript -notmatch 'glimmer-android-apk\.yml' -or
+    $ReleaseScript -notmatch 'Glimmer-Android-apk') {
+    throw '发版脚本缺少 Android 云端打包与 -LocalAndroid 本地回退支持。'
+}
+$AndroidWorkflowPath = Join-Path (Split-Path $PSScriptRoot -Parent) '.github\workflows\glimmer-android-apk.yml'
+$AndroidWorkflowText = Get-Content -LiteralPath $AndroidWorkflowPath -Raw -Encoding UTF8
+if ($AndroidWorkflowText -notmatch 'run-name:\s*Glimmer Android ' -or
+    $AndroidWorkflowText -notmatch 'java-version:\s*21') {
+    throw 'Android 云端工作流缺少按版本命名的 run-name 或未对齐 Java 21。'
+}
 
 $UpdateSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'update-local-glimmer.ps1') -Raw -Encoding UTF8
 $GentleClose = $UpdateSource.IndexOf('CloseMainWindow()')
