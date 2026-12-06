@@ -57,6 +57,54 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Validate Android signing secrets
+        env:
+          GLIMMER_ANDROID_KEYSTORE_BASE64: ${{ secrets.GLIMMER_ANDROID_KEYSTORE_BASE64 }}
+          GLIMMER_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.GLIMMER_ANDROID_KEYSTORE_PASSWORD }}
+          GLIMMER_ANDROID_KEY_ALIAS: ${{ secrets.GLIMMER_ANDROID_KEY_ALIAS }}
+          GLIMMER_ANDROID_KEY_PASSWORD: ${{ secrets.GLIMMER_ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret_count=0
+          missing_secrets=()
+          for secret_name in \
+            GLIMMER_ANDROID_KEYSTORE_BASE64 \
+            GLIMMER_ANDROID_KEYSTORE_PASSWORD \
+            GLIMMER_ANDROID_KEY_ALIAS \
+            GLIMMER_ANDROID_KEY_PASSWORD; do
+            if [[ -n "${!secret_name:-}" ]]; then
+              secret_count=$((secret_count + 1))
+            else
+              missing_secrets+=("$secret_name")
+            fi
+          done
+          if (( secret_count == 0 )); then
+            echo "No repository Android signing secrets configured; will generate an ephemeral certificate."
+            exit 0
+          fi
+          if (( secret_count < 4 )); then
+            echo "::error::Incomplete Android signing secrets. Missing: ${missing_secrets[*]}"
+            exit 1
+          fi
+          verify_ks="$RUNNER_TEMP/verify-release.keystore"
+          trap 'rm -f "$verify_ks"' EXIT
+          node -e '
+            const fs = require("node:fs");
+            const raw = (process.env.GLIMMER_ANDROID_KEYSTORE_BASE64 || "").replace(/^\uFEFF/, "").replace(/\s+/g, "");
+            if (!raw || raw.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(raw)) {
+              console.error(`Invalid GLIMMER_ANDROID_KEYSTORE_BASE64 (len=${raw.length}, mod4=${raw.length % 4}, hasInvalid=${/[^A-Za-z0-9+/=]/.test(raw)})`);
+              process.exit(1);
+            }
+            const buf = Buffer.from(raw, "base64");
+            fs.writeFileSync(process.argv[1], buf);
+            console.log(`Decoded release keystore: base64Len=${raw.length}, bytes=${buf.length}`);
+          ' "$verify_ks"
+          sign_key_alias="$(printf '%s' "$GLIMMER_ANDROID_KEY_ALIAS" | tr -d '\r\n')"
+          export SIGN_KEYSTORE_PASSWORD="$(printf '%s' "$GLIMMER_ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          keytool_out="$(keytool -list -v -keystore "$verify_ks" -alias "$sign_key_alias" -storepass:env SIGN_KEYSTORE_PASSWORD)"
+          printf '%s\n' "$keytool_out" | grep -E '^(Alias name|Entry type|Owner|Valid from|.*SHA256:)' || true
+
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
@@ -331,7 +379,15 @@ jobs:
 
           if (( secret_count == 4 )); then
             signing_mode="repository-secret"
-            printf '%s' "$GLIMMER_ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$keystore_path"
+            node -e '
+              const fs = require("node:fs");
+              const raw = (process.env.GLIMMER_ANDROID_KEYSTORE_BASE64 || "").replace(/^\uFEFF/, "").replace(/\s+/g, "");
+              if (!raw || raw.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(raw)) {
+                console.error(`Invalid GLIMMER_ANDROID_KEYSTORE_BASE64 (len=${raw.length}, mod4=${raw.length % 4})`);
+                process.exit(1);
+              }
+              fs.writeFileSync(process.argv[1], Buffer.from(raw, "base64"));
+            ' "$keystore_path"
             sign_key_alias="$(printf '%s' "$GLIMMER_ANDROID_KEY_ALIAS" | tr -d '\r\n')"
             export SIGN_KEYSTORE_PASSWORD="$(printf '%s' "$GLIMMER_ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
             export SIGN_KEY_PASSWORD="$(printf '%s' "$GLIMMER_ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
