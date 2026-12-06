@@ -101,7 +101,10 @@ export function SessionDataManagementSection(props: {
     const controller = new AbortController();
     scanLifetime.current = controller;
     void Promise.all([
-      fetchSessionDataOverview(connection, { signal: controller.signal }),
+      fetchSessionDataOverview(connection, {
+        signal: controller.signal,
+        ...(scanVersion > 0 ? { refresh: true } : {}),
+      }),
       fetchSubagentArchives(connection, { signal: controller.signal }).catch(() => undefined),
     ]).then(
       ([overview, subagentArchives]) => {

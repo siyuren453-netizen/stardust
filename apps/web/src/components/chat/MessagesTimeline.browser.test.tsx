@@ -365,6 +365,36 @@ it("names the agent once in a turn heading, followed by the short model name", a
   expect(heading?.textContent).not.toContain("Claude Opus 5.5");
 });
 
+it("keeps the full model name when the heading agent name does not repeat its prefix", async () => {
+  await using screen = await renderTimeline(
+    [message("Found it.", { role: "assistant", runId: "run-1" as never }, "assistant-1")],
+    {
+      approvalsInComposer: true,
+      runs: [
+        {
+          id: "run-1",
+          ordinal: 1,
+          status: "completed",
+          userMessageId: null,
+          providerInstanceId: "antigravity",
+          modelSelection: { instanceId: "antigravity", model: "claude-opus-5-5" },
+        },
+      ] as unknown as TimelineProps["runs"],
+      providers: [
+        {
+          instanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          models: [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+        },
+      ] as unknown as NonNullable<TimelineProps["providers"]>,
+    },
+  );
+  await expect.poll(() => screen.text()).toContain("Found it.");
+  const heading = document.querySelector("[data-chat-turn-heading]");
+  expect(heading?.textContent).toContain("AntigravityClaude Opus 5.5");
+});
+
 describe("MessagesTimeline work rows", () => {
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();

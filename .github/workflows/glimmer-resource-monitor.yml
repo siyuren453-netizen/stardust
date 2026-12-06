@@ -2,6 +2,12 @@ name: Glimmer Resource Monitor
 run-name: Glimmer Resource Monitor ${{ github.ref_name }}
 
 on:
+  push:
+    branches:
+      - my-custom
+    paths:
+      - native/resource-monitor/**
+      - .github/workflows/glimmer-resource-monitor.yml
   workflow_dispatch:
 
 permissions:

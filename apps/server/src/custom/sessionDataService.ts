@@ -12,18 +12,22 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
+import { ServerConfig } from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
   ProjectionMaintenanceV2,
   pruneCompletedTurnItemHistory,
 } from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
+import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   bucketRoots,
@@ -325,6 +329,83 @@ function parseThreadPayloadSummary(payloadJson: string): ThreadPayloadSummary {
   }
 }
 
+const eventsBytesCache = new WeakMap<
+  SqlClient.SqlClient,
+  { readonly key: string; readonly bytes: number }
+>();
+
+const readEventsWatermark = Effect.fnUntraced(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const queryRange = <E>(
+    query: Effect.Effect<ReadonlyArray<{ readonly mn: number; readonly mx: number }>, E>,
+  ) =>
+    query.pipe(
+      Effect.map((rows) => `${rows[0]?.mn ?? 0}-${rows[0]?.mx ?? 0}`),
+      Effect.orElseSucceed(() => "na"),
+    );
+  const parts = yield* Effect.all(
+    [
+      queryRange(
+        sql<{ readonly mn: number; readonly mx: number }>`
+          SELECT COALESCE(MIN(rowid), 0) AS mn, COALESCE(MAX(rowid), 0) AS mx
+          FROM orchestration_events
+        `.pipe(NodeSqliteClient.readOnly),
+      ),
+      queryRange(
+        sql<{ readonly mn: number; readonly mx: number }>`
+          SELECT COALESCE(MIN(rowid), 0) AS mn, COALESCE(MAX(rowid), 0) AS mx
+          FROM orchestration_v2_events
+        `.pipe(NodeSqliteClient.readOnly),
+      ),
+      queryRange(
+        sql<{ readonly mn: number; readonly mx: number }>`
+          SELECT COALESCE(MIN(rowid), 0) AS mn, COALESCE(MAX(rowid), 0) AS mx
+          FROM orchestration_command_receipts
+        `.pipe(NodeSqliteClient.readOnly),
+      ),
+      queryRange(
+        sql<{ readonly mn: number; readonly mx: number }>`
+          SELECT COALESCE(MIN(rowid), 0) AS mn, COALESCE(MAX(rowid), 0) AS mx
+          FROM orchestration_v2_command_receipts
+        `.pipe(NodeSqliteClient.readOnly),
+      ),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return parts.join("|");
+});
+
+const readEventsBytes = Effect.fnUntraced(function* (fileBytes: number, freelistCount: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const key = `${yield* readEventsWatermark()}|${fileBytes}|${freelistCount}`;
+  const cached = eventsBytesCache.get(sql);
+  if (cached && cached.key === key) return cached.bytes;
+  // Per-table dbstat predicates avoid a full-DB page scan on multi-GB SQLite files.
+  const bytes = yield* sql<{ readonly bytes: number }>`
+    SELECT
+      COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_events'), 0) +
+      COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_v2_events'), 0) +
+      COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_command_receipts'), 0) +
+      COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_v2_command_receipts'), 0) AS bytes
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.bytes ?? 0),
+    Effect.catch(() =>
+      sql<{ readonly bytes: number }>`
+        SELECT
+          COALESCE((SELECT SUM(COALESCE(octet_length(payload_json), 0) + COALESCE(octet_length(metadata_json), 0)) FROM orchestration_events), 0) +
+          COALESCE((SELECT SUM(COALESCE(octet_length(payload_json), 0)) FROM orchestration_v2_events), 0) AS bytes
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows[0]?.bytes ?? 0),
+        Effect.orElseSucceed(() => 0),
+      ),
+    ),
+  );
+  eventsBytesCache.set(sql, { key, bytes });
+  return bytes;
+});
+
 const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* (
   config: SessionDataConfig,
 ) {
@@ -340,18 +421,25 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     browserArtifactsAfterDays: settings.storageCleanup.browserArtifactsAfterDays,
   };
 
-  const [layout, protection] = yield* Effect.all([
-    tryFs(() => bucketRoots(config)),
-    fileProtection(),
-  ]);
+  const [layout, protection, fileBytes, walBytes, freelistRows, pageSizeRows, autoVacuumRows] =
+    yield* Effect.all(
+      [
+        tryFs(() => bucketRoots(config)),
+        fileProtection(),
+        tryFs(() => safeFileSize(config.dbPath)),
+        tryFs(() => safeFileSize(`${config.dbPath}-wal`)),
+        sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
+          NodeSqliteClient.readOnly,
+        ),
+        sql<{ readonly page_size: number }>`PRAGMA page_size`.pipe(NodeSqliteClient.readOnly),
+        sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`.pipe(NodeSqliteClient.readOnly),
+      ],
+      { concurrency: "unbounded" },
+    );
   const cutoff = sessionDataCutoff(now, SESSION_DATA_DEFAULT_DAYS);
+  const freelistCount = freelistRows[0]?.freelist_count ?? 0;
 
   const [
-    fileBytes,
-    walBytes,
-    freelistRows,
-    pageSizeRows,
-    autoVacuumRows,
     eventsBytes,
     projectRows,
     threadRows,
@@ -363,35 +451,7 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     buckets,
   ] = yield* Effect.all(
     [
-      tryFs(() => safeFileSize(config.dbPath)),
-      tryFs(() => safeFileSize(`${config.dbPath}-wal`)),
-      sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
-        NodeSqliteClient.readOnly,
-      ),
-      sql<{ readonly page_size: number }>`PRAGMA page_size`.pipe(NodeSqliteClient.readOnly),
-      sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`.pipe(NodeSqliteClient.readOnly),
-      // Per-table dbstat predicates avoid a full-DB page scan on multi-GB SQLite files.
-      sql<{ readonly bytes: number }>`
-        SELECT
-          COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_events'), 0) +
-          COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_v2_events'), 0) +
-          COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_command_receipts'), 0) +
-          COALESCE((SELECT SUM(pgsize) FROM dbstat WHERE name = 'orchestration_v2_command_receipts'), 0) AS bytes
-      `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows[0]?.bytes ?? 0),
-        Effect.catch(() =>
-          sql<{ readonly bytes: number }>`
-            SELECT
-              COALESCE((SELECT SUM(COALESCE(octet_length(payload_json), 0) + COALESCE(octet_length(metadata_json), 0)) FROM orchestration_events), 0) +
-              COALESCE((SELECT SUM(COALESCE(octet_length(payload_json), 0)) FROM orchestration_v2_events), 0) AS bytes
-          `.pipe(
-            NodeSqliteClient.readOnly,
-            Effect.map((rows) => rows[0]?.bytes ?? 0),
-            Effect.orElseSucceed(() => 0),
-          ),
-        ),
-      ),
+      readEventsBytes(fileBytes, freelistCount),
       sql<{ readonly project_id: string; readonly title: string }>`
         SELECT project_id, title FROM projection_projects
       `.pipe(
@@ -461,7 +521,6 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     { concurrency: "unbounded" },
   );
 
-  const freelistCount = freelistRows[0]?.freelist_count ?? 0;
   const pageSize = pageSizeRows[0]?.page_size ?? 4096;
   const reclaimableBytes = freelistCount * pageSize;
   const incrementalVacuumEnabled = (autoVacuumRows[0]?.auto_vacuum ?? 0) === 2;
@@ -531,31 +590,103 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
   };
 });
 
-const overviewCache = new WeakMap<
-  SqlClient.SqlClient,
-  WeakMap<SessionDataConfig, ReturnType<typeof readSessionDataOverview>>
->();
+const OVERVIEW_FRESH_MS = 2 * 60_000;
+const OVERVIEW_STALE_MS = 15 * 60_000;
+const OVERVIEW_PREWARM_DELAY = "20 seconds";
+
+type SessionDataOverview = Effect.Success<ReturnType<typeof readSessionDataOverview>>;
+type SessionDataOverviewError = Effect.Error<ReturnType<typeof readSessionDataOverview>>;
+
+interface OverviewCacheEntry {
+  value: SessionDataOverview | null;
+  updatedAtMs: number;
+  inflight: Deferred.Deferred<SessionDataOverview, SessionDataOverviewError> | null;
+}
+
+interface SqlOverviewCache {
+  generation: number;
+  byConfig: WeakMap<SessionDataConfig, OverviewCacheEntry>;
+}
+
+const overviewCache = new WeakMap<SqlClient.SqlClient, SqlOverviewCache>();
 
 const invalidateSessionDataOverview = Effect.gen(function* () {
-  overviewCache.delete(yield* SqlClient.SqlClient);
+  const sql = yield* SqlClient.SqlClient;
+  eventsBytesCache.delete(sql);
+  const bucket = overviewCache.get(sql);
+  if (bucket) {
+    bucket.generation++;
+    bucket.byConfig = new WeakMap();
+  }
+});
+
+const startOverviewRefresh = Effect.fnUntraced(function* (
+  bucket: SqlOverviewCache,
+  entry: OverviewCacheEntry,
+  config: SessionDataConfig,
+) {
+  const deferred = yield* Deferred.make<SessionDataOverview, SessionDataOverviewError>();
+  const startGeneration = bucket.generation;
+  entry.inflight = deferred;
+  yield* readSessionDataOverview(config).pipe(
+    Effect.exit,
+    Effect.flatMap((exit) =>
+      Effect.gen(function* () {
+        if (entry.inflight === deferred) entry.inflight = null;
+        if (Exit.isSuccess(exit) && bucket.generation === startGeneration) {
+          entry.value = exit.value;
+          entry.updatedAtMs = yield* Clock.currentTimeMillis;
+        }
+        yield* Deferred.done(deferred, exit);
+      }),
+    ),
+    Effect.forkDetach,
+  );
+  return deferred;
 });
 
 export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(function* (
   config: SessionDataConfig,
+  options?: { readonly forceRefresh?: boolean },
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const cached = overviewCache.get(sql)?.get(config);
-  if (cached) return yield* cached;
+  let bucket = overviewCache.get(sql);
+  if (!bucket) {
+    bucket = { generation: 0, byConfig: new WeakMap() };
+    overviewCache.set(sql, bucket);
+  }
+  let entry = bucket.byConfig.get(config);
+  if (!entry) {
+    entry = { value: null, updatedAtMs: 0, inflight: null };
+    bucket.byConfig.set(config, entry);
+  }
 
-  const read = yield* Effect.cachedWithTTL(readSessionDataOverview(config), (exit) =>
-    Exit.isSuccess(exit) ? "60 seconds" : 0,
-  );
-  const byConfig = overviewCache.get(sql) ?? new WeakMap();
-  overviewCache.set(sql, byConfig);
-  const sharedRead = byConfig.get(config) ?? read;
-  byConfig.set(config, sharedRead);
-  return yield* sharedRead;
+  const now = yield* Clock.currentTimeMillis;
+  if (!options?.forceRefresh && entry.value !== null) {
+    const age = now - entry.updatedAtMs;
+    if (age >= 0 && age < OVERVIEW_FRESH_MS) return entry.value;
+    if (age >= 0 && age < OVERVIEW_STALE_MS) {
+      if (!entry.inflight) {
+        yield* startOverviewRefresh(bucket, entry, config);
+      }
+      return entry.value;
+    }
+  }
+
+  const deferred = entry.inflight ?? (yield* startOverviewRefresh(bucket, entry, config));
+  return yield* Deferred.await(deferred);
 });
+
+export const layerSessionDataPrewarm = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    yield* forkParked(
+      Effect.sleep(OVERVIEW_PREWARM_DELAY).pipe(
+        Effect.andThen(getSessionDataOverview(config).pipe(Effect.ignore)),
+      ),
+    );
+  }),
+);
 
 function matchesArchiveCutoff(
   row: { readonly archived_at: string | null; readonly updated_at: string },

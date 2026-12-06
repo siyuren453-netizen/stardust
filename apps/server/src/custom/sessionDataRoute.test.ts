@@ -743,6 +743,13 @@ describe("Session Data HTTP routes", () => {
                 expect(concurrentOverview.status).toBe(200);
                 expect((await overviewRequest()).status).toBe(200);
                 expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(1);
+                const forcedRefreshRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}?refresh=1`),
+                );
+                expect(forcedRefreshRes.status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(2);
+                expect((await overviewRequest()).status).toBe(200);
+                expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(2);
                 expect(overviewRes.status).toBe(200);
                 const overview = (await overviewRes.json()) as {
                   readonly database: {

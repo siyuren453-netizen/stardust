@@ -387,7 +387,11 @@ export function SessionDataManagerCard({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the selected server's HTTP overview on mount and after a refresh request.
   useEffect(() => {
     const controller = new AbortController();
-    void getSessionDataOverview(environmentId, controller.signal).then((result) => {
+    void getSessionDataOverview(
+      environmentId,
+      controller.signal,
+      revision > 0 ? { refresh: true } : undefined,
+    ).then((result) => {
       if (!controller.signal.aborted) {
         setLoad({ environmentId, revision, overview: result.ok ? result.data : null });
       }

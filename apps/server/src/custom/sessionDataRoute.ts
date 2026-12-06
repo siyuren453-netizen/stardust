@@ -60,8 +60,11 @@ const overviewRoute = HttpRouter.add(
   catchRouteErrors(
     Effect.gen(function* () {
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const forceRefresh =
+        new URL(request.url, "http://127.0.0.1").searchParams.get("refresh") === "1";
       const config = yield* ServerConfig;
-      const overview = yield* getSessionDataOverview(config);
+      const overview = yield* getSessionDataOverview(config, { forceRefresh });
       return json(200, overview);
     }),
     "读取会话数据占用概览失败，请稍后重试。",

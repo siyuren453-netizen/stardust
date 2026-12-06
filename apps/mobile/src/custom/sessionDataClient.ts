@@ -116,7 +116,12 @@ const SESSION_DATA_TIMEOUT_MS = 60_000;
 
 async function requestSessionData<A>(
   connection: CustomServerConnection,
-  action: "overview" | "delete-threads" | "compact-database" | "clean-provider-data",
+  action:
+    | "overview"
+    | "overview?refresh=1"
+    | "delete-threads"
+    | "compact-database"
+    | "clean-provider-data",
   schema: Schema.Decoder<A>,
   options: RequestOptions | undefined,
   input?: object,
@@ -147,9 +152,14 @@ async function requestSessionData<A>(
 
 export function fetchSessionDataOverview(
   connection: CustomServerConnection,
-  options?: RequestOptions,
+  options?: RequestOptions & { readonly refresh?: boolean },
 ) {
-  return requestSessionData(connection, "overview", Overview, options);
+  return requestSessionData(
+    connection,
+    options?.refresh ? "overview?refresh=1" : "overview",
+    Overview,
+    options,
+  );
 }
 
 export function deleteSessionDataThreads(

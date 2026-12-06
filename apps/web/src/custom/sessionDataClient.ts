@@ -86,10 +86,14 @@ function isCleanProviderResult(value: Record<string, unknown>): boolean {
   );
 }
 
-export function getSessionDataOverview(environmentId: EnvironmentId, signal?: AbortSignal) {
+export function getSessionDataOverview(
+  environmentId: EnvironmentId,
+  signal?: AbortSignal,
+  options?: { readonly refresh?: boolean },
+) {
   return fetchSessionData<SessionDataOverview>(
     environmentId,
-    "overview",
+    options?.refresh ? "overview?refresh=1" : "overview",
     (data) =>
       typeof data.totalBytes === "number" &&
       typeof data.scannedAt === "string" &&

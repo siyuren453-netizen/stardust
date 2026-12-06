@@ -1,6 +1,6 @@
 import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
-import { getTriggerDisplayModelName } from "./providerIconUtils";
+import { getTriggerDisplayModelName, stripLeadingQualifier } from "./providerIconUtils";
 import { AgentStatusMark } from "../shell/AgentStatusMark";
 import type { ModelSelection } from "@t3tools/contracts";
 import { useUiText } from "~/i18n/useUiText";
@@ -2319,6 +2319,10 @@ function TurnHeader({
   const name = run.respondingAssistant?.name ?? provider?.displayName ?? run.providerInstanceId;
   const model = provider?.models.find((candidate) => candidate.slug === run.modelSelection.model);
   const effort = formatModelSelectionEffort(run.modelSelection, provider?.models);
+  const rawModelName = model
+    ? getTriggerDisplayModelName(model, provider?.driver)
+    : humanizeModelSlug(run.modelSelection.model);
+  const displayModelName = rawModelName ? stripLeadingQualifier(rawModelName, name) : null;
   return (
     <div
       className="mb-2.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
@@ -2329,9 +2333,7 @@ function TurnHeader({
       ) : null}
       <span className="shrink-0 text-sm font-medium">{name}</span>
       <span className="min-w-0 truncate">
-        {model
-          ? getTriggerDisplayModelName(model, provider?.driver)
-          : humanizeModelSlug(run.modelSelection.model)}
+        {displayModelName}
         {effort ? ` · ${uiText(effort)}` : ""}
       </span>
       {createdAt ? (
