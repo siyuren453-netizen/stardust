@@ -1,7 +1,8 @@
+import { useNewBotConversation } from "./botConversations";
+import { useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
@@ -17,11 +18,12 @@ import {
   BookOpenIcon,
   CheckIcon,
   ExternalLinkIcon,
+  PanelRightIcon,
   HistoryIcon,
   PencilIcon,
   PlusIcon,
 } from "lucide-react";
-import { use, useRef, useState } from "react";
+import { use, useState } from "react";
 
 import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
@@ -29,7 +31,6 @@ import { ComposerHandleContext } from "../composerHandleContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { PageTopBar } from "../components/shell/PageTopBar";
 import {
@@ -40,10 +41,9 @@ import {
   DialogTrigger,
 } from "../components/ui/dialog";
 import { useEnvironmentSettings } from "../hooks/useSettings";
-import { cn, newThreadId } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { useProjects } from "../state/entities";
-import { threadEnvironment, threadFamilies } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
@@ -51,6 +51,7 @@ import { AssistantMaterialsDialog } from "./AssistantSettingsDialog";
 import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { MasterOrchestratorPage } from "./MasterOrchestratorPage";
+import { displayThreadTitle } from "../i18n";
 import { useAssistantText } from "./i18n/assistantText";
 import { appendComposerSnippet } from "./activeComposerRegistry";
 import { summarizePersonalActiveThreads } from "./activeThreadStatus";
@@ -129,7 +130,9 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
               className="size-5.5"
             />
             <strong className="max-w-28 truncate font-medium">{assistant.title}</strong>
-            <span className="truncate text-muted-foreground">{thread.title}</span>
+            <span className="truncate text-muted-foreground">
+              {displayThreadTitle(thread.title)}
+            </span>
             <div className="flex flex-wrap justify-end gap-2 text-xs">
               <span
                 className={cn(
@@ -373,13 +376,19 @@ export function AssistantConversation({
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const bot = useBotHomeByThread(
+    assistant.environmentId,
+    keepAliveHidden || !supported ? null : assistant.id,
+  )?.data;
+  const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
-  const [creating, setCreating] = useState(false);
-  const creatingRef = useRef(false);
+  const { creating, openNew } = useNewBotConversation(assistant, canOperate && supported, (id) => {
+    setMenuOpen(false);
+    onSelect(id);
+  });
   const profile = assistant.assistantProfile;
   const preset = profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
   const showMenu = menuOpen && !keepAliveHidden;
@@ -396,39 +405,6 @@ export function AssistantConversation({
     selectedId === undefined ? undefined : history.find((item) => item.id === selectedId);
   const active = requested ?? history[0] ?? assistant;
   const threadRef = scopeThreadRef(active.environmentId, active.id);
-  const openNew = async () => {
-    if (!canOperate || !supported || creatingRef.current) return;
-    creatingRef.current = true;
-    setCreating(true);
-    const threadId = newThreadId();
-    const result = await create({
-      environmentId: assistant.environmentId,
-      input: {
-        threadId,
-        projectId: assistant.projectId,
-        title: assistant.title,
-        assistantConversationOf: assistant.id,
-        modelSelection: assistant.modelSelection,
-        runtimeMode: assistant.runtimeMode,
-        interactionMode: assistant.interactionMode,
-        branch: null,
-        worktreePath: null,
-      },
-    });
-    creatingRef.current = false;
-    setCreating(false);
-    if (result._tag === "Success") {
-      setMenuOpen(false);
-      onSelect(threadId);
-    } else {
-      toastManager.add({
-        type: "error",
-        title: t("Could not start a conversation"),
-        description: String(squashAtomCommandFailure(result)),
-      });
-    }
-  };
-
   if (!profile) return null;
   const activeStatus = classifyPanoramicThreadStatus(active);
   const activeMood: AssistantAvatarMood =
@@ -457,6 +433,8 @@ export function AssistantConversation({
           <AssistantAvatar
             preset={preset}
             seed={assistant.id}
+            botAvatar={bot?.avatar}
+            avatarUrl={avatarUrl}
             size="sm"
             mood={activeMood}
             statusRing={activeMood === "working" ? "running" : activeMood}
@@ -544,18 +522,6 @@ export function AssistantConversation({
                     <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                     <span>{t("New conversation")}</span>
                   </button>
-                  <Link
-                    to="/$environmentId/$threadId"
-                    params={buildThreadRouteParams(threadRef)}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <ExternalLinkIcon
-                      className="size-3.5 shrink-0 text-(--glimmer-t3)"
-                      aria-hidden
-                    />
-                    <span>{t("Open full thread view")}</span>
-                  </Link>
                 </div>
 
                 <ThreadSwarmBoardDrawer
@@ -671,6 +637,30 @@ export function AssistantConversation({
       }
       actions={
         <>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            render={
+              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)} />
+            }
+          >
+            <ExternalLinkIcon />
+            <span className="max-[480px]:sr-only">{t("Full conversation")}</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            render={
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(threadRef)}
+                hash="bot-home"
+              />
+            }
+          >
+            <PanelRightIcon />
+            <span className="max-[480px]:sr-only">{t("Bot Home")}</span>
+          </Button>
           <Button size="xs" variant="ghost-muted" onClick={() => setMaterialsOpen(true)}>
             <BookOpenIcon />
             <span className="max-[480px]:sr-only">{t("Materials")}</span>
@@ -724,6 +714,8 @@ export function AssistantConversation({
       <AssistantAvatar
         preset={preset}
         seed={assistant.id}
+        botAvatar={bot?.avatar}
+        avatarUrl={avatarUrl}
         size="lg"
         mood={activeMood}
         pokeable
@@ -760,7 +752,14 @@ export function AssistantConversation({
             greeting,
             commands: slots?.commands,
             responseAvatar: (
-              <AssistantAvatar preset={preset} seed={assistant.id} size="sm" className="size-4.5" />
+              <AssistantAvatar
+                preset={preset}
+                seed={assistant.id}
+                botAvatar={bot?.avatar}
+                avatarUrl={avatarUrl}
+                size="sm"
+                className="size-4.5"
+              />
             ),
             responseFooter:
               activeButlerTasks.length > 0 ? (

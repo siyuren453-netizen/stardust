@@ -1,3 +1,5 @@
+import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, PlusIcon, UserPlusIcon } from "lucide-react";
@@ -19,6 +21,7 @@ import { GROUP_ROOM_MAX_PARTICIPANTS, type GroupChatRoom } from "./orchestratorR
 
 interface GroupChatRoomsParticipantsProps {
   readonly activeRoom: GroupChatRoom;
+  readonly bots: readonly BotHomeSummary[];
   readonly activeEnvironmentId: EnvironmentId | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly threadShellByKey: ReadonlyMap<string, EnvironmentThreadShell>;
@@ -29,6 +32,7 @@ interface GroupChatRoomsParticipantsProps {
 
 export function GroupChatRoomsParticipants({
   activeRoom,
+  bots,
   activeEnvironmentId,
   threads,
   threadShellByKey,
@@ -56,6 +60,7 @@ export function GroupChatRoomsParticipants({
     handleSubmitParticipant,
     handleRemoveParticipant,
     handleAddAssistantParticipant,
+    handleAddBotParticipant,
   } = participantForm;
 
   const roomAssistants = threads.filter(
@@ -65,7 +70,35 @@ export function GroupChatRoomsParticipants({
       thread.assistantProfile.allowDelegation !== false &&
       !thread.deletedAt &&
       !thread.archivedAt &&
-      !activeRoom.participants.some(({ assistantRef }) => assistantRef?.threadId === thread.id),
+      !activeRoom.participants.some(
+        (member) =>
+          member.id !== editingParticipantId && member.assistantRef?.threadId === thread.id,
+      ),
+  );
+
+  const availableBots = bots.flatMap((bot) => {
+    if (
+      activeRoom.participants.some(
+        (member) =>
+          member.id !== editingParticipantId &&
+          (member.botId === bot.id ||
+            (bot.threadId !== null && member.assistantRef?.threadId === bot.threadId)),
+      )
+    )
+      return [];
+    const assistant = bot.threadId
+      ? threadShellByKey.get(`${activeEnvironmentId}:${bot.threadId}`)
+      : undefined;
+    if (
+      assistant?.assistantProfile?.allowDelegation === false ||
+      assistant?.archivedAt ||
+      assistant?.deletedAt
+    )
+      return [];
+    return assistant || selectedModelOption ? [{ bot, assistant }] : [];
+  });
+  const otherAssistants = roomAssistants.filter(
+    ({ id }) => !availableBots.some(({ assistant }) => assistant?.id === id),
   );
 
   return (
@@ -96,13 +129,40 @@ export function GroupChatRoomsParticipants({
       {editingParticipantId !== null ||
       activeRoom.participants.length < GROUP_ROOM_MAX_PARTICIPANTS ? (
         <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/75 p-2.5">
-          {roomAssistants.length > 0 && editingParticipantId === null ? (
+          {activeEnvironmentId && availableBots.length > 0 ? (
+            <div
+              className="flex flex-wrap items-center gap-1"
+              aria-label={t("Choose existing Bots")}
+              role="group"
+            >
+              {availableBots.map(({ bot, assistant }) => (
+                <Button
+                  key={bot.id}
+                  size="xs"
+                  variant="outline"
+                  disabled={isActiveRoomRunning}
+                  onClick={() => handleAddBotParticipant(activeEnvironmentId, bot, assistant)}
+                >
+                  <BotGroupMemberAvatar
+                    member={{ id: bot.id, botId: bot.id, botAvatar: bot.avatar }}
+                    environmentId={activeEnvironmentId}
+                    size="sm"
+                    seed={bot.id}
+                    className="size-4"
+                  />
+                  {bot.name}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          {otherAssistants.length > 0 && editingParticipantId === null ? (
             <div className="flex flex-wrap items-center gap-1">
-              {roomAssistants.map((assistant) => (
+              {otherAssistants.map((assistant) => (
                 <Button
                   key={assistant.id}
                   size="xs"
                   variant="outline"
+                  disabled={isActiveRoomRunning}
                   onClick={() => handleAddAssistantParticipant(assistant)}
                 >
                   <PlusIcon />

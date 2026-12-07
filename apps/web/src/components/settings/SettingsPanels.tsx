@@ -3,6 +3,7 @@ import { platformProfile } from "~/lib/PlatformProfile";
 import { SidebarCategorySettingsSection } from "./SidebarCategorySettings";
 import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdateSettings";
 import { StardustStatsRow } from "./StardustStatsRow";
+import { openReleaseNotesDialog } from "../../state/releaseNotes";
 import { useUiText } from "~/i18n/useUiText";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -2222,6 +2223,15 @@ export function AboutSettingsPanel() {
           />
         ) : null}
         <CommunityUpdateSettings versionRowId={setting("app-version").id} />
+        <SettingsRow
+          {...setting("release-notes")}
+          description={gt("See what changed in recent Glimmer releases.")}
+          control={
+            <Button size="sm" variant="outline" onClick={openReleaseNotesDialog}>
+              <T context="verb, opens a dialog">View</T>
+            </Button>
+          }
+        />
         {platformProfile.isWindowsDesktop && (
           <SettingsRow
             title="Windows"

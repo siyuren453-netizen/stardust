@@ -1,9 +1,14 @@
 import * as Events from "./customEventsRoute.ts";
 import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RetentionMaintenance from "./retentionMaintenance.ts";
 import * as CustomJsonBodyLimit from "./customJsonBodyLimit.ts";
 import * as BarkPushRoute from "./barkPushRoute.ts";
 import * as BarkPushService from "./barkPushService.ts";
+import * as BotHomeRoute from "./botHomeRoute.ts";
+import * as BotHomeService from "./botHomeService.ts";
+import * as BotImportService from "./botImportService.ts";
 import * as BuildCommandObserver from "./buildCommandObserver.ts";
 import * as BuildProgressRoute from "./buildProgressRoute.ts";
 import * as BuildProgressService from "./buildProgressService.ts";
@@ -45,6 +50,7 @@ export const customRoutes = Layer.mergeAll(
   ThoughtTranslateRoute.layerThoughtTranslateRoute,
   WebPushRoute.layerWebPushRoute,
   BarkPushRoute.layerBarkPushRoute,
+  BotHomeRoute.layer.pipe(HttpRouter.provideRequest(ProjectionStore.layer)),
   BuildProgressRoute.layer,
   FileTransferRoute.layerFileTransferRoute,
   GroupRoomsRoute.layer,
@@ -63,8 +69,10 @@ export const customServicesLayer = Layer.mergeAll(
   HeavyLoadQueueService.layer,
   PersonalSyncService.layer,
   SystemMetricsService.layer,
+  BotImportService.layer.pipe(Layer.provideMerge(BotHomeService.layer)),
 ).pipe(Layer.provideMerge(BarkPushService.layer));
 export const dispatchLayer = PeerThreadDispatchService.layer;
+export const botHomeLayer = BotHomeService.layer;
 export const retentionLayer = RetentionMaintenance.layer;
 export const observersLayer = Layer.mergeAll(
   WebPushService.layerMilestoneDispatcher,

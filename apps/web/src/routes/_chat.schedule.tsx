@@ -28,6 +28,7 @@ export const Route = createFileRoute("/_chat/schedule")({
   ): SettingsScopeSearch & {
     environmentId?: EnvironmentId;
     taskId?: ScheduledTaskId;
+    groupRoomId?: string;
     filter?: "enabled" | "paused" | undefined;
   } => ({ ...validateSettingsRouteSearch(raw), ...validateScheduledTasksSearch(raw) }),
   component: ScheduleRoute,

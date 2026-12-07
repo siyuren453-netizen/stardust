@@ -271,6 +271,9 @@ export function addGroupRoomParticipant(
     readonly model: string;
     readonly modelOptions?: readonly ProviderOptionSelection[] | undefined;
     readonly assistantRef?: GroupRoomThreadBinding | undefined;
+    readonly assistantThreadId?: string | undefined;
+    readonly botId?: string | undefined;
+    readonly botAvatar?: GroupRoomParticipant["botAvatar"];
     readonly rolePrompt?: string | undefined;
     readonly lastSeenMessageId?: string | undefined;
   },
@@ -289,6 +292,9 @@ export function addGroupRoomParticipant(
       model: input.model,
       modelOptions: input.modelOptions,
       assistantRef: input.assistantRef,
+      assistantThreadId: input.assistantThreadId,
+      botId: input.botId,
+      botAvatar: input.botAvatar,
       rolePrompt: input.rolePrompt ?? "",
       lastSeenMessageId: input.lastSeenMessageId,
     },
@@ -320,6 +326,9 @@ export function updateGroupRoomParticipant(
     readonly rolePrompt?: string | undefined;
     readonly threadRef?: GroupRoomThreadBinding | null | undefined;
     readonly assistantRef?: GroupRoomThreadBinding | null | undefined;
+    readonly assistantThreadId?: string | null | undefined;
+    readonly botId?: string | null | undefined;
+    readonly botAvatar?: GroupRoomParticipant["botAvatar"] | null;
     readonly lastSeenMessageId?: string | null | undefined;
     readonly muted?: boolean | undefined;
   },
@@ -388,6 +397,12 @@ export function updateGroupRoomParticipant(
     ...(nextModelOptions !== undefined ? { modelOptions: nextModelOptions } : {}),
     rolePrompt: nextRolePrompt,
     ...(nextAssistantRef !== undefined ? { assistantRef: nextAssistantRef } : {}),
+    assistantThreadId:
+      patch.assistantThreadId === undefined
+        ? existing.assistantThreadId
+        : (patch.assistantThreadId ?? undefined),
+    botId: patch.botId === undefined ? existing.botId : (patch.botId ?? undefined),
+    botAvatar: patch.botAvatar === undefined ? existing.botAvatar : (patch.botAvatar ?? undefined),
     ...(nextThreadRef !== undefined ? { threadRef: nextThreadRef } : {}),
     ...(nextLastSeenMessageId !== undefined ? { lastSeenMessageId: nextLastSeenMessageId } : {}),
     ...(nextMuted !== undefined ? { muted: nextMuted } : {}),
@@ -463,6 +478,7 @@ export function appendGroupRoomMessage(
     ...(input.error !== undefined ? { error: input.error } : {}),
     ...(input.threadRef !== undefined ? { threadRef: input.threadRef } : {}),
     ...(input.sourceRunId !== undefined ? { sourceRunId: input.sourceRunId } : {}),
+    ...(input.role === "system" && input.topicReset ? { topicReset: true } : {}),
     ...(input.role === "system" && input.discussionCompleted ? { discussionCompleted: true } : {}),
     ...(input.role === "assistant" && input.isPass ? { isPass: true } : {}),
     ...(attachments !== undefined ? { attachments } : {}),
@@ -474,6 +490,13 @@ export function appendGroupRoomMessage(
 
   const updatedRoom: GroupChatRoom = Object.freeze({
     ...room,
+    participants: message.topicReset
+      ? Object.freeze(
+          room.participants.map(({ threadRef: _thread, lastSeenMessageId: _cursor, ...member }) =>
+            Object.freeze(member),
+          ),
+        )
+      : room.participants,
     messages: Object.freeze(bounded),
     updatedAt: now,
   });

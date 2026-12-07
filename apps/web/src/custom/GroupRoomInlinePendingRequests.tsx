@@ -1,4 +1,11 @@
 import {
+  buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -98,31 +105,36 @@ function GroupRoomInlineUserInput({
 }) {
   const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
+    Object.fromEntries(
+      userInput.questions.flatMap(({ id, initialAnswer }) =>
+        initialAnswer === undefined ? [] : [[id, { customAnswer: initialAnswer }]],
+      ),
+    ),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const resolvedAnswers = buildPendingUserInputAnswers(
+    userInput.questions.map((question) => ({ ...question, options: question.options ?? [] })),
+    answers,
+  );
   const canSubmit =
     canRespond &&
     userInput.responseCapability === "live" &&
     !submitting &&
-    userInput.questions.every((question) => (answers[question.id] ?? "").trim().length > 0);
+    resolvedAnswers !== null;
 
   const handleSubmit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || resolvedAnswers === null) return;
     setSubmitting(true);
     setError(null);
-    const trimmedAnswers: Record<string, string> = {};
-    for (const question of userInput.questions) {
-      const value = (answers[question.id] ?? "").trim();
-      if (value.length > 0) trimmedAnswers[question.id] = value;
-    }
     const result = await respond({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         requestId: userInput.requestId,
-        answers: trimmedAnswers,
+        answers: resolvedAnswers,
       },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -142,22 +154,35 @@ function GroupRoomInlineUserInput({
         <span>{t("Question required inline")}</span>
       </div>
       {userInput.questions.map((question) => {
-        const currentValue = answers[question.id] ?? "";
+        const options = question.options ?? [];
+        const normalized = { ...question, options };
+        const current = answers[question.id];
         return (
           <div key={question.id} className="flex flex-col gap-1.5">
             <p className="font-medium text-foreground">{question.question}</p>
-            {question.options && question.options.length > 0 ? (
+            {options.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {question.options.map((option) => {
-                  const selected = currentValue === option.label;
+                {options.map((option) => {
+                  const value = option.value ?? option.label;
+                  const selected = isPendingUserInputOptionSelected(normalized, current, value);
                   return (
                     <Button
-                      key={option.label}
+                      key={value}
                       size="xs"
                       variant={selected ? "default" : "outline"}
-                      disabled={!canRespond || submitting}
+                      disabled={
+                        !canRespond || submitting || userInput.responseCapability !== "live"
+                      }
+                      aria-pressed={selected}
                       onClick={() =>
-                        setAnswers((prev) => ({ ...prev, [question.id]: option.label }))
+                        setAnswers((prev) => ({
+                          ...prev,
+                          [question.id]: togglePendingUserInputOptionSelection(
+                            normalized,
+                            prev[question.id],
+                            value,
+                          ),
+                        }))
                       }
                     >
                       {option.label}
@@ -169,12 +194,16 @@ function GroupRoomInlineUserInput({
             {question.allowCustomAnswer !== false ? (
               <Input
                 size="compact"
-                value={currentValue}
-                disabled={!canRespond || submitting}
+                value={current?.customAnswer ?? ""}
+                disabled={!canRespond || submitting || userInput.responseCapability !== "live"}
                 onChange={(event) =>
                   setAnswers((prev) => ({
                     ...prev,
-                    [question.id]: event.currentTarget.value,
+                    [question.id]: setPendingUserInputCustomAnswer(
+                      normalized,
+                      prev[question.id],
+                      event.currentTarget.value,
+                    ),
                   }))
                 }
                 placeholder={t("Custom answer placeholder")}

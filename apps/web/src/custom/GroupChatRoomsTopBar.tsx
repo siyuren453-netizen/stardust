@@ -1,3 +1,6 @@
+import type { ComponentProps } from "react";
+import type { AssistantAvatar } from "./AssistantAvatar";
+import { BotGroupFaceCluster } from "./BotGroupFaceCluster";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   EraserIcon,
@@ -6,7 +9,9 @@ import {
   PlusIcon,
   Settings2Icon,
   ShieldCheckIcon,
-  StarIcon,
+  CalendarClockIcon,
+  ListTodoIcon,
+  MessageSquarePlusIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useState } from "react";
@@ -46,6 +51,13 @@ interface GroupChatRoomsTopBarProps {
   readonly handleContinueDiscussion: () => void;
   readonly handleCreateRoom: () => void;
   readonly resetMemberForm: () => void;
+  readonly roomMemberAvatar: (
+    member: GroupChatRoom["participants"][number],
+  ) => ComponentProps<typeof AssistantAvatar>["preset"];
+  readonly itemsOpen: boolean;
+  readonly onToggleItems: () => void;
+  readonly onSchedule: () => void;
+  readonly onNewTopic: () => void;
   readonly onClearTimeline: () => void;
   readonly onDeleteRoom: (room: GroupChatRoom) => void;
 }
@@ -63,6 +75,11 @@ export function GroupChatRoomsTopBar({
   handleContinueDiscussion,
   handleCreateRoom,
   resetMemberForm,
+  roomMemberAvatar,
+  itemsOpen,
+  onToggleItems,
+  onSchedule,
+  onNewTopic,
   onClearTimeline,
   onDeleteRoom,
 }: GroupChatRoomsTopBarProps) {
@@ -75,7 +92,11 @@ export function GroupChatRoomsTopBar({
     <PageTopBar
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <StarIcon aria-hidden className="size-[19px] shrink-0 text-warning-foreground" />
+          <BotGroupFaceCluster
+            participants={activeRoom?.participants ?? []}
+            environmentId={activeProject?.environmentId}
+            preset={roomMemberAvatar}
+          />
           <span className="truncate">{activeRoom?.name ?? t("Group chat rooms")}</span>
         </span>
       }
@@ -140,6 +161,49 @@ export function GroupChatRoomsTopBar({
             >
               {t(showParticipantsPanel ? "Hide participants" : "Add participant")}
             </Button>
+            <SharedTooltipTrigger
+              label={t("New topic")}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("New topic")}
+                  disabled={isActiveRoomRunning || anyMemberThreadRunning}
+                  onClick={onNewTopic}
+                >
+                  <MessageSquarePlusIcon aria-hidden />
+                </Button>
+              }
+            />
+            <SharedTooltipTrigger
+              label={t("Scheduled tasks")}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("Scheduled tasks")}
+                  disabled={!activeProject}
+                  onClick={onSchedule}
+                >
+                  <CalendarClockIcon aria-hidden />
+                </Button>
+              }
+            />
+            <SharedTooltipTrigger
+              label={t("Group work items")}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("Group work items")}
+                  aria-expanded={itemsOpen}
+                  disabled={!activeProject}
+                  onClick={onToggleItems}
+                >
+                  <ListTodoIcon aria-hidden />
+                </Button>
+              }
+            />
             <Popover open={roomOptionsOpen} onOpenChange={setRoomOptionsOpen}>
               <PopoverTrigger
                 render={

@@ -1,3 +1,7 @@
+import { BotGroupApprovalDock } from "./BotGroupApprovalDock";
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
+import { BotGroupItemsPanel } from "./BotGroupItemsPanel";
+import { useGroupBotCatalog } from "./botGroupClient";
 import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
@@ -40,7 +44,6 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { appendComposerSnippet, registerActiveComposerTarget } from "./activeComposerRegistry";
-import { AssistantAvatar } from "./AssistantAvatar";
 import {
   continueGroupRoomRun,
   isGroupRoomThreadRunning,
@@ -61,6 +64,7 @@ import {
 } from "./GroupRoomsSidebarList";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
 import {
+  appendGroupRoomMessage,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
   clearGroupRoomsStorageError,
@@ -111,6 +115,7 @@ function GroupChatRoomsContent() {
   const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
 
   const [roomPendingDelete, setRoomPendingDelete] = useState<GroupChatRoom | null>(null);
+  const [itemsRoomId, setItemsRoomId] = useState<string | null>(null);
   const [confirmClearMessages, setConfirmClearMessages] = useState(false);
 
   // Per-room composer drafts (survives switching between rooms)
@@ -183,6 +188,8 @@ function GroupChatRoomsContent() {
       ? (projectByKey.get(activeRoom.projectKey) ?? null)
       : null;
   const activeEnvironmentId = activeProject?.environmentId ?? null;
+  const bots = useGroupBotCatalog(activeEnvironmentId);
+  const itemsOpen = Boolean(activeRoom && itemsRoomId === activeRoom.id);
   const syncEnvironmentId =
     activeEnvironmentId ?? defaultProject?.environmentId ?? connectedEnvironmentIds[0] ?? null;
   useGroupRoomsServerSync(syncEnvironmentId);
@@ -400,9 +407,11 @@ function GroupChatRoomsContent() {
         `${member.assistantRef.environmentId}:${member.assistantRef.threadId}`,
       );
       return (
-        assistant?.assistantProfile !== undefined &&
-        assistant.assistantProfile.allowDelegation !== false &&
-        !assistant.archivedAt
+        (member.botId !== undefined || assistant?.assistantProfile !== undefined) &&
+        assistant?.assistantProfile?.allowDelegation !== false &&
+        !assistant?.archivedAt &&
+        !assistant?.deletedAt &&
+        member.assistantRef.environmentId === parseRoomProjectKey(room.projectKey)?.environmentId
       );
     });
 
@@ -492,7 +501,13 @@ function GroupChatRoomsContent() {
 
   const handleContinueDiscussion = () => {
     if (!activeRoom || isActiveRoomRunning || preparingFiles) return;
-    const latestTopic = activeRoom.messages.findLast((message) => message.role === "user");
+    const latestTopic = activeRoom.messages.findLast(
+      (message) => message.role === "user" || message.topicReset,
+    );
+    if (latestTopic?.topicReset) {
+      composerContainerRef.current?.querySelector("textarea")?.focus();
+      return;
+    }
     if (!latestTopic?.text.trim()) {
       composerContainerRef.current?.querySelector("textarea")?.focus();
       return;
@@ -574,8 +589,10 @@ function GroupChatRoomsContent() {
     ? clampGroupRoomMaxRounds(activeRoom.maxRounds)
     : GROUP_ROOM_DEFAULT_ROUNDS;
 
-  const latestDiscussion = activeRoom?.messages.findLast((message) => message.role === "user");
-  const lastCompletion = activeRoom?.messages.findLast((message) =>
+  const topicResetIndex = activeRoom?.messages.findLastIndex((message) => message.topicReset) ?? -1;
+  const topicMessages = activeRoom?.messages.slice(topicResetIndex + 1);
+  const latestDiscussion = topicMessages?.findLast((message) => message.role === "user");
+  const lastCompletion = topicMessages?.findLast((message) =>
     discussionMeta.byCompletionId.has(message.id),
   );
   const summarized =
@@ -599,10 +616,37 @@ function GroupChatRoomsContent() {
           handleContinueDiscussion={handleContinueDiscussion}
           handleCreateRoom={handleCreateRoom}
           resetMemberForm={resetMemberForm}
+          roomMemberAvatar={roomMemberAvatar}
+          itemsOpen={itemsOpen}
+          onToggleItems={() => setItemsRoomId(itemsOpen ? null : activeRoomId)}
+          onSchedule={() => {
+            if (activeRoom && activeProject)
+              void navigate({
+                to: "/schedule",
+                search: {
+                  environmentId: activeProject.environmentId,
+                  groupRoomId: activeRoom.id,
+                  filter: undefined,
+                },
+              });
+          }}
+          onNewTopic={() => {
+            if (!activeRoom) return;
+            appendGroupRoomMessage(activeRoom.id, {
+              role: "system",
+              authorName: t("System label"),
+              text: t("Group topic started"),
+              round: 0,
+              status: "done",
+              topicReset: true,
+            });
+            resetIdleGroupRoomRun(activeRoom.id);
+            composerContainerRef.current?.querySelector("textarea")?.focus();
+          }}
           onClearTimeline={() => setConfirmClearMessages(true)}
           onDeleteRoom={setRoomPendingDelete}
         />
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {!activeRoom ? (
             <div className="m-auto grid gap-2 p-4 text-center">
               <h2 className="text-sm font-medium">{t("No rooms yet")}</h2>
@@ -637,7 +681,9 @@ function GroupChatRoomsContent() {
                           muted && "opacity-60",
                         )}
                       >
-                        <AssistantAvatar
+                        <BotGroupMemberAvatar
+                          member={member}
+                          environmentId={activeEnvironmentId ?? undefined}
                           preset={roomMemberAvatar(member)}
                           seed={member.id}
                           size="sm"
@@ -710,6 +756,7 @@ function GroupChatRoomsContent() {
               {showParticipantsPanel ? (
                 <GroupChatRoomsParticipants
                   activeRoom={activeRoom}
+                  bots={bots}
                   activeEnvironmentId={activeEnvironmentId}
                   threads={threads}
                   threadShellByKey={threadShellByKey}
@@ -731,7 +778,7 @@ function GroupChatRoomsContent() {
                 timelineScrollRef={timelineScrollRef}
                 handleTimelineScroll={handleTimelineScroll}
                 liveReplyByMessageId={liveReplyByMessageId}
-                pendingRequestsByMessageId={pendingRequestsByMessageId}
+                topicResetIndex={topicResetIndex}
                 roomMemberAvatar={roomMemberAvatar}
                 isRoomHost={isRoomHost}
                 handleGenerateSummary={handleGenerateSummary}
@@ -756,7 +803,15 @@ function GroupChatRoomsContent() {
 
               <Separator />
 
+              <BotGroupApprovalDock
+                key={activeRoom.id}
+                room={activeRoom}
+                live={pendingRequestsByMessageId}
+                threadShellByKey={threadShellByKey}
+              />
+
               <GroupChatRoomsComposer
+                activeEnvironmentId={activeEnvironmentId}
                 activeRoom={activeRoom}
                 activeRoomId={activeRoomId}
                 isActiveRoomRunning={isActiveRoomRunning}
@@ -784,6 +839,14 @@ function GroupChatRoomsContent() {
               />
             </div>
           )}
+          {itemsOpen && activeRoom && activeEnvironmentId ? (
+            <BotGroupItemsPanel
+              key={`${activeEnvironmentId}:${activeRoom.id}`}
+              participants={activeRoom.participants}
+              environmentId={activeEnvironmentId}
+              canOperate={activeEnvironmentOperable}
+            />
+          ) : null}
         </div>
       </div>
 

@@ -1,3 +1,4 @@
+import { isBotMascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import {
   normalizeWebGroupRoom as sanitizeRoom,
   type GroupRoomMode,
@@ -286,6 +287,13 @@ export function sanitizeParticipant(raw: unknown, index: number): GroupRoomParti
   const rolePrompt = typeof record.rolePrompt === "string" ? record.rolePrompt.trim() : "";
   const modelOptions = sanitizeModelOptions(record.modelOptions);
   const assistantRef = sanitizeRoomThreadRef(record.assistantRef);
+  const assistantThreadId =
+    typeof record.assistantThreadId === "string" ? record.assistantThreadId.trim() : "";
+  const botId = typeof record.botId === "string" ? record.botId.trim() : "";
+  const botAvatar =
+    record.botAvatar === "custom" || isBotMascotAvatar(record.botAvatar)
+      ? record.botAvatar
+      : undefined;
   const threadRef = sanitizeRoomThreadRef(record.threadRef);
   const lastSeenMessageId =
     typeof record.lastSeenMessageId === "string" && record.lastSeenMessageId.trim().length > 0
@@ -302,6 +310,9 @@ export function sanitizeParticipant(raw: unknown, index: number): GroupRoomParti
     ...(modelOptions !== undefined ? { modelOptions } : {}),
     rolePrompt,
     ...(assistantRef !== undefined ? { assistantRef } : {}),
+    ...(assistantThreadId ? { assistantThreadId } : {}),
+    ...(botId ? { botId } : {}),
+    ...(botAvatar ? { botAvatar } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(lastSeenMessageId !== undefined ? { lastSeenMessageId } : {}),
     ...(muted !== undefined ? { muted } : {}),

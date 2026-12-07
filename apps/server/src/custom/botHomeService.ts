@@ -1,0 +1,762 @@
+// @effect-diagnostics nodeBuiltinImport:off - uses lstat and same-directory renames for bot homes.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
+import type { AssistantProfile } from "@t3tools/contracts";
+import {
+  isBotMascotAvatar,
+  mascotAvatar,
+  pickBotMascotForSeed,
+} from "@t3tools/shared/custom/orca-bot-mascots";
+import {
+  addBotMemoryFact,
+  botMemoryDate,
+  BOT_MEMORY_SEED_INTRO,
+  dropBotMemoryFact,
+  parseBotMemoryFacts,
+  soulDescription,
+  starterSoul,
+} from "@t3tools/shared/custom/orca-bot-soul";
+import {
+  BOT_TEMPLATE_SKILL_TEXT,
+  botTemplate,
+  botTemplateSoul,
+} from "@t3tools/shared/custom/orca-bot-templates";
+import type {
+  BotAvatar,
+  BotHomeChange,
+  BotHomeContext,
+  BotHomeMeta,
+  BotHomeSnapshot,
+  BotHomeSummary,
+  BotItem,
+  BotItemStatus,
+  BotMemoryTopic,
+  BotScheduleDraft,
+  BotSkillEntry,
+} from "@t3tools/shared/custom/orca-bot-types";
+import { MAX_BOT_AVATAR_BYTES } from "@t3tools/shared/custom/orca-bot-types";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { ServerConfig } from "../config.ts";
+import {
+  avatarFormat,
+  avatarFormats,
+  BOT_DOCUMENT_BYTES,
+  canonicalBotPath,
+  type BotAvatarUpload,
+  fileInfo,
+  ownPath,
+  readBotBytes,
+  readBotText,
+  validBotSegment,
+  writeBotFile,
+} from "./botHomeFiles.ts";
+
+export class BotHomeError extends Schema.TaggedError<BotHomeError>()("BotHomeError", {
+  code: Schema.Literals(["invalid", "missing", "conflict", "storage"]),
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const invalid = (message: string) => new BotHomeError({ code: "invalid", message });
+const missing = (message: string) => new BotHomeError({ code: "missing", message });
+const conflict = (message: string) => new BotHomeError({ code: "conflict", message });
+type HomeResult<A> = Effect.Effect<A, BotHomeError>;
+
+type HomeUpdate = {
+  readonly name?: string;
+  readonly threadId?: string | null;
+  readonly avatar?: BotAvatar;
+  readonly templateId?: string | null;
+};
+
+export type BotHomeSeed = {
+  readonly soul?: string;
+  readonly memory?: string;
+  readonly memoryTopics?: readonly BotMemoryTopic[];
+  readonly skills?: readonly BotSkillEntry[];
+  readonly schedules?: readonly BotScheduleDraft[];
+  readonly avatarImage?: BotAvatarUpload;
+};
+
+export type BotItemPatch = {
+  readonly title?: string;
+  readonly details?: string;
+  readonly status?: BotItemStatus;
+  readonly threadId?: string | null;
+  readonly assignee?: string;
+  readonly comment?: { readonly text: string; readonly kind?: "comment" | "decision" };
+};
+
+type AssistantSeed = { readonly name: string; readonly profile: AssistantProfile };
+
+export class BotHomeService extends Context.Service<
+  BotHomeService,
+  {
+    readonly list: () => HomeResult<readonly BotHomeSummary[]>;
+    readonly get: (id: string) => HomeResult<BotHomeSnapshot>;
+    readonly byThread: (
+      threadId: string,
+      assistant?: AssistantSeed,
+    ) => HomeResult<BotHomeSnapshot | null>;
+    readonly contextByThread: (
+      threadId: string,
+      assistant?: AssistantSeed,
+    ) => HomeResult<BotHomeContext | null>;
+    readonly create: (input: HomeUpdate, seed?: BotHomeSeed) => HomeResult<BotHomeSnapshot>;
+    readonly upsert: (id: string, input: HomeUpdate) => HomeResult<BotHomeSnapshot>;
+    readonly remove: (id: string) => HomeResult<void>;
+    readonly writeSoul: (id: string, content: string) => HomeResult<BotHomeSnapshot>;
+    readonly writeMemory: (
+      id: string,
+      input: { readonly content: string } | { readonly fact: string },
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly forgetFact: (
+      id: string,
+      input: { readonly fact: string } | { readonly keyword: string },
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly writeTopic: (
+      id: string,
+      topic: string,
+      content: string | null,
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly writeSkill: (
+      id: string,
+      name: string,
+      content: string | null,
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly setAvatar: (id: string, upload: BotAvatarUpload) => HomeResult<BotHomeSnapshot>;
+    readonly getAvatar: (id: string) => HomeResult<BotAvatarUpload>;
+    readonly createItem: (
+      id: string,
+      item: BotItemPatch & { readonly title: string },
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly patchItem: (
+      id: string,
+      itemId: string,
+      item: BotItemPatch,
+    ) => HomeResult<BotHomeSnapshot>;
+    readonly removeItem: (id: string, itemId: string) => HomeResult<BotHomeSnapshot>;
+    readonly subscribe: Effect.Effect<Stream.Stream<BotHomeChange>, never, Scope.Scope>;
+  }
+>()("t3/custom/botHomeService") {}
+
+const isBotHomeError = Schema.is(BotHomeError);
+
+const memorySeed = "# Memory\n\n" + BOT_MEMORY_SEED_INTRO + "\n";
+const skillsRoots = [["skills"], [".agents", "skills"], [".claude", "skills"]] as const;
+const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+const cleanName = (name: string) => name.replace(/\s+/gu, " ").trim();
+const slugFor = (name: string) => {
+  const slug = name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .slice(0, 60)
+    .replace(/^-+|-+$/gu, "");
+  return validBotSegment(slug) ? slug : "bot";
+};
+const requireSegment = (value: string) => {
+  if (!validBotSegment(value)) throw invalid("文件名无效。");
+};
+const requireId = (id: string) => {
+  if (!/^[a-z0-9][a-z0-9_.-]{0,127}$/iu.test(id)) throw invalid("助手编号无效。");
+};
+const marker = (threadId: string) =>
+  ".removed-" + NodeCrypto.createHash("sha256").update(threadId).digest("hex");
+
+function agentGuide(name: string) {
+  return [
+    "# " + name,
+    "Read SOUL.md for your role, operating instructions, and rules.",
+    "Read MEMORY.md for durable facts. Keep one fact per line and put longer notes in memory/<topic>.md.",
+    "Read the relevant skills/<name>/SKILL.md before using a local skill.",
+    "",
+  ].join("\n\n");
+}
+
+function assistantSoul({ name, profile }: AssistantSeed) {
+  return (
+    [
+      "# " + cleanName(name),
+      profile.role,
+      profile.instructions,
+      profile.references && "## References\n\n" + profile.references,
+      profile.rules && "## Rules\n\n" + profile.rules,
+    ]
+      .filter(Boolean)
+      .join("\n\n") + "\n"
+  );
+}
+
+async function readJson<A>(home: string, filename: string, fallback: A): Promise<A> {
+  const path = await ownPath(home, filename);
+  const content = await readBotText(path, 16 * BOT_DOCUMENT_BYTES);
+  if (content !== null) return JSON.parse(content) as A;
+  if (await fileInfo(path)) throw new Error("Unable to read bot JSON");
+  return fallback;
+}
+
+async function readMemory(home: string) {
+  const path = await ownPath(home, "MEMORY.md");
+  const text = await readBotText(path);
+  if (text === null && (await fileInfo(path))) throw new Error("Unable to read bot memory");
+  return text ?? "";
+}
+
+type HomeRecord = { readonly home: string; readonly meta: BotHomeMeta };
+type FileEdit = { readonly parts: readonly string[]; readonly content: string | Uint8Array | null };
+
+async function applyEdits(home: string, edits: readonly FileEdit[]) {
+  const files = await Promise.all(
+    edits.map(async ({ parts, content }) => {
+      if (
+        typeof content === "string" &&
+        parts.at(-1)?.endsWith(".md") &&
+        Buffer.byteLength(content) > BOT_DOCUMENT_BYTES
+      ) {
+        throw invalid("文档已达到容量上限。");
+      }
+      const path = await ownPath(home, ...parts);
+      const before = await readBotBytes(path, 16 * BOT_DOCUMENT_BYTES);
+      if (before === null && (await fileInfo(path))) throw new Error("Invalid bot file");
+      return { path, before, content };
+    }),
+  );
+  const apply = async (path: string, content: string | Uint8Array | null) => {
+    if (content === null) {
+      await NodeFSP.rm(path, { force: true });
+    } else {
+      await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true, mode: 0o700 });
+      await writeBotFile(path, content);
+    }
+  };
+  const completed: typeof files = [];
+  try {
+    for (const file of files) {
+      await apply(file.path, file.content);
+      completed.push(file);
+    }
+  } catch (cause) {
+    for (const file of completed.reverse()) await apply(file.path, file.before);
+    throw cause;
+  }
+}
+
+const file = (name: string, content: string | Uint8Array | null): FileEdit => ({
+  parts: [name],
+  content,
+});
+const guides = (name: string) => [
+  file("AGENTS.md", agentGuide(name)),
+  file("CLAUDE.md", agentGuide(name)),
+];
+const skillEdits = (name: string, content: string | null): FileEdit[] => {
+  requireSegment(name);
+  return skillsRoots.map((root) => ({ parts: [...root, name, "SKILL.md"], content }));
+};
+const topicEdit = (topic: string, content: string | null): FileEdit => {
+  requireSegment(topic);
+  return { parts: ["memory", topic + ".md"], content };
+};
+
+async function folders(path: string) {
+  if (!(await fileInfo(path))?.isDirectory()) return [];
+  const entries = await NodeFSP.readdir(path, { withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isDirectory() && validBotSegment(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+async function records(root: string): Promise<HomeRecord[]> {
+  const found = await Promise.all(
+    (await folders(root)).map(async (slug) => {
+      const home = await ownPath(root, slug);
+      const meta = await readJson<BotHomeMeta | null>(home, "bot.json", null);
+      return meta?.slug === slug ? { home, meta } : null;
+    }),
+  );
+  return found.filter((record) => record !== null);
+}
+
+async function summary({ home, meta }: HomeRecord) {
+  const [soul, items] = await Promise.all([
+    readBotText(await ownPath(home, "SOUL.md")),
+    readJson<readonly BotItem[]>(home, "items.json", []),
+  ]);
+  const itemCounts: Record<BotItemStatus, number> = {
+    needs_you: 0,
+    in_progress: 0,
+    waiting: 0,
+    planned: 0,
+    closed: 0,
+  };
+  for (const { status } of items) itemCounts[status]++;
+  return {
+    ...meta,
+    description: soulDescription(soul ?? ""),
+    needsYouCount: itemCounts.needs_you,
+    itemCounts,
+    soul: soul ?? "",
+    items,
+  };
+}
+
+async function snapshot(record: HomeRecord): Promise<BotHomeSnapshot> {
+  const { home } = record;
+  const skillRoot = await ownPath(home, "skills");
+  const topicRoot = await ownPath(home, "memory");
+  const topics = (await fileInfo(topicRoot))?.isDirectory()
+    ? (await NodeFSP.readdir(topicRoot, { withFileTypes: true }))
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith(".md") &&
+            validBotSegment(entry.name.slice(0, -3)),
+        )
+        .map((entry) => entry.name)
+        .sort()
+    : [];
+  const [base, memory, memoryTopics, skills, schedules] = await Promise.all([
+    summary(record),
+    ownPath(home, "MEMORY.md").then((path) => readBotText(path)),
+    Promise.all(
+      topics.map(async (name) => ({
+        topic: name.slice(0, -3),
+        content: (await readBotText(await ownPath(topicRoot, name))) ?? "",
+      })),
+    ),
+    folders(skillRoot).then((names) =>
+      Promise.all(
+        names.map(async (name) => {
+          const content = await readBotText(await ownPath(skillRoot, name, "SKILL.md"));
+          return content === null ? null : { name, content };
+        }),
+      ),
+    ),
+    readJson<readonly BotScheduleDraft[]>(home, "schedules.json", []),
+  ]);
+  return {
+    ...base,
+    homeDir: home,
+    memory: memory ?? "",
+    memoryTopics,
+    skills: skills.filter((skill) => skill !== null),
+    schedules,
+  };
+}
+
+async function botContext({ home }: HomeRecord): Promise<BotHomeContext> {
+  const skillRoot = await ownPath(home, "skills");
+  const [soul, memory, names] = await Promise.all([
+    ownPath(home, "SOUL.md").then((path) => readBotText(path)),
+    ownPath(home, "MEMORY.md").then((path) => readBotText(path)),
+    folders(skillRoot),
+  ]);
+  const skills: Pick<BotSkillEntry, "name">[] = [];
+  for (const name of names) {
+    if ((await fileInfo(await ownPath(skillRoot, name, "SKILL.md")))?.isFile()) {
+      skills.push({ name });
+      if (skills.length === 50) break;
+    }
+  }
+  return { homeDir: home, soul: soul ?? "", memory: memory ?? "", skills };
+}
+
+function templateEdits(templateId: string | null, name: string): FileEdit[] {
+  if (templateId === null) return [];
+  const template = botTemplate(templateId);
+  if (!template) throw invalid("找不到这个助手模板。");
+  return [
+    file("SOUL.md", botTemplateSoul(name, template)),
+    file("schedules.json", json(template.schedules)),
+    ...template.skills.flatMap((skill) => skillEdits(skill, BOT_TEMPLATE_SKILL_TEXT[skill])),
+  ];
+}
+
+async function findAvatar(home: string): Promise<BotAvatarUpload | null> {
+  for (const [ext, mime] of Object.entries(avatarFormats)) {
+    const bytes = await readBotBytes(await ownPath(home, "avatar." + ext), MAX_BOT_AVATAR_BYTES);
+    if (bytes && avatarFormat({ mime, bytes })) return { mime, bytes };
+  }
+  return null;
+}
+
+function avatarEdits(upload: BotAvatarUpload): FileEdit[] {
+  const ext = avatarFormat(upload);
+  if (!ext) throw invalid("头像须为 5 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。");
+  return Object.keys(avatarFormats).map((format) =>
+    file("avatar." + format, format === ext ? upload.bytes : null),
+  );
+}
+
+function itemFields(
+  patch: BotItemPatch,
+  known: readonly HomeRecord[],
+  now: string,
+  previous?: BotItem,
+): BotItem {
+  const title = patch.title?.trim() ?? previous?.title;
+  if (!title) throw invalid("请填写工作项标题。");
+  const assignee = patch.assignee ?? previous?.assignee ?? "owner";
+  if (
+    patch.assignee !== undefined &&
+    assignee !== "owner" &&
+    !known.some(({ meta }) => meta.id === assignee)
+  ) {
+    throw invalid("找不到这个工作项的负责人。");
+  }
+  const comments = [...(previous?.comments ?? [])];
+  if (patch.comment) {
+    const text = patch.comment.text.trim();
+    if (!text) throw invalid("请填写回复内容。");
+    comments.push({
+      id: NodeCrypto.randomUUID(),
+      author: "owner",
+      kind: patch.comment.kind ?? "comment",
+      text,
+      createdAt: now,
+    });
+  }
+  return {
+    id: previous?.id ?? NodeCrypto.randomUUID(),
+    title,
+    details: patch.details ?? previous?.details ?? "",
+    threadId: patch.threadId === undefined ? (previous?.threadId ?? null) : patch.threadId,
+    status: patch.status ?? previous?.status ?? "planned",
+    assignee,
+    comments,
+    createdAt: previous?.createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+const make = Effect.gen(function* () {
+  const { stateDir } = yield* ServerConfig;
+  const gate = yield* Semaphore.make(1);
+  const changes = yield* PubSub.sliding<BotHomeChange>(64);
+  const orcaBots = NodePath.join(NodeOS.homedir(), ".orca", "bots");
+
+  const refuseOrcaPath = (source: string, destination: string) => {
+    const relative = NodePath.relative(source, destination);
+    if (
+      relative === "" ||
+      (!NodePath.isAbsolute(relative) &&
+        relative !== ".." &&
+        !relative.startsWith(".." + NodePath.sep))
+    ) {
+      throw invalid("微光的助手目录不能设在 Orca 的助手目录内。");
+    }
+  };
+
+  const run = <A>(task: (root: string, now: string) => Promise<A>) =>
+    gate.withPermit(
+      Effect.gen(function* () {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        return yield* Effect.tryPromise({
+          try: async () => {
+            refuseOrcaPath(orcaBots, NodePath.resolve(stateDir, "bots"));
+            const state = await canonicalBotPath(stateDir);
+            refuseOrcaPath(await canonicalBotPath(orcaBots), NodePath.join(state, "bots"));
+            await NodeFSP.mkdir(state, { recursive: true });
+            const root = await ownPath(state, "bots");
+            await NodeFSP.mkdir(root, { recursive: true, mode: 0o700 });
+            return task(root, now);
+          },
+          catch: (cause) =>
+            isBotHomeError(cause)
+              ? cause
+              : new BotHomeError({ code: "storage", message: "无法访问助手目录。", cause }),
+        }).pipe(Effect.uninterruptible);
+      }),
+    );
+
+  const find = (known: readonly HomeRecord[], id: string) => {
+    requireId(id);
+    const record = known.find(({ meta }) => meta.id === id);
+    if (!record) throw missing("找不到这个助手。");
+    return record;
+  };
+
+  const publish = (botId: string, kind: BotHomeChange["kind"]) =>
+    PubSub.publishUnsafe(changes, { botId, kind });
+
+  async function save(
+    root: string,
+    now: string,
+    id: string,
+    input: HomeUpdate,
+    seed: BotHomeSeed = {},
+  ) {
+    requireId(id);
+    const known = await records(root);
+    const old = known.find(({ meta }) => meta.id === id);
+    const name = cleanName(
+      input.name ?? old?.meta.name ?? botTemplate(input.templateId)?.nameZh ?? "",
+    );
+    if (!name || name.length > 200) throw invalid("助手名称须为 1 至 200 个字符。");
+    const templateId =
+      input.templateId === undefined ? (old?.meta.templateId ?? null) : input.templateId;
+    const template = botTemplate(templateId);
+    if (templateId !== null && !template) throw invalid("找不到这个助手模板。");
+    const threadId = input.threadId === undefined ? (old?.meta.threadId ?? null) : input.threadId;
+    if (
+      threadId !== null &&
+      known.some(({ meta }) => meta.id !== id && meta.threadId === threadId)
+    ) {
+      throw conflict("这个会话已关联到其他助手。");
+    }
+    const avatar =
+      input.avatar ??
+      (seed.avatarImage
+        ? "custom"
+        : (old?.meta.avatar ?? mascotAvatar(template?.mascot ?? pickBotMascotForSeed(id))));
+    if (avatar === "custom") {
+      if (!seed.avatarImage && (!old || !(await findAvatar(old.home))))
+        throw invalid("请先上传头像。");
+    } else if (!isBotMascotAvatar(avatar)) throw invalid("助手头像无效。");
+
+    const base = slugFor(template?.name ?? name);
+    let slug = old?.meta.slug ?? base;
+    if (!old) {
+      for (let suffix = 2; await fileInfo(NodePath.join(root, slug)); suffix++)
+        slug = base + "-" + suffix;
+    }
+    const meta: BotHomeMeta = {
+      id,
+      threadId,
+      slug,
+      name,
+      avatar,
+      templateId,
+      createdAt: old?.meta.createdAt ?? now,
+      updatedAt: now,
+    };
+    const overrides = new Map<string, FileEdit>();
+    const add = (edits: readonly FileEdit[]) => {
+      for (const edit of edits) overrides.set(edit.parts.join("/"), edit);
+    };
+    if (!old)
+      add([
+        file("SOUL.md", starterSoul(name)),
+        file("MEMORY.md", memorySeed),
+        file("items.json", json([])),
+      ]);
+    if (name !== old?.meta.name) add(guides(name));
+    if (templateId !== (old?.meta.templateId ?? null)) add(templateEdits(templateId, name));
+    if (seed.soul !== undefined) add([file("SOUL.md", seed.soul)]);
+    if (seed.memory !== undefined) add([file("MEMORY.md", seed.memory)]);
+    if (seed.schedules !== undefined) add([file("schedules.json", json(seed.schedules))]);
+    for (const topic of seed.memoryTopics ?? []) add([topicEdit(topic.topic, topic.content)]);
+    for (const skill of seed.skills ?? []) add(skillEdits(skill.name, skill.content));
+    if (seed.avatarImage) add(avatarEdits(seed.avatarImage));
+    add([file("bot.json", json(meta))]);
+    if (old) {
+      await applyEdits(old.home, [...overrides.values()]);
+    } else {
+      const stage = await NodeFSP.mkdtemp(NodePath.join(root, ".creating-"));
+      try {
+        await Promise.all(
+          ["memory", "skills"].map((name) =>
+            NodeFSP.mkdir(NodePath.join(stage, name), { mode: 0o700 }),
+          ),
+        );
+        await applyEdits(stage, [...overrides.values()]);
+        await NodeFSP.rename(stage, await ownPath(root, slug));
+      } finally {
+        await NodeFSP.rm(stage, { recursive: true, force: true });
+      }
+    }
+    publish(id, "home");
+    return { home: await ownPath(root, slug), meta };
+  }
+
+  async function forThread(root: string, now: string, threadId: string, assistant?: AssistantSeed) {
+    const found = (await records(root)).find(({ meta }) => meta.threadId === threadId);
+    if (found) return found;
+    if (!assistant || (await fileInfo(await ownPath(root, marker(threadId))))) return null;
+    return save(
+      root,
+      now,
+      NodeCrypto.randomUUID(),
+      { name: assistant.name, threadId },
+      { soul: assistantSoul(assistant) },
+    );
+  }
+
+  const edit = (
+    id: string,
+    kind: BotHomeChange["kind"],
+    plan: (
+      record: HomeRecord,
+      known: readonly HomeRecord[],
+      now: string,
+    ) => Promise<readonly FileEdit[]> | readonly FileEdit[],
+  ) =>
+    run(async (root, now) => {
+      const known = await records(root);
+      const record = find(known, id);
+      const edits = await plan(record, known, now);
+      if (edits.length === 0) return snapshot(record);
+      const meta = {
+        ...record.meta,
+        updatedAt: now,
+        ...(kind === "avatar" ? { avatar: "custom" as const } : {}),
+      };
+      await applyEdits(record.home, [...edits, file("bot.json", json(meta))]);
+      publish(id, kind);
+      return snapshot({ home: record.home, meta });
+    });
+
+  const editItems = (
+    id: string,
+    change: (
+      items: readonly BotItem[],
+      known: readonly HomeRecord[],
+      now: string,
+    ) => readonly BotItem[],
+  ) =>
+    edit(id, "items", async ({ home }, known, now) => {
+      const content = json(
+        change(await readJson<readonly BotItem[]>(home, "items.json", []), known, now),
+      );
+      if (Buffer.byteLength(content) > 16 * BOT_DOCUMENT_BYTES)
+        throw invalid("工作项已达到容量上限。");
+      return [file("items.json", content)];
+    });
+
+  return BotHomeService.of({
+    list: Effect.fn("BotHomeService.list")(function* () {
+      return yield* run(async (root) =>
+        Promise.all(
+          (await records(root)).map(async (record) => {
+            const { soul: _soul, items: _items, ...info } = await summary(record);
+            return info;
+          }),
+        ),
+      );
+    }),
+    get: Effect.fn("BotHomeService.get")((id) =>
+      run(async (root) => snapshot(find(await records(root), id))),
+    ),
+    byThread: Effect.fn("BotHomeService.byThread")((threadId, assistant) =>
+      run(async (root, now) => {
+        const found = await forThread(root, now, threadId, assistant);
+        return found ? snapshot(found) : null;
+      }),
+    ),
+    contextByThread: Effect.fn("BotHomeService.contextByThread")((threadId, assistant) =>
+      run(async (root, now) => {
+        const found = await forThread(root, now, threadId, assistant);
+        return found ? botContext(found) : null;
+      }),
+    ),
+    create: Effect.fn("BotHomeService.create")((input, seed) =>
+      run(async (root, now) =>
+        snapshot(await save(root, now, NodeCrypto.randomUUID(), input, seed)),
+      ),
+    ),
+    upsert: Effect.fn("BotHomeService.upsert")((id, input) =>
+      run(async (root, now) => snapshot(await save(root, now, id, input))),
+    ),
+    remove: Effect.fn("BotHomeService.remove")((id) =>
+      run(async (root) => {
+        const { meta, home } = find(await records(root), id);
+        if (meta.threadId !== null)
+          await writeBotFile(await ownPath(root, marker(meta.threadId)), "");
+        const removed = NodePath.join(root, ".removing-" + NodeCrypto.randomUUID());
+        await NodeFSP.rename(home, removed);
+        publish(id, "deleted");
+        await NodeFSP.rm(removed, { recursive: true, force: true });
+      }),
+    ),
+    writeSoul: Effect.fn("BotHomeService.writeSoul")((id, content) =>
+      edit(id, "soul", () => [file("SOUL.md", content)]),
+    ),
+    writeMemory: Effect.fn("BotHomeService.writeMemory")((id, input) =>
+      edit(id, "memory", async ({ home }, _known, now) => {
+        if ("content" in input) return [file("MEMORY.md", input.content)];
+        if (!input.fact.trim()) throw invalid("请填写要记住的内容。");
+        const old = await readMemory(home);
+        const next = addBotMemoryFact(
+          old,
+          input.fact,
+          botMemoryDate(DateTime.toDate(DateTime.makeUnsafe(now))),
+        );
+        if (Buffer.byteLength(next) > BOT_DOCUMENT_BYTES) throw invalid("记忆已达到容量上限。");
+        return old === next ? [] : [file("MEMORY.md", next)];
+      }),
+    ),
+    forgetFact: Effect.fn("BotHomeService.forgetFact")((id, input) =>
+      edit(id, "memory", async ({ home }) => {
+        const search = ("fact" in input ? input.fact : input.keyword).trim();
+        if (!search) throw invalid("请填写要忘记的事实或关键词。");
+        const old = await readMemory(home);
+        const next =
+          "fact" in input
+            ? dropBotMemoryFact(old, search).text
+            : (() => {
+                const term = search.toLowerCase();
+                const lines = new Set(
+                  parseBotMemoryFacts(old)
+                    .filter(({ text }) => text.toLowerCase().includes(term))
+                    .map(({ line }) => line),
+                );
+                return old
+                  .split(/\r?\n/u)
+                  .filter((_, index) => !lines.has(index))
+                  .join(old.includes("\r\n") ? "\r\n" : "\n");
+              })();
+        return old === next ? [] : [file("MEMORY.md", next)];
+      }),
+    ),
+    writeTopic: Effect.fn("BotHomeService.writeTopic")((id, topic, content) =>
+      edit(id, "memory", () => [topicEdit(topic, content)]),
+    ),
+    writeSkill: Effect.fn("BotHomeService.writeSkill")((id, name, content) =>
+      edit(id, "skills", () => skillEdits(name, content)),
+    ),
+    setAvatar: Effect.fn("BotHomeService.setAvatar")((id, upload) =>
+      edit(id, "avatar", () => avatarEdits(upload)),
+    ),
+    getAvatar: Effect.fn("BotHomeService.getAvatar")((id) =>
+      run(async (root) => {
+        const record = find(await records(root), id);
+        const image = record.meta.avatar === "custom" ? await findAvatar(record.home) : null;
+        if (!image) throw missing("这个助手没有自定义头像。");
+        return image;
+      }),
+    ),
+    createItem: Effect.fn("BotHomeService.createItem")((id, item) =>
+      editItems(id, (items, known, now) => [...items, itemFields(item, known, now)]),
+    ),
+    patchItem: Effect.fn("BotHomeService.patchItem")((id, itemId, patch) =>
+      editItems(id, (items, known, now) => {
+        if (!items.some((item) => item.id === itemId)) throw missing("找不到这个工作项。");
+        return items.map((item) =>
+          item.id === itemId ? itemFields(patch, known, now, item) : item,
+        );
+      }),
+    ),
+    removeItem: Effect.fn("BotHomeService.removeItem")((id, itemId) =>
+      editItems(id, (items) => {
+        if (!items.some((item) => item.id === itemId)) throw missing("找不到这个工作项。");
+        return items.filter((item) => item.id !== itemId);
+      }),
+    ),
+    subscribe: Effect.map(PubSub.subscribe(changes), Stream.fromSubscription),
+  });
+});
+
+export const layer = Layer.effect(BotHomeService, make);

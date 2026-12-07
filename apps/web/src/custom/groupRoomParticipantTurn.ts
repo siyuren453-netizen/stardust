@@ -1,3 +1,5 @@
+import { loadedBotMemoryLines } from "@t3tools/shared/custom/orca-bot-soul";
+import { readGroupBot } from "./botGroupClient";
 import type { UploadChatImageAttachment } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
@@ -529,6 +531,37 @@ export function createGroupRoomParticipantTurnRunner(
           )
         : null;
 
+    const assistantId =
+      participant.assistantRef?.environmentId === environmentId
+        ? participant.assistantRef.threadId
+        : participant.assistantRef === undefined
+          ? participant.assistantThreadId
+          : undefined;
+    const assistantShell = assistantId
+      ? readShell(scopeThreadRef(environmentId, assistantId as ThreadId))
+      : null;
+    if (
+      assistantShell?.assistantProfile?.allowDelegation === false ||
+      assistantShell?.archivedAt ||
+      assistantShell?.deletedAt
+    ) {
+      return { message: null, fatal: true };
+    }
+    const bot = participant.botId
+      ? await readGroupBot(environmentId, participant.botId, session.abortController.signal).catch(
+          () => null,
+        )
+      : null;
+    if (session.aborted || softAbortSignal?.aborted) return { message: null, fatal: false };
+    const botContext =
+      bot &&
+      JSON.stringify({
+        homeDir: bot.homeDir,
+        soul: bot.soul.slice(0, 8000),
+        memory: loadedBotMemoryLines(bot.memory).lines.join("\n").slice(0, 8000),
+        skills: bot.skills.slice(0, 50).map(({ name }) => name),
+      });
+
     const prompt = isSummaryTurn
       ? buildRoomSummaryPrompt({
           room: roomSnapshot,
@@ -598,15 +631,6 @@ export function createGroupRoomParticipantTurnRunner(
         ? "approval-required"
         : (projectSettings.settings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE);
 
-    const assistantShell =
-      participant.assistantRef !== undefined
-        ? readShell(
-            scopeThreadRef(
-              participant.assistantRef.environmentId as EnvironmentId,
-              participant.assistantRef.threadId as ThreadId,
-            ),
-          )
-        : null;
     const effectiveModelOptions =
       participant.modelOptions && participant.modelOptions.length > 0
         ? participant.modelOptions
@@ -628,7 +652,9 @@ export function createGroupRoomParticipantTurnRunner(
         message: {
           messageId: userMessageId,
           role: "user",
-          text: prompt,
+          text: botContext
+            ? `${orchestratorRoomsText("Group Bot context", undefined, locale)}\n${botContext}\n\n${prompt}`
+            : prompt,
           attachments: !isSummaryTurn && roundNumber === 1 ? (attachments ?? []) : [],
         },
         modelSelection,

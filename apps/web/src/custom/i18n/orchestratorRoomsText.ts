@@ -110,7 +110,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   // Sidebar & navigation
   "Master orchestrator": "总控管家",
   "Orchestrator short": "总控",
-  "Group chat rooms": "群聊房间",
+  "Group chat rooms": "Bot 群聊",
   "Rooms short": "群聊",
   "Pin orchestrator in sidebar": "侧栏快捷栏置顶总控",
   "Show orchestrator shortcut in top quick bar": "在左侧顶部快捷栏显示总控管家入口",
@@ -211,11 +211,11 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Dispatch now": "直接派发",
 
   // Group Chat Rooms page
-  "Rooms sidebar title": "房间列表",
-  "New room": "新建房间",
+  "Rooms sidebar title": "群聊",
+  "New room": "新建群聊",
   "Room name": "房间名称",
   "Room name placeholder": "例如：方案评审会议室",
-  "Default room name": "多模型讨论室 {index}",
+  "Default room name": "Bot 群聊 {index}",
   "Rename room": "重命名房间",
   "Delete room": "删除房间",
   "Delete room confirm title": "确认删除房间「{name}」？",
@@ -228,7 +228,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Dismiss notice": "知道了",
   "Confirm delete": "确认删除",
   "No rooms yet": "还没有群聊房间",
-  "No rooms hint": "创建一个多模型房间，挑选 2–5 位不同模型成员，让它们同时回答或逐个互相质疑。",
+  "No rooms hint": "创建群聊后，可以添加已有 Bot 或手动选择模型，让成员一起参与讨论。",
   "Create first room": "创建第一个房间",
   "Select a room": "请选择左侧房间或新建房间",
 
@@ -387,11 +387,51 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
     "本轮多模型讨论已结束（共 {rounds} 轮）。请你作为房间主持人，基于各方观点输出一份简洁、可执行的结构化纪要。不要修改任何文件或执行命令，也不要逐字复读原话。",
   "Prompt summary template":
     "请严格按以下 Markdown 结构输出：\n## 共识\n- ...\n\n## 分歧\n- ...\n\n## 风险\n- ...\n\n## 下一步行动\n- ...",
+  "Group Bot context": "本轮请按以下 Bot 的人设和记忆行动。需要时从 Bot 目录读取技能说明。",
+  "Prompt group handoff": "需要某位成员接着处理时，请在正文里用 @成员标识点名。",
+  "Group requests": "群内待处理请求",
+  "Select member": "切换成员",
+  "Choose existing Bots": "添加已有 Bot",
+  "Group work items": "群工作项",
+  "Needs you": "待你处理",
+  "In progress": "进行中",
+  Waiting: "等待中",
+  Planned: "计划中",
+  Completed: "已完成",
+  "Change item status": "更改工作项状态",
+  "Assign item to member": "改派工作项",
+  "Reply to work item": "回复工作项",
+  "Post item reply": "发送回复",
+  "Could not save work item": "工作项更新失败",
+  "Filter by member": "按成员筛选",
+  "All members": "全部成员",
+  "Only items needing you": "仅看待你处理",
+  "Could not load work items": "部分工作项加载失败",
+  "Loading work items": "正在加载工作项",
+  "No group work items": "暂无群工作项",
+  "New topic": "新话题",
+  "Group topic started": "已开启新话题",
+  "Scheduled tasks": "定时任务",
+  "Group schedule title": "{name}巡检",
+  "Group schedule prompt":
+    "检查群聊「{name}」相关工作的当前进度，汇总待处理事项、风险和下一步行动。群成员：{members}。",
+  "No group schedule access": "此群所在的项目当前无法创建定时任务。",
 } as const satisfies Record<string, string>;
 
 export type OrchestratorRoomsCopyKey = keyof typeof ORCHESTRATOR_ROOMS_ZH_CN;
 
 const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, string>> = {
+  "Prompt group handoff":
+    "Mention a member by @handle in your reply when you need them to take over.",
+  "Group Bot context":
+    "Follow this Bot's profile and memory for this turn. Read its skill instructions from the Bot Home when needed.",
+  "Group schedule title": "{name} check-in",
+  "Group schedule prompt":
+    "Check the current work for the {name} group. Report open items, risks, and next actions. Group members: {members}.",
+  "No group schedule access": "Scheduled tasks are unavailable for this group's project.",
+  "Group chat rooms": "Bot Groups",
+  "New room": "New group",
+
   "Room members count": "Room members {count}",
   "Round progress": "Limit {max} rounds · {current} complete",
   "Round limit": "Round limit {count}",
@@ -469,9 +509,9 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Template added toast": "Quick template added",
   "Template deleted toast": "Quick template deleted",
   "Templates reset toast": "Default templates restored",
-  "Rooms sidebar title": "Rooms",
+  "Rooms sidebar title": "Groups",
   "Room name placeholder": "e.g. Architecture Review Room",
-  "Default room name": "Model Room {index}",
+  "Default room name": "Bot Group {index}",
   "Delete room confirm title": 'Delete room "{name}"?',
   "Delete room confirm description":
     "This removes the room configuration and local timeline. By default, underlying model threads remain intact.",
@@ -481,7 +521,7 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Storage quota exceeded hint": "Clear older room timelines or delete unused rooms to free space.",
   "Dismiss notice": "Dismiss",
   "No rooms hint":
-    "Create a multi-model room with 2–5 models to compare parallel answers or run turn-based critique.",
+    "Create a group and add existing Bots or choose models to participate in the discussion.",
   "Mode parallel": "Parallel",
   "Mode turn-based": "Turn-based",
   "Mode parallel hint": "All participating models answer in parallel per round",

@@ -1,0 +1,173 @@
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { ChevronDownIcon, PanelRightIcon, PlusIcon } from "lucide-react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { useThreadShell, useThreadShells } from "../state/entities";
+import { useEnvironmentScope } from "../state/session";
+import { displayThreadTitle } from "../i18n";
+import { cn } from "../lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { AssistantAvatar } from "./AssistantAvatar";
+import { assistantThreadKey, summarizeAssistantHubStatus } from "./assistantHub.logic";
+import { botThreadParams, useNewBotConversation } from "./botConversations";
+import { useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
+import { useAssistantText } from "./i18n/assistantText";
+
+const BotHomePanel = lazy(() =>
+  import("./BotHomePanel").then(({ BotHomePanel }) => ({ default: BotHomePanel })),
+);
+
+export function BotThreadWorkspace({
+  active,
+  hidden,
+  children,
+}: {
+  active: EnvironmentThreadShell | null;
+  hidden: boolean;
+  children: ReactNode;
+}) {
+  const t = useAssistantText();
+  const rootRef = active?.assistantConversationOf
+    ? scopeThreadRef(active.environmentId, active.assistantConversationOf)
+    : null;
+  const root = useThreadShell(rootRef);
+  const assistant = rootRef === null ? active : root;
+  const environmentId = assistant?.environmentId ?? null;
+  const key = assistant ? assistantThreadKey(assistant) : null;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [panel, setPanel] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState<string | null>(null);
+  const linkOpen = useLocation({ select: ({ hash }) => hash === "bot-home" });
+  const navigate = useNavigate();
+  const showPanel = !hidden && key !== null && (panel === key || linkOpen);
+  const closePanel = () => {
+    setPanel(null);
+    if (active && linkOpen)
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: botThreadParams(active),
+        hash: "",
+        replace: true,
+      });
+  };
+  const query = useBotHomeByThread(environmentId, hidden ? null : (assistant?.id ?? null));
+  const bot = query?.data;
+  const avatarUrl = useBotAvatarUrl(environmentId, hidden ? null : bot);
+  const { openNew, creating } = useNewBotConversation(assistant, canOperate);
+  const loadFamily = !hidden && (showPanel || (key !== null && historyOpen === key));
+  const familyRoot =
+    loadFamily && assistant
+      ? scopeThreadRef(assistant.environmentId, assistant.id)
+      : !hidden && !assistant
+        ? rootRef
+        : null;
+  useOpenThreadFamily(familyRoot, familyRoot !== null);
+  const threads = useThreadShells(loadFamily);
+  const summary = summarizeAssistantHubStatus({ threads, environmentId });
+  const history =
+    summary.groups.find((group) => group.assistant.id === assistant?.id)?.history ??
+    (assistant ? [assistant] : []);
+  const workers = (key === null ? undefined : summary.tasksByAssistantKey.get(key)) ?? [];
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {!hidden && active && assistant && (
+          <div
+            className={cn(
+              "flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1 wco:pr-(--workspace-native-controls-inset)",
+              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
+              <AssistantAvatar
+                size="sm"
+                seed={assistant.id}
+                preset={
+                  assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset
+                }
+                botAvatar={bot?.avatar}
+                avatarUrl={avatarUrl}
+              />
+              <span className="truncate text-sm font-medium">{assistant.title}</span>
+              <Menu
+                open={historyOpen === key}
+                onOpenChange={(open) => setHistoryOpen(open ? key : null)}
+              >
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={t("Conversation history")}
+                    />
+                  }
+                >
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  {history.map((thread) => (
+                    <MenuItem
+                      key={thread.id}
+                      render={
+                        <Link to="/$environmentId/$threadId" params={botThreadParams(thread)} />
+                      }
+                      nativeButton={false}
+                      aria-current={thread.id === active.id ? "page" : undefined}
+                    >
+                      {displayThreadTitle(thread.title)}
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            </div>
+            <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                disabled={!canOperate || creating}
+                onClick={() => void openNew()}
+              >
+                <PlusIcon />
+                <span className="max-sm:sr-only">{t("New chat")}</span>
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={showPanel ? "secondary" : "ghost-muted"}
+                aria-expanded={showPanel}
+                onClick={() => {
+                  if (showPanel) closePanel();
+                  else setPanel(key);
+                }}
+              >
+                <PanelRightIcon />
+                {t("Bot Home")}
+              </Button>
+            </div>
+          </div>
+        )}
+        {children}
+      </div>
+      {showPanel && active && assistant && (
+        <Suspense fallback={null}>
+          <BotHomePanel
+            data={bot}
+            error={query?.error}
+            active={active}
+            assistant={assistant}
+            history={history}
+            workers={workers}
+            canOperate={canOperate}
+            onClose={closePanel}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}

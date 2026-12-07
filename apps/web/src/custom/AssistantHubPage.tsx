@@ -1,3 +1,6 @@
+import { botThreadParams, useCreateBotThread } from "./botConversations";
+import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
+import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
 import { displayThreadTitle } from "../i18n";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -6,28 +9,31 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
   type AssistantPreset,
-  type AssistantProfile,
-  type ModelSelection,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import { ArrowLeftIcon, CheckIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  PanelRightIcon,
+  PlusIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
-import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -37,11 +43,10 @@ import {
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
-import { cn, newThreadId } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { useThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
@@ -51,8 +56,7 @@ import {
 } from "../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { threadEnvironment, threadFamilies } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
@@ -61,8 +65,14 @@ import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
+import {
+  AssistantHubBotLibrary,
+  AssistantHubCreateDialog,
+  AssistantHubPresetPopover,
+  QuickAddPresetRow,
+} from "./AssistantHubBotActions";
 import { PageTopBar } from "../components/shell/PageTopBar";
-import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
+import { useAssistantModels } from "./AssistantSettingsDialog";
 import {
   SPECIALIST_PRESETS,
   assistantThreadKey,
@@ -82,9 +92,6 @@ import { useOverviewText } from "./i18n/overviewText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
-
-const ASSISTANT_SHORTCUT_CLASS =
-  "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
 
@@ -305,21 +312,59 @@ function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
   return mood === "working" ? "running" : mood;
 }
 
+function AssistantRowActions({ thread }: { thread: EnvironmentThreadShell }) {
+  const t = useAssistantText();
+  const params = botThreadParams(thread);
+  return (
+    <div className="flex shrink-0 items-center">
+      <SharedTooltipTrigger
+        label={t("Full conversation")}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={t("Full conversation")}
+            render={<Link to="/$environmentId/$threadId" params={params} />}
+          />
+        }
+      >
+        <ExternalLinkIcon />
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        label={t("Bot Home")}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={t("Bot Home")}
+            render={<Link to="/$environmentId/$threadId" params={params} hash="bot-home" />}
+          />
+        }
+      >
+        <PanelRightIcon />
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
 function PinnedButlerRow({
   group,
   statusSummary,
   selected,
   onOpen,
+  bot,
 }: {
   group: AssistantGroup;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   onOpen: () => void;
+  bot?: BotHomeSummary | undefined;
 }) {
   const rowRef = useRef<HTMLButtonElement | null>(null);
   const t = useAssistantText();
   const locale = useAssistantLocale();
-  const { assistant, latestActivityAt } = group;
+  const { assistant, history, latestActivityAt } = group;
+  const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
   const format = useEnvironmentSettings(
     assistant.environmentId,
     (settings) => settings.timestampFormat,
@@ -327,46 +372,51 @@ function PinnedButlerRow({
   const subtitle = t("Butler purpose");
 
   return (
-    <button
-      ref={rowRef}
-      type="button"
-      onClick={onOpen}
-      onPointerMove={(event) =>
-        updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
-      }
-      onPointerLeave={() => clearBotGaze(rowRef.current)}
-      aria-current={selected ? "true" : undefined}
-      className={cn(
-        "group/assistant-card relative mb-1 flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.75 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected ? "bg-card" : "bg-transparent hover:bg-(--glimmer-hover)",
-      )}
-    >
-      <AssistantAvatar
-        preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
-        seed={assistant.id}
-        size="sm"
-        mood={statusSummary.mood}
-        statusRing={avatarStatus(statusSummary.mood)}
-        className="size-5.5"
-      />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
-            {assistant.title}
+    <div className="flex min-w-0 items-center gap-0.5">
+      <button
+        ref={rowRef}
+        type="button"
+        onClick={onOpen}
+        onPointerMove={(event) =>
+          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
+        }
+        onPointerLeave={() => clearBotGaze(rowRef.current)}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "group/assistant-card relative flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.75 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected ? "bg-card" : "bg-transparent hover:bg-(--glimmer-hover)",
+        )}
+      >
+        <AssistantAvatar
+          preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
+          seed={assistant.id}
+          botAvatar={bot?.avatar}
+          avatarUrl={avatarUrl}
+          size="sm"
+          mood={statusSummary.mood}
+          statusRing={avatarStatus(statusSummary.mood)}
+          className="size-5.5"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
+              {assistant.title}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center">
+              <time className="text-xs text-muted-foreground">
+                {formatCompactContactDate(latestActivityAt, locale, format)}
+              </time>
+            </span>
           </span>
-          <span className="ml-auto flex shrink-0 items-center">
-            <time className="text-xs text-muted-foreground">
-              {formatCompactContactDate(latestActivityAt, locale, format)}
-            </time>
-          </span>
+          {subtitle ? (
+            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+              {subtitle}
+            </span>
+          ) : null}
         </span>
-        {subtitle ? (
-          <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
-            {subtitle}
-          </span>
-        ) : null}
-      </span>
-    </button>
+      </button>
+      <AssistantRowActions thread={history[0] ?? assistant} />
+    </div>
   );
 }
 
@@ -375,16 +425,19 @@ function AssistantRow({
   statusSummary,
   selected,
   onOpen,
+  bot,
 }: {
   group: AssistantGroup;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   onOpen: () => void;
+  bot?: BotHomeSummary | undefined;
 }) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
   const rowRef = useRef<HTMLButtonElement | null>(null);
   const { assistant, history, latestActivityAt } = group;
+  const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
     (settings) => settings.timestampFormat,
@@ -395,51 +448,56 @@ function AssistantRow({
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
 
   return (
-    <button
-      ref={rowRef}
-      type="button"
-      onClick={onOpen}
-      onPointerMove={(event) =>
-        updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
-      }
-      onPointerLeave={() => clearBotGaze(rowRef.current)}
-      aria-current={selected ? "true" : undefined}
-      className={cn(
-        "group/assistant-card relative grid w-full cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg px-2 py-1.25 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected ? "bg-card text-foreground" : "bg-transparent hover:bg-(--glimmer-hover)",
-      )}
-    >
-      <AssistantAvatar
-        preset={
-          assistant.assistantProfile?.avatarPreset ??
-          (butler ? "butler" : assistant.assistantProfile?.preset)
+    <div className="flex min-w-0 items-center gap-0.5">
+      <button
+        ref={rowRef}
+        type="button"
+        onClick={onOpen}
+        onPointerMove={(event) =>
+          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
         }
-        seed={assistant.id}
-        size="sm"
-        mood={statusSummary.mood}
-        statusRing={avatarStatus(statusSummary.mood)}
-        className="size-5.5"
-      />
-      <span className="min-w-0">
-        <span className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
-            {assistant.title}
+        onPointerLeave={() => clearBotGaze(rowRef.current)}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "group/assistant-card relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg px-2 py-1.25 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected ? "bg-card text-foreground" : "bg-transparent hover:bg-(--glimmer-hover)",
+        )}
+      >
+        <AssistantAvatar
+          preset={
+            assistant.assistantProfile?.avatarPreset ??
+            (butler ? "butler" : assistant.assistantProfile?.preset)
+          }
+          seed={assistant.id}
+          botAvatar={bot?.avatar}
+          avatarUrl={avatarUrl}
+          size="sm"
+          mood={statusSummary.mood}
+          statusRing={avatarStatus(statusSummary.mood)}
+          className="size-5.5"
+        />
+        <span className="min-w-0">
+          <span className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
+              {assistant.title}
+            </span>
+            {dateLabel ? (
+              <time
+                dateTime={latestActivityAt}
+                className="ml-auto shrink-0 text-xs text-muted-foreground"
+              >
+                {dateLabel}
+              </time>
+            ) : null}
           </span>
-          {dateLabel ? (
-            <time
-              dateTime={latestActivityAt}
-              className="ml-auto shrink-0 text-xs text-muted-foreground"
-            >
-              {dateLabel}
-            </time>
-          ) : null}
+          <span className="block truncate text-xs leading-4 text-muted-foreground">
+            {statusSummary.mood === "working" ? t("Running") + " · " : ""}
+            {subtitle ?? "\u00A0"}
+          </span>
         </span>
-        <span className="block truncate text-xs leading-4 text-muted-foreground">
-          {statusSummary.mood === "working" ? t("Running") + " · " : ""}
-          {subtitle ?? "\u00A0"}
-        </span>
-      </span>
-    </button>
+      </button>
+      <AssistantRowActions thread={history[0] ?? assistant} />
+    </div>
   );
 }
 
@@ -601,62 +659,6 @@ function DelegatedTaskFeedRow({
   );
 }
 
-function QuickAddPresetRow({
-  preset,
-  name,
-  role,
-  added,
-  disabled,
-  onAdd,
-}: {
-  preset: AssistantPreset;
-  name: string;
-  role: string;
-  added: boolean;
-  disabled: boolean;
-  onAdd: (preset: AssistantPreset) => void;
-}) {
-  const t = useAssistantText();
-  const rowRef = useRef<HTMLButtonElement | null>(null);
-  return (
-    <button
-      ref={rowRef}
-      type="button"
-      disabled={disabled}
-      onClick={() => onAdd(preset)}
-      onPointerMove={(event) => {
-        if (!disabled) {
-          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY);
-        }
-      }}
-      onPointerLeave={() => clearBotGaze(rowRef.current)}
-      className={cn(
-        "group/preset flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        disabled
-          ? "cursor-default text-muted-foreground/55 opacity-60"
-          : "cursor-pointer text-foreground/90 hover:bg-(--glimmer-hover) hover:text-foreground",
-      )}
-    >
-      <AssistantAvatar preset={preset} size="sm" hideStatusDot />
-      <span className="min-w-0 flex-1 space-y-0.5">
-        <span className="block truncate text-xs leading-tight font-medium">{name}</span>
-        <span className="block truncate text-xs leading-tight text-muted-foreground">{role}</span>
-      </span>
-      {added ? (
-        <>
-          <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="sr-only">{t("Added")}</span>
-        </>
-      ) : (
-        <PlusIcon
-          className="size-3.5 shrink-0 text-muted-foreground/65 transition-colors duration-(--motion-hover) group-hover/preset:text-foreground"
-          aria-hidden
-        />
-      )}
-    </button>
-  );
-}
-
 interface AssistantSearch {
   readonly host?: string | undefined;
   readonly assistant?: string | undefined;
@@ -732,7 +734,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const supported =
     environment?.serverConfig?.environment.capabilities.assistantConversations === true;
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
+  const { scratchWorkspaceRootFor } = useScratchProject();
   const canEdit = canOperate && environment?.connection.phase === "connected";
   const { defaultModel, runtimeMode } = useAssistantModels(environmentId);
   const createBlockedReason =
@@ -750,7 +752,9 @@ const AssistantHubContent = memo(function AssistantHubContent({
               ? t("Loading assistants…")
               : null;
   const canCreate = createBlockedReason === null;
-  const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const botHomes = useBotHomes(!hidden && canRead && supported ? environmentId : null)?.data;
+  const botHomesByThread = new Map(botHomes?.map((bot) => [bot.threadId, bot]));
+  const createAssistant = useCreateBotThread();
   const { rooms } = useGroupChatRoomsState();
   const activeRoomCount = useActiveGroupRoomCount(secondary ? rooms.map(({ id }) => id) : []);
   const [query, setQuery] = useState("");
@@ -808,37 +812,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
     }
   }
 
-  const createAssistant = async (
-    target: EnvironmentId,
-    draft: { name: string; profile: AssistantProfile; model: ModelSelection },
-  ) => {
-    const failureTitle = t("Could not create assistant");
-    const project = await openScratchProject(target, failureTitle);
-    if (!project) return null;
-    const threadId = newThreadId();
-    const result = await create({
-      environmentId: target,
-      input: {
-        threadId,
-        projectId: project.id,
-        title: draft.name,
-        assistantProfile: draft.profile,
-        modelSelection: draft.model,
-        runtimeMode,
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      },
-    });
-    if (result._tag === "Success") return scopeThreadRef(target, threadId);
-    toastManager.add({
-      type: "error",
-      title: failureTitle,
-      description: String(squashAtomCommandFailure(result)),
-    });
-    return null;
-  };
-
   const goToAssistant = (ref: ScopedThreadRef) => {
     const location = router.state.location;
     if (
@@ -865,10 +838,14 @@ const AssistantHubContent = memo(function AssistantHubContent({
       return;
     quickAdding.current = true;
     setCreating(true);
-    const ref = await createAssistant(environmentId, {
-      ...createAssistantPreset(preset, locale),
-      model: defaultModel.selection,
-    });
+    const ref = await createAssistant(
+      environmentId,
+      {
+        ...createAssistantPreset(preset, locale),
+        model: defaultModel.selection,
+      },
+      runtimeMode,
+    );
     quickAdding.current = false;
     setCreating(false);
     if (ref) {
@@ -1141,6 +1118,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                   <AssistantRow
                     key={group.assistant.id}
                     group={group}
+                    bot={botHomesByThread.get(group.assistant.id)}
                     statusSummary={
                       hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
                       EMPTY_GROUP_STATUS
@@ -1204,7 +1182,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           ) : null}
         </div>
 
-        {supported && groups.length > 0 ? (
+        {supported && (groups.length > 0 || environmentId) ? (
           <div
             data-slot="assistant-shortcuts"
             className={cn(
@@ -1212,32 +1190,24 @@ const AssistantHubContent = memo(function AssistantHubContent({
               (assistantOnly || showDelegated) && "hidden",
             )}
           >
-            <Popover open={presetsOpen && !hidden} onOpenChange={setPresetsOpen}>
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("Add specialist")}
-                    className={cn(
-                      ASSISTANT_SHORTCUT_CLASS,
-                      "cursor-pointer",
-                      presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
-                    )}
-                  />
-                }
+            {groups.length > 0 ? (
+              <AssistantHubPresetPopover
+                open={presetsOpen}
+                hidden={hidden}
+                onOpenChange={setPresetsOpen}
+                hasAvailablePresets={availablePresetCount > 0}
               >
-                <PlusIcon className="size-3.5 shrink-0" aria-hidden />
-                <span className="truncate">{t("Add specialist")}</span>
-              </PopoverTrigger>
-              <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
-                <div className="space-y-1">
-                  <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    {availablePresetCount > 0 ? t("Add specialist") : t("All specialists added")}
-                  </div>
-                  <div className="flex flex-col gap-0.5">{presetRows(SPECIALIST_PRESETS)}</div>
-                </div>
-              </PopoverPopup>
-            </Popover>
+                {presetRows(SPECIALIST_PRESETS)}
+              </AssistantHubPresetPopover>
+            ) : null}
+            {environmentId ? (
+              <AssistantHubBotLibrary
+                environmentId={environmentId}
+                hidden={hidden}
+                canCreate={canCreate}
+                layout="sidebar"
+              />
+            ) : null}
           </div>
         ) : null}
       </aside>
@@ -1326,7 +1296,19 @@ const AssistantHubContent = memo(function AssistantHubContent({
             />
           ) : (
             <>
-              <PageTopBar title={t("Assistant")} />
+              <PageTopBar
+                title={t("Assistant")}
+                actions={
+                  environmentId ? (
+                    <AssistantHubBotLibrary
+                      environmentId={environmentId}
+                      hidden={hidden}
+                      canCreate={canCreate}
+                      layout="topbar"
+                    />
+                  ) : undefined
+                }
+              />
               <div className="m-auto w-full max-w-sm space-y-3 px-6 text-center text-sm text-muted-foreground">
                 <p>{t("No assistants yet")}</p>
                 {createBlockedReason ? (
@@ -1344,6 +1326,14 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     >
                       {t("New assistant")}
                     </Button>
+                    {environmentId ? (
+                      <AssistantHubBotLibrary
+                        environmentId={environmentId}
+                        hidden={hidden}
+                        canCreate={canCreate}
+                        layout="inline"
+                      />
+                    ) : null}
                   </>
                 )}
               </div>
@@ -1353,29 +1343,14 @@ const AssistantHubContent = memo(function AssistantHubContent({
       </div>
 
       {!hidden && search.create && environmentId && canCreate && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) closeCreate();
-          }}
-        >
-          <DialogPopup>
-            <DialogHeader>
-              <DialogTitle>{t("New assistant")}</DialogTitle>
-            </DialogHeader>
-            <AssistantProfileForm
-              key={environmentId}
-              environmentId={environmentId}
-              canCreateButler={!butler}
-              canSave={canCreate}
-              onClose={closeCreate}
-              onSave={async (draft) => {
-                const ref = await createAssistant(environmentId, draft);
-                if (ref) goToAssistant(ref);
-              }}
-            />
-          </DialogPopup>
-        </Dialog>
+        <AssistantHubCreateDialog
+          environmentId={environmentId}
+          canCreateButler={!butler}
+          runtimeMode={runtimeMode}
+          createAssistant={createAssistant}
+          onCreated={goToAssistant}
+          onClose={closeCreate}
+        />
       )}
     </SidebarInset>
   );

@@ -1,3 +1,6 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { parseRoomProjectKey, useGroupChatRoomsState } from "../../custom/orchestratorRooms";
+import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
 import { useUiText } from "../../i18n/useUiText";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { AgentStatusMark, AgentStatusRing } from "../shell/AgentStatusMark";
@@ -391,7 +394,10 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string> = {
   failed: msg("Failed", { $context: "scheduled task run status" }),
 };
 
+type GroupScheduleDraft = Pick<DraftState, "projectId" | "title" | "prompt">;
+
 export function ScheduledTasksSettings(target: {
+  readonly groupRoomId?: string;
   readonly environmentId?: EnvironmentId;
   readonly taskId?: ScheduledTaskId | undefined;
   readonly filter?: "enabled" | "paused" | undefined;
@@ -401,6 +407,7 @@ export function ScheduledTasksSettings(target: {
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
+    groupDraft?: GroupScheduleDraft;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
     setEditor({ environmentId, task });
@@ -438,10 +445,10 @@ export function ScheduledTasksSettings(target: {
   const navigate = useNavigate({ from: "/schedule" });
   const closeEditor = () => {
     setEditor(null);
-    if (target.taskId === undefined) return;
+    if (target.taskId === undefined && target.groupRoomId === undefined) return;
     void navigate({
       to: "/schedule",
-      search: ({ taskId: _closed, ...rest }) => rest,
+      search: ({ taskId: _closed, groupRoomId: _group, ...rest }) => rest,
       replace: true,
     });
   };
@@ -453,6 +460,49 @@ export function ScheduledTasksSettings(target: {
   const permittedEnvironments = connectedEnvironments.filter(
     (_entry, index) => createPermissions[index],
   );
+  const { t: roomText } = useOrchestratorRoomsText();
+  const { rooms } = useGroupChatRoomsState();
+  const groupRoom = rooms.find(({ id }) => id === target.groupRoomId);
+  const groupProject = groupRoom ? parseRoomProjectKey(groupRoom.projectKey) : null;
+  const groupProjects = useProjects();
+  const groupEnvironment = permittedEnvironments.find(
+    ({ environmentId }) => environmentId === groupProject?.environmentId,
+  );
+  const groupProjectAvailable =
+    groupEnvironment &&
+    groupProject &&
+    groupProjects.some(
+      (project) =>
+        project.id === groupProject.projectId &&
+        project.environmentId === groupEnvironment.environmentId &&
+        !project.archivedAt &&
+        matchesScheduledTaskScope(scope, project.environmentId, project.id),
+    );
+  const [openedGroupRoomId, setOpenedGroupRoomId] = useState<string | undefined>();
+  if (target.groupRoomId === undefined && openedGroupRoomId !== undefined) {
+    setOpenedGroupRoomId(undefined);
+  }
+  if (
+    editor === null &&
+    target.taskId === undefined &&
+    groupRoom &&
+    groupEnvironment &&
+    groupProject &&
+    groupProjectAvailable &&
+    openedGroupRoomId !== groupRoom.id
+  ) {
+    const members = groupRoom.participants.map(({ name }) => name).join(", ");
+    setOpenedGroupRoomId(groupRoom.id);
+    setEditor({
+      environmentId: groupEnvironment.environmentId,
+      task: null,
+      groupDraft: {
+        projectId: groupProject.projectId,
+        title: roomText("Group schedule title", { name: groupRoom.name }),
+        prompt: roomText("Group schedule prompt", { name: groupRoom.name, members }),
+      },
+    });
+  }
   const creationEnvironment =
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
@@ -575,11 +625,17 @@ export function ScheduledTasksSettings(target: {
           ) : null}
         </WorkspaceList>
       </div>
+      {target.groupRoomId && !groupProjectAvailable ? (
+        <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+          {roomText("No group schedule access")}
+        </p>
+      ) : null}
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
           task={editor.task}
+          groupDraft={editor.groupDraft}
           onClose={closeEditor}
         />
       ) : null}
@@ -1331,13 +1387,19 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
     </p>
   );
 }
-function ScheduledTaskEditorDialog({
+export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
+  initialThread,
+  initialContent,
   task,
+  groupDraft,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
+  readonly initialThread?: EnvironmentThreadShell;
+  readonly initialContent?: Pick<DraftState, "title" | "prompt">;
   readonly task: ScheduledTask | null;
+  readonly groupDraft?: GroupScheduleDraft | undefined;
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -1354,7 +1416,10 @@ function ScheduledTaskEditorDialog({
       <DialogPopup className="max-w-xl">
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
+          {...(initialThread ? { initialThread } : {})}
+          {...(initialContent ? { initialContent } : {})}
           task={task}
+          groupDraft={groupDraft}
           saving={saving}
           onSavingChange={setSaving}
           onClose={onClose}
@@ -1540,13 +1605,19 @@ function ScheduledTaskDestination({
 
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
+  initialThread,
+  initialContent,
   task,
+  groupDraft,
   saving,
   onSavingChange: setSaving,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
+  readonly initialThread?: EnvironmentThreadShell;
+  readonly initialContent?: Pick<DraftState, "title" | "prompt">;
   readonly task: ScheduledTask | null;
+  readonly groupDraft?: GroupScheduleDraft | undefined;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
@@ -1594,7 +1665,20 @@ function ScheduledTaskEditorForm({
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
-          projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
+          projectId:
+            initialThread?.projectId ?? defaultScheduledTaskProjectId(scopedProjects, scope),
+          ...(initialThread
+            ? {
+                threadId: initialThread.id,
+                threadMode: "continue" as const,
+                modelSelection: initialThread.modelSelection,
+                runtimeMode: initialThread.runtimeMode,
+                interactionMode: initialThread.interactionMode,
+                workspaceMode: "root" as const,
+              }
+            : {}),
+          ...groupDraft,
+          ...initialContent,
         },
   );
   // Pinned first. The chosen project stays listed after it is archived.

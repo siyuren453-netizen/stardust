@@ -1,3 +1,4 @@
+import { getBotMascotUrl } from "./botMascotAssets";
 import { AgentStatusRing, type AgentStatus } from "../components/shell/AgentStatusMark";
 import type { AssistantPreset } from "@t3tools/contracts";
 import { useRef, useState, type PointerEvent } from "react";
@@ -280,6 +281,8 @@ export function AssistantAvatar({
   interactive = false,
   pokeable = false,
   hideStatusDot = false,
+  botAvatar,
+  avatarUrl,
   statusRing,
   className,
 }: {
@@ -291,11 +294,15 @@ export function AssistantAvatar({
   interactive?: boolean;
   pokeable?: boolean;
   hideStatusDot?: boolean;
+  botAvatar?: string | undefined;
+  avatarUrl?: string | undefined;
   statusRing?: AgentStatus;
   className?: string;
 }) {
   const t = useAssistantText();
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  const [failedImage, setFailedImage] = useState<string>();
+  const image = botAvatar === "custom" ? avatarUrl : getBotMascotUrl(botAvatar);
   const [pokeTick, setPokeTick] = useState(0);
   const [poking, setPoking] = useState(false);
 
@@ -351,36 +358,46 @@ export function AssistantAvatar({
         className,
       )}
     >
-      <span
-        key={pokeTick}
-        onAnimationEnd={
-          poking
-            ? (event) => {
-                if (event.target === event.currentTarget) setPoking(false);
-              }
-            : undefined
-        }
-        className={cn("grid size-full place-items-center", poking && "assistant-bot-hop")}
-      >
-        <span className="grid size-full place-items-center">
-          <span className="assistant-bot-stage grid size-full place-items-center">
-            <svg
-              viewBox="0 0 40 40"
-              aria-hidden
-              className="size-full overflow-visible text-(--glimmer-desk)"
-            >
-              <g transform={`rotate(${shape.tiltDeg} 20 20)`}>
-                <path d={shape.path} fill="var(--bot-fill)" />
-                <g className="assistant-bot-eyes-gaze">
-                  <g className="assistant-bot-eyes-lid">
-                    <BotEyes shape={shape} mood={effectiveMood} />
+      {image && image !== failedImage ? (
+        <img
+          src={image}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedImage(image)}
+          className="size-full rounded-lg object-cover"
+        />
+      ) : (
+        <span
+          key={pokeTick}
+          onAnimationEnd={
+            poking
+              ? (event) => {
+                  if (event.target === event.currentTarget) setPoking(false);
+                }
+              : undefined
+          }
+          className={cn("grid size-full place-items-center", poking && "assistant-bot-hop")}
+        >
+          <span className="grid size-full place-items-center">
+            <span className="assistant-bot-stage grid size-full place-items-center">
+              <svg
+                viewBox="0 0 40 40"
+                aria-hidden
+                className="size-full overflow-visible text-(--glimmer-desk)"
+              >
+                <g transform={`rotate(${shape.tiltDeg} 20 20)`}>
+                  <path d={shape.path} fill="var(--bot-fill)" />
+                  <g className="assistant-bot-eyes-gaze">
+                    <g className="assistant-bot-eyes-lid">
+                      <BotEyes shape={shape} mood={effectiveMood} />
+                    </g>
                   </g>
                 </g>
-              </g>
-            </svg>
+              </svg>
+            </span>
           </span>
         </span>
-      </span>
+      )}
       {statusRing ? <AgentStatusRing status={statusRing} /> : null}
       {statusTone && !hideStatusDot && !statusRing ? (
         <span

@@ -50,3 +50,25 @@ export function latestAssistantReplyText(
   }
   return latest?.text ?? null;
 }
+
+export function maskMarkdownCodeAndQuotes(markdown: string): string {
+  let offset = 0;
+  const parts: string[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "code" || node.type === "inlineCode" || node.type === "blockquote") {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      parts.push(
+        markdown.slice(offset, start),
+        markdown.slice(start, end).replace(/[^\r\n]/g, " "),
+      );
+      offset = end;
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  };
+  visit(assistantPreviewParser.parse(markdown));
+  parts.push(markdown.slice(offset));
+  return parts.join("");
+}

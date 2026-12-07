@@ -6,6 +6,10 @@
     "./stardustDisplayText": "./src/stardustDisplayText.ts",
     "./stardustProfileMigration": "./src/stardustProfileMigration.ts",
     "./stardustWindowsBrand": "./src/stardustWindowsBrand.ts",
+    "./glimmerReleaseNotes": {
+      "types": "./src/glimmerReleaseNotes.ts",
+      "import": "./src/glimmerReleaseNotes.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
@@ -735,6 +739,10 @@
       "types": "./src/custom/customStreams.ts",
       "default": "./src/custom/customStreams.ts"
     },
+    "./custom/orca-bot-mascots": "./src/custom/orcaBotMascots.ts",
+    "./custom/orca-bot-soul": "./src/custom/orcaBotSoul.ts",
+    "./custom/orca-bot-templates": "./src/custom/orcaBotTemplates.ts",
+    "./custom/orca-bot-types": "./src/custom/orcaBotTypes.ts",
     "./custom/pixel-pet": {
       "types": "./src/custom/pixelPet.ts",
       "default": "./src/custom/pixelPet.ts"

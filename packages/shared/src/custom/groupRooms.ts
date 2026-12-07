@@ -1,3 +1,5 @@
+import { isBotMascotAvatar } from "./orcaBotMascots.ts";
+import type { BotAvatar } from "./orcaBotTypes.ts";
 import * as DateTime from "effect/DateTime";
 import {
   type EnvironmentId,
@@ -7,9 +9,16 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-const Member = Schema.Struct({ assistantId: ThreadId, threadId: ThreadId, name: Schema.String });
+const Member = Schema.Struct({
+  assistantId: ThreadId,
+  threadId: ThreadId,
+  name: Schema.String,
+  muted: Schema.optionalKey(Schema.Boolean),
+});
 const Reply = Schema.Struct({
   memberId: ThreadId,
+  threadId: Schema.optionalKey(ThreadId),
+  memberName: Schema.optionalKey(Schema.String),
   messageId: MessageId,
   error: Schema.optionalKey(Schema.String),
   text: Schema.optionalKey(Schema.String),
@@ -20,6 +29,8 @@ const Round = Schema.Struct({
   createdAt: Schema.String,
   replies: Schema.Array(Reply),
   summaryMessageId: Schema.optionalKey(MessageId),
+  summaryThreadId: Schema.optionalKey(ThreadId),
+  topicId: Schema.optionalKey(Schema.String),
   summaryText: Schema.optionalKey(Schema.String),
 });
 const Room = Schema.Struct({
@@ -27,9 +38,11 @@ const Room = Schema.Struct({
   title: Schema.String,
   members: Schema.Array(Member),
   rounds: Schema.Array(Round),
+  topicId: Schema.optionalKey(Schema.String),
   createdAt: Schema.optionalKey(Schema.String),
   updatedAt: Schema.optionalKey(Schema.String),
 });
+export const DiscussionRoomSchema = Room;
 export type DiscussionRoomMember = typeof Member.Type;
 export type DiscussionRoomReply = typeof Reply.Type;
 export type DiscussionRoomRound = typeof Round.Type;
@@ -110,6 +123,7 @@ function mapNativeMembers(raw: unknown): DiscussionRoomMember[] | null {
       assistantId: ThreadId.make(assistantId),
       threadId: ThreadId.make(threadId),
       name,
+      ...(typeof item.muted === "boolean" ? { muted: item.muted } : {}),
     });
   }
   return members;
@@ -136,7 +150,12 @@ function mapWebParticipantsToMembers(raw: unknown): {
     if (!resolvedAssistantId || !resolvedThreadId || !name) continue;
     const assistantId = ThreadId.make(resolvedAssistantId);
     const threadId = ThreadId.make(resolvedThreadId);
-    members.push({ assistantId, threadId, name });
+    members.push({
+      assistantId,
+      threadId,
+      name,
+      ...(typeof item.muted === "boolean" ? { muted: item.muted } : {}),
+    });
     if (participantId) {
       assistantIdByParticipantId.set(participantId, assistantId);
     }
@@ -160,10 +179,14 @@ function mapNativeRounds(raw: unknown): DiscussionRoomRound[] | null {
         const memberId = nonEmptyString(reply.memberId);
         const messageId = nonEmptyString(reply.messageId);
         if (!memberId || !messageId) continue;
+        const threadId = nonEmptyString(reply.threadId);
+        const memberName = nonEmptyString(reply.memberName);
         const error = nonEmptyString(reply.error);
         const text = nonEmptyString(reply.text);
         replies.push({
           memberId: ThreadId.make(memberId),
+          ...(threadId ? { threadId: ThreadId.make(threadId) } : {}),
+          ...(memberName ? { memberName } : {}),
           messageId: MessageId.make(messageId),
           ...(error ? { error } : {}),
           ...(text ? { text } : {}),
@@ -172,6 +195,8 @@ function mapNativeRounds(raw: unknown): DiscussionRoomRound[] | null {
     }
     const summaryMessageId = nonEmptyString(item.summaryMessageId);
     const summaryText = nonEmptyString(item.summaryText);
+    const summaryThreadId = nonEmptyString(item.summaryThreadId);
+    const topicId = nonEmptyString(item.topicId);
     rounds.push({
       id,
       prompt,
@@ -179,6 +204,8 @@ function mapNativeRounds(raw: unknown): DiscussionRoomRound[] | null {
       replies,
       ...(summaryMessageId ? { summaryMessageId: MessageId.make(summaryMessageId) } : {}),
       ...(summaryText ? { summaryText } : {}),
+      ...(summaryThreadId ? { summaryThreadId: ThreadId.make(summaryThreadId) } : {}),
+      ...(topicId ? { topicId } : {}),
     });
   }
   return rounds;
@@ -197,8 +224,11 @@ function mapWebMessagesToRounds(
     replies: DiscussionRoomReply[];
     summaryMessageId?: MessageId;
     summaryText?: string;
+    summaryThreadId?: ThreadId;
+    topicId?: string;
   }> = [];
 
+  let topicId: string | undefined;
   for (const [index, raw] of rawMessages.entries()) {
     if (!isRecord(raw)) continue;
     const role = raw.role;
@@ -207,12 +237,17 @@ function mapWebMessagesToRounds(
       nonEmptyString(raw.createdAt) ?? nonEmptyString(raw.updatedAt) ?? "1970-01-01T00:00:00.000Z";
     const text = typeof raw.text === "string" ? raw.text : "";
 
+    if (role === "system" && raw.topicReset === true) {
+      topicId = id;
+      continue;
+    }
     if (role === "user") {
       rounds.push({
         id,
         prompt: text,
         createdAt,
         replies: [],
+        ...(topicId ? { topicId } : {}),
       });
       continue;
     }
@@ -225,12 +260,15 @@ function mapWebMessagesToRounds(
         prompt: "",
         createdAt,
         replies: [],
+        ...(topicId ? { topicId } : {}),
       };
       rounds.push(currentRound);
     }
 
     if (raw.kind === "summary") {
       currentRound.summaryMessageId = MessageId.make(id);
+      const threadId = readThreadBindingId(raw.threadRef);
+      if (threadId) currentRound.summaryThreadId = ThreadId.make(threadId);
       if (text.trim().length > 0) {
         currentRound.summaryText = text;
       }
@@ -248,8 +286,8 @@ function mapWebMessagesToRounds(
           )?.assistantId
         : undefined) ??
       (authorName ? members.find((m) => m.name === authorName)?.assistantId : undefined) ??
-      members[0]?.assistantId ??
       (participantId ? ThreadId.make(participantId) : undefined) ??
+      members[0]?.assistantId ??
       (threadRefId ? ThreadId.make(threadRefId) : undefined);
 
     if (!matchedMemberId) continue;
@@ -258,6 +296,8 @@ function mapWebMessagesToRounds(
     currentRound.replies.push({
       memberId: matchedMemberId,
       messageId: MessageId.make(id),
+      ...(threadRefId ? { threadId: ThreadId.make(threadRefId) } : {}),
+      ...(authorName ? { memberName: authorName } : {}),
       ...(error ? { error } : {}),
       ...(replyText ? { text: replyText } : {}),
     });
@@ -270,6 +310,8 @@ function mapWebMessagesToRounds(
     replies: round.replies,
     ...(round.summaryMessageId ? { summaryMessageId: round.summaryMessageId } : {}),
     ...(round.summaryText ? { summaryText: round.summaryText } : {}),
+    ...(round.summaryThreadId ? { summaryThreadId: round.summaryThreadId } : {}),
+    ...(round.topicId ? { topicId: round.topicId } : {}),
   }));
 }
 
@@ -296,6 +338,13 @@ export function mapRemoteRecordToDiscussionRoom(
       ? nativeRounds
       : mapWebMessagesToRounds(raw.messages, members, webParticipants.assistantIdByParticipantId);
 
+  const latestTopic = Array.isArray(raw.messages)
+    ? raw.messages.findLast(
+        (message) => isRecord(message) && message.role === "system" && message.topicReset === true,
+      )
+    : null;
+  const topicId =
+    nonEmptyString(raw.topicId) ?? (isRecord(latestTopic) ? nonEmptyString(latestTopic.id) : null);
   const createdAt = nonEmptyString(raw.createdAt) ?? rounds[0]?.createdAt ?? undefined;
   const updatedAt =
     nonEmptyString(raw.updatedAt) ?? rounds.at(-1)?.createdAt ?? createdAt ?? undefined;
@@ -305,6 +354,7 @@ export function mapRemoteRecordToDiscussionRoom(
     title,
     members,
     rounds,
+    ...(topicId ? { topicId } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
   };
@@ -345,12 +395,29 @@ export function serializeDiscussionRoomToRemoteRecord(
       handle: nonEmptyString(fields.handle) ?? member.name,
       threadRef: { environmentId, threadId: member.threadId },
       assistantRef: { environmentId, threadId: member.assistantId },
+      ...(member.muted !== undefined ? { muted: member.muted } : {}),
     };
   });
   const originalMessages = Array.isArray(base.messages) ? base.messages.filter(isRecord) : [];
   const oldById = new Map(originalMessages.map((message) => [message.id, message]));
   const messages: Record<string, unknown>[] = [];
+  let lastTopic: string | undefined;
+  const appendTopic = (id: string | undefined, time: string) => {
+    if (!id || id === lastTopic) return;
+    lastTopic = id;
+    messages.push({
+      round: 0,
+      createdAt: time,
+      updatedAt: time,
+      status: "done",
+      ...oldById.get(id),
+      id,
+      role: "system",
+      topicReset: true,
+    });
+  };
   for (const [index, round] of room.rounds.entries()) {
+    appendTopic(round.topicId, round.createdAt);
     const append = (id: string, role: "user" | "assistant", fields: Record<string, unknown>) => {
       const old = oldById.get(id);
       messages.push({
@@ -369,6 +436,8 @@ export function serializeDiscussionRoomToRemoteRecord(
       const participant = participants.find((p) => p.assistantRef.threadId === reply.memberId);
       append(reply.messageId, "assistant", {
         participantId: participant?.id ?? reply.memberId,
+        ...(reply.memberName ? { authorName: reply.memberName } : {}),
+        ...(reply.threadId ? { threadRef: { environmentId, threadId: reply.threadId } } : {}),
         ...(reply.text !== undefined ? { text: reply.text } : {}),
         ...(reply.error !== undefined ? { error: reply.error, status: "error" } : {}),
       });
@@ -376,13 +445,18 @@ export function serializeDiscussionRoomToRemoteRecord(
     if (round.summaryMessageId || round.summaryText) {
       append(round.summaryMessageId ?? round.id + "-summary", "assistant", {
         kind: "summary",
+        ...(round.summaryThreadId
+          ? { threadRef: { environmentId, threadId: round.summaryThreadId } }
+          : {}),
         ...(round.summaryText !== undefined ? { text: round.summaryText } : {}),
       });
     }
   }
-  // System notices have no native round representation. Keep them in transcript order.
+  appendTopic(room.topicId, updatedAt);
+  // Keep web-only system notices in transcript order.
   for (const [index, message] of originalMessages.entries()) {
-    if (message.role === "system") messages.splice(index, 0, message);
+    if (message.role === "system" && message.topicReset !== true)
+      messages.splice(index, 0, message);
   }
   return {
     ...base,
@@ -395,6 +469,7 @@ export function serializeDiscussionRoomToRemoteRecord(
     updatedAt,
     members: room.members,
     rounds: room.rounds,
+    ...(room.topicId ? { topicId: room.topicId } : {}),
   };
 }
 
@@ -558,6 +633,9 @@ export interface GroupRoomParticipant {
   readonly rolePrompt: string;
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly assistantRef?: GroupRoomThreadBinding | undefined;
+  readonly assistantThreadId?: string | undefined;
+  readonly botId?: string | undefined;
+  readonly botAvatar?: BotAvatar | undefined;
   readonly lastSeenMessageId?: string | undefined;
   readonly muted?: boolean | undefined;
 }
@@ -579,6 +657,7 @@ export interface GroupRoomMessage {
   readonly threadRef?: GroupRoomThreadBinding | undefined;
   readonly sourceRunId?: string | undefined;
   readonly discussionCompleted?: true | undefined;
+  readonly topicReset?: true | undefined;
   readonly isPass?: true | undefined;
   readonly attachments?: readonly GroupRoomMessageAttachment[] | undefined;
 }
@@ -778,6 +857,13 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
   const rolePrompt = typeof record.rolePrompt === "string" ? record.rolePrompt.trim() : "";
   const modelOptions = sanitizeModelOptions(record.modelOptions);
   const assistantRef = sanitizeRoomThreadRef(record.assistantRef);
+  const assistantThreadId =
+    typeof record.assistantThreadId === "string" ? record.assistantThreadId.trim() : "";
+  const botId = typeof record.botId === "string" ? record.botId.trim() : "";
+  const botAvatar =
+    record.botAvatar === "custom" || isBotMascotAvatar(record.botAvatar)
+      ? record.botAvatar
+      : undefined;
   const threadRef = sanitizeRoomThreadRef(record.threadRef);
   const lastSeenMessageId =
     typeof record.lastSeenMessageId === "string" && record.lastSeenMessageId.trim().length > 0
@@ -794,6 +880,9 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     ...(modelOptions !== undefined ? { modelOptions } : {}),
     rolePrompt,
     ...(assistantRef !== undefined ? { assistantRef } : {}),
+    ...(assistantThreadId ? { assistantThreadId } : {}),
+    ...(botId ? { botId } : {}),
+    ...(botAvatar ? { botAvatar } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(lastSeenMessageId !== undefined ? { lastSeenMessageId } : {}),
     ...(muted !== undefined ? { muted } : {}),
@@ -877,6 +966,7 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
     ...(error !== undefined ? { error } : {}),
     ...(threadRef !== undefined ? { threadRef } : {}),
     ...(sourceRunId !== undefined ? { sourceRunId } : {}),
+    ...(role === "system" && record.topicReset === true ? { topicReset: true } : {}),
     ...(role === "system" && record.discussionCompleted === true
       ? { discussionCompleted: true }
       : {}),

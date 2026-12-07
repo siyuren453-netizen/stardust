@@ -281,6 +281,7 @@ export const CUSTOM_EVENT_TOPICS = [
   "peer-dispatch",
   "system-metrics",
   "group-rooms",
+  "bots",
 ] as const;
 export type CustomEventTopic = (typeof CUSTOM_EVENT_TOPICS)[number];
 

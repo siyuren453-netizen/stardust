@@ -6,6 +6,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { API_MAX_BODY_BYTES } from "../http.ts";
+import { MAX_BOT_AVATAR_BYTES } from "@t3tools/shared/custom/orca-bot-types";
 import { requestUrl } from "../requestUrl.ts";
 
 export const MAX_HOST_FS_JSON_BODY_BYTES = 16 * 1024;
@@ -39,7 +40,10 @@ export const layer = HttpRouter.middleware((handle) =>
     )
       return yield* handle;
 
-    const limit = bodyLimits.get(path) ?? API_MAX_BODY_BYTES;
+    const limit =
+      request.method === "POST" && /^\/api\/custom\/bots\/[^/]+\/avatar$/u.test(path)
+        ? MAX_BOT_AVATAR_BYTES
+        : (bodyLimits.get(path) ?? API_MAX_BODY_BYTES);
     const tooLarge = () =>
       HttpServerResponse.jsonUnsafe(
         { ok: false, errorCode: "body_too_large", error: "请求内容超过大小上限。" },

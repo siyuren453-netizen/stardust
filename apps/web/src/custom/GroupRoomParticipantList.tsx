@@ -1,3 +1,4 @@
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
@@ -18,10 +19,11 @@ import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
 import {
   bindGroupRoomParticipantThread,
   updateGroupRoomParticipant,
+  parseRoomProjectKey,
   type GroupChatRoom,
   type GroupRoomParticipant,
 } from "./orchestratorRooms";
-import { formatParticipantEffortLabel, memberAvatarChar } from "./groupRoomPageLogic";
+import { formatParticipantEffortLabel } from "./groupRoomPageLogic";
 
 export function GroupRoomParticipantList({
   activeRoom,
@@ -47,6 +49,15 @@ export function GroupRoomParticipantList({
               `${member.threadRef.environmentId}:${member.threadRef.threadId}`,
             ) ?? null)
           : null;
+        const projectEnvironment = parseRoomProjectKey(activeRoom.projectKey)?.environmentId as
+          | EnvironmentId
+          | undefined;
+        const conversation =
+          member.threadRef ??
+          member.assistantRef ??
+          (projectEnvironment && member.assistantThreadId
+            ? { environmentId: projectEnvironment, threadId: member.assistantThreadId }
+            : undefined);
         const activeStatus = boundShell ? classifyPersonalActiveThread(boundShell) : null;
         const effortLabel = formatParticipantEffortLabel(member.modelOptions);
         return (
@@ -56,12 +67,12 @@ export function GroupRoomParticipantList({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <span
-                  aria-hidden
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/60 text-xs font-semibold text-foreground"
-                >
-                  {memberAvatarChar(member.name)}
-                </span>
+                <BotGroupMemberAvatar
+                  member={member}
+                  environmentId={projectEnvironment}
+                  seed={member.id}
+                  size="sm"
+                />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-stardust-body font-semibold text-foreground">
@@ -163,24 +174,26 @@ export function GroupRoomParticipantList({
                 </span>
               </span>
 
-              {member.threadRef ? (
+              {conversation ? (
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <SharedTooltipTrigger
-                    label={t("Reset participant thread")}
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost-muted"
-                        aria-label={t("Reset participant thread")}
-                        disabled={isActiveRoomRunning}
-                        onClick={() =>
-                          bindGroupRoomParticipantThread(activeRoom.id, member.id, null)
-                        }
-                      >
-                        <UnlinkIcon aria-hidden />
-                      </Button>
-                    }
-                  />
+                  {member.threadRef ? (
+                    <SharedTooltipTrigger
+                      label={t("Reset participant thread")}
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost-muted"
+                          aria-label={t("Reset participant thread")}
+                          disabled={isActiveRoomRunning}
+                          onClick={() =>
+                            bindGroupRoomParticipantThread(activeRoom.id, member.id, null)
+                          }
+                        >
+                          <UnlinkIcon aria-hidden />
+                        </Button>
+                      }
+                    />
+                  ) : null}
                   <SharedTooltipTrigger
                     label={t("Open source thread")}
                     render={
@@ -190,8 +203,8 @@ export function GroupRoomParticipantList({
                         aria-label={t("Open source thread")}
                         onClick={() =>
                           openThreadPrimary(
-                            member.threadRef!.environmentId as EnvironmentId,
-                            member.threadRef!.threadId as ThreadId,
+                            conversation.environmentId as EnvironmentId,
+                            conversation.threadId as ThreadId,
                           )
                         }
                       >

@@ -1,3 +1,4 @@
+import { SidebarBotsSection } from "../custom/SidebarBotsSection";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -3533,6 +3534,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {!isSearchingThreads && (
+            <SidebarBotsSection
+              environmentId={
+                routeTarget?.kind === "server"
+                  ? routeTarget.threadRef.environmentId
+                  : primaryEnvironmentId
+              }
+            />
+          )}
           {chatSpaceActive ? (
             <WorkspaceChatSpaceView
               activeThreadKey={routeRowThreadKey}

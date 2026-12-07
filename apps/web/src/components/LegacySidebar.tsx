@@ -258,6 +258,7 @@ import { collectPersonalActiveThreadKeys } from "../custom/activeThreadStatus";
 import { useCustomText } from "../custom/i18n/customText";
 import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
 
+import { SidebarBotsSection } from "../custom/SidebarBotsSection";
 import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
 import { isChatSpaceActive, useWorkspaceSpaces } from "../custom/workspaceSpaces";
 import {
@@ -3794,6 +3795,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     isMobile,
   } = props;
   const customT = useCustomText();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
   const [introSeen, setIntroSeen] = useLocalStorage(
     "t3code:sidebar-category-intro-seen:v1",
@@ -3961,6 +3963,9 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
             </SidebarGroup>
           ) : null}
           <LocalSecondaryStatus />
+          <SidebarGroup>
+            <SidebarBotsSection environmentId={primaryEnvironmentId} />
+          </SidebarGroup>
           <SidebarGroup>
             <div className="group/cap mb-1 flex items-center justify-between pl-1.5 pr-1">
               <span

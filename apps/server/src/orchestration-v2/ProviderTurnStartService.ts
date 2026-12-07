@@ -1,4 +1,5 @@
-import { buildAssistantContext } from "./assistantContext.ts";
+import { buildAssistantContext, buildBotHomeContext } from "./assistantContext.ts";
+import * as BotHome from "../custom/botHomeService.ts";
 import { formatMemoryContext } from "../memory/memory.ts";
 import {
   classifyCodexManagedError,
@@ -373,6 +374,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const botHomes = Option.getOrUndefined(yield* Effect.serviceOption(BotHome.BotHomeService));
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -1253,8 +1255,20 @@ export const layer: Layer.Layer<
             });
       const isButler = assistant?.profile.kind === "butler";
       const specialists = isButler ? yield* projectionStore.listAssistantThreads() : [];
-      const assistantContext =
-        assistant === undefined ? "" : buildAssistantContext(assistant, specialists);
+      const botHome =
+        botHomes === undefined
+          ? null
+          : yield* botHomes
+              .contextByThread(run.respondingAssistant?.threadId ?? assistantThread.id, assistant)
+              .pipe(
+                Effect.catch((error) => Effect.logWarning(error.message).pipe(Effect.as(null))),
+              );
+      const assistantContext = [
+        assistant === undefined ? "" : buildAssistantContext(assistant, specialists),
+        botHome === null ? "" : buildBotHomeContext(botHome),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({

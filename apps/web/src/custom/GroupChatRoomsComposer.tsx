@@ -12,7 +12,9 @@ import {
 import { Textarea } from "../components/ui/textarea";
 import { cn } from "../lib/utils";
 import { markActiveComposerTarget } from "./activeComposerRegistry";
-import { AssistantAvatar } from "./AssistantAvatar";
+import type { AssistantAvatar } from "./AssistantAvatar";
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { RoomComposerDraft, RoomDraftImageFile } from "./groupRoomAttachments";
 import { useAssistantText } from "./i18n/assistantText";
 import {
@@ -42,6 +44,7 @@ interface MentionOptionItem {
 interface GroupChatRoomsComposerProps {
   readonly activeRoom: GroupChatRoom;
   readonly activeRoomId: string | null;
+  readonly activeEnvironmentId: EnvironmentId | null;
   readonly isActiveRoomRunning: boolean;
   readonly activeEnvironmentOnline: boolean;
   readonly activeEnvironmentOperable: boolean;
@@ -74,6 +77,7 @@ interface GroupChatRoomsComposerProps {
 export function GroupChatRoomsComposer({
   activeRoom,
   activeRoomId,
+  activeEnvironmentId,
   isActiveRoomRunning,
   activeEnvironmentOnline,
   activeEnvironmentOperable,
@@ -209,7 +213,9 @@ export function GroupChatRoomsComposer({
               >
                 <span className="flex min-w-0 items-center gap-2">
                   {option.member ? (
-                    <AssistantAvatar
+                    <BotGroupMemberAvatar
+                      member={option.member}
+                      environmentId={activeEnvironmentId ?? undefined}
                       preset={roomMemberAvatar(option.member)}
                       seed={option.member.id}
                       size="sm"

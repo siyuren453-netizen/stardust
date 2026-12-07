@@ -105,6 +105,11 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
     raw.filter === "enabled" || raw.filter === "paused" ? raw.filter : undefined;
   return {
     filter,
+    ...(typeof raw.groupRoomId === "string" &&
+    raw.groupRoomId.trim() &&
+    raw.groupRoomId.length <= 128
+      ? { groupRoomId: raw.groupRoomId }
+      : {}),
     ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
       ? { environmentId: EnvironmentId.make(raw.environmentId) }
       : {}),

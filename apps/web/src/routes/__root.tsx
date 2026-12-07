@@ -1,4 +1,5 @@
 import { CommunityUpdateCoordinator } from "../components/settings/CommunityUpdates";
+import { ReleaseNotesDialogHost } from "../components/settings/ReleaseNotesDialogHost";
 import { StardustStatsCoordinator } from "../components/settings/StardustStats";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -214,6 +215,7 @@ function RootRouteBranch() {
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
       <CommunityUpdateCoordinator />
+      <ReleaseNotesDialogHost allowAutoOpen={!isWelcome && import.meta.env.MODE !== "test"} />
       <StardustStatsCoordinator />
       <GuestShareDialogHost />
       <ProjectCloneToastCoordinator />

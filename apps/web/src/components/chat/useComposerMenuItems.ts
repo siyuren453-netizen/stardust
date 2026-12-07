@@ -224,7 +224,7 @@ export function useComposerMenuItems({
                 (thread) =>
                   thread.id !== activeThreadId &&
                   isAvailableAssistant(thread, environmentId) &&
-                  matchesAssistant(thread, pathTriggerQuery),
+                  matchesAssistant(thread, pathTriggerQuery.replace(/^bot:/iu, "")),
               )
               .slice(0, 8)
               .map((thread) => ({

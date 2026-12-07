@@ -122,6 +122,7 @@ import {
   RotateCcwIcon,
   Rows2Icon,
   SettingsIcon,
+  MegaphoneIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -135,6 +136,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { openReleaseNotesDialog } from "../state/releaseNotes";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -2227,6 +2229,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:release-notes",
+    searchTerms: ["what's new", "whats new", "release notes", "changelog", "updates"],
+    title: gt("What's new"),
+    icon: <MegaphoneIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openReleaseNotesDialog();
     },
   });
 

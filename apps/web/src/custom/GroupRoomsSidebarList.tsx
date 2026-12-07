@@ -1,3 +1,4 @@
+import { BotGroupFaceCluster, BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -15,7 +16,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 
@@ -41,7 +42,6 @@ import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
-import { AssistantAvatar } from "./AssistantAvatar";
 import { stopGroupRoomRun } from "./groupRoomRunManager";
 import { useAssistantText } from "./i18n/assistantText";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
@@ -52,6 +52,7 @@ import {
   getGroupRoomsSnapshot,
   GROUP_ROOM_DEFAULT_ROUNDS,
   normalizeParticipantHandle,
+  parseRoomProjectKey,
   setActiveGroupRoom,
   setGroupRoomParticipantsPanelOpen,
   updateGroupRoom,
@@ -457,8 +458,12 @@ export function GroupRoomsSidebarList() {
                     </div>
                   ) : (
                     <>
-                      <span className="relative grid size-5.5 shrink-0 place-items-center rounded-full">
-                        <StarIcon className="size-3.5 text-warning-foreground" aria-hidden />
+                      <span className="relative shrink-0">
+                        <BotGroupFaceCluster
+                          participants={room.participants}
+                          environmentId={roomProject?.environmentId}
+                          preset={roomMemberAvatar}
+                        />
                         <AgentStatusRing status={running ? "running" : "idle"} />
                       </span>
                       <button
@@ -470,7 +475,6 @@ export function GroupRoomsSidebarList() {
                           {room.name}
                         </span>
                         <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
-                          {t("Participants count", { count: room.participants.length })} ·{" "}
                           {roomProject?.title
                             ? stardustDisplayText(roomProject.title)
                             : t("Select project")}
@@ -521,7 +525,13 @@ export function GroupRoomsSidebarList() {
             </h2>
             {activeRoom.participants.map((member) => (
               <div key={member.id} className="flex items-center gap-2.5 px-2 py-1.25">
-                <AssistantAvatar
+                <BotGroupMemberAvatar
+                  member={member}
+                  environmentId={
+                    parseRoomProjectKey(activeRoom.projectKey)?.environmentId as
+                      | EnvironmentId
+                      | undefined
+                  }
                   preset={roomMemberAvatar(member)}
                   seed={member.id}
                   size="sm"

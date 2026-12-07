@@ -1,3 +1,5 @@
+import { groupMentionMatches } from "./botGroupMentionHandoff";
+import { maskMarkdownCodeAndQuotes } from "@t3tools/shared/markdownPlainText";
 import {
   type GroupRoomExecutionMode,
   type GroupRoomMessageKind,
@@ -169,73 +171,13 @@ export function resolveMentionedParticipants<
     readonly muted?: boolean | undefined;
   },
 >(text: string, participants: readonly T[]): readonly T[] {
-  if (participants.length === 0) {
-    return [];
-  }
-  const unmutedParticipants = participants.filter((member) => member.muted !== true);
-  const trimmed = text.trim();
-  if (trimmed.length === 0 || !trimmed.includes("@")) {
-    return unmutedParticipants;
-  }
-
-  const boundaryPrefix = /(?:^|[\s,，。:：;；!?！？(（[【])/;
-  const tokenPattern = /(?:^|[\s,，。:：;；!?！？(（[【])@([^\s@,;，。:：;；!?！？)）\]】]+)/gu;
-
-  let mentionAll = false;
-  const matchedById = new Map<string, T>();
-  const matchedOrder: T[] = [];
-  const recordMatch = (member: T) => {
-    if (matchedById.has(member.id)) return;
-    matchedById.set(member.id, member);
-    matchedOrder.push(member);
-  };
-
-  // Match @token occurrences (handles @all, @handle, and single-token @name).
-  for (const match of trimmed.matchAll(tokenPattern)) {
-    const rawToken = match[1]?.trim();
-    if (!rawToken) continue;
-    const lowered = rawToken.toLowerCase();
-    if (ALL_MENTION_TOKENS.has(lowered)) {
-      mentionAll = true;
-      break;
-    }
-    const exactMatches = participants.filter(
-      (member) =>
-        member.handle.toLowerCase() === lowered || member.name.trim().toLowerCase() === lowered,
-    );
-    for (const exactMatch of exactMatches) {
-      recordMatch(exactMatch);
-    }
-  }
-
-  if (mentionAll) {
-    return unmutedParticipants;
-  }
-
-  // Also support multi-word participant names such as "@Architect Claude".
-  const lowerText = trimmed.toLowerCase();
-  const multiWordMembers = participants
-    .filter((member) => member.name.trim().includes(" "))
-    .toSorted((left, right) => right.name.trim().length - left.name.trim().length);
-  for (const member of multiWordMembers) {
-    const target = `@${member.name.trim().toLowerCase()}`;
-    let searchFrom = 0;
-    while (searchFrom < lowerText.length) {
-      const foundAt = lowerText.indexOf(target, searchFrom);
-      if (foundAt < 0) break;
-      const preceding = foundAt === 0 ? "" : trimmed.slice(foundAt - 1, foundAt);
-      const after = trimmed.slice(foundAt + target.length, foundAt + target.length + 1);
-      const validBefore = foundAt === 0 || boundaryPrefix.test(preceding);
-      const validAfter = after.length === 0 || /[\s,，。:：;；!?！？)）\]】]/.test(after);
-      if (validBefore && validAfter) {
-        recordMatch(member);
-        break;
-      }
-      searchFrom = foundAt + target.length;
-    }
-  }
-
-  return matchedOrder.length > 0 ? matchedOrder : unmutedParticipants;
+  const unmuted = participants.filter((member) => member.muted !== true);
+  const all = [...ALL_MENTION_TOKENS].map((handle) => ({ id: "", name: "", handle }));
+  const mentions = groupMentionMatches(text, [...all, ...participants]);
+  if (mentions.some(({ member }) => member.id === "")) return unmuted;
+  if (mentions.length === 0) return unmuted;
+  const matched = new Set(mentions.map(({ member }) => member.id));
+  return [...matched].flatMap((id) => participants.filter((member) => member.id === id));
 }
 
 export function isGroupRoomPassReply(text: string): boolean {
@@ -287,7 +229,7 @@ export function findActiveMentionQuery(
   const safeCaret = Math.max(0, Math.min(text.length, Math.floor(caretPosition)));
   const beforeCaret = text.slice(0, safeCaret);
   const atIndex = beforeCaret.lastIndexOf("@");
-  if (atIndex < 0) return null;
+  if (atIndex < 0 || maskMarkdownCodeAndQuotes(text)[atIndex] !== "@") return null;
   if (atIndex > 0) {
     const prevChar = beforeCaret.slice(atIndex - 1, atIndex);
     if (!/[\s,，。:：;；!?！？(（[【]/.test(prevChar)) {
@@ -507,6 +449,7 @@ export function buildRoomTurnPrompt(input: BuildRoomTurnPromptInput): string {
     ),
     orchestratorRoomsText("Prompt rule xml isolation", undefined, locale),
     orchestratorRoomsText("Prompt rule pass protocol", undefined, locale),
+    orchestratorRoomsText("Prompt group handoff", undefined, locale),
   );
 
   // Layer 2 (Context): room peer roster and current user topic.

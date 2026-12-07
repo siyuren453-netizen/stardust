@@ -1,3 +1,6 @@
+import type { BotAvatar, BotHomeSnapshot } from "@t3tools/shared/custom/orca-bot-types";
+import { BotMascotPicker, validBotAvatarFile } from "./BotMascotPicker";
+import { botHomeClient, useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
 import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, PlusIcon } from "lucide-react";
 import { PageTopBar } from "../components/shell/PageTopBar";
@@ -51,7 +54,14 @@ import { AssistantAvatar } from "./AssistantAvatar";
 import { createAssistantPreset } from "./assistantHub.logic";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 
-type AssistantDraft = { name: string; profile: AssistantProfile; model: ModelSelection };
+export type AssistantDraft = {
+  name: string;
+  profile: AssistantProfile;
+  model: ModelSelection;
+  avatar?: BotAvatar;
+  soul?: string;
+  photo?: File;
+};
 
 const modelKey = ({ instanceId, model }: ModelSelection) => JSON.stringify([instanceId, model]);
 
@@ -110,6 +120,8 @@ export function AssistantProfileForm({
   environmentId,
   initial,
   canCreateButler = false,
+  botHome,
+  pickMascot = false,
   page,
   canSave,
   onClose,
@@ -118,6 +130,8 @@ export function AssistantProfileForm({
   environmentId: EnvironmentId;
   initial?: AssistantDraft | undefined;
   canCreateButler?: boolean;
+  botHome?: BotHomeSnapshot | null;
+  pickMascot?: boolean;
   page?: { assistant: EnvironmentThreadShell; runtimeMode: RuntimeMode } | undefined;
   canSave: boolean;
   onClose: () => void;
@@ -129,6 +143,10 @@ export function AssistantProfileForm({
     environmentId,
     initial?.model,
   );
+  const [avatar, setAvatar] = useState(initial?.avatar);
+  const [soul, setSoul] = useState<string>();
+  const [photo, setPhoto] = useState<File>();
+  const uploadedUrl = useBotAvatarUrl(environmentId, botHome);
   const [kind, setKind] = useState<AssistantProfile["kind"]>(initial?.profile.kind ?? "assistant");
   const [name, setName] = useState(initial?.name ?? "");
   const [role, setRole] = useState(initial?.profile.role ?? "");
@@ -147,6 +165,9 @@ export function AssistantProfileForm({
   const defaults = createAssistantPreset(initial?.profile.preset ?? "development", locale);
   const reset = () => {
     setAvatarPreset(initial?.profile.preset);
+    setAvatar(undefined);
+    setPhoto(undefined);
+    setSoul(undefined);
     setName(initial?.profile.preset ? defaults.name : (initial?.name ?? ""));
     setRole(initial?.profile.preset ? defaults.profile.role : (initial?.profile.role ?? ""));
     setInstructions(initial?.profile.preset ? defaults.profile.instructions : "");
@@ -173,6 +194,9 @@ export function AssistantProfileForm({
     if (!valid || saving || !activeSelection) return;
     setSaving(true);
     await onSave({
+      ...(avatar === undefined ? {} : { avatar }),
+      ...(avatar === "custom" && photo ? { photo } : {}),
+      ...(soul === undefined ? {} : { soul }),
       name: name.trim(),
       profile: {
         kind,
@@ -191,6 +215,31 @@ export function AssistantProfileForm({
     });
     setSaving(false);
   };
+  const avatarPicker =
+    pickMascot || botHome ? (
+      <BotMascotPicker
+        value={avatar ?? botHome?.avatar}
+        disabled={!canSave || saving}
+        onSelect={(next) => {
+          setAvatar(next);
+          if (next !== "custom") setPhoto(undefined);
+        }}
+        customUrl={uploadedUrl}
+        selectedFile={photo}
+        {...(botHome
+          ? {
+              onUpload: (image: File) => {
+                if (!validBotAvatarFile(image)) {
+                  toastManager.add({ type: "error", title: t("Choose an image up to 5 MB") });
+                  return;
+                }
+                setPhoto(image);
+                setAvatar("custom");
+              },
+            }
+          : {})}
+      />
+    ) : null;
   if (page) {
     const materials = [
       ...new Set(
@@ -210,7 +259,12 @@ export function AssistantProfileForm({
         <PageTopBar
           title={
             <span className="flex items-center gap-2">
-              <AssistantAvatar preset={selectedPreset} size="sm" />
+              <AssistantAvatar
+                preset={selectedPreset}
+                botAvatar={avatar ?? botHome?.avatar}
+                avatarUrl={uploadedUrl}
+                size="sm"
+              />
               <span className="truncate">
                 {page.assistant.title} · {t("Bot settings")}
               </span>
@@ -254,38 +308,40 @@ export function AssistantProfileForm({
                     readOnly={!canSave}
                   />
                 </label>
-                <fieldset className="min-w-0">
-                  <legend className="mb-1.5 text-xs text-muted-foreground">
-                    {t("Character appearance")}
-                  </legend>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(
-                      [
-                        "butler",
-                        "development",
-                        "intelligence",
-                        "design",
-                        "writing",
-                        "slides",
-                      ] as const
-                    ).map((shape) => (
-                      <button
-                        key={shape}
-                        type="button"
-                        disabled={!canSave}
-                        aria-label={createAssistantPreset(shape, locale).name}
-                        aria-pressed={selectedPreset === shape}
-                        onClick={() => setAvatarPreset(shape)}
-                        className={cn(
-                          "grid size-8 place-items-center rounded-lg border border-border hover:bg-muted focus-visible:outline-ring",
-                          selectedPreset === shape && "border-primary bg-primary/10",
-                        )}
-                      >
-                        <AssistantAvatar preset={shape} size="sm" />
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
+                {avatarPicker ?? (
+                  <fieldset className="min-w-0">
+                    <legend className="mb-1.5 text-xs text-muted-foreground">
+                      {t("Character appearance")}
+                    </legend>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          "butler",
+                          "development",
+                          "intelligence",
+                          "design",
+                          "writing",
+                          "slides",
+                        ] as const
+                      ).map((shape) => (
+                        <button
+                          key={shape}
+                          type="button"
+                          disabled={!canSave}
+                          aria-label={createAssistantPreset(shape, locale).name}
+                          aria-pressed={selectedPreset === shape}
+                          onClick={() => setAvatarPreset(shape)}
+                          className={cn(
+                            "grid size-8 place-items-center rounded-lg border border-border hover:bg-muted focus-visible:outline-ring",
+                            selectedPreset === shape && "border-primary bg-primary/10",
+                          )}
+                        >
+                          <AssistantAvatar preset={shape} size="sm" />
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
               </div>
             </section>
             <section className="grid gap-2">
@@ -431,6 +487,17 @@ export function AssistantProfileForm({
                 </div>
               </div>
             </section>
+            {botHome && (
+              <label className="grid gap-1.5 text-xs">
+                {t("SOUL.md")}
+                <Textarea
+                  value={soul ?? botHome.soul}
+                  onChange={(event) => setSoul(event.target.value)}
+                  readOnly={!canSave}
+                  rows={6}
+                />
+              </label>
+            )}
             <section className="grid gap-2">
               <h2 className="text-stardust-body font-semibold">
                 {t("Role and standing instructions")}
@@ -543,6 +610,7 @@ export function AssistantProfileForm({
                 required
               />
             </label>
+            {avatarPicker}
           </section>
           <section className="grid gap-2.5 border-t border-border pt-4">
             <h3 className="text-sm font-semibold">{t("Agent and model")}</h3>
@@ -633,7 +701,7 @@ export function AssistantProfileForm({
           {t("Cancel")}
         </Button>
         <Button type="submit" disabled={saving || !valid}>
-          {t(initial ? "Save" : "Create assistant")}
+          {t(page ? "Save" : "Create assistant")}
         </Button>
       </DialogFooter>
     </form>
@@ -756,6 +824,10 @@ function AssistantSettingsContent({
 }) {
   const t = useAssistantText();
   const state = useEnvironmentThread(assistant.environmentId, assistant.id);
+  const bot = useBotHomeByThread(
+    assistant.environmentId,
+    mode === "settings" ? assistant.id : null,
+  )?.data;
   const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -793,6 +865,9 @@ function AssistantSettingsContent({
     profile: draft,
     model,
     runtimeMode,
+    avatar,
+    photo,
+    soul,
   }: AssistantDraft & { runtimeMode?: RuntimeMode }) => {
     if (!thread) return;
     if (runtimeMode !== undefined && runtimeMode !== thread.runtimeMode) {
@@ -820,6 +895,19 @@ function AssistantSettingsContent({
       },
       name,
     );
+    if (saved && bot) {
+      const client = botHomeClient(assistant.environmentId);
+      try {
+        if (name !== bot.name || (avatar !== undefined && !photo)) {
+          await client.save(bot.id, { name, ...(avatar === undefined || photo ? {} : { avatar }) });
+        }
+        if (photo) await client.upload(bot.id, photo);
+        if (soul !== undefined) await client.soul(bot.id, soul);
+      } catch {
+        toastManager.add({ type: "error", title: t("Could not save Bot Home") });
+        return;
+      }
+    }
     if (saved)
       void navigate({
         to: "/bots",
@@ -829,7 +917,8 @@ function AssistantSettingsContent({
   if (mode === "settings")
     return thread && profile ? (
       <AssistantProfileForm
-        key={thread.title}
+        key={assistant.id}
+        botHome={bot ?? null}
         environmentId={assistant.environmentId}
         initial={{ name: thread.title, profile, model: thread.modelSelection }}
         page={{ assistant, runtimeMode: thread.runtimeMode }}

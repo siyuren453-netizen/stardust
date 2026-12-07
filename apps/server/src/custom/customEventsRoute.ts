@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../http.ts";
+import * as Bots from "./botHomeService.ts";
 import * as Build from "./buildProgressService.ts";
 import * as Files from "./fileTransferService.ts";
 import * as Rooms from "./groupRoomsService.ts";
@@ -21,6 +22,7 @@ const topics = [
   "system-metrics",
   "group-rooms",
   "load-queue",
+  "bots",
 ] as const;
 const decodeTopics = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Literals(topics)).check(
@@ -133,6 +135,12 @@ const handler = Effect.gen(function* () {
             ),
           ),
         );
+        break;
+      }
+      case "bots": {
+        const bots = yield* Bots.BotHomeService;
+        const updates = yield* bots.subscribe;
+        streams.push(frames(topic, Stream.concat(Stream.make({ ready: true }), updates)));
         break;
       }
     }

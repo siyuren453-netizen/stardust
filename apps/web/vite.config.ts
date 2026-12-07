@@ -15,6 +15,7 @@ import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import { parseGlimmerChangelog } from "@t3tools/shared/glimmerReleaseNotes";
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
@@ -122,6 +123,38 @@ function slimWebLocaleChunks(): Plugin {
         return "{}";
       }
       return;
+    },
+  };
+}
+
+function glimmerReleaseNotesPlugin(): Plugin {
+  const virtualId = "virtual:glimmer-release-notes";
+  const resolvedVirtualId = `\0${virtualId}`;
+  const changelogPath = NodePath.resolve(import.meta.dirname, "../../GLIMMER_CHANGELOG.md");
+
+  return {
+    name: "stardust:glimmer-release-notes",
+    resolveId(id) {
+      if (id === virtualId) return resolvedVirtualId;
+      return null;
+    },
+    load(id) {
+      if (id !== resolvedVirtualId) return null;
+      const raw = NodeFS.existsSync(changelogPath)
+        ? NodeFS.readFileSync(changelogPath, "utf8")
+        : "";
+      const entries = parseGlimmerChangelog(raw, { maxEntries: 12 });
+      return `export const glimmerReleaseNotes = ${JSON.stringify({ entries })};\n`;
+    },
+    configureServer(server) {
+      server.watcher.add(changelogPath);
+      server.watcher.on("change", (changedPath) => {
+        if (NodePath.resolve(changedPath) !== changelogPath) return;
+        const mod = server.moduleGraph.getModuleById(resolvedVirtualId);
+        if (mod) {
+          server.moduleGraph.invalidateModule(mod);
+        }
+      });
     },
   };
 }
@@ -495,13 +528,51 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
-// bootstrap.ts dynamically imports ./main so boot errors stay catchable; preload
-// main's static JS/CSS graph in index.html so WAN/Funnel clients fetch them in
-// parallel with bootstrap instead of waiting a full extra round trip.
-function bootModulePreloadPlugin(): Plugin {
+const webMainModule = /[/\\]apps[/\\]web[/\\]src[/\\]main\.tsx$/;
+const webMainStyles = /[/\\]apps[/\\]web[/\\]src[/\\]index\.css$/;
+
+const vendorChunkGroups = [
+  {
+    name: "vendor-react",
+    test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/,
+    priority: 40,
+  },
+  { name: "vendor-effect", test: /[/\\]node_modules[/\\](effect|@effect)[/\\]/, priority: 35 },
+  { name: "vendor-router", test: /[/\\]node_modules[/\\]@tanstack[/\\]/, priority: 30 },
+  {
+    name: "vendor-lucide-shared",
+    test: /[/\\]node_modules[/\\]lucide-react[/\\]dist[/\\]esm[/\\]icons[/\\](?!index\.js)/,
+    minShareCount: 3,
+    priority: 26,
+  },
+  {
+    name: "vendor-ui",
+    test: /[/\\]node_modules[/\\](@base-ui|@floating-ui|clsx|tailwind-merge|class-variance-authority|gt-react|zustand)[/\\]/,
+    priority: 25,
+  },
+];
+
+function bootModulePreloadPlugin(bootDependencies: Set<string>): Plugin {
   return {
     name: "stardust:boot-modulepreload",
     apply: "build",
+    buildEnd(error) {
+      // The HTML entry imports main dynamically to catch boot errors, so Rolldown's $initial tag
+      // does not describe the graph we preload. Follow static edges from main before chunking.
+      bootDependencies.clear();
+      if (error) return;
+      const main = [...this.getModuleIds()].find((id) => webMainModule.test(id));
+      if (!main) return;
+      const visit = (id: string) => {
+        if (bootDependencies.has(id)) return;
+        const module = this.getModuleInfo(id);
+        if (!module || module.isEntry) return;
+        bootDependencies.add(id);
+        for (const imported of module.importedIds) visit(imported);
+      };
+      visit(main);
+      bootDependencies.delete(main);
+    },
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {
@@ -511,7 +582,7 @@ function bootModulePreloadPlugin(): Plugin {
           (item) =>
             item.type === "chunk" &&
             typeof item.facadeModuleId === "string" &&
-            /[\\/]src[\\/]main\.tsx$/.test(item.facadeModuleId),
+            webMainModule.test(item.facadeModuleId),
         );
         if (!mainChunk || mainChunk.type !== "chunk") return html;
 
@@ -568,6 +639,7 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(({ command }) => {
+  const bootDependencies = new Set<string>();
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
   const configuredAppVersion =
@@ -588,12 +660,13 @@ export default defineConfig(({ command }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       sharedHeicDecoder(),
+      glimmerReleaseNotesPlugin(),
       slimOfficeCjkFonts(),
       slimWebLocaleChunks(),
       slimUnusedShikiInBuild("main"),
       sharedPierreHighlightsWasm("main"),
       directLucideIconImports(),
-      bootModulePreloadPlugin(),
+      bootModulePreloadPlugin(bootDependencies),
       { name: "stardust:theme-boot", transformIndexHtml: (html) => injectThemeBootData(html) },
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
@@ -692,42 +765,27 @@ export default defineConfig(({ command }) => {
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         output: {
-          // Consolidate tiny shared boot chunks so remote/mobile clients do not fan out into
-          // 200+ micro-requests over high-RTT tunnels, while keeping heavy lazy routes split.
+          // Group startup dependencies separately so a shared chunk cannot pull lazy routes into boot.
           ...(bundledDev
             ? {}
             : {
                 codeSplitting: {
                   minSize: 20_000,
                   groups: [
-                    {
-                      name: "vendor-react",
-                      test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/,
-                      priority: 40,
-                    },
-                    {
-                      name: "vendor-effect",
-                      test: /[/\\]node_modules[/\\](effect|@effect)[/\\]/,
-                      priority: 35,
-                    },
-                    {
-                      name: "vendor-router",
-                      test: /[/\\]node_modules[/\\]@tanstack[/\\]/,
-                      priority: 30,
-                    },
-                    {
-                      name: "vendor-lucide-shared",
-                      test: /[/\\]node_modules[/\\]lucide-react[/\\]dist[/\\]esm[/\\]icons[/\\](?!index\.js)/,
-                      minShareCount: 3,
-                      priority: 26,
-                    },
-                    {
-                      name: "vendor-ui",
-                      test: /[/\\]node_modules[/\\](@base-ui|@floating-ui|clsx|tailwind-merge|class-variance-authority|gt-react|zustand)[/\\]/,
-                      priority: 25,
-                    },
+                    ...vendorChunkGroups.map((group) => ({
+                      ...group,
+                      test: (id: string) => bootDependencies.has(id) && group.test.test(id),
+                      priority: group.priority + 50,
+                    })),
                     {
                       name: "app-core",
+                      test: (id) => bootDependencies.has(id) && !webMainStyles.test(id),
+                      includeDependenciesRecursively: false,
+                      priority: 50,
+                    },
+                    ...vendorChunkGroups.map((group) => ({ ...group, name: `${group.name}-lazy` })),
+                    {
+                      name: "app-lazy-shared",
                       test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\](?!lucideIconByName|syntaxHighlighting|incrementalHighlighting|diffRendering|readableSyntaxTheme)|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]|cloud[/\\](?!ConnectOnboarding|RelayClientInstall)|custom[/\\](?:i18n[/\\]|(?:customEventsClient|customHttpClient|ergonomicsPreferences|personalPreferences|multiHostEnvironments|activeComposerRegistry|pet[/\\]petPreferences)\.ts$)))/,
                       minShareCount: 2,
                       priority: 15,

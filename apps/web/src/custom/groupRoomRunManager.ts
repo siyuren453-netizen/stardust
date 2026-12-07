@@ -65,7 +65,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     resetIdleRoom,
   } = state;
   const runSingleParticipantTurn = createGroupRoomParticipantTurnRunner(runtime, state);
-  const runRoundsAndSummary = createGroupRoomRoundRunner(
+  const { runRoundsAndSummary, runMentionHandoffs } = createGroupRoomRoundRunner(
     runSingleParticipantTurn,
     commitEntry,
     parallelSoftTimeoutMs,
@@ -104,8 +104,10 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     const effectiveMaxRounds = clampGroupRoomMaxRounds(
       input.maxRounds ?? latestInitialRoom.maxRounds,
     );
+    const contextStart =
+      latestInitialRoom.messages.findLastIndex((message) => message.topicReset) + 1;
     const initialTranscript: GroupRoomMessage[] = [
-      ...latestInitialRoom.messages,
+      ...latestInitialRoom.messages.slice(contextStart),
       ...(userMsg ? [userMsg] : []),
     ];
 
@@ -169,7 +171,9 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       roundsToRun: 1,
       effectiveMaxRounds,
       isContinueRound: true,
-      initialTranscript: [...latestInitialRoom.messages],
+      initialTranscript: latestInitialRoom.messages.slice(
+        latestInitialRoom.messages.findLastIndex((message) => message.topicReset) + 1,
+      ),
       locale,
     })
       .then((round) => {
@@ -186,7 +190,8 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     const latestRoom =
       getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === room.id) ?? room;
     const targetIndex = latestRoom.messages.findIndex((message) => message.id === messageId);
-    if (targetIndex < 0) return Promise.resolve();
+    const contextStart = latestRoom.messages.findLastIndex((message) => message.topicReset) + 1;
+    if (targetIndex < contextStart) return Promise.resolve();
     const targetMessage = latestRoom.messages[targetIndex]!;
     if (
       targetMessage.role !== "assistant" ||
@@ -203,7 +208,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     if (!started) return Promise.resolve();
     const { entry, session } = started;
 
-    const priorMessages = latestRoom.messages.slice(0, targetIndex);
+    const priorMessages = latestRoom.messages.slice(contextStart, targetIndex);
     const discussion = sliceCurrentDiscussionMessages(priorMessages);
     const retryRound = Math.max(1, targetMessage.round || 1);
     entry.currentRound = retryRound;
@@ -224,6 +229,42 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       summaryTotalRounds: retryRound,
       locale,
     })
+      .then(({ message }) => {
+        if (
+          !message ||
+          message.status !== "done" ||
+          targetMessage.kind === "summary" ||
+          session.aborted
+        )
+          return;
+        const transcript = latestRoom.messages
+          .slice(contextStart)
+          .map((item) => (item.id === message.id ? message : item));
+        return runMentionHandoffs({
+          entry,
+          session,
+          roomId: latestRoom.id,
+          project,
+          userMessage: discussion.topic,
+          roundNumber: retryRound,
+          locale,
+          transcript,
+          roundReplies: [message],
+          fatallyFailedParticipantIds: new Set(),
+          handoffUnavailable: new Set(
+            latestRoom.messages
+              .slice(contextStart)
+              .flatMap((item) =>
+                item.round === retryRound &&
+                item.id !== message.id &&
+                item.status === "error" &&
+                item.participantId
+                  ? [item.participantId]
+                  : [],
+              ),
+          ),
+        });
+      })
       .catch(() => undefined)
       .then(() => {
         finalizeSession(room.id, session, retryRound);

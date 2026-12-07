@@ -1,3 +1,4 @@
+import { BotThreadWorkspace } from "../custom/BotThreadWorkspace";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -255,6 +256,10 @@ export function ThreadRouteView({
   if (assistantConversation !== undefined) return view;
 
   const effectiveBackground = background || keepAliveHidden;
+  const botThread =
+    serverThreadShell?.assistantProfile || serverThreadShell?.assistantConversationOf
+      ? serverThreadShell
+      : null;
 
   return (
     <SidebarInset
@@ -263,7 +268,11 @@ export function ThreadRouteView({
     >
       <KeepAliveHiddenContext value={keepAliveHidden}>
         <BackgroundThreadContext value={effectiveBackground}>
-          <HiddenThreadContext value={effectiveBackground}>{view}</HiddenThreadContext>
+          <HiddenThreadContext value={effectiveBackground}>
+            <BotThreadWorkspace active={botThread} hidden={effectiveBackground}>
+              {view}
+            </BotThreadWorkspace>
+          </HiddenThreadContext>
         </BackgroundThreadContext>
       </KeepAliveHiddenContext>
       {effectiveBackground ? null : redirect}

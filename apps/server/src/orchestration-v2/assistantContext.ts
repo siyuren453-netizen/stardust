@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashes the exact provider-facing specialist JSON.
 import * as NodeCrypto from "node:crypto";
 import { type AssistantProfile, OrchestrationV2AppThread } from "@t3tools/contracts";
+import { loadedBotMemoryLines } from "@t3tools/shared/custom/orca-bot-soul";
+import type { BotHomeContext } from "@t3tools/shared/custom/orca-bot-types";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -9,6 +11,21 @@ const PROFILE_PREFIX = "Use this user-configured assistant profile for this requ
 const SPECIALISTS_PREFIX = "Specialists available in this environment: ";
 const SPECIALISTS_INSTRUCTIONS =
   "When the user asks you to hand off work, use delegate_task with the requested specialist's target. Include that specialist's name, role, instructions, references and rules in the task and use their name in its title. Report actual results from the resulting task.";
+
+export function buildBotHomeContext(bot: BotHomeContext): string {
+  const memory = loadedBotMemoryLines(bot.memory).lines.join("\n");
+  const bounded = (content: string) =>
+    content.length <= 8_000 ? content : content.slice(0, 8_000) + "…";
+  return (
+    "Use this local bot home for this request. Read further notes and skill instructions from its files as needed. " +
+    JSON.stringify({
+      homeDir: bot.homeDir,
+      "SOUL.md": bounded(bot.soul),
+      "MEMORY.md": bounded(memory),
+      skills: bot.skills.slice(0, 50).map(({ name }) => name),
+    })
+  );
+}
 
 export function buildAssistantContext(
   assistant: { readonly name: string; readonly profile: AssistantProfile },

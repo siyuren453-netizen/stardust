@@ -1,3 +1,4 @@
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -14,7 +15,7 @@ import ChatMarkdown from "../components/ChatMarkdown";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { AssistantAvatar } from "./AssistantAvatar";
+import type { AssistantAvatar } from "./AssistantAvatar";
 import type { useGroupRoomRunSnapshot } from "./groupRoomRunManager";
 import { shortModelName } from "./GroupRoomsSidebarList";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
@@ -25,7 +26,6 @@ import {
   type GroupRoomParticipant,
 } from "./orchestratorRooms";
 import type { ComponentProps, RefObject } from "react";
-import { GroupRoomInlinePendingRequests } from "./GroupRoomInlinePendingRequests";
 import {
   type buildDiscussionMetaMap,
   formatRoomMessageTime,
@@ -44,7 +44,7 @@ export function GroupRoomTimeline({
   timelineScrollRef,
   handleTimelineScroll,
   liveReplyByMessageId,
-  pendingRequestsByMessageId,
+  topicResetIndex,
   roomMemberAvatar,
   isRoomHost,
   handleGenerateSummary,
@@ -64,9 +64,7 @@ export function GroupRoomTimeline({
   readonly timelineScrollRef: RefObject<HTMLDivElement | null>;
   readonly handleTimelineScroll: () => void;
   readonly liveReplyByMessageId: ReturnType<typeof useGroupRoomRunSnapshot>["liveReplyByMessageId"];
-  readonly pendingRequestsByMessageId: ReturnType<
-    typeof useGroupRoomRunSnapshot
-  >["pendingRequestsByMessageId"];
+  readonly topicResetIndex: number;
   readonly roomMemberAvatar: (
     member: GroupRoomParticipant | undefined,
   ) => ComponentProps<typeof AssistantAvatar>["preset"];
@@ -98,7 +96,7 @@ export function GroupRoomTimeline({
         </div>
       ) : (
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">
-          {activeRoom.messages.map((message) => {
+          {activeRoom.messages.map((message, messageIndex) => {
             if (message.role === "system") {
               const completion = discussionMeta.byCompletionId.get(message.id);
               if (completion) {
@@ -251,12 +249,13 @@ export function GroupRoomTimeline({
 
             const badge = statusBadgeMeta(message.status);
             const displayedText = liveReplyByMessageId[message.id] ?? message.text;
-            const pendingRequests = pendingRequestsByMessageId[message.id];
+
             const participantAlive =
               message.participantId !== undefined &&
               activeRoom.participants.some((member) => member.id === message.participantId);
             const canRetryThisMessage =
               (message.status === "error" || message.status === "aborted") &&
+              messageIndex > topicResetIndex &&
               participantAlive &&
               !isActiveRoomRunning &&
               activeProject !== null &&
@@ -328,9 +327,6 @@ export function GroupRoomTimeline({
                       ) : message.status === "streaming" || message.status === "pending" ? (
                         <p className="text-xs text-muted-foreground">{t("Generating summary")}</p>
                       ) : null}
-                      {pendingRequests ? (
-                        <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
-                      ) : null}
                       {message.error ? (
                         <p className="break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
                           {message.error}
@@ -399,7 +395,11 @@ export function GroupRoomTimeline({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <AssistantAvatar
+                    <BotGroupMemberAvatar
+                      member={activeRoom.participants.find(
+                        ({ id }) => id === message.participantId,
+                      )}
+                      environmentId={activeProject?.environmentId}
                       preset={roomMemberAvatar(
                         activeRoom.participants.find(({ id }) => id === message.participantId),
                       )}
@@ -436,7 +436,11 @@ export function GroupRoomTimeline({
               <article key={message.id} className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
-                    <AssistantAvatar
+                    <BotGroupMemberAvatar
+                      member={activeRoom.participants.find(
+                        ({ id }) => id === message.participantId,
+                      )}
+                      environmentId={activeProject?.environmentId}
                       preset={roomMemberAvatar(
                         activeRoom.participants.find(({ id }) => id === message.participantId),
                       )}
@@ -534,10 +538,6 @@ export function GroupRoomTimeline({
                   />
                 ) : message.status === "streaming" || message.status === "pending" ? (
                   <p className="ml-8 text-2xs text-muted-foreground">{t(badge.labelKey)}…</p>
-                ) : null}
-
-                {pendingRequests ? (
-                  <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
                 ) : null}
 
                 {message.error ? (

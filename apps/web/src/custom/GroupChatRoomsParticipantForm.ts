@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ProviderOptionSelection } from "@t3tools/contracts";
 import { useState } from "react";
@@ -151,24 +153,48 @@ export function useGroupChatRoomsParticipantForm({
     }
   };
 
-  const handleAddAssistantParticipant = (assistant: EnvironmentThreadShell) => {
-    if (!activeRoom) return;
-    const profile = assistant.assistantProfile;
-    if (!profile) return;
-    const { rolePrompt, hasFullProfile } = readAssistantDetailRolePrompt(assistant, locale);
-    const added = addGroupRoomParticipant(activeRoom.id, {
-      name: assistant.title,
-      handle: normalizeParticipantHandle(assistant.title),
-      providerInstanceId: assistant.modelSelection.instanceId,
-      model: assistant.modelSelection.model,
-      modelOptions: assistant.modelSelection.options,
-      assistantRef: {
-        environmentId: assistant.environmentId,
-        threadId: assistant.id,
-      },
-      rolePrompt,
-    });
-    if (added && !hasFullProfile) {
+  const addConfiguredParticipant = (
+    environmentId: EnvironmentId,
+    assistant: EnvironmentThreadShell | undefined,
+    bot?: BotHomeSummary,
+  ) => {
+    if (!activeRoom || (!assistant && !bot)) return;
+    const selection = assistant?.modelSelection;
+    const fallback = selectedModelOption;
+    const model = selection?.model ?? fallback?.model;
+    const providerInstanceId = selection?.instanceId ?? fallback?.providerInstanceId;
+    if (!model || !providerInstanceId) return;
+    const name = bot?.name ?? assistant!.title;
+    const detail = assistant?.assistantProfile
+      ? readAssistantDetailRolePrompt(assistant, locale)
+      : null;
+    const threadId = bot?.threadId ?? assistant?.id;
+    const fields = {
+      name,
+      handle: normalizeParticipantHandle(bot?.slug ?? name, name),
+      providerInstanceId,
+      model,
+      modelOptions: selection?.options,
+      rolePrompt: detail?.rolePrompt ?? "",
+      ...(bot ? { botId: bot.id, botAvatar: bot.avatar } : {}),
+    };
+    const assistantRef = threadId ? { environmentId, threadId } : undefined;
+    const added =
+      bot && editingParticipantId !== null
+        ? updateGroupRoomParticipant(activeRoom.id, editingParticipantId, {
+            ...fields,
+            modelOptions: selection?.options ?? null,
+            assistantRef: assistantRef ?? null,
+            assistantThreadId: threadId ?? null,
+            threadRef: null,
+          })
+        : addGroupRoomParticipant(activeRoom.id, {
+            ...fields,
+            assistantRef,
+            assistantThreadId: threadId,
+          });
+    if (added) resetMemberForm();
+    if (added && assistant && detail && !detail.hasFullProfile) {
       hydrateParticipantAssistantInstructions({
         roomId: activeRoom.id,
         participantId: added.id,
@@ -178,6 +204,14 @@ export function useGroupChatRoomsParticipantForm({
       });
     }
   };
+
+  const handleAddAssistantParticipant = (assistant: EnvironmentThreadShell) =>
+    addConfiguredParticipant(assistant.environmentId, assistant);
+  const handleAddBotParticipant = (
+    environmentId: EnvironmentId,
+    bot: BotHomeSummary,
+    assistant: EnvironmentThreadShell | undefined,
+  ) => addConfiguredParticipant(environmentId, assistant, bot);
 
   return {
     editingParticipantId,
@@ -198,5 +232,6 @@ export function useGroupChatRoomsParticipantForm({
     handleSubmitParticipant,
     handleRemoveParticipant,
     handleAddAssistantParticipant,
+    handleAddBotParticipant,
   };
 }

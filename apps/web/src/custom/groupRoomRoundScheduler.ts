@@ -1,3 +1,4 @@
+import { resolveGroupHandoffTargets } from "./botGroupMentionHandoff";
 import type { UploadChatImageAttachment } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { UiLocale } from "~/i18n";
@@ -25,7 +26,7 @@ export const resolveSummaryHost = (
   fatallyFailedIds: ReadonlySet<string>,
 ): GroupRoomParticipant | null => {
   const isEligible = (member: GroupRoomParticipant | undefined): member is GroupRoomParticipant =>
-    member !== undefined && !fatallyFailedIds.has(member.id);
+    member !== undefined && !member.muted && !fatallyFailedIds.has(member.id);
   if (hostParticipantId) {
     const preferred = room.participants.find((member) => member.id === hostParticipantId);
     if (isEligible(preferred)) return preferred;
@@ -42,6 +43,7 @@ export const sliceCurrentDiscussionMessages = (
 ): { readonly topic: string; readonly messages: readonly GroupRoomMessage[] } => {
   let lastUserIndex = -1;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.topicReset) return { topic: "", messages: messages.slice(index + 1) };
     if (messages[index]?.role === "user") {
       lastUserIndex = index;
       break;
@@ -61,6 +63,92 @@ export function createGroupRoomRoundRunner(
   commitEntry: GroupRoomRunState["commitEntry"],
   parallelSoftTimeoutMs: number,
 ) {
+  const runMentionHandoffs = async (params: {
+    readonly entry: MutableRoomRunEntry;
+    readonly session: ActiveRoomRunSession;
+    readonly roomId: string;
+    readonly project: EnvironmentProject;
+    readonly userMessage: string;
+    readonly attachments?: readonly UploadChatImageAttachment[] | undefined;
+    readonly roundNumber: number;
+    readonly isContinueRound?: boolean | undefined;
+    readonly locale: UiLocale;
+    readonly transcript: GroupRoomMessage[];
+    readonly roundReplies: GroupRoomMessage[];
+    readonly fatallyFailedParticipantIds: Set<string>;
+    readonly handoffUnavailable: Set<string>;
+  }) => {
+    const {
+      entry,
+      session,
+      roomId,
+      project,
+      userMessage,
+      attachments,
+      roundNumber,
+      isContinueRound,
+      locale,
+      transcript,
+      roundReplies,
+      fatallyFailedParticipantIds,
+      handoffUnavailable,
+    } = params;
+    for (const reply of roundReplies) {
+      if (reply.participantId && (reply.status === "error" || reply.status === "aborted")) {
+        handoffUnavailable.add(reply.participantId);
+      }
+    }
+    const handoffVisited = new Set<string>();
+    let queue = roundReplies.map((reply) => ({ reply, path: new Set<string>() }));
+    for (let depth = 0; queue.length > 0 && !session.aborted; depth++) {
+      const next: typeof queue = [];
+      for (const { reply, path } of queue) {
+        if (session.aborted || reply.status !== "done" || reply.isPass || !reply.participantId)
+          continue;
+        const room = getGroupRoomsSnapshot().rooms.find(({ id }) => id === roomId);
+        if (!room) break;
+        const branch = new Set([...path, reply.participantId]);
+        const targets = resolveGroupHandoffTargets(
+          reply.text,
+          room.participants,
+          new Set([...handoffVisited, ...branch]),
+          new Set([...handoffUnavailable, ...fatallyFailedParticipantIds]),
+          depth,
+        );
+        for (const target of targets) {
+          if (session.aborted) break;
+          const liveMember = getGroupRoomsSnapshot()
+            .rooms.find(({ id }) => id === roomId)
+            ?.participants.find(({ id }) => id === target.id);
+          if (!liveMember || liveMember.muted) continue;
+          handoffVisited.add(liveMember.id);
+          const outcome = await runSingleParticipantTurn({
+            entry,
+            session,
+            roomId,
+            roomSnapshot: room,
+            project,
+            participant: liveMember,
+            userMessage,
+            attachments,
+            roundNumber,
+            recentTranscript: [...transcript],
+            isContinueRound,
+            locale,
+          });
+          if (outcome.fatal) fatallyFailedParticipantIds.add(liveMember.id);
+          if (!outcome.message) continue;
+          transcript.push(outcome.message);
+          roundReplies.push(outcome.message);
+          if (outcome.message.status === "done")
+            next.push({ reply: outcome.message, path: branch });
+          else handoffUnavailable.add(liveMember.id);
+        }
+      }
+      queue = next;
+    }
+  };
+
   const runRoundsAndSummary = async (params: {
     readonly entry: MutableRoomRunEntry;
     readonly session: ActiveRoomRunSession;
@@ -98,6 +186,7 @@ export function createGroupRoomRoundRunner(
 
     const transcript = initialTranscript;
     const fatallyFailedParticipantIds = new Set<string>();
+    const handoffUnavailable = new Set<string>();
     let completedSteps = 0;
     let lastCompletedRound = startRoundOffset;
     let stoppedByConsensusPass = false;
@@ -270,6 +359,22 @@ export function createGroupRoomRoundRunner(
         }
       }
 
+      await runMentionHandoffs({
+        entry,
+        session,
+        roomId,
+        project,
+        userMessage,
+        attachments,
+        roundNumber,
+        isContinueRound,
+        locale,
+        transcript,
+        roundReplies,
+        fatallyFailedParticipantIds,
+        handoffUnavailable,
+      });
+
       completedSteps += 1;
       lastCompletedRound = roundNumber;
       if (session.aborted) break;
@@ -359,5 +464,5 @@ export function createGroupRoomRoundRunner(
     return lastCompletedRound;
   };
 
-  return runRoundsAndSummary;
+  return { runRoundsAndSummary, runMentionHandoffs };
 }
