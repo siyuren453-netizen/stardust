@@ -639,4 +639,8 @@ it("shortens the option summary before the model name in the split composer trig
   expect(label.textContent).toBe("Claude Opus 5.5");
   expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
   expect(detail.scrollWidth).toBeGreaterThan(detail.clientWidth);
+
+  // With room to spare, the whole summary shows.
+  (trigger.parentElement as HTMLElement).style.width = "640px";
+  await expect.poll(() => detail.scrollWidth <= detail.clientWidth).toBe(true);
 });

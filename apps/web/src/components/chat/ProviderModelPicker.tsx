@@ -339,7 +339,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTextProps = {
     className: cn(
       "min-w-0 overflow-hidden truncate",
-      // The split trigger gives up its option summary before the model name.
+      // The split trigger gives up its option summary (which grows from zero) before the model name.
       !props.splitComposerTrigger && "flex-1",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
       props.isComposerOwned && "max-w-56",
@@ -569,7 +569,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.splitComposerTrigger && props.triggerDetail ? (
-            <span className="min-w-0 shrink-[100] truncate">· {props.triggerDetail}</span>
+            <span className="min-w-0 flex-1 truncate">· {props.triggerDetail}</span>
           ) : (
             props.triggerSuffix
           )}
