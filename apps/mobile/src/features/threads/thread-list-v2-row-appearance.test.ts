@@ -96,4 +96,47 @@ describe("getThreadListV2RowAppearance", () => {
     });
     expect(lightSidebar.style.backgroundColor).toBe(lightRainyTheme["--color-drawer"]);
   });
+
+  it("fuses consecutive grouped rows into an inset card with shared outer borders", () => {
+    const first = getThreadListV2RowAppearance(darkT3Theme, false, false, {
+      themeId: "t3-code",
+      themeAppearance: "dark",
+      variant: "card",
+      groupPosition: "first",
+    });
+    const middle = getThreadListV2RowAppearance(darkT3Theme, false, false, {
+      themeId: "t3-code",
+      themeAppearance: "dark",
+      variant: "card",
+      groupPosition: "middle",
+    });
+    const last = getThreadListV2RowAppearance(darkT3Theme, false, false, {
+      themeId: "t3-code",
+      themeAppearance: "dark",
+      variant: "card",
+      groupPosition: "last",
+    });
+
+    expect(first.swipeContainerStyle).toMatchObject({
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+      marginBottom: 0,
+    });
+    expect(first.cardStyle).toMatchObject({ borderTopWidth: 1, borderBottomWidth: 0 });
+    expect(middle.cardStyle).toMatchObject({
+      borderRadius: 0,
+      borderTopWidth: 0,
+      borderBottomWidth: 0,
+    });
+    expect(last.swipeContainerStyle).toMatchObject({
+      borderTopLeftRadius: 0,
+      borderTopRightRadius: 0,
+      borderBottomLeftRadius: 20,
+      borderBottomRightRadius: 20,
+      marginTop: 0,
+    });
+    expect(last.cardStyle).toMatchObject({ borderTopWidth: 0, borderBottomWidth: 1 });
+  });
 });

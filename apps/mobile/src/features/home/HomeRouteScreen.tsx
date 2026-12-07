@@ -9,9 +9,20 @@ import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  CommandId,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 
+import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { createNewTaskDraft, setComposerDraftText } from "../../state/use-composer-drafts";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -104,6 +115,40 @@ export function HomeRouteScreen() {
     }
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
   };
+  const handleQuickReplyThread = (thread: EnvironmentThreadShell, text: string) => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) {
+      handleSelectThread(thread);
+      return;
+    }
+    const metadata = makeQueuedMessageMetadata();
+    void enqueueThreadOutboxMessage({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      messageId: MessageId.make(metadata.messageId),
+      commandId: CommandId.make(metadata.commandId),
+      text: trimmed,
+      attachments: [],
+      modelSelection: thread.modelSelection,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      dispatchMode: "steer",
+      createdAt: metadata.createdAt,
+    }).catch(() => {
+      setComposerDraftText(scopedThreadKey(thread.environmentId, thread.id), trimmed);
+    });
+    handleSelectThread(thread);
+  };
+  const handleOpenArchivedThread = (ref: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => {
+    selectThreadRoute({
+      environmentId: String(ref.environmentId),
+      threadId: String(ref.threadId),
+    });
+  };
+  const handleOpenArchive = () => openSettings(navigation, "SettingsArchive");
   const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
     selectThreadRoute({
       draft: {
@@ -171,8 +216,42 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+  const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, listOptions);
+  const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const handleQuickStartTask = (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (trimmed.length === 0) {
+      startNewTask();
+      return;
+    }
+    const sortedScopes = pickableProjectGroups(
+      sortHomeProjectScopes({
+        scopes: projectScopes,
+        threads,
+        pendingTasks: [],
+        projectSortOrder: "updated_at",
+      }),
+    );
+    const targetProject = selectedProjectScope?.representative ?? sortedScopes[0]?.representative;
+    if (!targetProject) {
+      startNewTask();
+      return;
+    }
+    const draftId = createNewTaskDraft({
+      environmentId: targetProject.environmentId,
+      projectId: targetProject.id,
+    });
+    setComposerDraftText(draftId, trimmed);
+    selectThreadRoute({
+      draft: {
+        requestId: uuidv4(),
+        environmentId: String(targetProject.environmentId),
+        projectId: String(targetProject.id),
+        title: targetProject.title,
+        draftId,
+      },
+    });
+  };
   const handleOpenAssistants = () => {
     if (workspace !== null) {
       selectTab("assistants");
@@ -278,6 +357,10 @@ export function HomeRouteScreen() {
             });
           }}
           onStartNewTask={startNewTask}
+          onQuickReplyThread={handleQuickReplyThread}
+          onQuickStartTask={handleQuickStartTask}
+          onOpenArchivedThread={handleOpenArchivedThread}
+          onOpenArchive={handleOpenArchive}
           pendingTasks={pendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}
           projects={projects}

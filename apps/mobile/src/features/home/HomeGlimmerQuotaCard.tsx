@@ -22,7 +22,11 @@ import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { resolveHomeQuotaThemeColors, type HomeQuotaThemeColors } from "./glimmerHomeHero";
+import {
+  resolveHomeQuotaThemeColors,
+  selectCompactHomeQuotaRing,
+  type HomeQuotaThemeColors,
+} from "./glimmerHomeHero";
 import {
   resolveAccountRowSubtitle,
   suppressDuplicateSubtitle,
@@ -123,6 +127,7 @@ function resolveRingValueColor(item: HomeQuotaRingItem, colors: HomeQuotaThemeCo
 export interface HomeGlimmerQuotaSummaryProps {
   readonly expanded?: boolean;
   readonly accounts?: boolean;
+  readonly compactAlert?: boolean;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
@@ -601,6 +606,55 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             })}
           </View>
         ) : null}
+      </Pressable>
+    );
+  }
+  if (props.compactAlert) {
+    const compactChoice = selectCompactHomeQuotaRing(summaryRings);
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          label,
+          ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
+        ].join(", ")}
+        disabled={props.onOpenUsage === undefined}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onOpenUsage?.();
+        }}
+        className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5 active:opacity-70"
+      >
+        {compactChoice ? (
+          <View className="shrink-0 flex-row items-center gap-1">
+            <View
+              className="size-1.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: resolveRingStrokeColor(compactChoice.ring, tokens),
+              }}
+            />
+            <RNText
+              numberOfLines={1}
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                {
+                  fontSize: 12,
+                  fontWeight: compactChoice.isAlert ? "600" : "500",
+                  color: compactChoice.isAlert
+                    ? resolveRingValueColor(compactChoice.ring, tokens)
+                    : tokens.t2,
+                },
+              ]}
+            >
+              {compactChoice.ring.label} {compactChoice.ring.percent}%
+            </RNText>
+          </View>
+        ) : (
+          <RNText numberOfLines={1} style={{ fontSize: 12, color: tokens.t2 }}>
+            {balanceSummary.displayLabel ?? label}
+          </RNText>
+        )}
+        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
       </Pressable>
     );
   }

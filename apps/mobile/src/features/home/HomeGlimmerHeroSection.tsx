@@ -1,26 +1,119 @@
-import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import * as Haptics from "expo-haptics";
+import { useGT, useMessages } from "gt-react-native";
+import { useId, useState, useSyncExternalStore } from "react";
+import { Pressable, TextInput, View } from "react-native";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
-import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { cn } from "../../lib/cn";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { resolveHomeGlimmerHeroSubtitle } from "./glimmerHomeHero";
+import {
+  formatHomeHeroElapsed,
+  resolveHomeGlimmerHeroSubtitle,
+  resolveHomeHeroPreviewText,
+} from "./glimmerHomeHero";
 
 const VISIBLE_ACTIVITY_COUNT = 2;
+const SUBSCRIBE_NEVER = () => () => undefined;
+
+function HeroAmbientBackdrop(props: {
+  readonly appearance: MobileThemeAppearance;
+  readonly tone: "running" | "waiting" | "idle";
+}) {
+  const idBase = useId().replaceAll(":", "");
+  const leftId = `${idBase}-hero-left`;
+  const rightId = `${idBase}-hero-right`;
+  const isDark = props.appearance === "dark";
+  const primaryGlow = isDark ? "#60A5FA" : "#3B82F6";
+  const rightGlow =
+    props.tone === "waiting"
+      ? isDark
+        ? "#FBBF24"
+        : "#F59E0B"
+      : props.tone === "running"
+        ? isDark
+          ? "#34D399"
+          : "#10B981"
+        : primaryGlow;
+  const leftOpacity = isDark ? 0.16 : 0.12;
+  const rightOpacity = isDark ? 0.14 : 0.11;
+
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 112,
+      }}
+    >
+      <Svg pointerEvents="none" width="100%" height="100%">
+        <Defs>
+          <RadialGradient id={leftId} cx="12%" cy="0%" rx="68%" ry="92%">
+            <Stop offset="0%" stopColor={primaryGlow} stopOpacity={leftOpacity} />
+            <Stop offset="72%" stopColor={primaryGlow} stopOpacity={0} />
+          </RadialGradient>
+          <RadialGradient id={rightId} cx="90%" cy="0%" rx="62%" ry="88%">
+            <Stop offset="0%" stopColor={rightGlow} stopOpacity={rightOpacity} />
+            <Stop offset="72%" stopColor={rightGlow} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${leftId})`} />
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${rightId})`} />
+      </Svg>
+    </View>
+  );
+}
+
+function HeroLiveElapsedBadge(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly visible: boolean;
+  readonly label: string;
+  readonly color?: string | undefined;
+}) {
+  const startedAt = resolveThreadWorkingStartedAt(props.thread);
+  const startedAtMs = startedAt !== null ? Date.parse(startedAt) : Number.NaN;
+  const hasStart = Number.isFinite(startedAtMs);
+  const nowMs = useSyncExternalStore(
+    props.visible && hasStart ? secondTick.subscribe : SUBSCRIBE_NEVER,
+    secondTick.getSnapshot,
+    secondTick.getSnapshot,
+  );
+  const elapsed = hasStart
+    ? formatHomeHeroElapsed(toServerClock(props.thread.environmentId, nowMs) - startedAtMs)
+    : null;
+
+  return (
+    <AppText
+      numberOfLines={1}
+      textRole="micro"
+      className={cn("font-t3-semibold", props.color ? undefined : "text-adaptive-emerald-600-400")}
+      style={[GLIMMER_TABULAR_NUM_STYLE, props.color ? { color: props.color } : undefined]}
+    >
+      {elapsed ? `${props.label} · ${elapsed}` : props.label}
+    </AppText>
+  );
+}
 
 export interface HomeGlimmerHeroSectionProps {
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
+  readonly visible?: boolean | undefined;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
   readonly runningThreads: readonly EnvironmentThreadShell[];
   readonly projects?: ReadonlyArray<EnvironmentProject> | undefined;
@@ -30,15 +123,24 @@ export interface HomeGlimmerHeroSectionProps {
     | undefined;
   readonly hasMultipleEnvironments?: boolean | undefined;
   readonly getProjectLabel?: ((thread: EnvironmentThreadShell) => string | null) | undefined;
+  readonly hostOnline?: boolean | undefined;
+  readonly idleProjectLabel?: string | null | undefined;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  readonly onQuickReplyThread?:
+    | ((thread: EnvironmentThreadShell, text: string) => void)
+    | undefined;
+  readonly onQuickStartTask?: ((prompt: string) => void) | undefined;
+  readonly onStartNewTask?: (() => void) | undefined;
 }
 
 export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const [quickDraft, setQuickDraft] = useState("");
   const isRainyWindow = props.isRainyWindow === true;
   const tokens = isRainyWindow ? getGlimmerDepthTokens(props.appearance) : null;
+  const isVisible = props.visible !== false;
   const projectByKey = (() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of props.projects ?? []) {
@@ -50,13 +152,234 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
     ...props.attentionThreads.map((thread) => ({ thread, waiting: true })),
     ...props.runningThreads.map((thread) => ({ thread, waiting: false })),
   ];
-  if (activities.length === 0) return null;
+
+  if (activities.length === 0) {
+    if (!props.onStartNewTask && !props.onQuickStartTask) return null;
+    const hostOnline = props.hostOnline !== false;
+    const handleStartSubmit = () => {
+      const trimmed = quickDraft.trim();
+      void Haptics.selectionAsync();
+      if (trimmed.length > 0 && props.onQuickStartTask) {
+        setQuickDraft("");
+        props.onQuickStartTask(trimmed);
+        return;
+      }
+      props.onStartNewTask?.();
+    };
+
+    return (
+      <View
+        className="mx-4 mt-1.5 overflow-hidden rounded-[26px] border border-border-subtle bg-card"
+        style={tokens ? { borderColor: tokens.line } : undefined}
+      >
+        <HeroAmbientBackdrop appearance={props.appearance} tone="idle" />
+        <View className="gap-3 px-[18px] pt-[18px] pb-3.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-row items-center gap-1.5">
+              <View
+                className={cn(
+                  "size-1.5 rounded-full",
+                  hostOnline ? "bg-adaptive-emerald-600-400" : "bg-foreground-muted",
+                )}
+              />
+              <AppText
+                numberOfLines={1}
+                textRole="micro"
+                className="font-t3-semibold text-primary-text"
+                style={tokens ? { color: tokens.accent } : undefined}
+              >
+                {hostOnline ? gt("Host ready") : gt("Host offline")}
+              </AppText>
+            </View>
+            {props.idleProjectLabel ? (
+              <AppText numberOfLines={1} textRole="micro" className="shrink text-foreground-muted">
+                {props.idleProjectLabel}
+              </AppText>
+            ) : null}
+          </View>
+
+          <View className="gap-1.5">
+            <AppText
+              numberOfLines={2}
+              className="text-[18px] leading-[23px] font-t3-bold tracking-[-0.2px] text-foreground"
+            >
+              {gt("Ready for what's next")}
+            </AppText>
+            <AppText numberOfLines={2} className="text-[13px] leading-[19px] text-foreground-muted">
+              {gt("Share a goal and Glimmer will start a new session on your computer.")}
+            </AppText>
+          </View>
+
+          <View className="mt-0.5 flex-row items-center gap-2 rounded-full border border-border-subtle bg-subtle py-1.5 pr-1.5 pl-3.5">
+            <TextInput
+              value={quickDraft}
+              onChangeText={setQuickDraft}
+              placeholder={gt("Type an idea to start a new session…")}
+              placeholderTextColor={
+                props.appearance === "dark"
+                  ? "rgba(180, 190, 206, 0.72)"
+                  : "rgba(92, 102, 118, 0.78)"
+              }
+              returnKeyType="send"
+              onSubmitEditing={handleStartSubmit}
+              className="min-w-0 flex-1 py-1 text-[13px] text-foreground"
+              accessibilityLabel={gt("Type an idea to start a new session…")}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Start new task")}
+              onPress={handleStartSubmit}
+              className="size-7 shrink-0 items-center justify-center rounded-full bg-primary active:opacity-75"
+            >
+              <SymbolView
+                name="arrow.up"
+                size={13}
+                weight="semibold"
+                tintColorClassName="accent-primary-foreground"
+              />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   const extraCount = activities.length - VISIBLE_ACTIVITY_COUNT;
   const visible = expanded ? activities : activities.slice(0, VISIBLE_ACTIVITY_COUNT);
+  const primary = visible[0]!;
+  const secondaryActivities = visible.slice(1);
+  const primaryProject =
+    projectByKey.get(scopedProjectKey(primary.thread.environmentId, primary.thread.projectId)) ??
+    null;
+  const primarySubtitle = resolveHomeGlimmerHeroSubtitle({
+    thread: primary.thread,
+    project: primaryProject,
+    getProjectLabel: props.getProjectLabel,
+    environmentLabelById: props.environmentLabelById,
+    hasMultipleEnvironments: props.hasMultipleEnvironments,
+    resolve: m,
+  });
+  const primaryPreview =
+    resolveHomeHeroPreviewText(primary.thread) ??
+    (primary.waiting
+      ? gt("Waiting for your confirmation or reply before continuing.")
+      : gt("Working on your host. Tap to follow progress or send a note."));
+
+  const handleQuickReplySubmit = () => {
+    const trimmed = quickDraft.trim();
+    void Haptics.selectionAsync();
+    if (trimmed.length > 0 && props.onQuickReplyThread) {
+      setQuickDraft("");
+      props.onQuickReplyThread(primary.thread, trimmed);
+      return;
+    }
+    props.onSelectThread(primary.thread);
+  };
 
   return (
-    <View className="mx-4 mt-1 overflow-hidden rounded-2xl border border-border-subtle bg-card">
-      {visible.map(({ thread, waiting }, index) => {
+    <View
+      className="mx-4 mt-1.5 overflow-hidden rounded-[26px] border border-border-subtle bg-card"
+      style={tokens ? { borderColor: tokens.line } : undefined}
+    >
+      <HeroAmbientBackdrop
+        appearance={props.appearance}
+        tone={primary.waiting ? "waiting" : "running"}
+      />
+      <View className="px-[18px] pt-[18px] pb-3.5">
+        <Pressable
+          key={scopedThreadKey(primary.thread.environmentId, primary.thread.id)}
+          accessibilityRole="button"
+          onPress={() => props.onSelectThread(primary.thread)}
+          className="gap-2.5 active:opacity-75"
+        >
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="min-w-0 shrink flex-row items-center gap-2">
+              {primary.waiting ? (
+                <>
+                  <SymbolView
+                    name="exclamationmark.circle"
+                    size={15}
+                    tintColor={tokens ? tokens.warn : undefined}
+                    tintColorClassName={tokens ? undefined : "accent-warning-foreground"}
+                    type="monochrome"
+                  />
+                  <AppText
+                    numberOfLines={1}
+                    textRole="micro"
+                    className={cn("font-t3-semibold", !tokens && "text-warning-foreground")}
+                    style={tokens ? { color: tokens.warn } : undefined}
+                  >
+                    {gt("Needs your input")}
+                  </AppText>
+                </>
+              ) : (
+                <>
+                  <RunningStatusRing appearance={props.appearance} size={15} strokeWidth={2} />
+                  <HeroLiveElapsedBadge
+                    thread={primary.thread}
+                    visible={isVisible}
+                    label={gt("Thinking")}
+                    color={tokens ? tokens.statusLiveColor : undefined}
+                  />
+                </>
+              )}
+            </View>
+            <View className="min-w-0 shrink flex-row items-center gap-1">
+              <AppText numberOfLines={1} textRole="micro" className="shrink text-foreground-muted">
+                {primarySubtitle}
+              </AppText>
+              <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
+            </View>
+          </View>
+
+          <AppText
+            numberOfLines={2}
+            className="text-[18px] leading-[23px] font-t3-bold tracking-[-0.2px] text-foreground"
+          >
+            {displayThreadTitle(primary.thread.title, m)}
+          </AppText>
+
+          <AppText numberOfLines={3} className="text-[13px] leading-[20px] text-foreground-muted">
+            {primaryPreview}
+          </AppText>
+        </Pressable>
+
+        {props.onQuickReplyThread ? (
+          <View className="mt-3 flex-row items-center gap-2 rounded-full border border-border-subtle bg-subtle py-1.5 pr-1.5 pl-3.5">
+            <TextInput
+              value={quickDraft}
+              onChangeText={setQuickDraft}
+              placeholder={gt("Add a quick note, or tap to open…")}
+              placeholderTextColor={
+                props.appearance === "dark"
+                  ? "rgba(180, 190, 206, 0.72)"
+                  : "rgba(92, 102, 118, 0.78)"
+              }
+              returnKeyType="send"
+              onSubmitEditing={handleQuickReplySubmit}
+              className="min-w-0 flex-1 py-1 text-[13px] text-foreground"
+              accessibilityLabel={gt("Add a quick note, or tap to open…")}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                quickDraft.trim().length > 0 ? gt("Send quick reply") : gt("Open conversation")
+              }
+              onPress={handleQuickReplySubmit}
+              className="size-7 shrink-0 items-center justify-center rounded-full bg-primary active:opacity-75"
+            >
+              <SymbolView
+                name="arrow.up"
+                size={13}
+                weight="semibold"
+                tintColorClassName="accent-primary-foreground"
+              />
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      {secondaryActivities.map(({ thread, waiting }) => {
         const project =
           projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null;
         const subtitle = resolveHomeGlimmerHeroSubtitle({
@@ -73,12 +396,10 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
             accessibilityRole="button"
             onPress={() => props.onSelectThread(thread)}
             className={cn(
-              "min-h-[52px] flex-row items-center gap-2.5 px-3 py-2 active:opacity-70",
-              index > 0 && !isRainyWindow && "border-t border-border-subtle",
+              "min-h-[52px] flex-row items-center gap-2.5 px-[18px] py-2.5 active:opacity-70",
+              !isRainyWindow && "border-t border-border-subtle",
             )}
-            style={
-              index > 0 && tokens ? { borderTopWidth: 1, borderTopColor: tokens.line } : undefined
-            }
+            style={tokens ? { borderTopWidth: 1, borderTopColor: tokens.line } : undefined}
           >
             {waiting ? (
               <SymbolView
@@ -118,13 +439,14 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
           </Pressable>
         );
       })}
+
       {extraCount > 0 ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
           onPress={() => setExpanded(!expanded)}
           className={cn(
-            "min-h-[44px] flex-row items-center gap-2 px-3 active:opacity-70",
+            "min-h-[44px] flex-row items-center gap-2 px-[18px] active:opacity-70",
             !isRainyWindow && "border-t border-border-subtle",
           )}
           style={tokens ? { borderTopWidth: 1, borderTopColor: tokens.line } : undefined}

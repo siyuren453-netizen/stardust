@@ -10,6 +10,7 @@ import {
   selectedThreadRowColors,
   getThreadListV2NewBranchMenuTitle,
   getThreadListV2RowAppearance,
+  type ThreadListV2RowGroupPosition,
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -704,6 +705,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
+  readonly groupPosition?: ThreadListV2RowGroupPosition | undefined;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider?: boolean;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -728,6 +730,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     themeId,
     themeAppearance,
     variant: "card",
+    groupPosition: props.groupPosition,
   });
   const gt = useGT();
   const m = useMessages();
@@ -993,8 +996,10 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               ) : (
                 <View>
                   <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                  {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
+                  {(THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false) ||
+                  props.groupPosition === "first" ||
+                  props.groupPosition === "middle" ? (
+                    <View className="ml-4 h-px bg-border-subtle" />
                   ) : null}
                 </View>
               )}
@@ -1023,6 +1028,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
+  readonly groupPosition?: ThreadListV2RowGroupPosition | undefined;
   readonly showActiveDivider?: boolean;
   readonly showTrailingDivider?: boolean;
   readonly selected?: boolean;
@@ -1129,6 +1135,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     themeAppearance,
     isWorking: variant === "card" && isWorking,
     variant,
+    groupPosition: props.groupPosition,
   });
 
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
@@ -2009,8 +2016,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : (
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{cardContent}</View>
-            {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-              <View className="ml-5 h-px bg-border-subtle" />
+            {(THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false) ||
+            props.groupPosition === "first" ||
+            props.groupPosition === "middle" ? (
+              <View className="ml-4 h-px bg-border-subtle" />
             ) : null}
           </View>
         )}
@@ -2031,70 +2040,75 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         style={rowAppearance.style}
       >
-        <View
-          className={cn(
-            "min-h-[48px] flex-row items-center gap-2.5 px-3.5 py-2.5",
-            sidebarPane && "px-3",
-          )}
-        >
-          <ThreadRowAvatar
-            thread={thread}
-            project={props.project}
-            status={status}
-            slim
-            selected={selected}
-            appearance={themeAppearance}
-          />
-          <View className="min-w-0 flex-1">
-            <View className="flex-row items-center gap-2">
+        <View>
+          <View
+            className={cn(
+              "min-h-[48px] flex-row items-center gap-2.5 px-3.5 py-2.5",
+              sidebarPane && "px-3",
+            )}
+          >
+            <ThreadRowAvatar
+              thread={thread}
+              project={props.project}
+              status={status}
+              slim
+              selected={selected}
+              appearance={themeAppearance}
+            />
+            <View className="min-w-0 flex-1">
+              <View className="flex-row items-center gap-2">
+                <Text
+                  className={cn(
+                    "flex-1 text-sm font-t3-medium",
+                    selected
+                      ? selectedThreadRowColors.foregroundClassName
+                      : rowAppearance.mutedForegroundClassName,
+                    isRegeneratingTitle && "opacity-55",
+                  )}
+                  numberOfLines={1}
+                >
+                  {displayTitle}
+                </Text>
+                {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+                <Text
+                  className={cn(
+                    "shrink-0 text-2xs tabular-nums",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : snoozedRow
+                        ? rowAppearance.mutedForegroundClassName
+                        : rowAppearance.tertiaryForegroundClassName,
+                  )}
+                >
+                  {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
+                    ? snoozeWakeLabelText
+                    : timeLabel}
+                </Text>
+              </View>
               <Text
                 className={cn(
-                  "flex-1 text-sm font-t3-medium",
+                  "mt-0.5 text-2xs",
                   selected
-                    ? selectedThreadRowColors.foregroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                  isRegeneratingTitle && "opacity-55",
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.tertiaryForegroundClassName,
                 )}
                 numberOfLines={1}
               >
-                {displayTitle}
+                {slimSubtitle}
               </Text>
-              {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-              <Text
-                className={cn(
-                  "shrink-0 text-2xs tabular-nums",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : snoozedRow
-                      ? rowAppearance.mutedForegroundClassName
-                      : rowAppearance.tertiaryForegroundClassName,
-                )}
-              >
-                {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-                  ? snoozeWakeLabelText
-                  : timeLabel}
-              </Text>
+              {props.searchMatch ? (
+                <ThreadSearchMatchExcerpt
+                  sidebar={sidebarPane}
+                  match={props.searchMatch}
+                  query={props.searchQuery ?? ""}
+                  selected={selected}
+                />
+              ) : null}
             </View>
-            <Text
-              className={cn(
-                "mt-0.5 text-2xs",
-                selected
-                  ? selectedThreadRowColors.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-              )}
-              numberOfLines={1}
-            >
-              {slimSubtitle}
-            </Text>
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
           </View>
+          {!sidebarPane && (props.groupPosition === "first" || props.groupPosition === "middle") ? (
+            <View className="ml-4 h-px bg-border-subtle" />
+          ) : null}
         </View>
       </RowPressable>
     );

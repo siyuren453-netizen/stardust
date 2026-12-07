@@ -17,8 +17,14 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type SidebarProjectGroupingMode,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   use,
@@ -108,6 +114,7 @@ import { buildHomeDisplayListItems } from "./glimmerHomeHero";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
+import { HomeRecentFallbackCard } from "./HomeRecentFallbackCard";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
@@ -154,6 +161,13 @@ interface HomeScreenProps {
   readonly onOpenUsage?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
+  readonly onQuickReplyThread?: (thread: EnvironmentThreadShell, text: string) => void;
+  readonly onQuickStartTask?: (prompt: string) => void;
+  readonly onOpenArchivedThread?: (ref: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => void;
+  readonly onOpenArchive?: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -785,6 +799,64 @@ export function HomeScreen(props: HomeScreenProps) {
         : sessionThreads,
     [heroPartition.heroThreadKeys, sessionThreads, showGlimmerHero],
   );
+  const [autoSettledCollapsed, setAutoSettledCollapsed] = useState(false);
+  const hasActiveNonHeroRegularThreads = useMemo(() => {
+    if (props.pendingTasks.length > 0) return true;
+    const projectKeys = v2ScopedProjectGroup
+      ? new Set(
+          v2ScopedProjectGroup.projectRefs.map((ref) =>
+            scopedProjectKey(ref.environmentId, ref.projectId),
+          ),
+        )
+      : null;
+    return listThreads.some((thread) => {
+      if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
+      if (
+        props.selectedEnvironmentId !== null &&
+        thread.environmentId !== props.selectedEnvironmentId
+      ) {
+        return false;
+      }
+      if (
+        projectKeys !== null &&
+        !projectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId))
+      ) {
+        return false;
+      }
+      if (snoozeEnvironmentIds.has(thread.environmentId) && effectiveSnoozed(thread, { now })) {
+        return false;
+      }
+      const key = scopedThreadKey(thread.environmentId, thread.id);
+      if (
+        settlementEnvironmentIds.has(thread.environmentId) &&
+        thread.settledOverride === "settled" &&
+        !queuedThreadKeys.has(key)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    listThreads,
+    now,
+    props.pendingTasks.length,
+    props.selectedEnvironmentId,
+    queuedThreadKeys,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
+    v2ScopedProjectGroup,
+  ]);
+  const shouldAutoExpandSettled =
+    showGlimmerHero && !hasActiveNonHeroRegularThreads && !autoSettledCollapsed;
+  const effectiveSettledShelfExpanded = settledShelfExpanded || shouldAutoExpandSettled;
+  const handleToggleSettledShelf = () => {
+    if (!settledShelfExpanded && shouldAutoExpandSettled) {
+      setAutoSettledCollapsed(true);
+      return;
+    }
+    if (autoSettledCollapsed) setAutoSettledCollapsed(false);
+    toggleSettledShelf();
+  };
   const effectiveWorkingShelfEnabled =
     showGlimmerHero || isRainyWindow ? false : workingShelfEnabled;
   const {
@@ -811,7 +883,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled: effectiveWorkingShelfEnabled,
     workingShelfExpanded,
     snoozedShelfExpanded,
-    settledShelfExpanded,
+    settledShelfExpanded: effectiveSettledShelfExpanded,
     selectedThreadKey,
   });
   const nowMs = Date.parse(now);
@@ -856,6 +928,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListV2PendingRow
           pane={sidebarSurface ? "sidebar" : "screen"}
+          groupPosition={sidebarSurface ? undefined : item.groupPosition}
           pendingTask={item.pendingTask}
           selected={
             activeNewTask?.pendingKey === item.pendingTask.key ||
@@ -911,7 +984,7 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}
-          onToggle={toggleSettledShelf}
+          onToggle={handleToggleSettledShelf}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
@@ -920,6 +993,7 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <ThreadListV2Row
         pane={sidebarSurface ? "sidebar" : "screen"}
+        groupPosition={sidebarSurface ? undefined : item.groupPosition}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
@@ -1113,6 +1187,17 @@ export function HomeScreen(props: HomeScreenProps) {
   }, [props.environments, props.savedConnectionsById]);
   const hasMultipleEnvironments =
     props.environments.length > 1 || Object.keys(props.savedConnectionsById).length > 1;
+  const hostOnline = props.environments.some(
+    (environment) =>
+      (props.selectedEnvironmentId === null ||
+        environment.environmentId === props.selectedEnvironmentId) &&
+      environment.connectionState === "connected",
+  );
+  const idleProjectLabel = selectedFilterProjectLabel ?? filterProjects[0]?.label ?? null;
+  const fallbackArchiveEnvironmentIds =
+    props.selectedEnvironmentId !== null
+      ? [props.selectedEnvironmentId]
+      : props.environments.map((environment) => environment.environmentId);
   const resetAllFilters = () => {
     props.onEnvironmentChange(null);
     props.onProjectChange(null);
@@ -1122,13 +1207,14 @@ export function HomeScreen(props: HomeScreenProps) {
     <>
       {listHeader}
       {!sidebarSurface && !hasSearchQuery ? (
-        <View className="mx-4 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-0">
+        <View className="mx-4 flex-row flex-nowrap items-center justify-between gap-2">
           <HomeGlimmerStatusBar
             selectedEnvironmentId={props.selectedEnvironmentId}
             onOpenSystemMetrics={props.onOpenSystemMetrics}
             onOpenEnvironments={props.onOpenEnvironments}
           />
           <HomeGlimmerQuotaSummary
+            compactAlert
             visible={props.visible}
             appearance={themeAppearance}
             isRainyWindow={isRainyWindow}
@@ -1141,12 +1227,18 @@ export function HomeScreen(props: HomeScreenProps) {
         <HomeGlimmerHeroSection
           appearance={themeAppearance}
           isRainyWindow={isRainyWindow}
+          visible={props.visible}
           attentionThreads={heroPartition.attentionThreads}
           runningThreads={heroPartition.runningThreads}
           projects={props.projects}
           environmentLabelById={environmentLabelById}
           hasMultipleEnvironments={hasMultipleEnvironments}
+          hostOnline={hostOnline}
+          idleProjectLabel={idleProjectLabel}
           onSelectThread={selectThread}
+          onQuickReplyThread={props.onQuickReplyThread}
+          onQuickStartTask={props.onQuickStartTask}
+          onStartNewTask={props.onStartNewTask}
         />
       ) : null}
       <HomeGlimmerThreadsSectionHeader
@@ -1217,9 +1309,31 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
+  const homeHeroFallbackEmpty =
+    showGlimmerHero && props.onOpenArchivedThread ? (
+      <HomeRecentFallbackCard
+        appearance={themeAppearance}
+        isRainyWindow={isRainyWindow}
+        nowMs={nowMs}
+        environmentIds={fallbackArchiveEnvironmentIds}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        projectRefs={v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs}
+        projects={props.projects}
+        excludedThreadKeys={heroPartition.heroThreadKeys}
+        environmentLabelById={environmentLabelById}
+        hasMultipleEnvironments={hasMultipleEnvironments}
+        assistantThreadCount={assistantThreadCount}
+        onOpenArchivedThread={props.onOpenArchivedThread}
+        onOpenArchive={props.onOpenArchive}
+        onOpenAssistants={props.onOpenAssistants}
+        onStartNewTask={props.onStartNewTask}
+      />
+    ) : null;
+
   if (
     Platform.OS === "android" &&
     displayListItems.length === 0 &&
+    !showGlimmerHero &&
     heroPartition.heroThreadKeys.size === 0
   ) {
     return (
@@ -1266,7 +1380,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
+                  effectiveSettledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
                     <ThreadListV2ShowMoreRow
                       hiddenCount={threadListV2Layout.hiddenSettledCount}
                       {...(olderSettledShelf.loading
@@ -1281,7 +1395,13 @@ export function HomeScreen(props: HomeScreenProps) {
                     />
                   ) : null
                 }
-                ListEmptyComponent={heroPartition.heroThreadKeys.size > 0 ? null : v2ListEmpty}
+                ListEmptyComponent={
+                  showGlimmerHero &&
+                  (heroPartition.heroThreadKeys.size > 0 ||
+                    (v2ScopedProjectGroup === null && selectedEnvironmentLabel === null))
+                    ? homeHeroFallbackEmpty
+                    : v2ListEmpty
+                }
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"

@@ -444,6 +444,7 @@ export interface ThreadListV2ThreadListItem {
   readonly snoozePresetMinute: string | undefined;
   readonly showActiveDivider?: boolean;
   readonly showTrailingDivider: boolean;
+  readonly groupPosition?: "solo" | "first" | "middle" | "last" | undefined;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
   readonly canMoveUp: boolean;
@@ -456,6 +457,7 @@ export interface ThreadListV2PendingListItem {
   readonly pendingTask: PendingNewTask;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider: boolean;
+  readonly groupPosition?: "solo" | "first" | "middle" | "last" | undefined;
 }
 
 export interface ThreadListV2WorkingShelfListItem {
@@ -523,6 +525,7 @@ export function threadListV2ListItemsAreEqual(
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showActiveDivider === item.showActiveDivider &&
         previous.showTrailingDivider === item.showTrailingDivider &&
+        previous.groupPosition === item.groupPosition &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
@@ -533,7 +536,8 @@ export function threadListV2ListItemsAreEqual(
         previous.key === item.key &&
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
-        previous.showTrailingDivider === item.showTrailingDivider
+        previous.showTrailingDivider === item.showTrailingDivider &&
+        previous.groupPosition === item.groupPosition
       );
     case "v2-working-shelf":
       return (

@@ -43,11 +43,59 @@ export const selectedThreadRowColors = {
   mutedIconTintClassName: "accent-thread-selected-foreground-muted",
 };
 
+export type ThreadListV2RowGroupPosition = "solo" | "first" | "middle" | "last";
+
 export interface ThreadListV2RowAppearanceOptions {
   readonly themeId?: MobileThemeId;
   readonly themeAppearance?: MobileThemeAppearance;
   readonly isWorking?: boolean;
   readonly variant?: "card" | "slim";
+  readonly groupPosition?: ThreadListV2RowGroupPosition | undefined;
+}
+
+function groupedRowRadii(groupPosition: ThreadListV2RowGroupPosition, radius: number): ViewStyle {
+  if (groupPosition === "solo") return { borderRadius: radius };
+  if (groupPosition === "first") {
+    return {
+      borderTopLeftRadius: radius,
+      borderTopRightRadius: radius,
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+    };
+  }
+  if (groupPosition === "last") {
+    return {
+      borderTopLeftRadius: 0,
+      borderTopRightRadius: 0,
+      borderBottomLeftRadius: radius,
+      borderBottomRightRadius: radius,
+    };
+  }
+  return { borderRadius: 0 };
+}
+
+function groupedContainerStyle(
+  groupPosition: ThreadListV2RowGroupPosition,
+  radius: number,
+): ViewStyle {
+  return {
+    ...groupedRowRadii(groupPosition, radius),
+    overflow: "hidden",
+    marginHorizontal: 16,
+    marginTop: groupPosition === "solo" || groupPosition === "first" ? 2 : 0,
+    marginBottom: groupPosition === "solo" || groupPosition === "last" ? 8 : 0,
+  };
+}
+
+function groupedBorderWidths(groupPosition: ThreadListV2RowGroupPosition): ViewStyle {
+  if (groupPosition === "solo") return { borderWidth: 1 };
+  if (groupPosition === "first") {
+    return { borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 0 };
+  }
+  if (groupPosition === "last") {
+    return { borderTopWidth: 0, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 1 };
+  }
+  return { borderTopWidth: 0, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 0 };
 }
 
 export function getThreadListV2NewBranchMenuTitle(_branch: string, resolve: MessageResolver = m) {
@@ -100,25 +148,34 @@ export function getThreadListV2RowAppearance(
     };
   }
 
-  const borderRadius = isSlim ? 15 : 18;
+  const groupPosition = options?.groupPosition;
+  const borderRadius = groupPosition ? (isSlim ? 18 : 20) : isSlim ? 15 : 18;
+  const groupedRadii = groupPosition
+    ? groupedRowRadii(groupPosition, borderRadius)
+    : { borderRadius };
+  const groupedBorders = groupPosition ? groupedBorderWidths(groupPosition) : { borderWidth: 1 };
   const surfaceStyle: ViewStyle = selected
     ? {
         backgroundColor: selectedBackgroundColor,
         borderColor: "transparent",
-        borderWidth: 1,
-        borderRadius,
+        ...groupedBorders,
+        ...groupedRadii,
       }
     : {
         backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
         borderColor: isWorking
           ? glimmerTokens.activeCardSubtleBorder
           : glimmerTokens.groupCardSubtleBorder,
-        borderTopColor: isWorking
-          ? glimmerTokens.activeCardTopHighlight
-          : glimmerTokens.groupCardTopHighlight,
-        borderWidth: 1,
-        borderRadius,
-        ...(isWorking ? glimmerTokens.cardShadow : {}),
+        ...(groupPosition === undefined || groupPosition === "solo" || groupPosition === "first"
+          ? {
+              borderTopColor: isWorking
+                ? glimmerTokens.activeCardTopHighlight
+                : glimmerTokens.groupCardTopHighlight,
+            }
+          : {}),
+        ...groupedBorders,
+        ...groupedRadii,
+        ...(isWorking && !groupPosition ? glimmerTokens.cardShadow : {}),
       };
 
   return {
@@ -132,7 +189,11 @@ export function getThreadListV2RowAppearance(
     tertiaryIconTintClassName: "accent-foreground-tertiary",
     style: surfaceStyle,
     cardStyle: surfaceStyle,
-    swipeContainerStyle: isSlim ? SLIM_ROW_CONTAINER_STYLE : CARD_ROW_CONTAINER_STYLE,
+    swipeContainerStyle: groupPosition
+      ? groupedContainerStyle(groupPosition, borderRadius)
+      : isSlim
+        ? SLIM_ROW_CONTAINER_STYLE
+        : CARD_ROW_CONTAINER_STYLE,
     swipeBackgroundColor: "transparent",
     providerIconSurfaceColor: selected ? selectedBackgroundColor : theme["--color-card"],
   };

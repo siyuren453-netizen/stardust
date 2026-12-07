@@ -26,11 +26,21 @@ const harness = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  TextInput: ({ placeholder }: { placeholder?: string }) => <input placeholder={placeholder} />,
   ActivityIndicator: () => <span data-spinner="true" />,
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => {
     if (onPress) harness.pressHandlers.push(onPress);
     return <button type="button">{children}</button>;
   },
+}));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  Defs: ({ children }: { children?: ReactNode }) => <defs>{children}</defs>,
+  RadialGradient: ({ children }: { children?: ReactNode }) => (
+    <radialGradient>{children}</radialGradient>
+  ),
+  Rect: () => <rect />,
+  Stop: () => <stop />,
 }));
 vi.mock("expo-haptics", () => ({
   selectionAsync: vi.fn(),
@@ -46,6 +56,7 @@ vi.mock("../../components/ui/RunningStatusRing", () => ({
 }));
 vi.mock("../../lib/glimmerDepthSurface", () => ({
   getGlimmerDepthTokens: harness.getGlimmerDepthTokens,
+  GLIMMER_TABULAR_NUM_STYLE: { fontVariant: ["tabular-nums"] },
 }));
 
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
@@ -53,8 +64,12 @@ import { makeThreadShellFixture } from "../../test-fixtures";
 import type { ThreadListV2ListItem } from "../threads/threadListV2";
 import {
   buildHomeDisplayListItems,
+  formatHomeHeroElapsed,
   resolveHomeGlimmerHeroSubtitle,
+  resolveHomeHeroPreviewText,
   resolveHomeQuotaThemeColors,
+  resolveHomeRowGroupPosition,
+  selectCompactHomeQuotaRing,
 } from "./glimmerHomeHero";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 
@@ -253,5 +268,140 @@ describe("HomeGlimmerHeroSection, glimmerHomeHero & quota theme colors", () => {
     expect(harness.getGlimmerDepthTokens).toHaveBeenCalledTimes(1);
     expect(rainyColors.t1).toBe("#F4F6FA");
     expect(rainyColors.accent).toBe("#7CC4FF");
+  });
+
+  it("renders live preview text and quick-reply pill when active, and renders idle stage card when idle", () => {
+    const envId = EnvironmentId.make("env-1");
+    const projectId = ProjectId.make("proj-1");
+    const runningThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId,
+      id: ThreadId.make("t-live"),
+      title: "寻找更多优化机会",
+      assistantReply: {
+        text: "先查一下目录结构\n\n正在打磨手机端会话首页的主视觉与信息层级。",
+        updatedAt: "2026-06-01T00:04:00.000Z",
+      },
+    });
+    const onSelectThread = vi.fn();
+    const onQuickReplyThread = vi.fn();
+
+    const activeHtml = renderToStaticMarkup(
+      <HomeGlimmerHeroSection
+        appearance="light"
+        isRainyWindow={false}
+        attentionThreads={[]}
+        runningThreads={[runningThread]}
+        projects={[makeProject({ environmentId: envId, id: projectId, title: "stardust" })]}
+        onSelectThread={onSelectThread}
+        onQuickReplyThread={onQuickReplyThread}
+      />,
+    );
+
+    expect(activeHtml).toContain("寻找更多优化机会");
+    expect(activeHtml).toContain("正在打磨手机端会话首页的主视觉与信息层级。");
+    expect(activeHtml).toContain("Add a quick note, or tap to open…");
+    expect(activeHtml).toContain("stardust");
+
+    harness.pressHandlers = [];
+    const onStartNewTask = vi.fn();
+    const idleHtml = renderToStaticMarkup(
+      <HomeGlimmerHeroSection
+        appearance="light"
+        isRainyWindow={false}
+        attentionThreads={[]}
+        runningThreads={[]}
+        idleProjectLabel="stardust"
+        hostOnline
+        onSelectThread={onSelectThread}
+        onStartNewTask={onStartNewTask}
+      />,
+    );
+
+    expect(idleHtml).toContain("Host ready");
+    expect(idleHtml).toContain("Ready for what&#x27;s next");
+    expect(idleHtml).toContain("Type an idea to start a new session…");
+    expect(idleHtml).toContain("stardust");
+    expect(harness.pressHandlers).toHaveLength(1);
+    harness.pressHandlers[0]!();
+    expect(onStartNewTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("extracts latest preview prose, formats elapsed clocks, picks compact quota alerts, and computes Apple grouped row positions", () => {
+    expect(
+      resolveHomeHeroPreviewText({
+        assistantReply: {
+          text: "## 进度\n\n- 已完成 **顶栏对齐** 与 `Hero` 升级",
+          updatedAt: "2026-06-01T00:04:00.000Z",
+        },
+      }),
+    ).toBe("已完成 顶栏对齐 与 Hero 升级");
+    expect(resolveHomeHeroPreviewText({ assistantReply: undefined })).toBeNull();
+
+    expect(formatHomeHeroElapsed(0)).toBe("00:00");
+    expect(formatHomeHeroElapsed(252_000)).toBe("04:12");
+    expect(formatHomeHeroElapsed(3_725_000)).toBe("1:02:05");
+
+    expect(
+      selectCompactHomeQuotaRing([
+        { id: "c", kind: "claude", label: "Claude", percent: 10 },
+        { id: "x", kind: "codex", label: "Codex", percent: 44 },
+        { id: "g", kind: "gemini", label: "Gemini", percent: 85 },
+      ]),
+    ).toEqual({
+      ring: { id: "c", kind: "claude", label: "Claude", percent: 10 },
+      isAlert: true,
+    });
+    expect(
+      selectCompactHomeQuotaRing([
+        { id: "c", kind: "claude", label: "Claude", percent: 70 },
+        { id: "x", kind: "codex", label: "Codex", percent: 44 },
+      ]),
+    ).toEqual({
+      ring: { id: "x", kind: "codex", label: "Codex", percent: 44 },
+      isAlert: false,
+    });
+    expect(selectCompactHomeQuotaRing([])).toBeNull();
+
+    const envId = EnvironmentId.make("env-1");
+    const projectId = ProjectId.make("proj-1");
+    const makeRow = (id: string, variant: "card" | "slim" = "card"): ThreadListV2ListItem => ({
+      type: "v2-thread",
+      key: `v2-thread:${envId}:${id}`,
+      item: {
+        thread: makeThreadShellFixture({ environmentId: envId, projectId, id: ThreadId.make(id) }),
+        variant,
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+      },
+      snoozeWakeLabelText: undefined,
+      timeLabel: "1m",
+      snoozePresetMinute: undefined,
+      showTrailingDivider: false,
+      hasQueuedMessages: false,
+      canMoveUp: false,
+      canMoveDown: false,
+    });
+
+    const list: ThreadListV2ListItem[] = [
+      makeRow("a"),
+      makeRow("b"),
+      makeRow("c"),
+      {
+        type: "v2-settled-shelf",
+        key: "v2-settled-shelf",
+        count: 1,
+        expanded: true,
+        disabled: false,
+      },
+      makeRow("d", "slim"),
+    ];
+    expect(resolveHomeRowGroupPosition(list, 0)).toBe("first");
+    expect(resolveHomeRowGroupPosition(list, 1)).toBe("middle");
+    expect(resolveHomeRowGroupPosition(list, 2)).toBe("last");
+    expect(resolveHomeRowGroupPosition(list, 3)).toBeUndefined();
+    expect(resolveHomeRowGroupPosition(list, 4)).toBe("solo");
   });
 });
