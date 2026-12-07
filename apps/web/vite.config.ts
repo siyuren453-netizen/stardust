@@ -79,6 +79,50 @@ export async function heicTo(options) {
   };
 }
 
+/** Ships only Simplified Chinese NotoSansSC in Office preview builds (-25.9 MB of TC/JP/KR/SerifSC OTFs). */
+function slimOfficeCjkFonts(target: "main" | "worker" = "main"): Plugin {
+  const virtualId = `\0slim-betteroffice-fonts-cjk-${target}`;
+  return {
+    name: `slim-office-cjk-fonts-${target}`,
+    apply: "build",
+    enforce: "pre",
+    resolveId: {
+      filter: { id: /^@betteroffice\/fonts-cjk$/ },
+      handler: () => virtualId,
+    },
+    async load(id) {
+      if (id !== virtualId) return;
+      const resolved = await this.resolve("@betteroffice/fonts-cjk", import.meta.filename, {
+        skipSelf: true,
+      });
+      if (!resolved) this.error("Could not resolve @betteroffice/fonts-cjk");
+      const scFontPath = resolved.id
+        .replaceAll("\\", "/")
+        .replace(/\/dist\/[^/]+$/, "/assets/NotoSansSC-Regular.otf");
+      return `import scFontUrl from ${JSON.stringify(`${scFontPath}?url&no-inline`)};
+export const CJK_FONT_ASSET_URLS = {
+  "NotoSansSC-Regular.otf": () => new URL(scFontUrl, import.meta.url),
+};`;
+    },
+  };
+}
+
+/** Keeps English (source text) and zh.json in production builds while omitting unused locale chunks (~7 MB). */
+function slimWebLocaleChunks(): Plugin {
+  const unusedLocalePattern = /[/\\]src[/\\]i18n[/\\]translations[/\\](?!zh\.json$)[^/\\]+\.json$/;
+  return {
+    name: "slim-web-locale-chunks",
+    apply: "build",
+    enforce: "pre",
+    load(id) {
+      if (unusedLocalePattern.test(id)) {
+        return "{}";
+      }
+      return;
+    },
+  };
+}
+
 const unitTestProject = {
   extends: true,
   test: {
@@ -365,6 +409,8 @@ export default defineConfig(({ command }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       sharedHeicDecoder(),
+      slimOfficeCjkFonts(),
+      slimWebLocaleChunks(),
       bootModulePreloadPlugin(),
       { name: "stardust:theme-boot", transformIndexHtml: (html) => injectThemeBootData(html) },
       devCompressionPlugin(),
@@ -508,7 +554,7 @@ export default defineConfig(({ command }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [sharedHeicDecoder()] },
+    worker: { format: "es", plugins: () => [sharedHeicDecoder(), slimOfficeCjkFonts("worker")] },
     test: {
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },

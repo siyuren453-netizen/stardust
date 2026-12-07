@@ -893,6 +893,7 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
   const trimmedArchivedItems = yield* trimArchivedToolOutput(
     yield* Clock.currentTimeMillis,
     Effect.void,
+    1,
   ).pipe(Effect.orElseSucceed(() => 0));
   const deletedEventCount = pruned.deletedEventCount + completedTurnItemDeleted;
 
@@ -917,6 +918,21 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
       if (freelistAfter >= previous) break;
       yield* Effect.yieldNow;
     }
+  }
+  // Reclaim interior B-tree slack left behind by deleted/trimmed rows when no run is active.
+  const activeRunCount = (yield* loadActiveThreadIds()).size;
+  if (
+    activeRunCount === 0 &&
+    (freelistBefore > freelistAfter ||
+      deletedEventCount > 0 ||
+      trimmedArchivedItems > 0 ||
+      beforeBytes >= 64 * 1024 * 1024)
+  ) {
+    yield* sql`VACUUM`.pipe(Effect.ignore);
+    const postVacuumRows = yield* sql<{
+      readonly freelist_count: number;
+    }>`PRAGMA freelist_count`.pipe(Effect.orElseSucceed(() => [{ freelist_count: freelistAfter }]));
+    freelistAfter = postVacuumRows[0]?.freelist_count ?? freelistAfter;
   }
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.ignore);
 

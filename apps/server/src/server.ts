@@ -299,6 +299,9 @@ const layerProviderEventLoggers = Layer.effect(
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
       activeThreads,
       attribution,
+      maxFiles: 3,
+      maxTotalBytes: 80 * 1024 * 1024,
+      maxAgeMs: 3 * 24 * 60 * 60 * 1000,
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(error.message, { error }).pipe(

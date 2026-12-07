@@ -1,6 +1,7 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import type { BundledFontProvider } from "@betteroffice/docx/layout";
 import {
+  BUNDLED_FONTS,
   loadBundledFontBytes,
   resolveBundledFamilyFace,
   resolveLastResortFace,
@@ -8,6 +9,22 @@ import {
   resolveScriptFallbackFace,
   type BundledFontFace,
 } from "@betteroffice/fonts";
+
+const NOTO_SANS_SC_FACE = BUNDLED_FONTS.find((face) => face.file === "NotoSansSC-Regular.otf");
+
+function resolveShippedFace(face: BundledFontFace): BundledFontFace {
+  // Production builds keep NotoSansSC-Regular.otf and omit TC/JP/KR/SerifSC OTFs (~26 MB);
+  // redirecting to the NotoSansSC manifest entry keeps byteLength validation intact.
+  if (
+    import.meta.env.PROD &&
+    NOTO_SANS_SC_FACE &&
+    face.script?.startsWith("cjk-") &&
+    face.file !== NOTO_SANS_SC_FACE.file
+  ) {
+    return NOTO_SANS_SC_FACE;
+  }
+  return face;
+}
 
 // Every face loads from the app's own files, so no font request leaves the machine. The engines draw only with the
 // faces they are handed, never the system's, so CJK text needs the `@betteroffice/fonts-cjk` faces to show at all.
@@ -50,5 +67,15 @@ export function sheetFace(family: string, bold: boolean, italic: boolean) {
  * caches, which every worker shares, serve the files to the next.
  */
 export function loadFace(face: BundledFontFace) {
-  return loadBundledFontBytes(face);
+  const shipped = resolveShippedFace(face);
+  return loadBundledFontBytes(shipped).catch((error) => {
+    if (
+      NOTO_SANS_SC_FACE &&
+      shipped.file !== NOTO_SANS_SC_FACE.file &&
+      shipped.script?.startsWith("cjk-")
+    ) {
+      return loadBundledFontBytes(NOTO_SANS_SC_FACE);
+    }
+    throw error;
+  });
 }

@@ -2355,12 +2355,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  let currentStatusUpstreamRefreshInterval = STATUS_UPSTREAM_REFRESH_INTERVAL;
   const statusRemoteRefreshCache = yield* Cache.makeWith(refreshStatusRemoteCacheEntry, {
     capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
-    // Cache/back off failed fetches while status uses old refs; repeated mounts must not cause subprocess storms.
+    // Cache/back off failed fetches while status uses old refs; honor the configured automatic fetch interval on success.
     timeToLive: (exit, cacheKey) =>
       Exit.isSuccess(exit)
-        ? STATUS_UPSTREAM_REFRESH_INTERVAL
+        ? currentStatusUpstreamRefreshInterval
         : statusUpstreamRefreshFailureCooldown(
             statusRemoteRefreshFailures.get(statusRemoteRefreshFailureKey(cacheKey))?.count ?? 1,
           ),
@@ -2418,7 +2419,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     knownHeadRef?: string,
   ) {
-    if (Duration.isZero(yield* automaticFetchInterval)) return undefined;
+    const configuredInterval = yield* automaticFetchInterval;
+    if (Duration.isZero(configuredInterval)) return undefined;
+    const nextRefreshInterval = Duration.max(STATUS_UPSTREAM_REFRESH_INTERVAL, configuredInterval);
+    if (Duration.isLessThan(nextRefreshInterval, currentStatusUpstreamRefreshInterval)) {
+      yield* Cache.invalidateAll(statusRemoteRefreshCache);
+    }
+    currentStatusUpstreamRefreshInterval = nextRefreshInterval;
     const headRef =
       knownHeadRef ??
       (yield* runGitStdout(

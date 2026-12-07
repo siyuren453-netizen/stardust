@@ -1054,11 +1054,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(probeCount).toBe(2);
 
         rateLimitReachedType = "rate_limit_reached";
-        const rateLimited = yield* waitForAccess("rateLimitReached");
+        // Healthy ready accounts back off to 15m periodic probes to avoid spawning codex every 5m.
         yield* TestClock.adjust("5 minutes");
+        expect(probeCount).toBe(2);
+
+        const rateLimited = yield* waitForAccess("rateLimitReached");
+        yield* TestClock.adjust("10 minutes");
         expect(probeCount).toBe(3);
         yield* Fiber.join(rateLimited);
 
+        // Once rate-limited, periodic probes resume the normal 5m cadence to catch window resets.
         yield* TestClock.adjust("5 minutes");
         expect(probeCount).toBe(4);
       }),

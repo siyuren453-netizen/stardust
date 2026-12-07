@@ -229,8 +229,71 @@ it("renders real-data speed/price tags and respects low-quota priority in ModelP
     const codexMetaEls = [...screen.container.querySelectorAll<HTMLElement>("[data-v9-mp-meta]")];
     expect(codexMetaEls.map((node) => node.textContent)).toEqual(["4 档 · 剩 5%", "3 档 · 剩 5%"]);
     expect(codexMetaEls.every((node) => node.getAttribute("data-low") === "true")).toBe(true);
+    // Undocked cascading effort column stays scoped to the viewed provider instead of leaking Gemini.
+    const cascading = screen.container.querySelector<HTMLElement>("[data-cascading-effort-column]");
+    expect(cascading).not.toBeNull();
+    expect(cascading!.textContent).not.toContain("Gemini 4 Neon");
   } finally {
     nowSpy.mockRestore();
+    vi.mocked(useUsage).mockReset();
+  }
+});
+
+it("omits the side cascading effort column when docked so model names never crush beside the cosmic slider", async () => {
+  const envId = EnvironmentId.make("env-local");
+  const agModels = [makeReasoningModel("gemini-4-neon", "Gemini 4 Neon", 4)];
+  const codexModels = [makeReasoningModel("gpt-5.4", "GPT-5.4 Very Long Model Name", 4)];
+  const agEntry = makeInstanceEntry({
+    id: "antigravity-main",
+    driver: "antigravity",
+    displayName: "Gemini",
+    models: agModels,
+    usedPercent: 10,
+  });
+  const codexEntry = makeInstanceEntry({
+    id: "codex-main",
+    driver: "codex",
+    displayName: "Codex",
+    models: codexModels,
+    usedPercent: 10,
+  });
+  vi.mocked(useUsage).mockReturnValue({
+    merged: mergeUsage([], USAGE_CONTRACT_VERSION),
+    environments: [],
+    selectedEnvironments: [],
+    isPending: false,
+    isPartial: false,
+    shown: null,
+    refresh: vi.fn(async () => {}),
+    lastError: null,
+  } as unknown as ReturnType<typeof useUsage>);
+
+  try {
+    await using screen = await render(
+      <ModelPickerContent
+        environmentId={envId}
+        activeInstanceId={agEntry.instanceId}
+        model="gemini-4-neon"
+        lockedProvider={null}
+        instanceEntries={[agEntry, codexEntry]}
+        modelOptionsByInstance={
+          new Map([
+            [agEntry.instanceId, agModels],
+            [codexEntry.instanceId, codexModels],
+          ])
+        }
+        terminalOpen={false}
+        docked
+        onInstanceModelChange={() => {}}
+        searchInputRef={createRef<HTMLInputElement>()}
+      />,
+      { router: false },
+    );
+
+    await screen.getByRole("button", { name: "Codex" }).click();
+    expect(screen.container.querySelector("[data-cascading-effort-column]")).toBeNull();
+    expect(screen.container.textContent).toContain("GPT-5.4 Very Long Model Name");
+  } finally {
     vi.mocked(useUsage).mockReset();
   }
 });

@@ -137,6 +137,7 @@ export async function bucketRoots(config: SessionDataConfig) {
     roots["antigravity-conversations"].push(NodePath.join(acp, "conversations"));
     roots["antigravity-brain"].push(NodePath.join(acp, "brain"));
     roots["antigravity-tmp"].push(NodePath.join(acp, "tmp"));
+    roots.logs.push(NodePath.join(acp, "log"));
   }
   const tmp = NodePath.join(stateDir, "antigravity-tmp");
   for (const name of await managed(tmp)) {
@@ -158,6 +159,17 @@ export async function bucketRoots(config: SessionDataConfig) {
   return { stateDir, roots, codexAccounts };
 }
 
+function isLivePidLog(name: string): boolean {
+  const pid = /-(\d+)\.log$/i.exec(name)?.[1];
+  if (pid === undefined) return false;
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
 export function fileCanBeCleaned(
   id: SessionDataBucketId,
   relative: string,
@@ -165,7 +177,20 @@ export function fileCanBeCleaned(
 ) {
   const name = NodePath.basename(relative);
   if (id === "file-transfer") return false;
-  if (id === "logs") return /\.(?:log|ndjson)\.\d+$/.test(name);
+  if (id === "logs") {
+    if (/\.(?:log|ndjson)\.\d+$/.test(name)) return true;
+    // Allow pruning inactive per-thread provider event logs (never _global or active threads).
+    const providerEventMatch = /^provider[/\\]events\.(.+)\.log$/i.exec(relative);
+    if (providerEventMatch) {
+      const segment = providerEventMatch[1]!;
+      return segment !== "_global" && !protection.attachmentSegments.has(segment);
+    }
+    // Allow pruning historical Antigravity ACP logs that do not belong to a live PID.
+    if (/^antigravity-acp(?:-\d+)?\.log$/i.test(name)) {
+      return !isLivePidLog(name);
+    }
+    return false;
+  }
   if (id === "attachments") {
     // Only files with a recognizable ownership marker, never pending/staging uploads.
     const segment = parseThreadSegmentFromAttachmentId(

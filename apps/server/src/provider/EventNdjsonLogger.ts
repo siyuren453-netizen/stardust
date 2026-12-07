@@ -82,6 +82,8 @@ export interface EventNdjsonLogStore {
 export interface EventNdjsonLogStoreOptions {
   readonly maxBytes?: number;
   readonly maxFiles?: number;
+  readonly maxTotalBytes?: number;
+  readonly maxAgeMs?: number;
   readonly batchWindowMs?: number;
   readonly attribution?: ResourceAttribution.ResourceAttribution["Service"];
   readonly activeThreads?: Effect.Effect<ReadonlyArray<ThreadId> | null>;
@@ -526,8 +528,8 @@ function resolveOptions(options: EventNdjsonLogStoreOptions): Effect.Effect<Reso
     maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
     maxFiles: options.maxFiles ?? DEFAULT_MAX_FILES,
     batchWindowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS,
-    maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES,
-    maxAgeMs: DEFAULT_MAX_AGE_MS,
+    maxTotalBytes: options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
+    maxAgeMs: options.maxAgeMs ?? DEFAULT_MAX_AGE_MS,
     retentionCheckIntervalMs: DEFAULT_RETENTION_CHECK_INTERVAL_MS,
     maxBufferedBytes: DEFAULT_MAX_BUFFERED_BYTES,
     maxBufferedRecords: DEFAULT_MAX_BUFFERED_RECORDS,

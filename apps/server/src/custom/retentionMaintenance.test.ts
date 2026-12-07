@@ -50,7 +50,7 @@ it.effect(
         "a".repeat(64),
         "antigravity-acp",
       );
-      const names = ["archive", "recent", "unarchived", "running", "orphan", "child"];
+      const names = ["archive", "recent", "unarchived", "running", "orphan", "child", "deleted"];
       const ids = names.map((_, index) => `00000000-0000-4000-8000-00000000000${index}`);
       const makeFile = Effect.fnUntraced(function* (relative: string, days: number) {
         const target = path.join(acp, relative);
@@ -61,26 +61,31 @@ it.effect(
       });
       for (const [index, id] of ids.entries()) {
         const name = names[index]!;
-        if (index < 4) {
-          yield* createThread(name, name === "unarchived" ? null : 20);
+        if (index < 4 || name === "deleted") {
+          yield* createThread(
+            name,
+            name === "unarchived" || name === "deleted" ? null : 10,
+            name === "deleted",
+          );
           yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
           provider_thread_id, thread_id, provider, driver, provider_instance_id,
           provider_session_id, status, updated_at, payload_json
         ) VALUES (${"internal-" + name}, ${name}, 'custom-gemini', 'antigravity', 'custom-gemini',
-          ${name === "running" ? "session-running" : null}, 'idle', ${daysAgo(15).toISOString()},
+          ${name === "running" ? "session-running" : null}, 'idle', ${daysAgo(name === "deleted" ? 2 : 8).toISOString()},
           ${JSON.stringify({ nativeThreadRef: { nativeId: id } })})`;
         }
-        yield* makeFile(`conversations/${id}.db`, 15);
-        yield* makeFile(`conversations/${id}.db-wal`, 15);
-        yield* makeFile(`brain/${id}/nested/result.txt`, name === "recent" ? 13 : 15);
-        yield* makeFile(`worktrees/${id}/test/file`, 15);
+        const ageDays = name === "deleted" ? 2 : 8;
+        yield* makeFile(`conversations/${id}.db`, ageDays);
+        yield* makeFile(`conversations/${id}.db-wal`, ageDays);
+        yield* makeFile(`brain/${id}/nested/result.txt`, name === "recent" ? 6 : ageDays);
+        yield* makeFile(`worktrees/${id}/test/file`, 8);
         for (const dir of [`worktrees/${id}/test`, `worktrees/${id}`]) {
-          yield* fs.utimes(path.join(acp, dir), daysAgo(15), daysAgo(15));
+          yield* fs.utimes(path.join(acp, dir), daysAgo(8), daysAgo(8));
         }
       }
-      yield* makeFile(`brain/${ids[2]}/.system_generated/subagents/${ids[5]}.json`, 15);
-      const oldLog = yield* makeFile("log/archived.log", 15);
-      const newLog = yield* makeFile("log/current.log", 13);
+      yield* makeFile(`brain/${ids[2]}/.system_generated/subagents/${ids[5]}.json`, 8);
+      const oldLog = yield* makeFile("log/archived.log", 8);
+      const newLog = yield* makeFile("log/current.log", 6);
       const shared = yield* makeFile("conversation_summaries.db", 20);
       const settings = yield* makeFile("settings.json", 20);
       const builtin = yield* makeFile("builtin/config.json", 20);
@@ -89,7 +94,7 @@ it.effect(
         Effect.succeed(id === "session-running"),
       );
       for (const [index, id] of ids.entries()) {
-        const retained = ![0, 4].includes(index);
+        const retained = ![0, 4, 6].includes(index);
         for (const relative of [
           `conversations/${id}.db`,
           `conversations/${id}.db-wal`,
@@ -97,7 +102,10 @@ it.effect(
         ]) {
           assert.equal(yield* fs.exists(path.join(acp, relative)), retained, relative);
         }
-        assert.equal(yield* fs.exists(path.join(acp, "worktrees", id)), ![0, 1, 4].includes(index));
+        assert.equal(
+          yield* fs.exists(path.join(acp, "worktrees", id)),
+          ![0, 1, 4, 6].includes(index),
+        );
       }
       assert.isFalse(yield* fs.exists(oldLog));
       assert.isTrue(yield* fs.exists(newLog));
@@ -105,10 +113,10 @@ it.effect(
       assert.isTrue(yield* fs.exists(settings));
       assert.isTrue(yield* fs.exists(builtin));
       assert.deepInclude(summary, {
-        conversations: 2,
-        worktrees: 3,
+        conversations: 3,
+        worktrees: 4,
         logs: 1,
-        bytes: 50,
+        bytes: 70,
         failures: 0,
       });
     }).pipe(Effect.provide(testLayer)),
@@ -119,8 +127,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* createThread("old", 31);
-      yield* createThread("recent", 29);
+      yield* createThread("old", 8);
+      yield* createThread("recent", 6);
       yield* createThread("current", null);
       yield* createThread("deleted", null, true);
       const big = "begin" + "汉😀".repeat(7000) + "end";
@@ -194,7 +202,7 @@ it.effect(
                 : undefined;
           assert.include(output, "begin");
           assert.include(output, "end");
-          assert.include(output, "会话归档超过 30 天后自动精简");
+          assert.include(output, "会话归档后自动精简");
           assert.notInclude(output, "�");
           if (row.turn_item_id === "deleted" && item.type === "command_execution") {
             assert.equal(item.input, big);

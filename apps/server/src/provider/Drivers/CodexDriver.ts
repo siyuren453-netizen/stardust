@@ -77,6 +77,7 @@ const isProviderDriverError = Schema.is(ProviderDriverError);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
+const READY_ACCOUNT_PROBE_INTERVAL_MS = 15 * 60 * 1000;
 const RESTRICTED_ACCOUNT_PROBE_INTERVAL_MS = 30 * 60 * 1000;
 
 function codexStandaloneHome(commandPath: string): string | null {
@@ -348,11 +349,20 @@ export const CodexDriver: ProviderDriver<
       checkProvider,
       refreshOnInterval: (snapshot) => {
         const access = snapshot.usageLimits?.access?.status;
-        return (
-          (access !== "creditsDepleted" && access !== "spendLimitReached") ||
-          clock.currentTimeMillisUnsafe() - Date.parse(snapshot.checkedAt) >=
-            RESTRICTED_ACCOUNT_PROBE_INTERVAL_MS
-        );
+        const elapsedMs = clock.currentTimeMillisUnsafe() - Date.parse(snapshot.checkedAt);
+        if (!Number.isFinite(elapsedMs)) return true;
+        if (access === "creditsDepleted" || access === "spendLimitReached") {
+          return elapsedMs >= RESTRICTED_ACCOUNT_PROBE_INTERVAL_MS;
+        }
+        // Healthy ready accounts with valid usage limits skip cold app-server spawns between 15m ticks.
+        if (
+          snapshot.status === "ready" &&
+          access === "allowed" &&
+          snapshot.usageLimits?.unavailable === undefined
+        ) {
+          return elapsedMs >= READY_ACCOUNT_PROBE_INTERVAL_MS;
+        }
+        return true;
       },
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(

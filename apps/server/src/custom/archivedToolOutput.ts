@@ -5,19 +5,24 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-const DAYS = 30;
+const DAYS = 7;
 const MIN_PAYLOAD_BYTES = 32 * 1024;
 const KEEP_BYTES = 8 * 1024;
 const SCAN_BATCH = 256;
 const WRITE_BATCH = 4;
-const NOTICE = "会话归档超过 30 天后自动精简";
+const NOTICE = "会话归档后自动精简";
 const noticeEnding = ` 字：${NOTICE}）…\n`;
+const existingNoticePattern = / 字：会话归档(?:超过 \d+ 天)?后自动精简）…\n/;
 const decodeItem = Schema.decodeUnknownOption(OrchestrationV2TurnItemJson);
 const protectedOutputKeys = new Set(["htmlRender", "t3McpApp", "blob"]);
 const binaryContentTypes = new Set(["image", "inputImage", "audio", "resource_link"]);
 
 function trimText(value: string): string {
-  if (value.includes(noticeEnding) || Buffer.byteLength(value) <= KEEP_BYTES * 2 + 128)
+  if (
+    value.includes(noticeEnding) ||
+    existingNoticePattern.test(value) ||
+    Buffer.byteLength(value) <= KEEP_BYTES * 2 + 128
+  )
     return value;
   const bytes = Buffer.from(value);
   let headEnd = KEEP_BYTES;
@@ -70,9 +75,11 @@ function trimmedPayload(payload: string, type: string): string | undefined {
 }
 
 export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchivedToolOutput")(
-  function* (now: number, reclaim: Effect.Effect<void>) {
+  function* (now: number, reclaim: Effect.Effect<void>, retentionDays = DAYS) {
     const sql = yield* SqlClient.SqlClient;
-    const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - DAYS * 86_400_000));
+    const cutoff = DateTime.formatIso(
+      DateTime.makeUnsafe(now - Math.max(0, retentionDays) * 86_400_000),
+    );
     const threads = yield* sql<{ thread_id: string }>`
       SELECT thread_id FROM orchestration_v2_projection_threads
       WHERE COALESCE(archived_at, deleted_at) < ${cutoff}

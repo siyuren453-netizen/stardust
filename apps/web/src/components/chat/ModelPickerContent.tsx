@@ -1153,12 +1153,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const visibleModelsHaveReasoning = visibleModels.some(
     (model) => resolveModelTierCount(entryByInstanceId.get(model.instanceId), model.slug) !== null,
   );
-  const showCascadingEffortColumn = onToggleModel === undefined && visibleModelsHaveReasoning;
+  // Docked pickers already show the full-width cosmic effort slider below the model list;
+  // rendering the side effort column too duplicates controls and crushes model names to one letter.
+  const showCascadingEffortColumn =
+    onToggleModel === undefined && !props.docked && visibleModelsHaveReasoning;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- widens the enclosing V9 model picker popup on desktop when the cascading effort column is active so neither column truncates
   useLayoutEffect(() => {
     const popup = pickerContentRef.current?.closest<HTMLElement>("[data-v9-model-picker-popup]");
-    if (!popup || !showCascadingEffortColumn) return;
+    if (!popup || !showCascadingEffortColumn || showAgents) return;
     const previousWidth = popup.style.width;
     const previousMaxWidth = popup.style.maxWidth;
     const media = window.matchMedia("(min-width: 640px)");
@@ -1178,18 +1181,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       popup.style.width = previousWidth;
       popup.style.maxWidth = previousMaxWidth;
     };
-  }, [showCascadingEffortColumn]);
+  }, [showAgents, showCascadingEffortColumn]);
   const cascadingTargetModel = (() => {
     if (!showCascadingEffortColumn) return null;
     const hovered = hoveredModelKey ? filteredModelByKey.get(hoveredModelKey) : undefined;
     if (hovered) return hovered;
-    const active = activeModelKey
-      ? (filteredModelByKey.get(activeModelKey) ??
-        flatModels.find(
-          (item) => modelPickerModelKey(item.instanceId, item.slug) === activeModelKey,
-        ))
-      : undefined;
-    if (active) return active;
+    const activeInView = activeModelKey ? filteredModelByKey.get(activeModelKey) : undefined;
+    if (activeInView) return activeInView;
+    if (selectedInstanceId === "all" || selectedInstanceId === "favorites") {
+      const activeAny = activeModelKey
+        ? flatModels.find(
+            (item) => modelPickerModelKey(item.instanceId, item.slug) === activeModelKey,
+          )
+        : undefined;
+      if (activeAny) return activeAny;
+    }
     return visibleModels[0] ?? null;
   })();
   const cascadingTargetDescriptor = cascadingTargetModel

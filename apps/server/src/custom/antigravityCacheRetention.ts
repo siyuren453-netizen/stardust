@@ -8,7 +8,8 @@ import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The filesystem walker follows native realpath semantics.
 import * as NodePath from "node:path";
 
-const RETENTION_DAYS = 14;
+const RETENTION_DAYS = 7;
+const DELETED_RETENTION_DAYS = 1;
 const BATCH_SIZE = 8;
 const NATIVE_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const conversationName = new RegExp(`^(${NATIVE_ID})\\.db(?:-(?:wal|shm|journal))?$`, "i");
@@ -129,6 +130,7 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
     id: string | null;
     session: string | null;
     keep: number;
+    deleted: number;
     worktree: string | null;
   }>`
     SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS id,
@@ -145,7 +147,8 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
           SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id = COALESCE(p.thread_id, owner.thread_id)
             AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-        ) THEN 1 ELSE 0 END AS keep
+        ) THEN 1 ELSE 0 END AS keep,
+      CASE WHEN t.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS deleted
     FROM orchestration_v2_projection_provider_threads p
     LEFT JOIN orchestration_v2_projection_nodes owner ON owner.node_id = p.owner_node_id
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = COALESCE(p.thread_id, owner.thread_id)
@@ -160,6 +163,8 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
     )
   `;
   const ids = new Set<string>();
+  const deletedCandidates = new Set<string>();
+  const archivedOrOtherIds = new Set<string>();
   const protectedWorktrees = new Set(
     worktrees.flatMap(({ worktree }) => (worktree ? [worktree] : [])),
   );
@@ -171,9 +176,17 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
     if (row.keep === 1 || (row.session !== null && sessions.get(row.session))) {
       if (typeof row.id === "string") ids.add(row.id.toLowerCase());
       if (typeof row.worktree === "string") protectedWorktrees.add(row.worktree);
+    } else if (typeof row.id === "string") {
+      const normalized = row.id.toLowerCase();
+      if (row.deleted === 1) deletedCandidates.add(normalized);
+      else archivedOrOtherIds.add(normalized);
     }
   }
-  return { ids, worktrees: [...protectedWorktrees] };
+  const deletedIds = new Set<string>();
+  for (const id of deletedCandidates) {
+    if (!ids.has(id) && !archivedOrOtherIds.has(id)) deletedIds.add(id);
+  }
+  return { ids, deletedIds, worktrees: [...protectedWorktrees] };
 });
 
 function isProtected(
@@ -206,6 +219,7 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
   ) {
     const sql = yield* SqlClient.SqlClient;
     const cutoff = now - RETENTION_DAYS * 86_400_000;
+    const deletedCutoff = now - DELETED_RETENTION_DAYS * 86_400_000;
     const summary = { conversations: 0, worktrees: 0, logs: 0, bytes: 0, failures: 0 };
     const roots = yield* cacheIO(async () => {
       const providers = NodePath.join(await NodeFSP.realpath(stateDir), "providers");
@@ -270,16 +284,22 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
       const initial = yield* readProtection(isLive).pipe(NodeSqliteClient.readOnly);
       for (let offset = 0; offset < candidates.length; offset += BATCH_SIZE) {
         const old = yield* cacheIO(async () => {
-          const result: Array<{ candidate: Candidate; sizes: number[] }> = [];
+          const result: Array<{ candidate: Candidate; sizes: number[]; candidateCutoff: number }> =
+            [];
           for (const candidate of candidates.slice(offset, offset + BATCH_SIZE)) {
             if (isProtected(candidate, initial, children)) continue;
+            const candidateCutoff =
+              candidate.kind === "conversations" && initial.deletedIds.has(candidate.id)
+                ? deletedCutoff
+                : cutoff;
             try {
               const sizes = await Promise.all(
                 candidate.paths.map((file) =>
-                  removableBytes(file, cutoff, candidate.kind === "worktrees"),
+                  removableBytes(file, candidateCutoff, candidate.kind === "worktrees"),
                 ),
               );
-              if (sizes.every((size) => size !== null)) result.push({ candidate, sizes });
+              if (sizes.every((size) => size !== null))
+                result.push({ candidate, sizes, candidateCutoff });
             } catch {
               summary.failures++;
             }
@@ -297,8 +317,12 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
                 candidate: Candidate;
                 paths: Array<{ target: string; size: number }>;
               }> = [];
-              for (const { candidate, sizes } of old) {
+              for (const { candidate, sizes, candidateCutoff } of old) {
                 if (isProtected(candidate, current, children)) continue;
+                const effectiveCutoff =
+                  candidate.kind === "conversations" && current.deletedIds.has(candidate.id)
+                    ? candidateCutoff
+                    : cutoff;
                 const paths: Array<{ source: string; target: string; size: number }> = [];
                 for (const [index, source] of candidate.paths.entries()) {
                   try {
@@ -307,7 +331,8 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
                     const info = await NodeFSP.lstat(source);
                     if (
                       info.isSymbolicLink() ||
-                      ((info.isFile() || candidate.kind === "worktrees") && info.mtimeMs >= cutoff)
+                      ((info.isFile() || candidate.kind === "worktrees") &&
+                        info.mtimeMs >= effectiveCutoff)
                     )
                       break;
                     const target = NodePath.join(parent, retiredPrefix + NodePath.basename(source));
