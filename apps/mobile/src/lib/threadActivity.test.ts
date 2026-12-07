@@ -658,9 +658,7 @@ describe("buildThreadFeed", () => {
       "2026-06-20T00:00:01.000Z",
       true,
     );
-    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
-      activities: [{ live: true, groupStandIn: { label: "Running command" } }],
-    });
+    expect(presented.at(-1)).toMatchObject({ type: "run-fold", expanded: false });
   });
 
   it("anchors feedback before later committed turns", () => {
@@ -950,13 +948,99 @@ describe("buildThreadFeed", () => {
       feed,
       { ...latestRun, status: "running", completedAt: null },
       new Set(),
+      new Set(),
+      latestRun.startedAt,
     );
-    expect(active.filter((entry) => entry.type === "message").map((entry) => entry.id)).toEqual([
+    expect(active.map((entry) => entry.id)).toEqual([
       "message-user",
-      "message-opening",
-      "message-middle",
+      "run-fold:run-1",
       "message-assistant",
     ]);
+    expect(active[1]).toMatchObject({ workingSince: latestRun.startedAt, expanded: false });
+
+    const plan = {
+      ...middle,
+      id: TurnItemId.make("plan"),
+      messageId: MessageId.make("message-plan"),
+      text: "Deployment plan\n\n- Check the configuration\n- Verify the build",
+      phase: "commentary" as const,
+    };
+    const longSummary = {
+      ...middle,
+      id: TurnItemId.make("summary"),
+      messageId: MessageId.make("message-summary"),
+      text: "The current configuration passes the documented checks. ".repeat(3),
+      phase: "commentary" as const,
+    };
+    const answer = { ...assistantMessage(), phase: "final_answer" as const };
+    const approval = {
+      ...base("approval", latestRun.startedAt, 5),
+      type: "approval_request" as const,
+      status: "waiting" as const,
+      completedAt: null,
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "command" as const,
+      prompt: "Allow work?",
+    };
+    const question = {
+      ...base("question", latestRun.startedAt, 6),
+      type: "user_input_request" as const,
+      status: "waiting" as const,
+      completedAt: null,
+      requestId: RuntimeRequestId.make("question"),
+      questions: [],
+    };
+    const items = [
+      userMessage(),
+      opening,
+      plan,
+      longSummary,
+      command(),
+      approval,
+      question,
+      answer,
+    ];
+    for (const running of [false, true]) {
+      const source = buildThreadFeed(items.map((item, index) => projected(item, index)));
+      const run = running
+        ? { ...latestRun, status: "running" as const, completedAt: null }
+        : latestRun;
+      const rows = deriveThreadFeedPresentation(
+        source,
+        run,
+        new Set(),
+        new Set(),
+        running ? latestRun.startedAt : null,
+      );
+      expect(
+        rows.filter((entry) => entry.type !== "activity-group").map((entry) => entry.id),
+      ).toEqual([
+        "message-user",
+        "run-fold:run-1",
+        "message-plan",
+        "message-summary",
+        "message-assistant",
+      ]);
+      expect(
+        rows.flatMap((entry) =>
+          entry.type === "activity-group"
+            ? entry.activities.map((activity) => activity.projectedItem.item.type)
+            : [],
+        ),
+      ).toEqual(["approval_request", "user_input_request"]);
+      const opened = deriveThreadFeedPresentation(
+        source,
+        run,
+        new Set(),
+        new Set(),
+        running ? latestRun.startedAt : null,
+        false,
+        undefined,
+        { toolCallVisibility: "showAll", revealedMessageId: null, expandProcessByDefault: true },
+      );
+      expect(opened.some((entry) => entry.id === "message-opening")).toBe(true);
+      expect(opened.some((entry) => entry.type === "activity-group")).toBe(true);
+    }
   });
 
   // regression: #21393 show plans and fold settled progress notes
@@ -1265,7 +1349,6 @@ describe("buildThreadFeed", () => {
       "assistant:launch-answer",
       "user:resume",
       "fold:Working",
-      "activity-group",
     ]);
     // The live timer row becomes the settled fold in place.
     expect(working[4]?.id).toBe(settled[4]?.id);
@@ -1349,9 +1432,10 @@ describe("buildThreadFeed", () => {
       startedAt,
       true,
     );
-    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
-      id: "live-activity-row",
-      activities: [{ live: true, groupStandIn: { label: "Running vp" } }],
+    expect(presented.at(-1)).toMatchObject({
+      type: "run-fold",
+      workingSince: startedAt,
+      expanded: false,
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
@@ -1857,7 +1941,7 @@ describe("subagent continued by a later turn", () => {
   });
 });
 
-it("stops stranded thinking after a steer and follows the next thought or tool", () => {
+it("settles thinking after a steer and lets each segment disclose its details", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const thought = (id: string): OrchestrationV2TurnItem => ({
     ...base(id, at, 1),
@@ -1871,30 +1955,22 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
   const next = thought("next-thought");
   const steer = { ...userMessage(at), inputIntent: "steer" as const };
   const tool = { ...command(at), status: "running" as const, completedAt: null };
-  const rows = (items: ReadonlyArray<OrchestrationV2TurnItem>, expanded = new Set<string>()) =>
+  const rows = (items: ReadonlyArray<OrchestrationV2TurnItem>, expanded = new Set<RunId>()) =>
     deriveThreadFeedPresentation(
       buildThreadFeed(items.map((item, position) => projected(item, position))),
       { runId, status: "running", startedAt: at, completedAt: null },
-      new Set(),
       expanded,
+      new Set(),
       at,
     );
-  expect(rows([first]).find((row) => row.type === "work-toggle")).toMatchObject({
-    summary: "Thinking",
-    thought: "first-thought",
-    live: true,
-    shimmer: true,
+  expect(rows([first]).at(-1)).toMatchObject({
+    type: "run-fold",
+    workingSince: at,
+    expanded: false,
   });
   const afterSteer = rows([first, steer]);
-  expect(afterSteer.find((row) => row.type === "work-toggle")).toMatchObject({
-    live: false,
-    shimmer: false,
-  });
-  expect(afterSteer.at(-1)?.type).toBe("thinking");
-  const header = afterSteer.find((row) => row.type === "work-toggle");
-  if (header?.type !== "work-toggle") throw new Error("Expected thought toggle");
-  const expanded = rows([first, steer], new Set([header.groupId]));
-  expect(expanded.find((row) => row.type === "work-toggle")).toMatchObject({ summary: "Thought" });
+  expect(afterSteer.map((row) => row.type)).toEqual(["run-fold", "message"]);
+  const expanded = rows([first, steer], new Set([runId]));
   expect(expanded.find((row) => row.type === "activity-group")).toMatchObject({
     activities: [{ lifecycleStatus: "completed", workEntry: { toolLifecycleStatus: "completed" } }],
   });
@@ -1903,13 +1979,9 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
     [first, next],
     [first, steer, next, tool],
   ]) {
-    const live = rows(items).filter((row) => row.type === "work-toggle" && row.shimmer);
-    expect(live).toHaveLength(1);
-    expect(live[0]).toMatchObject(
-      items.at(-1)!.type === "reasoning"
-        ? { summary: "Thinking", thought: "next-thought" }
-        : { summary: "Running vp" },
-    );
+    const folded = rows(items);
+    expect(folded.at(-1)).toMatchObject({ type: "run-fold", workingSince: at });
+    expect(folded.some((row) => row.type === "activity-group")).toBe(false);
   }
   expect(first.status).toBe("running");
 });
@@ -2242,15 +2314,13 @@ it.each([false, true])(
       new Set(),
       at,
     );
-    const header = presented.find((row) =>
-      grouped ? row.type === "work-toggle" : row.type === "activity-group",
+    const header = presented.find(
+      (row) =>
+        row.type === "activity-group" &&
+        row.activities.some((activity) => activity.projectedItem.item.type === "approval_request"),
     );
     const label =
-      header?.type === "work-toggle"
-        ? header.summary
-        : header?.type === "activity-group"
-          ? header.activities[0]?.groupStandIn?.label
-          : undefined;
+      header?.type === "activity-group" ? header.activities[0]?.groupStandIn?.label : undefined;
     expect(label).toBeDefined();
     expect(label!.length).toBeLessThanOrEqual(203);
     expect(label).toMatch(/^python3 - <<'PY' print/);
@@ -2265,7 +2335,7 @@ it.each([false, true])(
   },
 );
 
-it("caps live thought previews while preserving reasoning detail", () => {
+it("keeps live reasoning folded and reveals its full text", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const text = "Considering the pending approval\n".repeat(100);
   const thought: OrchestrationV2TurnItem = {
@@ -2284,12 +2354,17 @@ it("caps live thought previews while preserving reasoning detail", () => {
     new Set(),
     at,
   );
-  const header = rows.find((row) => row.type === "work-toggle");
-  expect(header).toMatchObject({ summary: "Thinking", live: true });
-  expect(header?.thought).toMatch(/^Considering the pending approval/);
-  expect(header?.thought).not.toContain("\n");
-  expect(header!.thought!.length).toBeLessThanOrEqual(203);
-  const activity = feed.flatMap((row) => (row.type === "activity-group" ? row.activities : []))[0]!;
+  expect(rows.at(-1)).toMatchObject({ type: "run-fold", expanded: false, workingSince: at });
+  const opened = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set([runId]),
+    new Set(),
+    at,
+  );
+  const activity = opened.flatMap((row) =>
+    row.type === "activity-group" ? row.activities : [],
+  )[0]!;
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);

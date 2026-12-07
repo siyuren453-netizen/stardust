@@ -9,6 +9,7 @@ import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
 import { SettingsSection } from "../../components/SettingsSection";
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 
 const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly value: ToolCallVisibility;
@@ -51,6 +52,18 @@ export function ToolCallsAppearanceSection() {
           shows only final answers. Approvals, questions, and errors always show.
         </T>
       </Text>
+      <SettingsSection>
+        <SettingsSwitchRow
+          label={gt("Expand conversation process by default")}
+          disabled={selected === null}
+          value={
+            AsyncResult.isSuccess(preferences) && preferences.value.expandProcessByDefault === true
+          }
+          onValueChange={(expandProcessByDefault) => {
+            void savePreferences({ expandProcessByDefault });
+          }}
+        />
+      </SettingsSection>
     </View>
   );
 }

@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import {
   BOT_ITEM_STATUSES,
+  isBotItemTerminal,
   type BotHomeSnapshot,
   type BotHomeSummary,
   type BotItem,
@@ -14,6 +15,7 @@ import type { BotHomeClient } from "../../custom/botHomeClient";
 import { botQueryError } from "../../custom/mobile-bot-query";
 import { BotAction, BotError, BotField, BotSection, BotSheet } from "./MobileBotSheetControls";
 import { MobileBotSchedules } from "./MobileBotSchedules";
+import { MobileBotRunHistory } from "./MobileBotRunHistory";
 
 type Mutation = (operation: () => Promise<BotHomeSnapshot>) => Promise<boolean>;
 
@@ -91,7 +93,7 @@ export function MobileBotHomeSheet(props: {
     setHome,
     reload,
   } = useBotHome(botApi, root.id, bot?.updatedAt);
-  const [tab, setTab] = useState<"items" | "schedule" | "files">("items");
+  const [tab, setTab] = useState<"items" | "schedule" | "files" | "runs">("items");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,6 +114,19 @@ export function MobileBotHomeSheet(props: {
       .finally(() => setBusy(false));
   };
 
+  const triggerRun = async (trigger: "tidy" | "look_around") => {
+    if (!home || !props.canOperate || busy) return;
+    setBusy(true);
+    setError(null);
+    await botApi
+      .triggerRun(home.id, trigger)
+      .then((run) => {
+        if (run.threadId) props.openThread(run.threadId);
+      })
+      .catch((cause: unknown) => setError(botQueryError(cause)))
+      .finally(() => setBusy(false));
+  };
+
   return (
     <BotSheet title={gt("Bot Home")} onClose={props.onClose}>
       <View className="flex-row flex-wrap gap-2">
@@ -129,6 +144,11 @@ export function MobileBotHomeSheet(props: {
           label={gt("Soul, memory and skills")}
           selected={tab === "files"}
           onPress={() => setTab("files")}
+        />
+        <BotAction
+          label={gt("Run history")}
+          selected={tab === "runs"}
+          onPress={() => setTab("runs")}
         />
       </View>
       <BotError error={error ?? loadError ?? (missing ? gt("Assistant unavailable") : null)} />
@@ -153,13 +173,21 @@ export function MobileBotHomeSheet(props: {
           drafts={home.schedules}
           onSettings={props.onScheduleSettings}
         />
+      ) : tab === "runs" ? (
+        <MobileBotRunHistory
+          key={home.id}
+          botApi={botApi}
+          botId={home.id}
+          root={root}
+          openThread={props.openThread}
+        />
       ) : (
         <BotFiles
           home={home}
           botApi={botApi}
           disabled={!props.canOperate || busy}
           mutate={mutate}
-          onPrompt={props.onPrompt}
+          onRun={triggerRun}
         />
       )}
     </BotSheet>
@@ -184,7 +212,10 @@ export function MobileBotWorkItems(props: {
     in_progress: gt("In progress"),
     waiting: gt("Waiting"),
     planned: gt("Planned"),
-    closed: gt("Done"),
+    open: gt("Open work item"),
+    closed: gt("Closed"),
+    done: gt("Done"),
+    dismissed: gt("Dismissed work item"),
   };
   return (
     <View className="gap-4">
@@ -287,6 +318,20 @@ function WorkItem(props: {
           {people.find((person) => person.id === item.assignee)?.title ?? item.assignee}
         </AppText>
       </Pressable>
+      {!isBotItemTerminal(item.status) && item.options?.length ? (
+        <View className="flex-row flex-wrap gap-2">
+          {item.options.map((option) => (
+            <BotAction
+              key={option}
+              label={option}
+              disabled={disabled}
+              onPress={() => {
+                void update({ status: "done", comment: { text: option, kind: "decision" } });
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
       {expanded ? (
         <>
           {item.details ? <AppText selectable>{item.details}</AppText> : null}
@@ -359,7 +404,7 @@ function BotFiles(props: {
   botApi: BotHomeClient;
   disabled: boolean;
   mutate: Mutation;
-  onPrompt: (text: string) => void;
+  onRun: (trigger: "tidy" | "look_around") => Promise<void>;
 }) {
   const gt = useGT();
   const { home, botApi, disabled, mutate } = props;
@@ -429,13 +474,7 @@ function BotFiles(props: {
         <BotAction
           label={gt("Tidy up memory")}
           disabled={disabled}
-          onPress={() =>
-            props.onPrompt(
-              gt(
-                "Review MEMORY.md. Combine duplicate facts, verify stale entries, and summarize the changes you propose.",
-              ),
-            )
-          }
+          onPress={() => void props.onRun("tidy")}
         />
       </BotSection>
       <BotSection title={gt("Skills")}>
@@ -492,13 +531,7 @@ function BotFiles(props: {
       <BotAction
         label={gt("Look around the project")}
         disabled={disabled}
-        onPress={() =>
-          props.onPrompt(
-            gt(
-              "Look around this project, read the project instructions, and summarize its layout, current work, and useful next steps.",
-            ),
-          )
-        }
+        onPress={() => void props.onRun("look_around")}
       />
     </View>
   );

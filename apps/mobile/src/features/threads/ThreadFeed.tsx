@@ -414,6 +414,7 @@ export interface ThreadFeedProps {
     }
   >;
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly expandProcessByDefault?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -2052,14 +2053,22 @@ function RunFoldButton({
         className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
         style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
       >
-        <Text
-          key={rowSizing.textSizeKey}
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-        >
-          {entry.label}
-          {error ? ` · ${error}` : ""}
-        </Text>
+        {entry.workingSince ? (
+          <RunFoldWorking
+            environmentId={environmentId}
+            startedAt={entry.workingSince}
+            rowSizing={rowSizing}
+          />
+        ) : (
+          <Text
+            key={rowSizing.textSizeKey}
+            numberOfLines={1}
+            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+          >
+            {entry.label}
+            {error ? ` · ${error}` : ""}
+          </Text>
+        )}
         <ThreadDisclosureChevron
           expanded={entry.expanded}
           collapsedDirection="right"
@@ -2195,7 +2204,7 @@ function renderFeedEntry(
   if (entry.type === "run-fold") {
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
-        {entry.workingSince ? (
+        {entry.workingSince && entry.livePlaceholder ? (
           <RunFoldWorking
             environmentId={props.environmentId}
             startedAt={entry.workingSince}
@@ -3155,6 +3164,7 @@ function ThreadFeedPlaceholder(props: {
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
+  collapsedRunIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
@@ -3174,7 +3184,12 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        expandProcessByDefault: props.expandProcessByDefault ?? false,
+        collapsedRunIds,
+        revealedMessageId,
+      },
       messages,
       locale,
     ),
@@ -3334,16 +3349,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
+    readonly collapsedRunIds: ReadonlySet<RunId>;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
     expandedWorkRows: {},
     expandedTurnIds: new Set(),
+    collapsedRunIds: new Set(),
     revealedMessageId: null,
   });
-  const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
-    interactionState;
+  const {
+    copiedRowId,
+    expandedWorkGroups,
+    expandedWorkRows,
+    expandedTurnIds,
+    collapsedRunIds,
+    revealedMessageId,
+  } = interactionState;
   const markdownLinkRequest = useRef<AbortController | null>(null);
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
@@ -4033,7 +4056,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+      useThreadFeedPresentation(
+        props,
+        expandedTurnIds,
+        collapsedRunIds,
+        expandedWorkGroups,
+        revealedMessageId,
+      ),
       { zen: props.toolCallVisibility === "zen" },
       m,
     ),
@@ -4305,6 +4334,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preserveDisclosurePosition(`run-fold:${runId}`);
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
+      if (props.expandProcessByDefault) {
+        const collapsed = new Set(current.collapsedRunIds);
+        if (next.delete(runId) || !collapsed.has(runId)) collapsed.add(runId);
+        else collapsed.delete(runId);
+        return { ...current, expandedTurnIds: next, collapsedRunIds: collapsed };
+      }
       if (next.has(runId)) {
         next.delete(runId);
       } else {

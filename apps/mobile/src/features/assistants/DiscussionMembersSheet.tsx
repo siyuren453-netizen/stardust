@@ -29,22 +29,28 @@ export function DiscussionMembersSheet({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const memberOptions = new Map(room.members.map((member) => [member.assistantId, member.name]));
+  const memberOptions = new Map(
+    room.members.map((member) => [
+      (member.environmentId ?? environmentId) + ":" + member.assistantId,
+      { id: member.assistantId, title: member.name, host: member.environmentId ?? environmentId },
+    ]),
+  );
   for (const entry of threads) {
-    if (
-      entry.environmentId === environmentId &&
-      !entry.archivedAt &&
-      !entry.deletedAt &&
-      assistantAllowsDelegation(entry.assistantProfile)
-    )
-      memberOptions.set(entry.id, entry.title);
+    if (!entry.archivedAt && !entry.deletedAt && assistantAllowsDelegation(entry.assistantProfile))
+      memberOptions.set(entry.environmentId + ":" + entry.id, {
+        id: entry.id,
+        title: entry.title,
+        host: entry.environmentId,
+      });
   }
   return (
     <BotSheet title={gt("Manage members")} onClose={onClose}>
-      {Array.from(memberOptions, ([id, title]) => {
-        const member = room.members.find((value) => value.assistantId === id);
+      {Array.from(memberOptions, ([key, { id, title, host }]) => {
+        const member = room.members.find(
+          (value) => value.assistantId === id && (value.environmentId ?? environmentId) === host,
+        );
         return (
-          <View key={id} className="gap-2 rounded-xl bg-card p-3">
+          <View key={key} className="gap-2 rounded-xl bg-card p-3">
             <View className="flex-row items-center gap-2">
               {avatar(id, 30)}
               <Text className="font-t3-semibold text-foreground">{title}</Text>
@@ -61,10 +67,15 @@ export function DiscussionMembersSheet({
                   editRoom((value) => ({
                     ...value,
                     members: member
-                      ? value.members.filter((current) => current.assistantId !== id)
+                      ? value.members.filter((current) => current !== member)
                       : [
                           ...value.members,
-                          { assistantId: id, threadId: ThreadId.make(uuidv4()), name: title },
+                          {
+                            assistantId: id,
+                            threadId: host === environmentId ? ThreadId.make(uuidv4()) : id,
+                            name: title,
+                            ...(host === environmentId ? {} : { environmentId: host }),
+                          },
                         ],
                     rounds: !member
                       ? value.rounds
@@ -86,14 +97,12 @@ export function DiscussionMembersSheet({
               {member ? (
                 <BotAction
                   label={member.muted ? gt("Unmute member") : gt("Mute member")}
-                  disabled={!canOperate}
+                  disabled={!canOperate || dispatchActive}
                   onPress={() =>
                     editRoom((value) => ({
                       ...value,
                       members: value.members.map((current) =>
-                        current.assistantId === id
-                          ? { ...current, muted: !current.muted }
-                          : current,
+                        current === member ? { ...current, muted: !current.muted } : current,
                       ),
                     }))
                   }

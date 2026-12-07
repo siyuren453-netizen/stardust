@@ -1,3 +1,4 @@
+import { requestBotGroupRuntime } from "@t3tools/shared/custom/group-rooms";
 import { subscribeCustomEvents } from "../../custom/customEventsClient";
 import {
   fetchMobileGroupRooms,
@@ -15,7 +16,7 @@ export type {
   DiscussionRoomRound,
 } from "@t3tools/shared/custom/group-rooms";
 
-import type { CustomServerConnection } from "../../custom/customHttp";
+import { fetchCustomApi, type CustomServerConnection } from "../../custom/customHttp";
 import {
   mobileGroupRoomsSync,
   type GroupRoomsPushResult,
@@ -172,5 +173,27 @@ export function watchDiscussionRooms(
           if (!result.ok && version === snapshot.version) version = undefined;
         });
     },
+  });
+}
+
+export async function postDiscussionAction(
+  connection: CustomServerConnection,
+  roomId: string,
+  action: string,
+  body: Readonly<Record<string, unknown>>,
+  room?: () => Record<string, unknown>,
+) {
+  return requestBotGroupRuntime({
+    action,
+    body,
+    room,
+    send: (body) =>
+      fetchCustomApi({
+        connection,
+        pathname: "/api/custom/group-rooms/" + encodeURIComponent(roomId) + "/" + action,
+        method: "POST",
+        includeJsonContentType: true,
+        body: JSON.stringify(body),
+      }),
   });
 }

@@ -1952,6 +1952,9 @@ function ThreadDetailBody(
                 <ThreadFeed
                   runLabels={runLabels}
                   toolCallVisibility={toolCallVisibility}
+                  expandProcessByDefault={
+                    AsyncResult.isSuccess(preferences) && preferences.value.expandProcessByDefault
+                  }
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
                   detailRef={props.selectedThreadDetailRef}

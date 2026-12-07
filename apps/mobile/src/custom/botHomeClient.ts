@@ -1,11 +1,13 @@
 import type {
   BotAvatar,
+  BotBackgroundRunRecord,
   BotHomeSnapshot,
   BotHomeSummary,
   BotImportPreviewPlan,
   BotImportSource,
   BotItem,
   BotItemComment,
+  BotRunPage,
 } from "@t3tools/shared/custom/orca-bot-types";
 import { subscribeCustomEvents } from "./customEventsClient";
 import {
@@ -79,10 +81,50 @@ export function botHomeClient(connection: CustomServerConnection) {
       content === null ? "DELETE" : "PUT",
       content === null ? undefined : { content },
     );
+  const runs = (id: string, signal?: AbortSignal) =>
+    request<BotRunPage>(homePath(id) + "/runs", "GET", undefined, signal);
 
   return {
     list,
     byThread,
+    triggerRun: async (id: string, trigger: "tidy" | "look_around") =>
+      (
+        await request<{ run: BotBackgroundRunRecord }>(homePath(id) + "/runs", "POST", {
+          action: "trigger",
+          trigger,
+        })
+      ).run,
+    watchRuns: (
+      id: string,
+      receive: (page: BotRunPage) => void,
+      onError: (error: unknown) => void,
+    ) => {
+      let pending: AbortController | undefined;
+      const refresh = () => {
+        pending?.abort();
+        const controller = new AbortController();
+        pending = controller;
+        void runs(id, controller.signal).then(
+          (page) => {
+            if (!controller.signal.aborted) receive(page);
+          },
+          (error: unknown) => {
+            if (!controller.signal.aborted) onError(error);
+          },
+        );
+      };
+      const release = subscribeCustomEvents(connection, "bots", {
+        poll: list,
+        interval: () => 30_000,
+        receive: refresh,
+        onError,
+      });
+      refresh();
+      return () => {
+        release();
+        pending?.abort();
+      };
+    },
     get: async (id: string, signal?: AbortSignal) =>
       (await request<{ bot: BotHomeSnapshot }>(homePath(id), "GET", undefined, signal)).bot,
     save: (id: string, update: HomeUpdate) => saved(homePath(id), "PUT", update),

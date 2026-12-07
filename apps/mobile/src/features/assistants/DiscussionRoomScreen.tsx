@@ -1,3 +1,5 @@
+import { serializeDiscussionRoomToRemoteRecord } from "@t3tools/shared/custom/group-rooms";
+import { DiscussionRuntimePanel } from "./DiscussionRuntimePanel";
 import { DiscussionMembersSheet } from "./DiscussionMembersSheet";
 import { pickBotMascotForSeed, mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
@@ -36,16 +38,17 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createNewTaskDraft, mergeComposerDraftContent } from "../../state/use-composer-drafts";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { buildThreadFeed } from "../../lib/threadActivity";
+import { roomRepliesByEnvironment } from "./DiscussionRoomReplies";
 import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
 import {
   editDiscussionRooms,
   watchDiscussionRooms,
+  postDiscussionAction,
   useDiscussionRooms,
   type DiscussionRoom,
   type DiscussionRoomMember,
@@ -85,39 +88,6 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   return <CreateDiscussionRoom environmentId={environmentId} syncConnection={syncConnection} />;
 }
 
-function discussionRepliesAtom(environmentId: EnvironmentId, threadIds: string) {
-  return Atom.make((get) => {
-    const result = new Map<string, string>();
-    const completed = new Set<string>();
-    for (const raw of JSON.parse(threadIds) as string[]) {
-      const thread = get(
-        environmentThreadDetails.threadAtom({ environmentId, threadId: ThreadId.make(raw) }),
-      );
-      if (!thread) continue;
-      const projection = thread.projection;
-      const runMessages = new Map(projection.runs.map((run) => [run.id, run.userMessageId]));
-      for (const run of projection.runs) {
-        if (run.completedAt && run.userMessageId) completed.add(run.userMessageId);
-      }
-      for (const entry of buildThreadFeed(projection.visibleTurnItems, {
-        attempts: projection.attempts,
-        nodes: projection.nodes,
-      })) {
-        if (entry.type !== "message" || entry.message.role !== "assistant" || !entry.message.runId)
-          continue;
-        const id = runMessages.get(entry.message.runId);
-        if (id && entry.message.text)
-          result.set(id, [result.get(id), entry.message.text].filter(Boolean).join("\n"));
-      }
-    }
-    return { answers: result, completed };
-  });
-}
-
-const roomRepliesByEnvironment = Atom.family((environmentId: EnvironmentId) =>
-  Atom.family((threadIds: string) => discussionRepliesAtom(environmentId, threadIds)),
-);
-
 function Discussion({
   room,
   environmentId,
@@ -155,18 +125,29 @@ function Discussion({
       (rooms) => rooms.map((entry) => (entry.id === room.id ? edit(entry) : entry)),
       { connection: syncConnection },
     );
-  const openThread = (id: ThreadId) => {
+  const openThread = (id: ThreadId, host = environmentId) => {
     setOpenSheet(null);
     Keyboard.dismiss();
-    startOpeningEnvironmentThread(environmentId, id);
-    navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: id }));
+    startOpeningEnvironmentThread(host, id);
+    navigation.dispatch(StackActions.push("Thread", { environmentId: host, threadId: id }));
   };
   const openMember = (member: DiscussionRoomMember) =>
     openThread(
-      known.some((entry) => entry.threadId === member.threadId)
+      (member.environmentId && member.environmentId !== environmentId) ||
+        known.some((entry) => entry.threadId === member.threadId)
         ? member.threadId
         : member.assistantId,
+      member.environmentId ?? environmentId,
     );
+  const openReply = (reply: DiscussionRoomReply) => {
+    const member = room.members.find((m) => m.assistantId === reply.memberId);
+    openThread(
+      reply.threadId ??
+        known.find((m) => m.assistantId === reply.memberId)?.threadId ??
+        reply.memberId,
+      reply.environmentId ?? member?.environmentId ?? environmentId,
+    );
+  };
   const memberName = (reply: DiscussionRoomReply) =>
     reply.memberName ??
     room.members.find((member) => member.assistantId === reply.memberId)?.name ??
@@ -191,7 +172,13 @@ function Discussion({
           };
         }),
       })),
-      members: value.members.map((member) => ({ ...member, threadId: ThreadId.make(uuidv4()) })),
+      members: value.members.map((member) => ({
+        ...member,
+        threadId:
+          member.environmentId && member.environmentId !== environmentId
+            ? member.assistantId
+            : ThreadId.make(uuidv4()),
+      })),
     }));
   };
   const known = room.members.filter((m) =>
@@ -221,13 +208,27 @@ function Discussion({
     const runId = thread?.runtime?.activeRunId;
     return runId ? [{ threadId: member.threadId, runId }] : [];
   });
-  const active = runningMembers.length > 0;
+  const serverRunning = room.runtime?.status === "running";
+  const active = serverRunning || runningMembers.length > 0;
   const canStop = canOperate && (active || busy || ownedRoundId !== null);
   const stopRunningMembers = () => {
     if (!canStop || stopping) return;
     currentRound.current?.abort();
     setOwnedRoundId(null);
     setStopping(true);
+    if (serverRunning && syncConnection) {
+      void postDiscussionAction(syncConnection, room.id, "stop", {})
+        .then((supported) => {
+          if (!supported)
+            return Promise.all(
+              runningMembers.map((entry) => interruptTurn({ environmentId, input: entry })),
+            );
+          return undefined;
+        })
+        .catch((error) => setFailure(String(error)))
+        .finally(() => setStopping(false));
+      return;
+    }
     void Promise.allSettled(
       runningMembers.map((entry) =>
         interruptTurn({
@@ -244,9 +245,17 @@ function Discussion({
       message: gt("This removes the discussion room from this device."),
       confirmText: gt("Delete"),
       destructive: true,
-      onConfirm: () => {
+      onConfirm: async () => {
+        if (serverRunning && syncConnection) {
+          try {
+            await postDiscussionAction(syncConnection, room.id, "stop", {});
+          } catch (error) {
+            setFailure(String(error));
+            return;
+          }
+        }
         currentRound.current?.abort();
-        if (canOperate && runningMembers.length > 0) {
+        if (canOperate && !serverRunning && runningMembers.length > 0) {
           void Promise.allSettled(
             runningMembers.map((entry) =>
               interruptTurn({
@@ -467,7 +476,7 @@ function Discussion({
     });
   };
 
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const question = text.trim();
     if (!question || !canOperate || busy || active || dispatching.current || ownedRoundId) return;
     const mentioned = mentionedDiscussionMembers(question, room.members);
@@ -485,6 +494,34 @@ function Discussion({
       replies: [],
       ...(room.topicId ? { topicId: room.topicId } : {}),
     };
+    if (syncConnection) {
+      dispatching.current = true;
+      setBusy(true);
+      const accepted = await postDiscussionAction(
+        syncConnection,
+        room.id,
+        "dispatch",
+        {
+          message: question,
+          messageId: round.id,
+          roomUpdatedAt: room.updatedAt,
+          maxRounds: 1,
+          autoSummary: false,
+        },
+        () => serializeDiscussionRoomToRemoteRecord(room, environmentId),
+      ).catch((error) => {
+        setFailure(String(error));
+        return null;
+      });
+      dispatching.current = false;
+      setBusy(false);
+      if (accepted === null) return;
+      if (accepted) {
+        setPrompt("");
+        setFailure(null);
+        return;
+      }
+    }
     const controller = new AbortController();
     currentRound.current = controller;
     setOwnedRoundId(round.id);
@@ -693,6 +730,11 @@ function Discussion({
               </Pressable>
             ))}
           </View>
+          <DiscussionRuntimePanel
+            room={room}
+            connection={canOperate ? syncConnection : null}
+            onError={setFailure}
+          />
           {room.rounds.map((round, index) => (
             <View key={round.id} className="gap-3">
               {index > 0 && room.rounds[index - 1]?.topicId !== round.topicId ? (
@@ -711,31 +753,12 @@ function Discussion({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={memberName(reply)}
-                      onPress={() =>
-                        openThread(
-                          reply.threadId ??
-                            room.members.find(
-                              (member) =>
-                                member.assistantId === reply.memberId && known.includes(member),
-                            )?.threadId ??
-                            reply.memberId,
-                        )
-                      }
+                      onPress={() => openReply(reply)}
                     >
                       {avatar(reply.memberId, 28)}
                     </Pressable>
                     <View className="min-w-0 flex-1 gap-1">
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          openThread(
-                            reply.threadId ??
-                              known.find((member) => member.assistantId === reply.memberId)
-                                ?.threadId ??
-                              reply.memberId,
-                          )
-                        }
-                      >
+                      <Pressable accessibilityRole="button" onPress={() => openReply(reply)}>
                         <Text className="font-t3-semibold text-sm text-foreground-secondary">
                           {memberName(reply)}
                         </Text>
