@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   mapRemoteRecordToDiscussionRoom,
   serializeDiscussionRoomToRemoteRecord,
@@ -45,6 +45,47 @@ it("maps web rooms to mobile rounds with preserved bindings and summary", () => 
   expect(mapRemoteRecordToDiscussionRoom(serializeWebGroupRoom(web))?.rounds).toEqual(room.rounds);
   expect(mapRemoteRecordToDiscussionRoom(data)).toEqual({ ...room, title: "Renamed" });
 });
+it("round-trips a muted member, a new topic, and links to replies from earlier topics", () => {
+  const room = mapRemoteRecordToDiscussionRoom(record)!;
+  const original = room.rounds[0]!;
+  const previousThreadId = ThreadId.make("previous-thread");
+  const next = {
+    ...room,
+    topicId: "reset-1",
+    members: room.members.map((member) => ({
+      ...member,
+      muted: true,
+      threadId: ThreadId.make("fresh"),
+    })),
+    rounds: [
+      {
+        ...original,
+        replies: original.replies.map((reply) => ({
+          ...reply,
+          memberName: "A",
+          threadId: previousThreadId,
+        })),
+      },
+      {
+        id: "question-2",
+        prompt: "Second question",
+        createdAt: room.updatedAt!,
+        replies: [],
+        topicId: "reset-1",
+      },
+    ],
+  };
+  const remote = serializeDiscussionRoomToRemoteRecord(next, EnvironmentId.make("env"), record);
+  const web = normalizeWebGroupRoom(remote)!;
+  expect(web.participants[0]?.muted).toBe(true);
+  expect(web.messages.find((message) => message.topicReset)?.id).toBe("reset-1");
+  expect(mapRemoteRecordToDiscussionRoom(serializeWebGroupRoom(web))).toMatchObject({
+    members: next.members,
+    topicId: "reset-1",
+    rounds: next.rounds,
+  });
+});
+
 it("merges newest rooms and honors deletions on either device", () => {
   const room = mapRemoteRecordToDiscussionRoom(record)!;
   const next = { ...room, title: "New", updatedAt: "2026-02-01" };

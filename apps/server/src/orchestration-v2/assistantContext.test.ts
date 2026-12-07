@@ -3,7 +3,26 @@ import * as Effect from "effect/Effect";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { expect, it } from "@effect/vitest";
-import { buildAssistantContext, prepareSpecialistsInjection } from "./assistantContext.ts";
+import {
+  buildAssistantContext,
+  buildBotHomeContext,
+  prepareSpecialistsInjection,
+} from "./assistantContext.ts";
+
+it("includes the bot home and skill names while capping the injected soul and memory", () => {
+  const text = buildBotHomeContext({
+    homeDir: "/state/bots/research",
+    soul: "Research\n" + "x".repeat(10_000) + "trailing soul",
+    memory: Array.from({ length: 204 }, (_, i) => "Fact " + i).join("\n"),
+    skills: Array.from({ length: 52 }, (_, i) => ({ name: "skill-" + i, content: "full skill" })),
+  });
+  expect(text).toContain("/state/bots/research");
+  expect(text).toContain("Research");
+  expect(text).toContain("Fact 199");
+  expect(text).toContain("skill-49");
+  expect(text).not.toMatch(/trailing soul|Fact 200|skill-50|full skill/u);
+  expect(text.length).toBeLessThan(12_000);
+});
 
 it.effect(
   "sends complete specialists on first prompt, registry changes and session recreation",

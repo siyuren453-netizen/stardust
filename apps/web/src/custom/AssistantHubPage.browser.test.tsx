@@ -135,6 +135,11 @@ it("loads older assistant conversations when opening history and keeps a selecte
   );
 
   await using screen = await render(show([assistant]));
+  const full = screen.getByRole("link", { name: "Full conversation" });
+  await expect.element(full).toHaveAttribute("href", "/env-local/writer");
+  await expect
+    .element(screen.getByRole("link", { name: "Bot Home" }))
+    .toHaveAttribute("href", "/env-local/writer#bot-home");
   expect(mountSpy).not.toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
   expect(mockFamilyAtoms.size).toBe(0);
 
@@ -165,6 +170,7 @@ it("loads older assistant conversations when opening history and keeps a selecte
 
   mountSpy.mockClear();
   await screen.rerender(show([assistant, older], older.id));
+  await expect.element(full).toHaveAttribute("href", "/env-local/older");
   expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
 });
 

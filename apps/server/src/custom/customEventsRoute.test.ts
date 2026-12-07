@@ -9,6 +9,7 @@ import * as Auth from "../auth/EnvironmentAuth.ts";
 import * as Events from "./customEventsRoute.ts";
 import * as BodyLimit from "./customJsonBodyLimit.ts";
 import * as Build from "./buildProgressService.ts";
+import * as Bots from "./botHomeService.ts";
 import * as Files from "./fileTransferService.ts";
 import * as LoadQueue from "./heavyLoadQueueService.ts";
 import * as Peers from "./peerThreadDispatchService.ts";
@@ -95,9 +96,19 @@ function setup() {
       };
     },
   });
-  const deps = Layer.mergeAll(auth, files, peers, build, rooms, loadQueue, Metrics.layer).pipe(
-    Layer.provideMerge(NodeServices.layer),
-  );
+  const bots = Layer.mock(Bots.BotHomeService)({
+    subscribe: Effect.succeed(Stream.make({ botId: "example", kind: "memory" as const })),
+  });
+  const deps = Layer.mergeAll(
+    auth,
+    files,
+    peers,
+    build,
+    rooms,
+    loadQueue,
+    bots,
+    Metrics.layer,
+  ).pipe(Layer.provideMerge(NodeServices.layer));
   const app = HttpRouter.toWebHandler(
     Events.layer.pipe(Layer.provide(BodyLimit.layer), HttpRouter.provideRequest(deps)),
     { disableLogger: true },
@@ -135,14 +146,22 @@ it("streams an initial snapshot of every topic, then file and load-queue updates
       return event;
     };
     try {
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 8; i++) {
         const event = await read();
+        if (event.kind === "update") {
+          expect(event).toMatchObject({
+            topic: "bots",
+            payload: { botId: "example", kind: "memory" },
+          });
+          continue;
+        }
         expect(event.kind).toBe("snapshot");
         if (event.topic === "system-metrics") expect(event.payload.history).toEqual([]);
         if (event.topic === "load-queue") expect(event.payload.version).toBe(1);
         seen.add(event.topic);
       }
       expect([...seen].toSorted()).toEqual([
+        "bots",
         "build-progress",
         "file-transfer",
         "group-rooms",

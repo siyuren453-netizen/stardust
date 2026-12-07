@@ -53,6 +53,9 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 vi.mock("./sidebar/WorkbenchInbox", () => ({
   WorkbenchInbox: () => null,
 }));
+vi.mock("../custom/SidebarBotsSection", () => ({
+  SidebarBotsSection: () => null,
+}));
 vi.mock("../custom/SidebarPersonalDeck", () => ({
   SidebarPersonalDeck: () => null,
 }));

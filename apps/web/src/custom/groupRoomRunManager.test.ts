@@ -1481,6 +1481,50 @@ describe("groupRoomRunManager", () => {
     expect(round2Replies).toHaveLength(2);
   });
 
+  it.each([false, true])(
+    "schedules an explicit handoff and ends after a cycle or stop (stop=%s)",
+    async (stop) => {
+      const harness = createHarness();
+      const room = createTwoMemberRoom(1);
+      const run = harness.manager.startRoomRun({
+        room,
+        project: makeProject(),
+        userMessage: "@claude 请先看这个问题",
+        targetParticipants: room.participants.slice(0, 1),
+        autoSummary: false,
+        locale: "zh-CN",
+      });
+
+      const finishTurn = async (index: number, assistantText: string) => {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.startedTurns).toHaveLength(index + 1);
+        const turn = harness.startedTurns[index]!;
+        harness.emitProjection(
+          turn.input.threadId,
+          makeProjection({
+            threadId: turn.input.threadId,
+            runId: `handoff-${index}`,
+            userMessageId: turn.input.message.messageId,
+            status: "completed",
+            assistantText,
+          }),
+          false,
+        );
+      };
+
+      await finishTurn(0, "@codex 请继续检查。");
+      if (stop) {
+        await harness.manager.stopRoom(room.id);
+      } else {
+        await finishTurn(1, "@claude 请继续检查。");
+      }
+      await run;
+      expect(harness.startedTurns.map(({ input }) => input.modelSelection.model)).toEqual(
+        stop ? ["claude-opus-4-6"] : ["claude-opus-4-6", "gpt-5-codex"],
+      );
+    },
+  );
+
   it("runs scout first on round 1 when scoutFirst is enabled and shares its summary with peers", async () => {
     const harness = createHarness();
     const room = createTwoMemberRoom(1);

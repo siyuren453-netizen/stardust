@@ -1,3 +1,4 @@
+import { sliceCurrentDiscussionMessages } from "./groupRoomRoundScheduler";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -344,6 +345,56 @@ describe("orchestratorRooms", () => {
 
       expect(deleteGroupRoom(room!.id)).toBe(true);
       expect(getGroupRoomsSnapshot().activeRoomId).toBe(second!.id);
+    });
+
+    it("starts a fresh topic without losing earlier messages, threads, or Bot bindings", () => {
+      const room = createGroupRoom({ name: "Group", projectKey: "host:project" })!;
+      const participant = addGroupRoomParticipant(room.id, {
+        name: "Bot",
+        providerInstanceId: "provider",
+        model: "model",
+        assistantThreadId: "assistant",
+        botId: "bot",
+        botAvatar: "mascot:A1",
+      })!;
+      bindGroupRoomParticipantThread(room.id, participant.id, {
+        environmentId: "host",
+        threadId: "old",
+      });
+      appendGroupRoomMessage(room.id, {
+        role: "user",
+        authorName: "User",
+        text: "Old topic",
+        round: 0,
+        status: "done",
+      });
+      appendGroupRoomMessage(room.id, {
+        role: "assistant",
+        text: "Old reply",
+        authorName: "Bot",
+        status: "done",
+        round: 1,
+        participantId: participant.id,
+        threadRef: { environmentId: "host", threadId: "old" },
+      });
+      appendGroupRoomMessage(room.id, {
+        role: "system",
+        authorName: "Group",
+        text: "New topic",
+        round: 0,
+        status: "done",
+        topicReset: true,
+      });
+      reloadOrchestratorRoomsFromStorage();
+      const saved = getGroupRoomsSnapshot().rooms[0]!;
+      expect(sliceCurrentDiscussionMessages(saved.messages)).toEqual({ topic: "", messages: [] });
+      expect(saved.participants[0]).toMatchObject({
+        assistantThreadId: "assistant",
+        botId: "bot",
+        botAvatar: "mascot:A1",
+      });
+      expect(saved.participants[0]?.threadRef).toBeUndefined();
+      expect(saved.messages[1]?.threadRef?.threadId).toBe("old");
     });
 
     it("stops running members after a room is restored from storage", async () => {

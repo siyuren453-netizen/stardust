@@ -47,6 +47,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as BotHome from "../custom/botHomeService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -2458,9 +2459,29 @@ effectIt.effect(
         ],
         sideChat: { contextRun: "delivered" },
       });
-      yield* fresh.start;
+      const botHomes = Layer.mock(BotHome.BotHomeService)({
+        contextByThread: (threadId, assistant) => {
+          expect(threadId).toBe(assistantId);
+          expect(assistant?.name).toBe("Literature desk");
+          return Effect.succeed({
+            homeDir: "/state/bots/literature",
+            soul: "Focus on peer-reviewed work.",
+            memory: "Use the standing bibliography.",
+            skills: [{ name: "paper-review" }],
+          });
+        },
+      });
+      yield* fresh.start.pipe(Effect.provide(botHomes));
       expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("Literature desk");
       expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("Quote the primary study.");
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("/state/bots/literature");
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain(
+        "Focus on peer-reviewed work.",
+      );
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain(
+        "Use the standing bibliography.",
+      );
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("paper-review");
       const butler = makeLocalCommandHarness({
         text: "Ask the research desk to find the report",
         assistantProfile: { kind: "butler", role: "Coordinator", instructions: "" },

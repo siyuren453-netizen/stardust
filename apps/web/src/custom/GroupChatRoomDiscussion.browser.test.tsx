@@ -164,8 +164,8 @@ it("keeps underlying threads intact by default when deleting a room and links si
     // Underlying thread delete command must NOT have been dispatched.
     expect(fixtures.runAtomCommand).not.toHaveBeenCalled();
 
-    // Clicking New room in sidebar creates a room and automatically opens the participants panel in main page.
-    await screen.getByRole("button", { name: "New room" }).first().click();
+    // Clicking New group in sidebar creates a room and automatically opens the participants panel in main page.
+    await screen.getByRole("button", { name: "New group" }).first().click();
     await expect.element(screen.getByRole("region", { name: "Members" })).toBeVisible();
   } finally {
     for (const r of getGroupRoomsSnapshot().rooms) {
