@@ -108,6 +108,7 @@ const CUSTOM_API_ZH_CN = {
   Expired: "已到期",
   "Third-party API balances": "第三方接口余额",
   "Could not query balance.": "查询余额失败。",
+  "Balance query timed out. Try again later.": "查询超时，请稍后重试。",
   "Unexpected balance response from server.": "服务端返回的余额数据格式异常。",
   "This connection does not have permission to check balance.": "当前连接没有查询余额的权限。",
   "5H": "5 小时",

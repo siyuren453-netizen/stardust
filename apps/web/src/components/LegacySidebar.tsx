@@ -11,7 +11,7 @@ import {
 } from "./shell/ThreadListPresentation";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { summarizeThreadSubagents, type ThreadSubagentSummary } from "./shell/threadSubagentCounts";
-import { TaskBoardDot } from "./TaskBoardPanel";
+import { TaskBoardDot } from "./TaskBoardIndicators";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { hasUnseenCompletion } from "./Sidebar.logic";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -490,6 +490,7 @@ interface SidebarThreadRowProps {
   subtaskControl?: React.ReactNode;
   indent?: number;
   projectCwd: string | null;
+  showProjectName?: boolean;
   thread: SidebarThreadSummary;
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
@@ -566,7 +567,16 @@ const ThreadProviderEntriesContext = createContext<ReadonlyMap<
   string,
   ReadonlyMap<string, ThreadListProviderEntry>
 > | null>(null);
+const ThreadProjectNameContext = createContext<ReadonlyMap<string, string> | null>(null);
 const MORE_PROJECTS_EXPANSION_KEY = "project-first:more";
+
+function workspaceBasename(workspacePath: string | null): string | null {
+  if (!workspacePath) return null;
+  const trimmed = workspacePath.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return null;
+  const segments = trimmed.split(/[\\/]/).filter(Boolean);
+  return segments.at(-1) ?? null;
+}
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const uiText = useUiText();
   const {
@@ -609,6 +619,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const subagentSummary = useContext(ThreadSubagentSummaryContext)?.get(threadKey) ?? null;
   const movedTo = useThreadPlacementStore((state) => state.placements[threadKey]);
   const originalWorkspace = useThreadMove().workspacePath(threadKey);
+  const realProjectName =
+    useContext(ThreadProjectNameContext)?.get(`${thread.environmentId}:${thread.projectId}`) ??
+    null;
+  const movedOriginLabel =
+    realProjectName ?? workspaceBasename(originalWorkspace) ?? uiText("Original folder");
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const revealActiveRow = useContext(RevealActiveRowContext);
   const fileDropHandlers = (() =>
@@ -1042,6 +1057,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         </div>
         <div className="shell-thread-detail">
           <div className="shell-thread-detail-main">
+            {props.showProjectName && realProjectName ? (
+              <>
+                <span
+                  data-sidebar-project-name=""
+                  className="min-w-0 max-w-[55%] shrink truncate text-2xs text-muted-foreground"
+                >
+                  {realProjectName}
+                </span>
+                <span aria-hidden className="shrink-0 text-2xs text-muted-foreground/60">
+                  ·
+                </span>
+              </>
+            ) : null}
             <ThreadStatusLine
               thread={thread}
               status={rowStatus}
@@ -1120,16 +1148,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </TooltipPopup>
               </Tooltip>
             )}
-            {movedTo && (
+            {movedTo && !(props.showProjectName && realProjectName) && (
               <Tooltip>
                 <TooltipTrigger
-                  render={<span className="shrink-0 text-3xs text-sidebar-muted-foreground" />}
+                  render={
+                    <span
+                      data-moved-origin-project=""
+                      className="max-w-24 shrink-0 truncate text-2xs text-sidebar-muted-foreground"
+                    />
+                  }
                 >
-                  {uiText("Original folder")}
+                  {movedOriginLabel}
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {uiText("Working directory:")}
-                  {originalWorkspace ?? uiText("Original project folder")}
+                  {originalWorkspace ?? movedOriginLabel}
                   {uiText("(Sidebar categories leave the working directory as is.)")}
                 </TooltipPopup>
               </Tooltip>
@@ -1439,6 +1472,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
             <SidebarThreadRow
               key={threadKey}
               projectCwd={projectCwd}
+              showProjectName={isCategoryProjectKey(projectKey)}
               thread={thread}
               indent={depth}
               subtaskControl={
@@ -4623,6 +4657,30 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     : projectSections
       ? [...projectSections.pinned, ...projectSections.recent, ...projectSections.more]
       : providerSortedProjects;
+  const projectDisplayNameByScopedId = (() => {
+    const map = new Map<string, string>();
+    for (const project of projects) {
+      const title = stardustDisplayText(project.title).trim();
+      if (title) map.set(`${project.environmentId}:${project.id}`, title);
+    }
+    for (const snapshot of sidebarProjects) {
+      const displayName = stardustDisplayText(snapshot.displayName).trim();
+      if (!displayName) continue;
+      const distinctTitles = new Set(
+        snapshot.memberProjects
+          .map((member) => stardustDisplayText(member.title).trim())
+          .filter(Boolean),
+      );
+      for (const member of snapshot.memberProjects) {
+        const memberTitle = stardustDisplayText(member.title).trim();
+        map.set(
+          `${member.environmentId}:${member.id}`,
+          distinctTitles.size > 1 && memberTitle ? memberTitle : displayName,
+        );
+      }
+    }
+    return map;
+  })();
   const threadProviderLabels = new Map(
     sidebarThreads.map((thread) => {
       const instanceId = thread.modelSelection.instanceId;
@@ -5101,85 +5159,89 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
           threads={sidebarThreads}
           revealProject={expandThreadListForProject}
         >
-          <ThreadProviderLabelContext.Provider value={threadProviderLabels}>
-            <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
-              <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
-                <SidebarProjectsContent
-                  threadCount={activeFilteredThreads.filter((thread) => !thread.archivedAt).length}
-                  attachInteraction={categoryOrder.attachInteraction}
-                  workbenchInbox={
-                    <WorkbenchInbox
-                      threads={sidebarThreads}
-                      projects={allProviderSortedProjects}
-                      activeKey={routeThreadKey}
-                      navigate={navigateFromOverview}
-                      collapsibleActiveWork
-                    />
-                  }
-                  openArchivedHistory={openArchivedHistory}
-                  showArm64IntelBuildWarning={showArm64IntelBuildWarning}
-                  arm64IntelBuildWarningDescription={arm64IntelBuildWarningDescription}
-                  desktopUpdateButtonAction={desktopUpdateButtonAction}
-                  desktopUpdateButtonDisabled={desktopUpdateButtonDisabled}
-                  desktopUpdateActionPending={desktopUpdateActionPending}
-                  handleDesktopUpdateButtonClick={handleDesktopUpdateButtonClick}
-                  projectSortOrder={sidebarProjectSortOrder}
-                  threadSortOrder={sidebarThreadSortOrder}
-                  threadPreviewCount={sidebarThreadPreviewCount}
-                  updateSettings={updateSettings}
-                  openAddProject={openAddProjectCommandPalette}
-                  isManualProjectSorting={isManualProjectSorting}
-                  projectDnDSensors={projectDnDSensors}
-                  projectCollisionDetection={projectCollisionDetection}
-                  handleProjectDragStart={handleProjectDragStart}
-                  handleProjectDragEnd={handleProjectDragEnd}
-                  handleProjectDragCancel={handleProjectDragCancel}
-                  handleNewThread={handleNewThread}
-                  archiveThread={archiveThread}
-                  deleteThread={deleteThread}
-                  markThreadUnread={markThreadUnread}
-                  sortedProjects={sortedProjects}
-                  projectSections={projectSections}
-                  categorySections={categorySections}
-                  emptyCategories={emptyCategories}
-                  categorySuggestions={categorySuggestions}
-                  sidebarGrouping={sidebarGrouping}
-                  onSidebarGroupingChange={(grouping) => {
-                    if (grouping === "category" && categorySettings.preset === "project") {
-                      void updateClientSettings({
-                        sidebarCategories: { ...categorySettings, preset: "general" },
-                      });
+          <ThreadProjectNameContext.Provider value={projectDisplayNameByScopedId}>
+            <ThreadProviderLabelContext.Provider value={threadProviderLabels}>
+              <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
+                <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
+                  <SidebarProjectsContent
+                    threadCount={
+                      activeFilteredThreads.filter((thread) => !thread.archivedAt).length
                     }
-                    setSidebarGrouping(grouping);
-                  }}
-                  expandedThreadListsByProject={expandedThreadListsByProject}
-                  routeThreadKey={routeThreadKey}
-                  openPullRequestsInRightPanel={routeThreadRef !== null}
-                  newThreadShortcutLabel={newThreadShortcutLabel}
-                  threadJumpLabelByKey={visibleThreadJumpLabelByKey}
-                  attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
-                  expandThreadListForProject={expandThreadListForProject}
-                  collapseThreadListForProject={collapseThreadListForProject}
-                  dragInProgressRef={dragInProgressRef}
-                  suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
-                  suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
-                  attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
-                  projectsLength={projects.length}
-                  sidebarProjects={sidebarProjects}
-                  threadsByProjectKey={threadsByProjectKey}
-                  activeProjectKey={activeProjectKey}
-                  navigateToThread={navigateToThread}
-                  handleLocateProject={handleLocateProject}
-                  activeOnlyFilter={activeOnlyFilter}
-                  activeOnlyEmpty={
-                    activeOnlyFilter &&
-                    (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
-                  }
-                  isMobile={isMobile}
-                />
-              </ThreadSubagentSummaryContext.Provider>
-            </ThreadProviderEntriesContext.Provider>
-          </ThreadProviderLabelContext.Provider>
+                    attachInteraction={categoryOrder.attachInteraction}
+                    workbenchInbox={
+                      <WorkbenchInbox
+                        threads={sidebarThreads}
+                        projects={allProviderSortedProjects}
+                        activeKey={routeThreadKey}
+                        navigate={navigateFromOverview}
+                        collapsibleActiveWork
+                      />
+                    }
+                    openArchivedHistory={openArchivedHistory}
+                    showArm64IntelBuildWarning={showArm64IntelBuildWarning}
+                    arm64IntelBuildWarningDescription={arm64IntelBuildWarningDescription}
+                    desktopUpdateButtonAction={desktopUpdateButtonAction}
+                    desktopUpdateButtonDisabled={desktopUpdateButtonDisabled}
+                    desktopUpdateActionPending={desktopUpdateActionPending}
+                    handleDesktopUpdateButtonClick={handleDesktopUpdateButtonClick}
+                    projectSortOrder={sidebarProjectSortOrder}
+                    threadSortOrder={sidebarThreadSortOrder}
+                    threadPreviewCount={sidebarThreadPreviewCount}
+                    updateSettings={updateSettings}
+                    openAddProject={openAddProjectCommandPalette}
+                    isManualProjectSorting={isManualProjectSorting}
+                    projectDnDSensors={projectDnDSensors}
+                    projectCollisionDetection={projectCollisionDetection}
+                    handleProjectDragStart={handleProjectDragStart}
+                    handleProjectDragEnd={handleProjectDragEnd}
+                    handleProjectDragCancel={handleProjectDragCancel}
+                    handleNewThread={handleNewThread}
+                    archiveThread={archiveThread}
+                    deleteThread={deleteThread}
+                    markThreadUnread={markThreadUnread}
+                    sortedProjects={sortedProjects}
+                    projectSections={projectSections}
+                    categorySections={categorySections}
+                    emptyCategories={emptyCategories}
+                    categorySuggestions={categorySuggestions}
+                    sidebarGrouping={sidebarGrouping}
+                    onSidebarGroupingChange={(grouping) => {
+                      if (grouping === "category" && categorySettings.preset === "project") {
+                        void updateClientSettings({
+                          sidebarCategories: { ...categorySettings, preset: "general" },
+                        });
+                      }
+                      setSidebarGrouping(grouping);
+                    }}
+                    expandedThreadListsByProject={expandedThreadListsByProject}
+                    routeThreadKey={routeThreadKey}
+                    openPullRequestsInRightPanel={routeThreadRef !== null}
+                    newThreadShortcutLabel={newThreadShortcutLabel}
+                    threadJumpLabelByKey={visibleThreadJumpLabelByKey}
+                    attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
+                    expandThreadListForProject={expandThreadListForProject}
+                    collapseThreadListForProject={collapseThreadListForProject}
+                    dragInProgressRef={dragInProgressRef}
+                    suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
+                    suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
+                    attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
+                    projectsLength={projects.length}
+                    sidebarProjects={sidebarProjects}
+                    threadsByProjectKey={threadsByProjectKey}
+                    activeProjectKey={activeProjectKey}
+                    navigateToThread={navigateToThread}
+                    handleLocateProject={handleLocateProject}
+                    activeOnlyFilter={activeOnlyFilter}
+                    activeOnlyEmpty={
+                      activeOnlyFilter &&
+                      (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
+                    }
+                    isMobile={isMobile}
+                  />
+                </ThreadSubagentSummaryContext.Provider>
+              </ThreadProviderEntriesContext.Provider>
+            </ThreadProviderLabelContext.Provider>
+          </ThreadProjectNameContext.Provider>
         </ThreadMoveProvider>
       </SidebarSubtasksContext.Provider>
       <ThreadCategoryPickerDialog />

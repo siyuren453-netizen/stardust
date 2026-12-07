@@ -27,6 +27,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../../state/session"
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createNewTaskDraft, mergeComposerDraftContent } from "../../state/use-composer-drafts";
+import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
 import { buildThreadFeed } from "../../lib/threadActivity";
 import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
@@ -75,7 +76,7 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
       <Discussion key={room.id} room={room} environmentId={environmentId} />
     ) : (
       <SettingsScreen title={gt("Group chat")}>
-        <Text>{gt("Unavailable")}</Text>
+        <Text className="p-4 text-foreground-muted">{gt("Unavailable")}</Text>
       </SettingsScreen>
     );
   }
@@ -100,7 +101,7 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
           {assistants.length === 0 ? (
             <Text className="px-4 py-3 text-foreground-muted">{gt("Add an assistant first")}</Text>
           ) : (
-            assistants.map((t) => (
+            assistants.map((t, index) => (
               <Pressable
                 key={t.id}
                 accessibilityRole="checkbox"
@@ -112,7 +113,10 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
                       : [...members, t.id],
                   )
                 }
-                className="flex-row items-center border-b border-border px-4 py-3"
+                className={cn(
+                  "min-h-12 flex-row items-center px-4 py-3 active:opacity-75",
+                  index < assistants.length - 1 && "border-b border-border",
+                )}
               >
                 <Text className="flex-1 text-foreground">{t.title}</Text>
                 <Text className="text-primary-text">{members.includes(t.id) ? "✓" : "○"}</Text>
@@ -527,7 +531,7 @@ function Discussion({
                 return (
                   <View key={reply.messageId} className="flex-row items-start gap-2.5">
                     {avatar(reply.memberId, 28)}
-                    <View className="flex-1 gap-1">
+                    <View className="min-w-0 flex-1 gap-1">
                       <Text className="font-t3-semibold text-sm text-foreground-secondary">
                         {room.members.find((m) => m.assistantId === reply.memberId)?.name}
                       </Text>
@@ -627,7 +631,10 @@ function Discussion({
                 accessibilityRole="button"
                 disabled={stopping}
                 onPress={stopRunningMembers}
-                className="active:opacity-70 disabled:opacity-50"
+                className={cn(
+                  "min-h-[36px] justify-center rounded-full px-3 active:opacity-70",
+                  stopping && "opacity-45",
+                )}
               >
                 <Text className="font-t3-semibold text-sm text-danger-foreground">
                   {stopping ? gt("Stopping…") : gt("Stop running members")}
@@ -635,19 +642,45 @@ function Discussion({
               </Pressable>
             ) : last ? (
               <Pressable
+                accessibilityRole="button"
                 disabled={!canOperate || busy || active}
                 onPress={() => void send(last.prompt)}
+                className={cn(
+                  "min-h-[36px] justify-center rounded-full px-3 active:opacity-70",
+                  (!canOperate || busy || active) && "opacity-40",
+                )}
               >
-                <Text className="text-sm text-primary-text">{gt("Another round")}</Text>
+                <Text
+                  className={cn(
+                    "font-t3-medium text-sm",
+                    !canOperate || busy || active ? "text-foreground-muted" : "text-primary-text",
+                  )}
+                >
+                  {gt("Another round")}
+                </Text>
               </Pressable>
             ) : (
               <View />
             )}
             <Pressable
+              accessibilityRole="button"
               disabled={!prompt.trim() || !canOperate || busy || active}
               onPress={() => void send(prompt)}
+              className={cn(
+                "min-h-[36px] justify-center rounded-full px-3 active:opacity-70",
+                (!prompt.trim() || !canOperate || busy || active) && "opacity-40",
+              )}
             >
-              <Text className="font-t3-semibold text-primary-text">{gt("Send")}</Text>
+              <Text
+                className={cn(
+                  "font-t3-semibold text-sm",
+                  !prompt.trim() || !canOperate || busy || active
+                    ? "text-foreground-muted"
+                    : "text-primary-text",
+                )}
+              >
+                {gt("Send")}
+              </Text>
             </Pressable>
           </View>
         </View>

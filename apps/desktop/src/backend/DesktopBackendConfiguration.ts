@@ -931,29 +931,46 @@ export const make = Effect.gen(function* () {
   });
 
   const buildWindowsPrimaryConfig = Effect.gen(function* () {
-    const shared = yield* sharedInputs;
-    const resourceMonitorPath = yield* resolveResourceMonitorPath().pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+    const [
+      shared,
+      resourceMonitorPath,
+      cliPath,
+      shellEnvironmentPrepared,
+      proxyEnv,
+      desktopAppUpdate,
+    ] = yield* Effect.all(
+      [
+        sharedInputs,
+        resolveResourceMonitorPath().pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+        ),
+        DesktopCliShim.install.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+        ),
+        // Providers with instance overrides capture their environment when the backend starts.
+        // The local backend receives the refreshed environment over its telemetry descriptor.
+        shellEnvironment.installIntoProcess.pipe(
+          Effect.flatMap((installedFromCache) =>
+            installedFromCache ? Effect.succeed(true) : shellEnvironment.awaitDiscovery,
+          ),
+        ),
+        // Re-read on each restart so a proxy switched on after launch reaches the next backend.
+        Option.isSome(systemProxy)
+          ? systemProxy.value.backendEnvPatch
+          : Effect.succeed<Record<string, string>>({}),
+        Ref.get(desktopState.canInstallUpdates),
+      ],
+      { concurrency: "unbounded" },
     );
-    const cliPath = yield* DesktopCliShim.install.pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
-    // Providers with instance overrides capture their environment when the backend starts.
-    // The local backend receives the refreshed environment over its telemetry descriptor.
-    const shellEnvironmentPrepared =
-      (environment.platform === "win32" && (yield* shellEnvironment.installIntoProcess)) ||
-      (yield* shellEnvironment.awaitDiscovery);
-    // Re-read on each restart so a proxy switched on after launch reaches the next backend.
-    const proxyEnv = Option.isSome(systemProxy) ? yield* systemProxy.value.backendEnvPatch : {};
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
       cliPath,
       shellEnvironmentPrepared,
       proxyEnv,
-      desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
+      desktopAppUpdate,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopServerExposure.DesktopServerExposure, serverExposure),

@@ -477,7 +477,8 @@ export function PixelPetStage({
   ...props
 }: PixelPetStageContentProps & { readonly overlayHost: HTMLElement | null }) {
   const canShowPet = useMediaQuery("sm");
-  return overlayHost && canShowPet
+  const preferences = usePetPreferences();
+  return overlayHost && canShowPet && preferences.mode !== "off"
     ? createPortal(<PixelPetStageContent {...props} />, overlayHost)
     : null;
 }
@@ -544,6 +545,7 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the imperative canvas controller lifecycle and disposes timers on unmount
   useEffect(() => {
+    if (isOff) return;
     const controller = new PixelPetStageController(setBubble, setHitboxLayers);
     controller.setCanvas(canvasNodeRef.current);
     for (const petId of ALL_PET_IDS) {
@@ -586,17 +588,14 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
       for (const type of ACTIVITY_EVENTS) {
         window.removeEventListener(type, handleUserInteraction, true);
       }
-      const activeGesture = gestureRef.current;
-      if (activeGesture?.longPressTimer != null) {
-        window.clearTimeout(activeGesture.longPressTimer);
+      if (gestureRef.current?.longPressTimer != null) {
+        window.clearTimeout(gestureRef.current.longPressTimer);
       }
       gestureRef.current = null;
       controller.dispose();
-      if (controllerRef.current === controller) {
-        controllerRef.current = null;
-      }
+      if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, []);
+  }, [isOff]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes session, model, preference, and width inputs into the imperative canvas controller
   useEffect(() => {

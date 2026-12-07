@@ -89,6 +89,7 @@ describe("queryCustomApiBalance", () => {
       "/api/custom/custom-api-balance",
       expect.objectContaining({
         method: "POST",
+        timeoutMs: 30_000,
         body: JSON.stringify({ instanceId }),
       }),
     );
@@ -231,6 +232,14 @@ describe("queryCustomApiBalance", () => {
     expect(await queryCustomApiBalance({ environmentId, instanceId, t: (key) => key })).toEqual({
       ok: false,
       error: "Connection unavailable. Reconnect and try again.",
+    });
+
+    vi.mocked(fetchWebCustomApi).mockRejectedValueOnce(
+      Object.assign(new Error("Request timed out"), { timedOut: true, aborted: true }),
+    );
+    expect(await queryCustomApiBalance({ environmentId, instanceId, t: (key) => key })).toEqual({
+      ok: false,
+      error: "Balance query timed out. Try again later.",
     });
 
     vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(

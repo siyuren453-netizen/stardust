@@ -28,6 +28,7 @@ import {
   enqueueWebHostUploads,
   startWebHostDownload,
 } from "./webFileTransferManager";
+import { shouldSkipHostFsSearchEntry } from "./webFileTransferHelpers";
 import { type TransferToast } from "./FileTransferRows";
 import {
   readNowMs,
@@ -365,7 +366,11 @@ export function useFileTransferHostData({
         setHostPath(result.data.path);
         setHostParentPath(result.data.parentPath);
         setHostBreadcrumbs(result.data.breadcrumbs);
-        const entries = result.data.entries.filter(showHostEntry);
+        const entries = result.data.entries.filter(
+          (entry) =>
+            showHostEntry(entry) &&
+            (trimmedQuery.length === 0 || !shouldSkipHostFsSearchEntry(entry)),
+        );
         setHostEntries((previous) => {
           if (!cursor) return entries;
           const paths = new Set(previous.map((entry) => entry.path));

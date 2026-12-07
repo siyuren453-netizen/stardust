@@ -1,5 +1,6 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useRouter } from "@tanstack/react-router";
 import {
   CheckIcon,
@@ -31,7 +32,7 @@ import {
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
 import { cn } from "../lib/utils";
-import { useQuietThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useErgonomicsText } from "./i18n/ergonomicsText";
 import {
@@ -122,6 +123,7 @@ export function WorkspaceSpaceSegmentedBar() {
 
 interface ChatSpaceThreadRowProps {
   readonly thread: EnvironmentThreadShell;
+  readonly projectTitle?: string | null;
   readonly active: boolean;
   readonly folders: readonly ChatSpaceFolder[];
   readonly currentFolderId: string | null;
@@ -130,6 +132,7 @@ interface ChatSpaceThreadRowProps {
 
 function ChatSpaceThreadRow({
   thread,
+  projectTitle,
   active,
   folders,
   currentFolderId,
@@ -146,7 +149,7 @@ function ChatSpaceThreadRow({
         aria-current={active ? "page" : undefined}
         onClick={() => onOpen(thread)}
         className={cn(
-          "flex h-7.5 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex min-h-7.5 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "bg-(--glimmer-pick) font-medium text-sidebar-foreground shadow-glimmer-pick"
             : "text-(--glimmer-t2) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
@@ -156,7 +159,17 @@ function ChatSpaceThreadRow({
           aria-hidden="true"
           className="size-3.5 shrink-0 text-sidebar-muted-foreground"
         />
-        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="min-w-0 truncate">{title}</span>
+          {projectTitle ? (
+            <span
+              data-chat-space-project=""
+              className="min-w-0 truncate text-2xs leading-3.5 font-normal text-sidebar-muted-foreground"
+            >
+              {projectTitle}
+            </span>
+          ) : null}
+        </span>
       </button>
 
       <Menu>
@@ -222,6 +235,13 @@ export function WorkspaceChatSpaceView({
   const { locale, t } = useErgonomicsText();
   const spaces = useWorkspaceSpaces();
   const threads = useQuietThreadShells();
+  const projects = useProjects();
+  const projectTitleByKey = new Map(
+    projects.map((project) => {
+      const display = stardustDisplayText(project.title).trim();
+      return [`${project.environmentId}:${project.id}`, display] as const;
+    }),
+  );
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -531,6 +551,10 @@ export function WorkspaceChatSpaceView({
                         <ChatSpaceThreadRow
                           key={key}
                           thread={thread}
+                          projectTitle={
+                            projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ||
+                            null
+                          }
                           active={key === activeThreadKey}
                           folders={spaces.folders}
                           currentFolderId={folder.id}
@@ -574,6 +598,9 @@ export function WorkspaceChatSpaceView({
                     <ChatSpaceThreadRow
                       key={key}
                       thread={thread}
+                      projectTitle={
+                        projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) || null
+                      }
                       active={key === activeThreadKey}
                       folders={spaces.folders}
                       currentFolderId={null}

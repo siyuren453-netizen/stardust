@@ -31,7 +31,7 @@ html:root[data-theme-id="stardust"] {
   --glimmer-accent: #0071e3;
   --glimmer-accent-fg: #ffffff;
   --glimmer-accent-soft: rgba(0, 113, 227, 0.095);
-  --glimmer-accent-ring: rgba(0, 113, 227, 0.24);
+  --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 24%, transparent);
   --glimmer-ok: #12945b;
   --glimmer-ok-text: #0d7a4a;
   --glimmer-ok-soft: rgba(18, 148, 91, 0.1);
@@ -40,9 +40,9 @@ html:root[data-theme-id="stardust"] {
   --glimmer-del: #b91c1c;
   --glimmer-del-soft: rgba(185, 28, 28, 0.09);
   --glimmer-track: rgba(15, 23, 36, 0.12);
-  --glimmer-lamp: #0071e3;
-  --glimmer-lamp-ring: rgba(0, 113, 227, 0.24);
-  --glimmer-lamp-glow: rgba(0, 113, 227, 0.24);
+  --glimmer-lamp: var(--glimmer-accent);
+  --glimmer-lamp-ring: var(--glimmer-accent-ring);
+  --glimmer-lamp-glow: var(--glimmer-accent-ring);
   --glimmer-lamp-text: #0066cc;
   --glimmer-inv: #181d26;
   --glimmer-inv-ink: #ffffff;
@@ -68,6 +68,7 @@ html:root[data-theme-id="stardust"] {
   --fable-inv-ink2: var(--glimmer-inv-ink2);
   --fable-inv-tint: var(--glimmer-inv-tint);
   --fable-inv-tint-hover: rgba(255, 255, 255, 0.2);
+  --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 62%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
   --fable-composer-shadow:
     0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(0, 113, 227, 0),
@@ -147,7 +148,7 @@ html:root[data-theme-id="stardust"].dark {
   --glimmer-accent: #3b9eff;
   --glimmer-accent-fg: #08111f;
   --glimmer-accent-soft: rgba(59, 158, 255, 0.14);
-  --glimmer-accent-ring: rgba(59, 158, 255, 0.28);
+  --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 28%, transparent);
   --glimmer-ok: #32d583;
   --glimmer-ok-text: #32d583;
   --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
@@ -156,9 +157,9 @@ html:root[data-theme-id="stardust"].dark {
   --glimmer-del: #f97066;
   --glimmer-del-soft: rgba(249, 112, 102, 0.12);
   --glimmer-track: rgba(255, 255, 255, 0.12);
-  --glimmer-lamp: #3b9eff;
-  --glimmer-lamp-ring: rgba(59, 158, 255, 0.28);
-  --glimmer-lamp-glow: rgba(59, 158, 255, 0.28);
+  --glimmer-lamp: var(--glimmer-accent);
+  --glimmer-lamp-ring: var(--glimmer-accent-ring);
+  --glimmer-lamp-glow: var(--glimmer-accent-ring);
   --glimmer-lamp-text: #3b9eff;
   --glimmer-inv: #f3f5f8;
   --glimmer-inv-ink: #0a0b0d;
@@ -184,6 +185,7 @@ html:root[data-theme-id="stardust"].dark {
   --fable-inv-ink2: var(--glimmer-inv-ink2);
   --fable-inv-tint: var(--glimmer-inv-tint);
   --fable-inv-tint-hover: rgba(12, 13, 16, 0.14);
+  --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 68%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
   --fable-composer-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.13),

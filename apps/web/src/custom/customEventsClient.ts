@@ -91,6 +91,10 @@ async function consumeLegacy(input: Subscription, environmentId: EnvironmentId |
   return response.status;
 }
 
+function isTransientStreamStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
 const legacyHosts = new Set<EnvironmentId | null>();
 const hosts = new Map<EnvironmentId | null, ReturnType<typeof createHost>>();
 
@@ -138,7 +142,7 @@ function createHost(environmentId: EnvironmentId | null) {
       if (signal.aborted || !response.ok || !response.body) {
         void response.body?.cancel().catch(() => undefined);
         if (signal.aborted) return;
-        if (response.status >= 400) {
+        if (response.status >= 400 && !isTransientStreamStatus(response.status)) {
           const legacy = response.status === 404 || response.status === 405;
           if (legacy) legacyHosts.add(environmentId);
           for (const listener of listeners) listener.finish(legacy ? "legacy" : response.status);

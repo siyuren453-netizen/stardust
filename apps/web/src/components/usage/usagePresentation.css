@@ -1,12 +1,12 @@
 :root {
-  --usage-codex: #2563eb;
+  --usage-codex: var(--primary);
   --usage-claude: #b45309;
   --usage-grok: #475569;
   --usage-antigravity: #0f766e;
   --usage-other: #6d28d9;
 
   @variant dark {
-    --usage-codex: #60a5fa;
+    --usage-codex: var(--primary);
     --usage-claude: #f59e0b;
     --usage-grok: #cbd5e1;
     --usage-antigravity: #2dd4bf;
@@ -2018,14 +2018,14 @@ html:root {
   [data-usage-sheet],
   [data-usage-dialog],
   [data-usage-portal] {
-    --usage-codex: #2563eb;
+    --usage-codex: var(--primary);
     --usage-claude: #b45309;
     --usage-grok: #475569;
     --usage-antigravity: #0f766e;
     --usage-other: #6d28d9;
 
     @variant dark {
-      --usage-codex: #60a5fa;
+      --usage-codex: var(--primary);
       --usage-claude: #f59e0b;
       --usage-grok: #cbd5e1;
       --usage-antigravity: #2dd4bf;

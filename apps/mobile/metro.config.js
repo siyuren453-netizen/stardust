@@ -16,6 +16,7 @@ const licenseGeneratorSource = path.join(
   "third-party-licenses.ts",
 );
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapedMobileRoot = __dirname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
@@ -29,6 +30,10 @@ config.resolver = {
         ? [config.resolver.blockList]
         : []),
     new RegExp(`${escapedWorkspaceRoot}[/\\\\]\\.t3[/\\\\].*`),
+    // Ship only zh.json in mobile bundles (English is inline source text; other catalogs stay for i18n:check).
+    new RegExp(
+      `${escapedMobileRoot}[/\\\\]src[/\\\\]i18n[/\\\\]translations[/\\\\](?!zh\\.json$)[^/\\\\]+\\.json$`,
+    ),
   ],
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,

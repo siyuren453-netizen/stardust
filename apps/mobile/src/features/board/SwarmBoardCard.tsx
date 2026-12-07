@@ -2,7 +2,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, Text as RNText, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -12,9 +12,11 @@ import { Menu } from "../../components/ui/Menu";
 import {
   formatBoardRelativeTime,
   formatSwarmMemberSummary,
+  projectDisplayName,
   type BoardSwarmMember,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
+import { useProjects } from "../../state/entities";
 import { resolveSwarmMemberToneColors } from "./BoardSwarmDetailSheet";
 import { BOARD_HORIZONTAL_INSET, TABULAR_NUM_TEXT_STYLE, type BoardSurface } from "./boardHelpers";
 import { triggerLightSelectionHaptic } from "./boardHaptics";
@@ -73,20 +75,40 @@ export function SwarmBoardCard(props: {
   readonly swarm: BoardSwarmSummary;
   readonly showHost: boolean;
   readonly matchedThread: EnvironmentThreadShell | null;
+  readonly projectLabel?: string | null | undefined;
   readonly nowMs: number;
   readonly surface: BoardSurface;
   readonly onOpenDetail: (swarm: BoardSwarmSummary) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const projects = useProjects();
   const { swarm, surface } = props;
   const { tokens } = surface;
   const isActive = swarm.status === "active";
   const hasRunning = swarm.runningMembers > 0;
-  const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
-  const summaryText = formatSwarmMemberSummary(swarm);
+  const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs, m);
+  const summaryText = formatSwarmMemberSummary(swarm, m);
+  const matchedProject = props.matchedThread
+    ? (projects.find(
+        (project) =>
+          project.environmentId === props.matchedThread!.environmentId &&
+          project.id === props.matchedThread!.projectId,
+      ) ?? null)
+    : null;
+  const linkedProjectLabel =
+    props.projectLabel !== undefined
+      ? props.projectLabel
+      : props.matchedThread
+        ? matchedProject
+          ? projectDisplayName(matchedProject.title, matchedProject.isScratch, m)
+          : gt("No project")
+        : null;
   const visibleMembers = isActive
-    ? swarm.members.filter((m) => m.state === "running" || m.state === "waiting").slice(0, 6)
+    ? swarm.members
+        .filter((member) => member.state === "running" || member.state === "waiting")
+        .slice(0, 6)
     : swarm.members.slice(0, 4);
 
   const menuActions = useMemo<MenuAction[]>(() => {
@@ -211,7 +233,7 @@ export function SwarmBoardCard(props: {
         ) : null}
 
         <RNText
-          numberOfLines={1}
+          numberOfLines={2}
           style={[
             TABULAR_NUM_TEXT_STYLE,
             {
@@ -222,10 +244,11 @@ export function SwarmBoardCard(props: {
           ]}
         >
           {[
+            linkedProjectLabel,
+            props.showHost && swarm.environmentLabel ? swarm.environmentLabel : null,
             summaryText,
             swarm.tasks.length > 0 ? gt("{count} tasks", { count: swarm.tasks.length }) : null,
             swarm.messageCount > 0 ? gt("{count} messages", { count: swarm.messageCount }) : null,
-            props.showHost && swarm.environmentLabel ? swarm.environmentLabel : null,
             updatedLabel || null,
           ]
             .filter(Boolean)

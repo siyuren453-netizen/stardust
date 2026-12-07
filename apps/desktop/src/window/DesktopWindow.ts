@@ -1360,7 +1360,6 @@ export const make = Effect.gen(function* () {
     splash.once("ready-to-show", () => {
       if (!splash.isDestroyed()) {
         splash.show();
-        runSync(Deferred.succeed(firstReveal, undefined));
       }
     });
     yield* logWindowInfo("connecting splash shown");

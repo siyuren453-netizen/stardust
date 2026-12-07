@@ -24,7 +24,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useAssetUrlState } from "../assets/assetUrls";
 import { newMessageId } from "~/lib/utils";
 import { openExpandedImagePreview } from "./chat/ExpandedImageDialog";
-import { TaskBoardSnooze } from "./TaskBoardPanel";
+import { TaskBoardSnooze } from "./TaskBoardIndicators";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 

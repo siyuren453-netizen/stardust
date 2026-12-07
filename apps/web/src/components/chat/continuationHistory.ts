@@ -1,5 +1,6 @@
 import { uiText } from "../../i18n";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { parseHandoffPath } from "./contextHandoff";
 
@@ -73,17 +74,34 @@ export function continuationHandoffPath(
   );
 }
 
+export function continuationMessageDisplayText(
+  item: Extract<
+    OrchestrationV2ProjectedTurnItem["item"],
+    { type: "user_message" | "assistant_message" }
+  >,
+): string {
+  if (item.type === "user_message" && isAttachmentOnlyBootstrapPrompt(item.text)) {
+    return "";
+  }
+  return item.text;
+}
+
 export function continuationMessages(
   items: readonly OrchestrationV2ProjectedTurnItem[],
   query: string,
 ) {
   const needle = query.trim().toLocaleLowerCase();
   return items
-    .filter(
-      (row) =>
-        (row.item.type === "user_message" || row.item.type === "assistant_message") &&
-        (!needle || row.item.text.toLocaleLowerCase().includes(needle)),
-    )
+    .filter((row) => {
+      if (row.item.type !== "user_message" && row.item.type !== "assistant_message") {
+        return false;
+      }
+      const displayText = continuationMessageDisplayText(row.item);
+      if (displayText.trim().length === 0) {
+        return false;
+      }
+      return !needle || displayText.toLocaleLowerCase().includes(needle);
+    })
     .toSorted((a, b) => a.position - b.position);
 }
 

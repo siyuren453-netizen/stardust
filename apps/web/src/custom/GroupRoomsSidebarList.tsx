@@ -3,6 +3,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
@@ -468,11 +469,12 @@ export function GroupRoomsSidebarList() {
                         <span className="block truncate text-xs font-semibold text-foreground">
                           {room.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
                           {t("Participants count", { count: room.participants.length })} ·{" "}
-                          {completed
-                            ? assistantText("Summarized")
-                            : (roomProject?.title ?? t("Select project"))}
+                          {roomProject?.title
+                            ? stardustDisplayText(roomProject.title)
+                            : t("Select project")}
+                          {completed ? ` · ${assistantText("Summarized")}` : ""}
                         </span>
                       </button>
 

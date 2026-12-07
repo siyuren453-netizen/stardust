@@ -5,6 +5,7 @@ import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { AssistantMessageAttachments } from "./AssistantMessageAttachments";
 
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 
 import * as Haptics from "expo-haptics";
 
@@ -415,10 +416,12 @@ export function AssistantConversationView({
           }
           renderItem={({ item: entry }) => {
             if (entry.type === "message" && entry.message.role === "user") {
-              const hasUserText = entry.message.text.trim().length > 0;
-              const userMarkdown = hasUserText
-                ? formatAssistantUserMessageMarkdown(entry.message.text)
-                : "";
+              const presentedText = resolveUserMessagePresentation(entry.message).text;
+              const userMarkdown =
+                presentedText.trim().length > 0
+                  ? formatAssistantUserMessageMarkdown(presentedText)
+                  : "";
+              const hasUserText = userMarkdown.trim().length > 0;
               return (
                 <Pressable
                   accessible={false}

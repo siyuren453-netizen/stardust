@@ -1,9 +1,10 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile Swarm detail sheet intentionally uses concise Chinese UI copy */
 import { LegendList } from "@legendapp/list/react-native";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text as RNText, View } from "react-native";
 
@@ -104,6 +105,8 @@ export function resolveSwarmMemberToneColors(
 }
 
 export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
+  const gt = useGT();
+  const m = useMessages();
   const { swarm, surface } = props;
   const { tokens } = surface;
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
@@ -203,7 +206,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
     items.push({
       key: "section-groups",
       kind: "section",
-      title: `任务分组 (${swarm.threads.length})`,
+      title: gt("Task groups ({count})", { count: swarm.threads.length }),
     });
     for (const group of swarm.threads) {
       items.push({
@@ -217,7 +220,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
     items.push({
       key: "section-tasks",
       kind: "section",
-      title: `计划任务 (${swarm.tasks.length})`,
+      title: gt("Planned tasks ({count})", { count: swarm.tasks.length }),
     });
     for (const task of swarm.tasks) {
       items.push({ key: `task:${task.id}`, kind: "task", task });
@@ -227,13 +230,13 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
   items.push({
     key: "section-members",
     kind: "section",
-    title: `成员 (${displayedMembers.length})`,
-    meta: "点击成员可按人筛选消息",
+    title: gt("Members ({count})", { count: displayedMembers.length }),
+    meta: gt("Tap a member to filter messages"),
     actionLabel:
       swarm.status === "active" && endedCount > 0 && liveMembers.length > 0
         ? showEndedMembers
-          ? "隐藏已结束"
-          : `显示已结束 (${endedCount})`
+          ? gt("Hide ended")
+          : gt("Show ended ({count})", { count: endedCount })
         : undefined,
     onAction:
       swarm.status === "active" && endedCount > 0 && liveMembers.length > 0
@@ -249,9 +252,15 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
     kind: "section",
     title:
       selectedAgent !== null
-        ? `@${selectedAgent} 的消息 (${filteredMessages.length})`
-        : `消息板动态 (${filteredMessages.length}/${swarm.messageCount})`,
-    actionLabel: selectedAgent !== null ? "查看全部消息" : undefined,
+        ? gt("Messages from @{agent} ({count})", {
+            agent: selectedAgent,
+            count: filteredMessages.length,
+          })
+        : gt("Board messages ({shown}/{total})", {
+            shown: filteredMessages.length,
+            total: swarm.messageCount,
+          }),
+    actionLabel: selectedAgent !== null ? gt("Show all messages") : undefined,
     onAction: selectedAgent !== null ? () => setSelectedAgent(null) : undefined,
   });
   if (filteredMessages.length === 0) {
@@ -262,7 +271,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
     }
   }
 
-  const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
+  const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs, m);
 
   const renderItem = ({ item }: { readonly item: DetailItem }) => {
     switch (item.kind) {
@@ -297,8 +306,11 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                   }}
                 >
                   {swarm.status === "active"
-                    ? formatSwarmMemberSummary(swarm)
-                    : `已完成 · 共 ${swarm.totalMembers} 人`}
+                    ? formatSwarmMemberSummary(swarm, m)
+                    : gt(
+                        "Completed · {count, plural, one {{count} member} other {{count} members}}",
+                        { count: swarm.totalMembers },
+                      )}
                 </AppText>
               </View>
               {updatedLabel ? (
@@ -322,7 +334,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                   includeFontPadding: false,
                 }}
               >
-                所在主机：{swarm.environmentLabel}
+                {gt("Host: {host}", { host: swarm.environmentLabel })}
               </AppText>
             ) : null}
 
@@ -330,7 +342,9 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
               {matchedRootThread ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`打开关联对话 ${matchedRootThread.title}`}
+                  accessibilityLabel={gt("Open linked conversation {title}", {
+                    title: displayThreadTitle(matchedRootThread.title, m),
+                  })}
                   onPress={() => {
                     void Haptics.selectionAsync().catch(() => undefined);
                     props.onClose();
@@ -357,14 +371,14 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                       includeFontPadding: false,
                     }}
                   >
-                    打开关联对话
+                    {gt("Open linked conversation")}
                   </AppText>
                 </Pressable>
               ) : null}
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="复制协作会话 ID"
+                accessibilityLabel={gt("Copy collaboration ID")}
                 onPress={() => void handleCopy(copyIdKey, copyIdValue)}
                 style={{
                   minHeight: MIN_TOUCH_TARGET_HEIGHT,
@@ -391,13 +405,13 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                     includeFontPadding: false,
                   }}
                 >
-                  {copied ? "已复制 ID" : "复制会话 ID"}
+                  {copied ? gt("ID copied") : gt("Copy session ID")}
                 </AppText>
               </Pressable>
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="刷新协作详情"
+                accessibilityLabel={gt("Refresh collaboration details")}
                 onPress={() => {
                   void Haptics.selectionAsync().catch(() => undefined);
                   props.onRefresh();
@@ -423,7 +437,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                     includeFontPadding: false,
                   }}
                 >
-                  刷新
+                  {gt("Refresh")}
                 </AppText>
               </Pressable>
             </View>
@@ -443,7 +457,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                 includeFontPadding: false,
               }}
             >
-              协作目标
+              {gt("Goal")}
             </AppText>
             {swarm.goalTitle ? (
               <AppText
@@ -646,7 +660,9 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                 accessibilityRole="button"
                 accessibilityState={{ selected: isFiltered }}
                 accessibilityLabel={
-                  isFiltered ? `取消按 @${member.name} 筛选消息` : `按 @${member.name} 筛选消息`
+                  isFiltered
+                    ? gt("Clear message filter for @{agent}", { agent: member.name })
+                    : gt("Filter messages by @{agent}", { agent: member.name })
                 }
                 onPress={() => {
                   void Haptics.selectionAsync().catch(() => undefined);
@@ -694,7 +710,13 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                         includeFontPadding: false,
                       }}
                     >
-                      {member.stateLabel}
+                      {member.state === "running"
+                        ? gt("Running")
+                        : member.state === "waiting"
+                          ? gt("Waiting", { $context: "swarm member state" })
+                          : member.state === "killed"
+                            ? gt("Ended", { $context: "swarm member state" })
+                            : gt("Stopped")}
                     </AppText>
                   </View>
                 </View>
@@ -708,9 +730,9 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                   }}
                 >
                   {[
-                    member.role === "coordinator" ? "总控" : "执行成员",
+                    member.role === "coordinator" ? gt("Coordinator") : gt("Worker"),
                     member.model,
-                    isFiltered ? "已按此成员过滤消息" : null,
+                    isFiltered ? gt("Filtering messages") : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -720,7 +742,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
               {matchedMemberThread ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`打开 @${member.name} 对话`}
+                  accessibilityLabel={gt("Open @{agent} conversation", { agent: member.name })}
                   onPress={() => {
                     void Haptics.selectionAsync().catch(() => undefined);
                     props.onClose();
@@ -743,13 +765,13 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                       includeFontPadding: false,
                     }}
                   >
-                    进入对话
+                    {gt("Open chat")}
                   </AppText>
                 </Pressable>
               ) : member.conversationId ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`复制 @${member.name} 会话 ID`}
+                  accessibilityLabel={gt("Copy @{agent} session ID", { agent: member.name })}
                   onPress={() => void handleCopy(copyMemberKey, member.conversationId!)}
                   style={{
                     minHeight: MIN_TOUCH_TARGET_HEIGHT,
@@ -768,7 +790,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                       includeFontPadding: false,
                     }}
                   >
-                    {copied ? "已复制" : "复制 ID"}
+                    {copied ? gt("Copied") : gt("Copy ID")}
                   </AppText>
                 </Pressable>
               ) : null}
@@ -783,7 +805,9 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
             <AppText
               style={{ fontSize: 13, lineHeight: 18, color: tokens.t3, includeFontPadding: false }}
             >
-              {selectedAgent !== null ? `@${selectedAgent} 暂无消息` : "暂无消息动态"}
+              {selectedAgent !== null
+                ? gt("No messages from @{agent}", { agent: selectedAgent })
+                : gt("No messages yet")}
             </AppText>
           </View>
         );
@@ -831,7 +855,9 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={copied ? "已复制消息" : `复制 #${message.seq} 消息`}
+                  accessibilityLabel={
+                    copied ? gt("Message copied") : gt("Copy message #{seq}", { seq: message.seq })
+                  }
                   onPress={() => void handleCopy(msgKey, message.text)}
                   hitSlop={10}
                   style={{
@@ -859,7 +885,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                       includeFontPadding: false,
                     }}
                   >
-                    {copied ? "已复制" : "复制"}
+                    {copied ? gt("Copied") : gt("Copy")}
                   </AppText>
                 </Pressable>
               </View>
@@ -895,7 +921,7 @@ export function BoardSwarmDetailSheet(props: BoardSwarmDetailSheetProps) {
                       includeFontPadding: false,
                     }}
                   >
-                    {expanded ? "收起全文" : "展开全文"}
+                    {expanded ? gt("Show less") : gt("Show more")}
                   </AppText>
                 </View>
               </Pressable>

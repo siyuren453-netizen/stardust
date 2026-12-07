@@ -1,11 +1,16 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { testUiLocale } from "../../test/uiLocale";
+import { useProjects, useQuietThreadShells } from "../state/entities";
+import { makeThreadFixture } from "../test-fixtures";
+import type { Project } from "../types";
 import { ActiveWaitsBar } from "./ActiveWaitsBar";
 import { fetchWebCustomApi } from "./customHttpClient";
 import type { ActivePeerWait } from "./peerDispatchClient";
+
+vi.mock("../state/entities", { spy: true });
 
 const mockHostState = vi.hoisted(() => ({
   hosts: [
@@ -295,5 +300,80 @@ describe("ActiveWaitsBar", () => {
     } finally {
       mockHostState.hosts = previousHosts;
     }
+  });
+
+  it("displays project context for cross-project and same-project waits", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const envId = EnvironmentId.make("wait-host");
+    const webProject: Project = {
+      id: ProjectId.make("proj-web"),
+      environmentId: envId,
+      title: "前端项目",
+      workspaceRoot: "/work/web",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const apiProject: Project = {
+      id: ProjectId.make("proj-api"),
+      environmentId: envId,
+      title: "后端项目",
+      workspaceRoot: "/work/api",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      scripts: [],
+    };
+    using _restore = {
+      [Symbol.dispose]: () => {
+        vi.mocked(useProjects).mockReset();
+        vi.mocked(useQuietThreadShells).mockReset();
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([webProject, apiProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: envId,
+        projectId: webProject.id,
+        id: ThreadId.make("thread-main"),
+        title: "主会话",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        projectId: apiProject.id,
+        id: ThreadId.make("thread-backend"),
+        title: "后端会话",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        projectId: webProject.id,
+        id: ThreadId.make("thread-peer-web"),
+        title: "前端子任务",
+      }),
+    ]);
+
+    setup([
+      waitItem({
+        taskId: "cross-proj",
+        sourceThreadId: "thread-main",
+        targetThreadId: "thread-backend",
+      }),
+      waitItem({
+        taskId: "same-proj",
+        sourceThreadId: "thread-main",
+        sourceTitle: "主会话",
+        targetThreadId: "thread-peer-web",
+        targetTitle: "前端子任务",
+      }),
+    ]);
+
+    await using screen = await render(<ActiveWaitsBar />);
+    const projectLabels = [...screen.container.querySelectorAll("[data-wait-projects]")].map(
+      (node) => node.textContent,
+    );
+    expect(projectLabels).toEqual(["前端项目 → 后端项目", "前端项目"]);
   });
 });

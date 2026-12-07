@@ -288,3 +288,41 @@ it("supports @ autocomplete, per-room drafts, real summary card, folded [PASS], 
     deleteGroupRoom(roomB.id);
   }
 });
+
+it("keeps the project name alongside Summarized in the rooms sidebar once a discussion completes", async () => {
+  __resetOrchestratorRoomsForTests();
+  const environmentId = EnvironmentId.make("local");
+  const projectId = ProjectId.make("release");
+  fixtures.projects = [{ environmentId, id: projectId, title: "Release" } as EnvironmentProject];
+
+  const room = createGroupRoom({
+    name: "Postmortem room",
+    projectKey: `${environmentId}:${projectId}`,
+    participants: [
+      {
+        name: "Reviewer",
+        handle: "reviewer",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.2-sol",
+        rolePrompt: "Review",
+      },
+    ],
+  })!;
+  appendGroupRoomMessage(room.id, {
+    role: "system",
+    authorName: "System",
+    text: "This discussion has ended.",
+    round: 1,
+    status: "done",
+    discussionCompleted: true,
+  });
+
+  try {
+    await using screen = await render(<GroupRoomsSidebarList />);
+    const roomButton = screen.getByRole("button", { name: /Postmortem room/ });
+    await expect.element(roomButton).toBeVisible();
+    expect(roomButton.element().textContent).toMatch(/Release\s*·\s*(Summarized|已总结)/);
+  } finally {
+    deleteGroupRoom(room.id);
+  }
+});

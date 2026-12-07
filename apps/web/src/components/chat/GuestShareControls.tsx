@@ -64,7 +64,7 @@ type CreateState =
   | { readonly status: "created"; readonly url: string }
   | { readonly status: "failed"; readonly message: string };
 
-function GuestShareDialog({
+export function GuestShareDialog({
   threadRef,
   onClose,
 }: {

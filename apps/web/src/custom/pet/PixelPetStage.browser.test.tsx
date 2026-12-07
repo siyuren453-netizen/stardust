@@ -210,3 +210,17 @@ it("pauses pet redraws on blur and in hidden tabs and resumes on focus or visibi
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(paint).toHaveBeenCalledTimes(1);
 });
+
+it("attaches no global activity listeners when pixel pet mode is off", async () => {
+  vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode: "off" });
+  using addListener = vi.spyOn(window, "addEventListener");
+  await using screen = await render(<RunningComposer width={600} />);
+
+  expect(screen.container.querySelector("[data-pixel-pet-stage]")).toBeNull();
+  const petActivityEvents = new Set(["pointerdown", "pointermove", "keydown", "wheel"]);
+  const registeredActivityEvents = addListener.mock.calls.filter(([type, , options]) => {
+    if (!petActivityEvents.has(String(type))) return false;
+    return typeof options === "object" && options !== null && options.capture === true;
+  });
+  expect(registeredActivityEvents).toHaveLength(0);
+});

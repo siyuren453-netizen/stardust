@@ -376,14 +376,24 @@ export function CommandPalette(props: {
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
+    const isScratchOrNoProject = (
+      project: { readonly title: string; readonly isScratch?: boolean } | null | undefined,
+    ) =>
+      !project ||
+      project.isScratch === true ||
+      project.title.trim().length === 0 ||
+      project.title.trim().toLowerCase() === "no project";
     const activeProject = activeThread
       ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
       : null;
     if (activeProject) {
+      const activeProjectTitle = isScratchOrNoProject(activeProject)
+        ? gt("No project")
+        : activeProject.title;
       actions.unshift({
         key: "newThread",
         kind: "action",
-        title: gt("New thread in {project}", { project: activeProject.title }),
+        title: gt("New thread in {project}", { project: activeProjectTitle }),
         searchTerms: ["new task", "chat", "create"],
         run: () =>
           selectDetail({
@@ -393,7 +403,7 @@ export function CommandPalette(props: {
                 requestId: uuidv4(),
                 environmentId: activeProject.environmentId,
                 projectId: activeProject.id,
-                title: activeProject.title,
+                title: activeProjectTitle,
               },
             },
           }),
@@ -429,29 +439,32 @@ export function CommandPalette(props: {
     const projectItems: CommandPaletteItem[] = [
       ...openProjects.filter((project) => project.pinnedAt != null),
       ...openProjects.filter((project) => project.pinnedAt == null),
-    ].map((project) => ({
-      key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
-      kind: "project",
-      project,
-      title: project.title,
-      detail: gt("New thread · {environment}", {
-        environment:
-          savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId,
-      }),
-      searchTerms: [project.workspaceRoot, "new thread", "project"],
-      run: () =>
-        selectDetail({
-          name: "Thread",
-          params: {
-            draft: {
-              requestId: uuidv4(),
-              environmentId: project.environmentId,
-              projectId: project.id,
-              title: project.title,
-            },
-          },
+    ].map((project) => {
+      const projectTitle = isScratchOrNoProject(project) ? gt("No project") : project.title;
+      return {
+        key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
+        kind: "project",
+        project,
+        title: projectTitle,
+        detail: gt("New thread · {environment}", {
+          environment:
+            savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId,
         }),
-    }));
+        searchTerms: [project.workspaceRoot, "new thread", "project"],
+        run: () =>
+          selectDetail({
+            name: "Thread",
+            params: {
+              draft: {
+                requestId: uuidv4(),
+                environmentId: project.environmentId,
+                projectId: project.id,
+                title: projectTitle,
+              },
+            },
+          }),
+      };
+    });
     const threadItems: CommandPaletteItem[] = threads
       .filter(
         (thread) =>
@@ -464,18 +477,21 @@ export function CommandPalette(props: {
       )
       .map((thread) => {
         const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+        const isScratch = isScratchOrNoProject(project);
+        const projectLabel = isScratch ? gt("No project") : project!.title;
         const environment =
           savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
         const title = displayThreadTitle(thread.title, m);
         return {
           key: scopedThreadKey(thread.environmentId, thread.id),
           kind: "thread",
+          ...(project && !isScratch ? { project } : {}),
           title: title || gt("Untitled thread"),
-          detail: [project?.title, environment].filter(Boolean).join(" · "),
+          detail: [projectLabel, environment].filter(Boolean).join(" · "),
           searchTerms: title !== thread.title ? [title] : [],
           threadSearch: threadSearchSubject(
             thread,
-            project?.title,
+            projectLabel,
             environments.length > 1 ? environment : null,
           ),
           // Last among threads: picking the thread already open does nothing.

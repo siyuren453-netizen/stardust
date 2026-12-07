@@ -42,8 +42,6 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { formatBytes } from "../../lib/formatBytes";
 
-/* oxlint-disable t3code/no-untranslated-copy -- Glimmer session data settings use concise Chinese copy */
-
 async function loadLocalStorageSummary() {
   const [downloads, tempCache] = await Promise.all([
     listDownloadedMobileFiles().catch(() => ({ files: [], totalBytes: 0 })),
@@ -96,9 +94,15 @@ export function SettingsClientStorageRouteScreen() {
   const confirmClearDownloadedFiles = () => {
     if (!downloadedSummary || downloadedSummary.count === 0 || clearingDownloads) return;
     Dialog.confirm({
-      title: "清空文件互传已下载文件？",
-      message: `将删除本机保存的 ${downloadedSummary.count} 个文件（共 ${formatBytes(downloadedSummary.totalBytes)}），此操作不可撤销。`,
-      confirmText: "清空已下载",
+      title: gt("Clear downloaded File Transfer files?"),
+      message: gt(
+        "{count, plural, one {This permanently deletes {count} downloaded file ({size}) on this device.} other {This permanently deletes {count} downloaded files ({size}) on this device.}}",
+        {
+          count: downloadedSummary.count,
+          size: formatBytes(downloadedSummary.totalBytes),
+        },
+      ),
+      confirmText: gt("Clear Downloads"),
       destructive: true,
       onConfirm: () => {
         setClearingDownloads(true);
@@ -107,13 +111,19 @@ export function SettingsClientStorageRouteScreen() {
           .then((result) => {
             setLocalStorageNotice(
               result.deletedCount > 0
-                ? `已清空 ${result.deletedCount} 个已下载文件，释放 ${formatBytes(result.freedBytes)}。`
-                : "本机已下载目录已清理干净。",
+                ? gt(
+                    "{count, plural, one {Cleared {count} downloaded file, freeing {size}.} other {Cleared {count} downloaded files, freeing {size}.}}",
+                    {
+                      count: result.deletedCount,
+                      size: formatBytes(result.freedBytes),
+                    },
+                  )
+                : gt("The local downloads folder is already clean."),
             );
             refreshLocalStorageSummary();
           })
           .catch(() => {
-            setLocalStorageNotice("清空已下载文件时出现异常，请稍后重试。");
+            setLocalStorageNotice(gt("Could not clear downloaded files. Try again in a moment."));
           })
           .finally(() => {
             setClearingDownloads(false);
@@ -125,10 +135,11 @@ export function SettingsClientStorageRouteScreen() {
   const confirmClearTempCaches = () => {
     if (clearingTempCache) return;
     Dialog.confirm({
-      title: "清理图片与临时文件缓存？",
-      message:
-        "将清空图片磁盘缓存、文件上传临时副本、聊天附件临时文件和图表预览缓存，不会影响连接配置、登录状态和未发送草稿。",
-      confirmText: "清理缓存",
+      title: gt("Clear image and temporary file caches?"),
+      message: gt(
+        "This clears the image disk cache, temporary upload copies, chat attachment temp files, and chart preview caches. Connections, credentials, and unsent drafts stay intact.",
+      ),
+      confirmText: gt("Clear Caches"),
       destructive: true,
       onConfirm: () => {
         setClearingTempCache(true);
@@ -141,13 +152,17 @@ export function SettingsClientStorageRouteScreen() {
           .then((result) => {
             setLocalStorageNotice(
               result.freedBytes > 0
-                ? `已清理图片磁盘缓存和 ${formatBytes(result.freedBytes)} 临时文件。`
-                : "已清理图片磁盘缓存和临时预览文件。",
+                ? gt("Cleared the image disk cache and {size} of temporary files.", {
+                    size: formatBytes(result.freedBytes),
+                  })
+                : gt("Cleared the image disk cache and temporary preview files."),
             );
             refreshLocalStorageSummary();
           })
           .catch(() => {
-            setLocalStorageNotice("清理图片与临时缓存时出现异常，请稍后重试。");
+            setLocalStorageNotice(
+              gt("Could not clear image and temporary caches. Try again in a moment."),
+            );
           })
           .finally(() => {
             setClearingTempCache(false);
@@ -159,7 +174,7 @@ export function SettingsClientStorageRouteScreen() {
     ? availableTargets.find((target) => target.environmentId === pickedHost)
     : (selectedTargets[0] ?? availableTargets[0]);
   const hostMenu: AppBarMenu = {
-    title: "切换主机",
+    title: gt("Switch host"),
     icon: "desktopcomputer",
     items: availableTargets.map((target) => ({
       id: target.environmentId,
@@ -213,7 +228,7 @@ export function SettingsClientStorageRouteScreen() {
 
   return (
     <SettingsScreen
-      title="存储"
+      title={gt("Storage")}
       menus={
         availableTargets.length > 1 || (!host && availableTargets.length > 0)
           ? [hostMenu]
@@ -234,20 +249,20 @@ export function SettingsClientStorageRouteScreen() {
             environmentLabel={host.label}
           />
         ) : (
-          <SettingsSection title="会话数据管理">
+          <SettingsSection title={gt("Session data")}>
             <View className="p-4">
               <Notice
                 message={
                   availableTargets.length > 0
-                    ? "所选主机已断开，可在右上角切换主机。"
-                    : "连接主机后即可查看和清理会话数据。"
+                    ? gt("Selected host is disconnected. Switch hosts in the top-right menu.")
+                    : gt("Connect to a host to inspect and clean session data.")
                 }
               />
             </View>
           </SettingsSection>
         )}
 
-        <SettingsSection title="本机缓存">
+        <SettingsSection title={gt("Local cache")}>
           {AsyncResult.isFailure(summaryResult) ? (
             <View className="items-center gap-2 px-6 py-8">
               <SymbolView
@@ -307,16 +322,22 @@ export function SettingsClientStorageRouteScreen() {
           )}
         </SettingsSection>
 
-        <SettingsSection title="本机下载与临时缓存">
+        <SettingsSection title={gt("Local downloads & temporary caches")}>
           <SettingsActionRow
             icon="tray.and.arrow.down"
-            label="清空文件互传已下载"
+            label={gt("Clear File Transfer downloads")}
             description={
               downloadedSummary === null
-                ? "正在统计本机已下载文件…"
+                ? gt("Inspecting downloaded files…")
                 : downloadedSummary.count > 0
-                  ? `${downloadedSummary.count} 个文件 · 共 ${formatBytes(downloadedSummary.totalBytes)}`
-                  : "暂无已下载文件"
+                  ? gt(
+                      "{count, plural, one {{count} file · {size}} other {{count} files · {size}}}",
+                      {
+                        count: downloadedSummary.count,
+                        size: formatBytes(downloadedSummary.totalBytes),
+                      },
+                    )
+                  : gt("No downloaded files")
             }
             tone="danger"
             disabled={
@@ -328,13 +349,17 @@ export function SettingsClientStorageRouteScreen() {
           <View className="border-t border-border">
             <SettingsActionRow
               icon="photo"
-              label="清理图片与临时文件缓存"
+              label={gt("Clear image and temporary file caches")}
               description={
                 tempCacheSummary === null
-                  ? "正在统计临时缓存…"
+                  ? gt("Inspecting temporary caches…")
                   : tempCacheSummary.totalBytes > 0
-                    ? `临时文件 ${formatBytes(tempCacheSummary.totalBytes)}，同时清空图片磁盘缓存`
-                    : "清空图片磁盘缓存、上传临时副本、附件与图表临时预览"
+                    ? gt("{size} of temporary files, plus the image disk cache", {
+                        size: formatBytes(tempCacheSummary.totalBytes),
+                      })
+                    : gt(
+                        "Clears image disk cache, temporary upload copies, attachments, and preview caches",
+                      )
               }
               tone="danger"
               disabled={clearingTempCache}
@@ -380,8 +405,6 @@ export function SettingsClientStorageRouteScreen() {
     </SettingsScreen>
   );
 }
-
-/* oxlint-enable t3code/no-untranslated-copy */
 
 function CacheEnvironmentRow(props: {
   readonly environment: EnvironmentClientCacheSummary;

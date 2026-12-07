@@ -1177,20 +1177,26 @@ function ThreadSettingsQuickControlsCard(props: {
   return (
     <View className="mx-4 mb-2 mt-1 gap-3 rounded-2xl bg-grouped-card px-3.5 py-3">
       {currentModelLabel ? (
-        <View className="flex-row items-center justify-between gap-2">
-          <View className="min-w-0 flex-1 flex-row items-center gap-2">
+        <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-2">
+          <View className="min-w-[140px] flex-1 flex-row items-center gap-2">
             <ProviderIcon iconUrl={currentIconUrl} provider={currentDriver} size={15} />
-            <Text numberOfLines={1} className="shrink text-sm font-t3-semibold text-foreground">
+            <Text
+              numberOfLines={1}
+              className="min-w-0 shrink text-sm font-t3-semibold text-foreground"
+            >
               {currentModelLabel}
             </Text>
           </View>
           <View className="shrink-0 flex-row items-center gap-1.5">
             {activeCard && activeCard.headlinePercent !== null ? (
-              <View className="flex-row items-center gap-1.5 rounded-full bg-subtle px-2 py-0.5">
+              <View className="min-h-[28px] shrink-0 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1">
                 <View
                   className={cn("size-1.5 rounded-full", CODEX_POOL_TONE_DOT_CLASS[activeDotTone])}
                 />
-                <Text className="text-2xs font-t3-semibold tabular-nums text-foreground">
+                <Text
+                  numberOfLines={1}
+                  className="text-2xs font-t3-semibold tabular-nums text-foreground"
+                >
                   {activeCard.headlinePercent}%
                 </Text>
               </View>
@@ -1203,7 +1209,7 @@ function ThreadSettingsQuickControlsCard(props: {
                 onPress={handleRefreshQuota}
                 hitSlop={6}
                 className={cn(
-                  "h-[24px] flex-row items-center gap-1 rounded-full bg-subtle px-2 active:opacity-70",
+                  "min-h-[36px] shrink-0 flex-row items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 active:opacity-70",
                   isRefreshingQuota && "opacity-60",
                 )}
               >
@@ -1212,12 +1218,12 @@ function ThreadSettingsQuickControlsCard(props: {
                 ) : (
                   <SymbolView
                     name="arrow.clockwise"
-                    size={11}
+                    size={12}
                     tintColorClassName="accent-icon-muted"
                     type="monochrome"
                   />
                 )}
-                <Text className="text-3xs font-t3-medium text-foreground-muted">
+                <Text numberOfLines={1} className="text-2xs font-t3-medium text-foreground-muted">
                   {isRefreshingQuota ? tPool("Refreshing…") : tPool("Refresh limits")}
                 </Text>
               </Pressable>
@@ -1330,7 +1336,7 @@ function ThreadSettingsQuickControlsCard(props: {
                       session.applyOptionChange(descriptor.id, choice.id);
                     }}
                     className={cn(
-                      "min-h-[32px] items-center justify-center rounded-full px-3 py-1 active:opacity-75",
+                      "min-h-[36px] items-center justify-center rounded-full px-3.5 py-1.5 active:opacity-75",
                       selected ? "bg-primary" : "bg-subtle",
                     )}
                   >
@@ -1385,7 +1391,7 @@ function ThreadSettingsQuickControlsCard(props: {
                     session.onUpdateRuntimeMode(choice.mode);
                   }}
                   className={cn(
-                    "min-h-[32px] items-center justify-center rounded-full px-3 py-1 active:opacity-75",
+                    "min-h-[36px] items-center justify-center rounded-full px-3.5 py-1.5 active:opacity-75",
                     selected ? "bg-primary" : "bg-subtle",
                     disabled && "opacity-40",
                   )}

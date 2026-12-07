@@ -215,13 +215,23 @@ function ThreadRowContext({
 }: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
-  if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
+  if (!(item.threadContentMatch || item.matchHint)) return null;
+  const threadSearch =
+    item.threadSearch ??
+    (item.kind === "submenu"
+      ? item.groups.flatMap((group) => group.items).find((child) => child.threadSearch)
+          ?.threadSearch
+      : undefined);
+  if (!threadSearch) return null;
   // A "Project: …" hint already names the project.
-  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
+  const context = [threadSearch.projectTitle, threadSearch.environmentLabel]
     .filter((part) => part && part !== item.matchHint?.text)
     .join(" · ");
   return context ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span
+      data-slot="palette-thread-project-context"
+      className="max-w-[45%] shrink-0 truncate text-2xs text-muted-foreground"
+    >
       {stardustDisplayText(context)}
     </span>
   ) : null;
@@ -233,7 +243,7 @@ function DisabledCommandPaletteResultRow(props: {
   return (
     <div className="flex min-h-8 select-none items-center gap-2 rounded-sm px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
       <CommandPaletteTitleIcon>{props.item.icon}</CommandPaletteTitleIcon>
-      {props.item.description || props.item.threadContentMatch ? (
+      {props.item.description || props.item.threadContentMatch || props.item.matchHint ? (
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
             {props.item.titleLeadingContent}
@@ -302,7 +312,7 @@ function CommandPaletteResultRow(props: {
       }}
     >
       <CommandPaletteTitleIcon>{props.item.icon}</CommandPaletteTitleIcon>
-      {props.item.description || props.item.threadContentMatch ? (
+      {props.item.description || props.item.threadContentMatch || props.item.matchHint ? (
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
             {props.item.titleLeadingContent}

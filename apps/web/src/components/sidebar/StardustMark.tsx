@@ -34,9 +34,15 @@ export function StardustMark({
       >
         <defs>
           <linearGradient id={`${id}-face`} x1=".15" y1=".05" x2=".9" y2="1">
-            <stop offset="0" stopColor="var(--glimmer-mark-top, #5eb2ff)" />
-            <stop offset=".52" stopColor="var(--glimmer-mark-mid, #0a78e8)" />
-            <stop offset="1" stopColor="var(--glimmer-mark-bottom, #1448bf)" />
+            <stop
+              offset="0"
+              stopColor="var(--glimmer-mark-top, color-mix(in oklab, var(--primary) 76%, white))"
+            />
+            <stop offset=".52" stopColor="var(--glimmer-mark-mid, var(--primary))" />
+            <stop
+              offset="1"
+              stopColor="var(--glimmer-mark-bottom, color-mix(in oklab, var(--primary) 78%, black))"
+            />
           </linearGradient>
         </defs>
         <path
@@ -66,26 +72,42 @@ export function StardustMark({
     <svg aria-hidden data-stardust-mark viewBox="0 0 24 24" className={className} focusable="false">
       <defs>
         <linearGradient id={`${id}-bg`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--glimmer-mark-bg-top, #168bff)" />
-          <stop offset="0.52" stopColor="var(--glimmer-mark-bg-mid, #0a71e3)" />
-          <stop offset="1" stopColor="var(--glimmer-mark-bg-bottom, #1242b8)" />
+          <stop
+            offset="0"
+            stopColor="var(--glimmer-mark-bg-top, color-mix(in oklab, var(--primary) 82%, white))"
+          />
+          <stop offset="0.52" stopColor="var(--glimmer-mark-bg-mid, var(--primary))" />
+          <stop
+            offset="1"
+            stopColor="var(--glimmer-mark-bg-bottom, color-mix(in oklab, var(--primary) 78%, black))"
+          />
         </linearGradient>
         <radialGradient id={`${id}-core`} cx="50%" cy="50%" r="48%">
-          <stop offset="0" stopColor="var(--glimmer-mark-core, #ffffff)" />
-          <stop offset="0.6" stopColor="var(--glimmer-mark-halo, #eef6ff)" />
-          <stop offset="1" stopColor="var(--glimmer-mark-rim, #cce4ff)" />
+          <stop offset="0" stopColor="var(--glimmer-mark-core, var(--primary-foreground))" />
+          <stop
+            offset="0.6"
+            stopColor="var(--glimmer-mark-halo, color-mix(in oklab, var(--primary-foreground) 92%, var(--primary)))"
+          />
+          <stop
+            offset="1"
+            stopColor="var(--glimmer-mark-rim, color-mix(in oklab, var(--primary-foreground) 78%, var(--primary)))"
+          />
         </radialGradient>
       </defs>
       <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="5.5" fill={`url(#${id}-bg)`} />
-      <path d={OUTER_STAR_PATH} fill="var(--glimmer-mark-star, #dcecff)" fillOpacity="0.92" />
+      <path
+        d={OUTER_STAR_PATH}
+        fill="var(--glimmer-mark-star, color-mix(in oklab, var(--primary-foreground) 86%, var(--primary)))"
+        fillOpacity="0.92"
+      />
       <path
         d={TOP_LEFT_FACET_PATH}
-        fill="var(--glimmer-mark-highlight, #ffffff)"
+        fill="var(--glimmer-mark-highlight, var(--primary-foreground))"
         fillOpacity="0.45"
       />
       <path
         d={BOTTOM_RIGHT_FACET_PATH}
-        fill="var(--glimmer-mark-shade, #8ab8f2)"
+        fill="var(--glimmer-mark-shade, color-mix(in oklab, var(--primary-foreground) 48%, var(--primary)))"
         fillOpacity="0.32"
       />
       <path d={INNER_STAR_PATH} fill={`url(#${id}-core)`} />

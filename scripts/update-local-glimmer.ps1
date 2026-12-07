@@ -29,29 +29,89 @@ if ($ExpectedVersion -and -not (Test-GlimmerPortableVersion $NextExe $ExpectedVe
 $NewVersion = (Get-Item -LiteralPath $NextExe).VersionInfo.ProductVersion
 
 function Get-LiveGlimmer {
+    param([int]$ExcludePid = 0)
     Get-Process -Name Glimmer -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path -eq $LiveExe }
+        Where-Object { $_.Path -and $_.Path -eq $LiveExe -and $_.Id -ne $ExcludePid }
+}
+
+function Wait-LiveGlimmerExit {
+    param([int]$TimeoutSeconds, [int]$ExcludePid = 0)
+    $WaitDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $WaitDeadline -and (Get-LiveGlimmer -ExcludePid $ExcludePid)) {
+        Start-Sleep -Milliseconds 250
+    }
+    return -not [bool](Get-LiveGlimmer -ExcludePid $ExcludePid)
 }
 
 $Running = @(Get-LiveGlimmer)
 if ($Running.Count) {
     if ($Restart) {
-        Write-Host '正在退出本机微光，所有本机会话将断开。'
+        Write-Host '正在温和退出本机微光，所有本机会话将断开。'
         $CloseRequested = $false
+        $HasHiddenOrTrayProcess = $false
         foreach ($Process in $Running) {
             try {
-                if ($Process.CloseMainWindow()) { $CloseRequested = $true }
+                if ($Process.MainWindowHandle -eq [IntPtr]::Zero) {
+                    $HasHiddenOrTrayProcess = $true
+                    continue
+                }
+                if ($Process.CloseMainWindow()) {
+                    $CloseRequested = $true
+                } else {
+                    $HasHiddenOrTrayProcess = $true
+                }
             } catch [InvalidOperationException] {
                 # The process already exited.
             }
         }
-        if ($CloseRequested) {
-            $GentleDeadline = (Get-Date).AddSeconds(5)
-            while ((Get-Date) -lt $GentleDeadline -and (Get-LiveGlimmer)) {
-                Start-Sleep -Milliseconds 250
+        $Exited = $false
+        if ($CloseRequested -and -not $HasHiddenOrTrayProcess) {
+            $Exited = Wait-LiveGlimmerExit -TimeoutSeconds 3
+        }
+        if (-not $Exited -and (Get-LiveGlimmer)) {
+            # Minimized-to-tray (MainWindowHandle == 0) or close-to-tray intercepts WM_CLOSE;
+            # notify the running single instance to quit cleanly before falling back to force kill.
+            $QuitHelper = $null
+            if (Test-Path -LiteralPath $LiveExe -PathType Leaf) {
+                try {
+                    $QuitHelper = Start-Process -FilePath $LiveExe -ArgumentList '--glimmer-quit' -WindowStyle Hidden -PassThru
+                } catch {
+                    $QuitHelper = $null
+                }
+            }
+            $HelperPid = if ($null -ne $QuitHelper) { $QuitHelper.Id } else { 0 }
+            try {
+                if ($null -ne $QuitHelper) {
+                    $null = $QuitHelper.WaitForExit(3000)
+                }
+                $Exited = Wait-LiveGlimmerExit -TimeoutSeconds 5 -ExcludePid $HelperPid
+            } finally {
+                if ($null -ne $QuitHelper -and -not $QuitHelper.HasExited) {
+                    Stop-Process -Id $QuitHelper.Id -Force -ErrorAction SilentlyContinue
+                }
             }
         }
-        Get-LiveGlimmer | Stop-Process -Force -ErrorAction SilentlyContinue
+        if (-not $Exited) {
+            $Remaining = @(Get-LiveGlimmer)
+            if ($Remaining.Count) {
+                foreach ($Process in $Remaining) {
+                    try {
+                        $null = $Process.CloseMainWindow()
+                    } catch [InvalidOperationException] {
+                        # The process already exited.
+                    }
+                    try {
+                        & taskkill.exe /PID $Process.Id 2>$null | Out-Null
+                    } catch {
+                        # Ignore taskkill errors for processes that exited mid-signal.
+                    }
+                }
+                $Exited = Wait-LiveGlimmerExit -TimeoutSeconds 3
+            }
+        }
+        if (-not $Exited) {
+            Get-LiveGlimmer | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
         $Deadline = (Get-Date).AddSeconds(30)
     } else {
         Write-Host '请从托盘退出本机微光，退出后会继续更新。'

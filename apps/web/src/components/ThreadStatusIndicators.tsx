@@ -1102,7 +1102,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         >
           <EnvironmentMachineIcon
             kind={remoteMachine}
-            className="size-3 text-muted-foreground/60"
+            className="size-3 text-muted-foreground/75"
           />
         </SharedTooltipTrigger>
       ) : null}
@@ -1113,7 +1113,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
 function settledPrHoverColorClass(state: ThreadPullRequestBadge["state"]): string {
   switch (state) {
     case "draft":
-      return "group-hover/sidebar-row:text-zinc-500 dark:group-hover/sidebar-row:text-zinc-400/80";
+      return "group-hover/sidebar-row:text-muted-foreground";
     case "open":
       return "group-hover/sidebar-row:text-emerald-600 dark:group-hover/sidebar-row:text-emerald-300/90";
     case "merged":

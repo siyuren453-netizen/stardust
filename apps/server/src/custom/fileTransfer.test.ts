@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -24,6 +25,7 @@ import { afterEach, describe } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { makeFileTransferRoutes } from "./fileTransferRoute.ts";
+import { createFileTransferUploadSessions } from "./fileTransferUploadSessions.ts";
 import {
   FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES,
   FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS,
@@ -153,6 +155,191 @@ it.effect("cancels unfinished uploads and reclaims expired staging directories o
       yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(dir, "file-transfer", "uploads"))),
     ).toEqual([]);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "isolates corrupt and unreadable upload manifests during sweep without aborting cleanup of remaining expired uploads",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(FIXED_START_MS);
+      const dir = yield* Effect.promise(makeTempStateDir);
+      const baseDir = NodePath.join(dir, "file-transfer");
+      const uploadsDir = NodePath.join(baseDir, "uploads");
+      const filesDir = NodePath.join(baseDir, "files");
+
+      const service = yield* makeFileTransferServiceForDir(dir, {
+        enableBackgroundCleanup: false,
+      });
+      const existingFile = yield* service.uploadFileStream({
+        name: "keep-me.txt",
+        stream: Stream.make(new TextEncoder().encode("safe")),
+      });
+
+      const corruptId = "00000000-0000-4000-8000-000000000001";
+      const unreadableId = "00000000-0000-4000-8000-000000000002";
+      const expiredId = "00000000-0000-4000-8000-000000000003";
+      const activeId = "00000000-0000-4000-8000-000000000004";
+
+      const expiredIso = DateTime.formatIso(DateTime.makeUnsafe(FIXED_START_MS - 60_000));
+      const futureIso = DateTime.formatIso(DateTime.makeUnsafe(FIXED_START_MS + 3_600_000));
+
+      yield* Effect.promise(async () => {
+        // 1. Corrupt manifest JSON sorted first lexicographically.
+        await NodeFSP.mkdir(NodePath.join(uploadsDir, corruptId), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(uploadsDir, corruptId, "manifest.json"), "{broken");
+        await NodeFSP.writeFile(NodePath.join(uploadsDir, corruptId, "data.part"), "partial");
+
+        // 2. Non-ENOENT unreadable manifest (directory where manifest.json is expected).
+        await NodeFSP.mkdir(NodePath.join(uploadsDir, unreadableId, "manifest.json"), {
+          recursive: true,
+        });
+
+        // 3. Valid expired upload sorted after corrupt & unreadable entries.
+        await NodeFSP.mkdir(NodePath.join(uploadsDir, expiredId), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(uploadsDir, expiredId, "manifest.json"),
+          JSON.stringify({
+            name: "old.bin",
+            sizeBytes: 4,
+            chunkSize: 4,
+            expiresAt: expiredIso,
+          }),
+        );
+        await NodeFSP.writeFile(NodePath.join(uploadsDir, expiredId, "data.part"), "1234");
+        await NodeFSP.writeFile(NodePath.join(filesDir, `${expiredId}.bin`), "orphan");
+
+        // 4. Valid unexpired active upload.
+        await NodeFSP.mkdir(NodePath.join(uploadsDir, activeId), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(uploadsDir, activeId, "manifest.json"),
+          JSON.stringify({
+            name: "fresh.bin",
+            sizeBytes: 4,
+            chunkSize: 4,
+            expiresAt: futureIso,
+          }),
+        );
+        await NodeFSP.writeFile(NodePath.join(uploadsDir, activeId, "data.part"), "ab");
+      });
+
+      // Sweep must succeed without throwing, clean corrupt & expired uploads, skip unreadable, and preserve active upload & existing files.
+      yield* service.clearItems("expired");
+
+      const remainingUploadDirs = (yield* Effect.promise(() =>
+        NodeFSP.readdir(uploadsDir),
+      )).toSorted();
+      expect(remainingUploadDirs).toEqual([unreadableId, activeId].toSorted());
+
+      const expiredTargetExists = yield* Effect.promise(() =>
+        NodeFSP.stat(NodePath.join(filesDir, `${expiredId}.bin`))
+          .then(() => true)
+          .catch(() => false),
+      );
+      expect(expiredTargetExists).toBe(false);
+
+      const activeProgress = yield* service.readUpload(activeId);
+      expect(activeProgress).toMatchObject({
+        uploadId: activeId,
+        uploadedBytes: 2,
+        complete: false,
+      });
+
+      const existingDownload = yield* service.resolveDownloadFile(existingFile.item.id);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(existingDownload.filePath, "utf8"))).toBe(
+        "safe",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "scopes chunk upload locks per uploadId so concurrent uploads do not contend on global stateLock or deadlock with cleanup",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(FIXED_START_MS);
+      const dir = yield* Effect.promise(makeTempStateDir);
+      const baseDir = NodePath.join(dir, "file-transfer");
+      const filesDirResolved = NodePath.resolve(baseDir, "files");
+      const stateLock = yield* Semaphore.make(1);
+      const sessions = createFileTransferUploadSessions({
+        baseDir,
+        filesDirResolved,
+        requireIndex: Effect.void,
+        maxFileBytes: 1024,
+        stateLock,
+        getItems: () => [],
+        getVersion: () => 0,
+        registerFile: () => Effect.die("unused"),
+      });
+
+      // Hold global stateLock completely; initUpload, writeChunk, and readUpload must finish immediately without waiting.
+      yield* stateLock.withPermit(
+        Effect.gen(function* () {
+          const [u1, u2] = yield* Effect.all(
+            [
+              sessions.initUpload({ name: "alpha.txt", sizeBytes: 6, chunkSize: 3 }),
+              sessions.initUpload({ name: "beta.txt", sizeBytes: 6, chunkSize: 3 }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          const encoder = new TextEncoder();
+          const [p1, p2] = yield* Effect.all(
+            [
+              sessions.writeChunk(u1.uploadId, 0, encoder.encode("abc")),
+              sessions.writeChunk(u2.uploadId, 0, encoder.encode("123")),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(p1.uploadedBytes).toBe(3);
+          expect(p2.uploadedBytes).toBe(3);
+
+          const [r1, r2] = yield* Effect.all(
+            [sessions.readUpload(u1.uploadId), sessions.readUpload(u2.uploadId)],
+            { concurrency: "unbounded" },
+          );
+          expect(r1.uploadedBytes).toBe(3);
+          expect(r2.uploadedBytes).toBe(3);
+        }),
+      );
+
+      // End-to-end service concurrency: interleaved multi-upload chunks, listItems, createTextItem, completeUpload, and expired sweep never deadlock.
+      const serviceDir = yield* Effect.promise(makeTempStateDir);
+      const service = yield* makeFileTransferServiceForDir(serviceDir, {
+        enableBackgroundCleanup: false,
+      });
+      const [upA, upB] = yield* Effect.all(
+        [
+          service.initUpload({ name: "a.txt", sizeBytes: 6, chunkSize: 3 }),
+          service.initUpload({ name: "b.txt", sizeBytes: 6, chunkSize: 3 }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const enc = new TextEncoder();
+      yield* Effect.all(
+        [
+          service
+            .writeChunk(upA.uploadId, 0, enc.encode("aaa"))
+            .pipe(
+              Effect.andThen(service.writeChunk(upA.uploadId, 3, enc.encode("AAA"))),
+              Effect.andThen(service.completeUpload(upA.uploadId)),
+            ),
+          service
+            .writeChunk(upB.uploadId, 0, enc.encode("bbb"))
+            .pipe(
+              Effect.andThen(service.writeChunk(upB.uploadId, 3, enc.encode("BBB"))),
+              Effect.andThen(service.completeUpload(upB.uploadId)),
+            ),
+          service.listItems,
+          service.createTextItem({ text: "concurrent note" }),
+          service.clearItems("expired"),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const fileA = yield* service.resolveDownloadFile(upA.uploadId);
+      const fileB = yield* service.resolveDownloadFile(upB.uploadId);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(fileA.filePath, "utf8"))).toBe("aaaAAA");
+      expect(yield* Effect.promise(() => NodeFSP.readFile(fileB.filePath, "utf8"))).toBe("bbbBBB");
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 const tempDirs: string[] = [];
 

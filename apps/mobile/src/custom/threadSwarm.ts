@@ -63,7 +63,7 @@ export type FetchMobileSwarmBoardsResult =
       readonly scannedAt: string;
       readonly boards: ReadonlyArray<MobileSwarmBoardSummary>;
     }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -263,7 +263,7 @@ export async function fetchMobileSwarmBoards(input: {
       signal: input.signal,
     });
     if (!response.ok) {
-      return { ok: false, error: `请求失败 (${response.status})` };
+      return { ok: false, status: response.status, error: `请求失败 (${response.status})` };
     }
     const payload: unknown = await response.json();
     if (!isRecord(payload)) {
@@ -357,6 +357,8 @@ export interface MobileSubagentStatusEntry {
   readonly updatedAt: string;
   readonly depth: number;
   readonly parentSubagentId: string | null;
+  readonly rootThreadId?: string | null | undefined;
+  readonly isBoost?: boolean | undefined;
 }
 
 export type FetchMobileSubagentStatusesResult =
@@ -365,7 +367,29 @@ export type FetchMobileSubagentStatusesResult =
       readonly scannedAt: string;
       readonly subagents: ReadonlyArray<MobileSubagentStatusEntry>;
     }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
+
+const BOOST_MARKER_RE = /(?:^|[\s([{\-_/])\/?boost\b/i;
+
+export function isBoostSubagentMarkerText(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  return BOOST_MARKER_RE.test(trimmed);
+}
+
+export function isBoostSubagentEntry(entry: {
+  readonly origin?: string | null | undefined;
+  readonly title?: string | null | undefined;
+  readonly role?: string | null | undefined;
+  readonly isBoost?: boolean | undefined;
+}): boolean {
+  if (entry.isBoost === true) return true;
+  if (entry.origin && isBoostSubagentOrigin(entry.origin)) return true;
+  if (isBoostSubagentMarkerText(entry.title)) return true;
+  if (isBoostSubagentMarkerText(entry.role)) return true;
+  return false;
+}
 
 function parseSubagentStatusEntry(raw: unknown): MobileSubagentStatusEntry | null {
   if (!isRecord(raw)) return null;
@@ -374,14 +398,30 @@ function parseSubagentStatusEntry(raw: unknown): MobileSubagentStatusEntry | nul
   const childThreadId = readString(raw.childThreadId).trim();
   if (!subagentId || !parentThreadId || !childThreadId) return null;
   const rawDepth = readNumber(raw.depth, 1);
+  const origin = readString(raw.origin, "subagent");
+  const title =
+    typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null;
+  const role = typeof raw.role === "string" && raw.role.trim().length > 0 ? raw.role.trim() : null;
+  const rawMode = readString(raw.mode).trim().toLowerCase();
+  const rawKind = readString(raw.kind).trim().toLowerCase();
+  const explicitBoost =
+    raw.isBoost === true ||
+    raw.boost === true ||
+    rawMode === "boost" ||
+    rawKind === "boost" ||
+    isBoostSubagentEntry({ origin, title, role });
+  const rootThreadId =
+    typeof raw.rootThreadId === "string" && raw.rootThreadId.trim().length > 0
+      ? raw.rootThreadId.trim()
+      : null;
   return {
     subagentId,
     parentThreadId,
     childThreadId,
-    origin: readString(raw.origin, "subagent"),
+    origin,
     status: readString(raw.status, "completed"),
-    title: typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null,
-    role: typeof raw.role === "string" && raw.role.trim().length > 0 ? raw.role.trim() : null,
+    title,
+    role,
     providerInstanceId:
       typeof raw.providerInstanceId === "string" && raw.providerInstanceId.trim().length > 0
         ? raw.providerInstanceId.trim()
@@ -394,11 +434,14 @@ function parseSubagentStatusEntry(raw: unknown): MobileSubagentStatusEntry | nul
       typeof raw.parentSubagentId === "string" && raw.parentSubagentId.trim().length > 0
         ? raw.parentSubagentId.trim()
         : null,
+    ...(rootThreadId !== null ? { rootThreadId } : {}),
+    ...(explicitBoost ? { isBoost: true } : {}),
   };
 }
 
 export async function fetchMobileSubagentStatuses(input: {
   readonly connection: CustomServerConnection | null | undefined;
+  readonly rootThreadId?: string | null | undefined;
   readonly limit?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -407,7 +450,9 @@ export async function fetchMobileSubagentStatuses(input: {
     return { ok: false, error: "当前未连接服务端" };
   }
   const limit = input.limit ?? 120;
-  const pathname = `${MOBILE_SUBAGENT_STATUSES_PATH}?limit=${limit}`;
+  const trimmedRoot = input.rootThreadId?.trim();
+  const rootParam = trimmedRoot ? `rootThreadId=${encodeURIComponent(trimmedRoot)}&` : "";
+  const pathname = `${MOBILE_SUBAGENT_STATUSES_PATH}?${rootParam}limit=${limit}`;
   if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
@@ -420,7 +465,7 @@ export async function fetchMobileSubagentStatuses(input: {
       signal: input.signal,
     });
     if (!response.ok) {
-      return { ok: false, error: `请求失败 (${response.status})` };
+      return { ok: false, status: response.status, error: `请求失败 (${response.status})` };
     }
     const payload: unknown = await response.json();
     if (!isRecord(payload)) {
@@ -488,6 +533,14 @@ export function formatMobileSubagentStatusLabel(status: string): {
   return { label: "已完成", tone: "done" };
 }
 
+export interface FilterSubagentsForThreadOptions {
+  /** Direct L1 child thread IDs already hydrated outside the HTTP subagent table (e.g. thread lineage). */
+  readonly extraRootThreadIds?: ReadonlyArray<string> | undefined;
+  /** True when `subagents` came from `?rootThreadId=<threadId>` so server-resolved descendants bridged through unloaded intermediates are preserved. */
+  readonly scopedToRoot?: boolean | undefined;
+  readonly parentBoostByThreadId?: ReadonlyMap<string, boolean> | undefined;
+}
+
 /**
  * Collects all direct and nested descendant subagents rooted at `threadId` in DFS pre-order so
  * `/boost` multi-layer delegations and ordinary subagents appear together with accurate depth.
@@ -495,15 +548,23 @@ export function formatMobileSubagentStatusLabel(status: string): {
 export function filterSubagentsForThread(
   subagents: ReadonlyArray<MobileSubagentStatusEntry>,
   threadId: string | null | undefined,
+  options?: FilterSubagentsForThreadOptions,
 ): ReadonlyArray<MobileSubagentStatusEntry> {
   const root = threadId?.trim();
   if (!root || subagents.length === 0) return [];
 
-  const byParent = new Map<string, MobileSubagentStatusEntry[]>();
+  const byParentThread = new Map<string, MobileSubagentStatusEntry[]>();
+  const byParentSubagent = new Map<string, MobileSubagentStatusEntry[]>();
   for (const entry of subagents) {
-    const bucket = byParent.get(entry.parentThreadId);
-    if (bucket) bucket.push(entry);
-    else byParent.set(entry.parentThreadId, [entry]);
+    const byThread = byParentThread.get(entry.parentThreadId);
+    if (byThread) byThread.push(entry);
+    else byParentThread.set(entry.parentThreadId, [entry]);
+
+    if (entry.parentSubagentId) {
+      const bySubagent = byParentSubagent.get(entry.parentSubagentId);
+      if (bySubagent) bySubagent.push(entry);
+      else byParentSubagent.set(entry.parentSubagentId, [entry]);
+    }
   }
   const sortEntries = (list: MobileSubagentStatusEntry[]) =>
     list.sort((left, right) => {
@@ -516,20 +577,99 @@ export function filterSubagentsForThread(
       );
     });
 
-  const visited = new Set<string>([root]);
+  const visitedChildThreads = new Set<string>([root]);
+  const visitedSubagents = new Set<string>();
   const ordered: MobileSubagentStatusEntry[] = [];
-  const walk = (parentId: string, depth: number) => {
-    const children = byParent.get(parentId);
-    if (!children || children.length === 0 || depth > 8) return;
-    sortEntries(children);
+
+  const collectChildren = (parentThreadId: string, parentSubagentId: string | null) => {
+    const combined: MobileSubagentStatusEntry[] = [];
+    const seenIds = new Set<string>();
+    for (const candidate of byParentThread.get(parentThreadId) ?? []) {
+      if (seenIds.has(candidate.subagentId)) continue;
+      seenIds.add(candidate.subagentId);
+      combined.push(candidate);
+    }
+    if (parentSubagentId) {
+      for (const candidate of byParentSubagent.get(parentSubagentId) ?? []) {
+        if (seenIds.has(candidate.subagentId)) continue;
+        seenIds.add(candidate.subagentId);
+        combined.push(candidate);
+      }
+    }
+    return sortEntries(combined);
+  };
+
+  const walk = (
+    parentThreadId: string,
+    parentSubagentId: string | null,
+    depth: number,
+    inheritedBoost: boolean,
+  ) => {
+    if (depth > 8) return;
+    const children = collectChildren(parentThreadId, parentSubagentId);
     for (const child of children) {
-      if (visited.has(child.childThreadId)) continue;
-      visited.add(child.childThreadId);
-      ordered.push({ ...child, depth: Math.max(depth, child.depth) });
-      walk(child.childThreadId, depth + 1);
+      if (visitedChildThreads.has(child.childThreadId) || visitedSubagents.has(child.subagentId)) {
+        continue;
+      }
+      visitedChildThreads.add(child.childThreadId);
+      visitedSubagents.add(child.subagentId);
+      const childBoost = inheritedBoost || isBoostSubagentEntry(child);
+      ordered.push({
+        ...child,
+        depth: Math.max(depth, child.depth),
+        ...(childBoost ? { isBoost: true } : {}),
+      });
+      walk(child.childThreadId, child.subagentId, depth + 1, childBoost);
     }
   };
-  walk(root, 1);
+
+  walk(root, null, 1, false);
+
+  for (const rawExtraRoot of options?.extraRootThreadIds ?? []) {
+    const extraRoot = rawExtraRoot.trim();
+    if (!extraRoot || extraRoot === root) continue;
+    const inheritedBoost = options?.parentBoostByThreadId?.get(extraRoot) === true;
+    walk(extraRoot, null, 2, inheritedBoost);
+  }
+
+  // Preserve server-scoped descendants bridged through an intermediate lineage thread not present in `subagents`.
+  const remaining = subagents.filter(
+    (entry) =>
+      !visitedChildThreads.has(entry.childThreadId) &&
+      !visitedSubagents.has(entry.subagentId) &&
+      (options?.scopedToRoot === true || entry.rootThreadId === root),
+  );
+  if (remaining.length > 0) {
+    const remainingChildren = new Set(remaining.map((entry) => entry.childThreadId));
+    const remainingSubagents = new Set(remaining.map((entry) => entry.subagentId));
+    const orphanRoots = sortEntries(
+      remaining.filter(
+        (entry) =>
+          !remainingChildren.has(entry.parentThreadId) &&
+          (!entry.parentSubagentId || !remainingSubagents.has(entry.parentSubagentId)),
+      ),
+    );
+    const rootsToWalk = orphanRoots.length > 0 ? orphanRoots : sortEntries([...remaining]);
+    for (const orphan of rootsToWalk) {
+      if (
+        visitedChildThreads.has(orphan.childThreadId) ||
+        visitedSubagents.has(orphan.subagentId)
+      ) {
+        continue;
+      }
+      visitedChildThreads.add(orphan.childThreadId);
+      visitedSubagents.add(orphan.subagentId);
+      const startDepth = Math.max(2, orphan.depth);
+      const childBoost = isBoostSubagentEntry(orphan);
+      ordered.push({
+        ...orphan,
+        depth: startDepth,
+        ...(childBoost ? { isBoost: true } : {}),
+      });
+      walk(orphan.childThreadId, orphan.subagentId, startDepth + 1, childBoost);
+    }
+  }
+
   return ordered;
 }
 

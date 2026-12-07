@@ -48,6 +48,7 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
+import { sharedWindowsTrayKeepAlive } from "../window/WindowsDesktopPolish.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -526,4 +527,45 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       ),
     );
   }),
+);
+
+it.effect(
+  "quits gracefully instead of revealing the window when second-instance passes --glimmer-quit",
+  () => {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    sharedWindowsTrayKeepAlive.reset();
+    const quit = vi.fn();
+    const reveal = vi.fn();
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const electronApp = {
+      quit: Effect.sync(quit),
+      on: (eventName: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(eventName, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    const electronWindow = {
+      currentMainOrFirst: Effect.succeedSome({ id: 1 }),
+      reveal: () => Effect.sync(reveal),
+    } as unknown as ElectronWindow.ElectronWindow["Service"];
+
+    return Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      yield* clerk.configure;
+      listeners.get("second-instance")!({}, ["Glimmer.exe", DesktopClerk.GLIMMER_QUIT_ARG]);
+      yield* Effect.yieldNow;
+      assert.isTrue(sharedWindowsTrayKeepAlive.isQuitRequested());
+      assert.equal(quit.mock.calls.length, 1);
+      assert.equal(reveal.mock.calls.length, 0);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => sharedWindowsTrayKeepAlive.reset())),
+      Effect.scoped,
+      Effect.provide(layerDesktopClerk(false, [], "win32", undefined, undefined, listeners)),
+      Effect.provideService(HostProcess.Arguments, ["Glimmer.exe"]),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+    );
+  },
 );

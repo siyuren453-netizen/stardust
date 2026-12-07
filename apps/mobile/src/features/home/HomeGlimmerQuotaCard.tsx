@@ -18,17 +18,17 @@ import { useMobileCustomApiBalances } from "../../custom/customApiBalanceStore";
 import { buildThreadQuotaOverview, type ThreadQuotaProviderCard } from "../../custom/threadQuota";
 import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { resolveHomeQuotaThemeColors, type HomeQuotaThemeColors } from "./glimmerHomeHero";
 import {
   resolveAccountRowSubtitle,
   suppressDuplicateSubtitle,
 } from "./homeGlimmerQuotaPresentation";
+
+export { resolveHomeQuotaThemeColors, type HomeQuotaThemeColors };
 
 type HomeQuotaRingKind = "claude" | "codex" | "gemini" | "other";
 
@@ -105,21 +105,19 @@ export function selectHomeQuotaRings(
   return slots.slice(0, 3);
 }
 
-function resolveRingStrokeColor(item: HomeQuotaRingItem, tokens: GlimmerDepthTokens): string {
-  if (item.percent === null) {
-    return tokens.isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 36, 0.14)";
-  }
-  if (item.percent <= 15) return tokens.bad;
-  if (item.percent <= 30) return tokens.warn;
-  if (item.kind === "codex") return tokens.ok;
-  return tokens.accent;
+function resolveRingStrokeColor(item: HomeQuotaRingItem, colors: HomeQuotaThemeColors): string {
+  if (item.percent === null) return colors.mutedDot;
+  if (item.percent <= 15) return colors.bad;
+  if (item.percent <= 30) return colors.warn;
+  if (item.kind === "codex") return colors.ok;
+  return colors.accent;
 }
 
-function resolveRingValueColor(item: HomeQuotaRingItem, tokens: GlimmerDepthTokens): string {
-  if (item.percent === null) return tokens.t3;
-  if (item.percent <= 15) return tokens.bad;
-  if (item.percent <= 30) return tokens.warn;
-  return tokens.t1;
+function resolveRingValueColor(item: HomeQuotaRingItem, colors: HomeQuotaThemeColors): string {
+  if (item.percent === null) return colors.t3;
+  if (item.percent <= 15) return colors.bad;
+  if (item.percent <= 30) return colors.warn;
+  return colors.t1;
 }
 
 export interface HomeGlimmerQuotaSummaryProps {
@@ -127,6 +125,7 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly accounts?: boolean;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
+  readonly isRainyWindow?: boolean | undefined;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly onOpenUsage?: (() => void) | undefined;
 }
@@ -138,7 +137,13 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
   const tPool = useCodexQuotaPoolText();
   const appActive = useAppActive();
   const nowMs = useNowMinuteMs(props.visible && appActive);
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const { themeId, themeVariables } = useAppearancePreferences();
+  const isRainyWindow = props.isRainyWindow ?? themeId === "rainy-window";
+  const tokens = resolveHomeQuotaThemeColors({
+    appearance: props.appearance,
+    isRainyWindow,
+    themeVariables,
+  });
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
 
   const activeEntry = (() => {
@@ -292,7 +297,9 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             >
               <ProviderIcon provider={driver} size={19} />
               <View className="min-w-0 flex-1">
-                <RNText className="font-t3-semibold text-base text-foreground">{rowTitle}</RNText>
+                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
+                  {rowTitle}
+                </RNText>
                 {subtitle ? (
                   <RNText numberOfLines={1} className="text-xs text-foreground-muted">
                     {subtitle}
@@ -309,14 +316,17 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 ) : null}
               </View>
               <RNText
+                numberOfLines={1}
                 style={
                   low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
                 }
-                className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
+                className={
+                  low ? "shrink-0 font-t3-semibold text-sm" : "shrink-0 text-sm text-foreground"
+                }
               >
                 {percent == null ? unavailableLabel : `${percent}%`}
               </RNText>
-              <RNText className="text-sm text-primary-text">
+              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
                 {quick ? gt("Switch to backup") : choices.length > 1 ? gt("Switch") : gt("Manage")}
               </RNText>
             </Pressable>
@@ -389,14 +399,19 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 ) : null}
               </View>
               <RNText
+                numberOfLines={1}
                 style={
                   low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
                 }
-                className={low ? "font-t3-semibold text-sm" : "text-sm text-foreground"}
+                className={
+                  low ? "shrink-0 font-t3-semibold text-sm" : "shrink-0 text-sm text-foreground"
+                }
               >
                 {rightValueLabel}
               </RNText>
-              <RNText className="text-sm text-primary-text">{gt("Details")}</RNText>
+              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
+                {gt("Details")}
+              </RNText>
             </Pressable>
           );
         })}
@@ -436,10 +451,16 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                   </RNText>
                 ) : null}
               </View>
-              <RNText style={GLIMMER_TABULAR_NUM_STYLE} className="text-sm text-foreground">
+              <RNText
+                numberOfLines={1}
+                style={GLIMMER_TABULAR_NUM_STYLE}
+                className="shrink-0 text-sm text-foreground"
+              >
                 {valueLabel}
               </RNText>
-              <RNText className="text-sm text-primary-text">{gt("Manage")}</RNText>
+              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
+                {gt("Manage")}
+              </RNText>
             </Pressable>
           );
         })}
@@ -468,20 +489,32 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
               <View key={driver} className="min-w-0 flex-1 gap-1.5">
                 <View className="flex-row items-center gap-1">
                   <ProviderIcon provider={driver} size={12} />
-                  <RNText className="text-sm text-foreground-secondary">
+                  <RNText
+                    numberOfLines={1}
+                    className="min-w-0 shrink text-sm text-foreground-secondary"
+                  >
                     {primaryDisplayNames[index]}
                   </RNText>
                 </View>
                 <RNText
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
                   style={low ? { color: lowColor } : undefined}
                   className={
-                    low ? "font-t3-semibold text-lg" : "font-t3-semibold text-lg text-foreground"
+                    amount == null
+                      ? "font-t3-semibold text-sm leading-[23px] text-foreground-muted"
+                      : low
+                        ? "font-t3-semibold text-lg"
+                        : "font-t3-semibold text-lg text-foreground"
                   }
                 >
-                  {amount == null ? gt("Unavailable") : `${amount}%`}{" "}
-                  <RNText className="font-sans text-xs text-foreground-muted">
-                    {window?.label}
-                  </RNText>
+                  {amount == null ? gt("Unavailable") : `${amount}%`}
+                  {amount != null && window?.label ? (
+                    <RNText className="font-sans text-xs text-foreground-muted">
+                      {` ${window.label}`}
+                    </RNText>
+                  ) : null}
                 </RNText>
                 <View className="h-1 rounded-full bg-subtle-strong">
                   {amount != null ? (
@@ -583,11 +616,12 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
         void Haptics.selectionAsync();
         props.onOpenUsage?.();
       }}
-      className="min-h-[44px] min-w-0 flex-1 flex-row items-center justify-end gap-1.5 active:opacity-70"
+      className="min-h-[44px] max-w-full flex-row flex-wrap items-center justify-end gap-x-2 gap-y-1 active:opacity-70"
+      style={{ flexGrow: 1 }}
     >
       {summaryRings.length > 0 ? (
         summaryRings.map((item) => (
-          <View key={item.id} className="min-w-0 shrink flex-row items-center gap-1">
+          <View key={item.id} className="shrink-0 flex-row items-center gap-1">
             <View
               className="size-1.5 shrink-0 rounded-full"
               style={{ backgroundColor: resolveRingStrokeColor(item, tokens) }}
@@ -596,7 +630,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
               numberOfLines={1}
               style={[
                 GLIMMER_TABULAR_NUM_STYLE,
-                { flexShrink: 1, fontSize: 11, color: resolveRingValueColor(item, tokens) },
+                { fontSize: 11, color: resolveRingValueColor(item, tokens) },
               ]}
             >
               {item.label} {item.percent}%

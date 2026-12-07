@@ -76,6 +76,68 @@ const openStream: StreamConnection = async (connection, topics, signal, deliver)
     signal.removeEventListener("abort", stop);
   }
 };
+export interface CustomEventsUnauthorizedError extends Error {
+  readonly status: 401;
+  readonly code: "unauthorized";
+  readonly requiresReauth: true;
+}
+
+const UNAUTHORIZED_MESSAGE_RE = /\b401\b|\bunauthorized\b/i;
+
+export function isCustomEventsAuthError(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if ("status" in value && value.status === 401) return true;
+  if ("statusCode" in value && value.statusCode === 401) return true;
+  if ("requiresReauth" in value && value.requiresReauth === true) return true;
+  if (
+    "code" in value &&
+    typeof value.code === "string" &&
+    value.code.toLowerCase() === "unauthorized"
+  ) {
+    return true;
+  }
+  if (
+    "errorCode" in value &&
+    typeof value.errorCode === "string" &&
+    value.errorCode.toLowerCase() === "unauthorized"
+  ) {
+    return true;
+  }
+  if (value instanceof Error && UNAUTHORIZED_MESSAGE_RE.test(value.message)) {
+    return true;
+  }
+  return false;
+}
+
+function toUnauthorizedError(cause: unknown): CustomEventsUnauthorizedError {
+  if (
+    cause instanceof Error &&
+    "status" in cause &&
+    cause.status === 401 &&
+    "code" in cause &&
+    cause.code === "unauthorized" &&
+    "requiresReauth" in cause &&
+    cause.requiresReauth === true
+  ) {
+    return cause as CustomEventsUnauthorizedError;
+  }
+  const message =
+    cause instanceof Error && cause.message.trim().length > 0
+      ? cause.message
+      : cause &&
+          typeof cause === "object" &&
+          "error" in cause &&
+          typeof cause.error === "string" &&
+          cause.error.trim().length > 0
+        ? cause.error
+        : "Unauthorized (HTTP 401)";
+  return Object.assign(new Error(message), {
+    status: 401 as const,
+    code: "unauthorized" as const,
+    requiresReauth: true as const,
+  });
+}
+
 interface TopicState {
   listeners: Set<Subscription>;
   due: number;
@@ -87,6 +149,8 @@ interface Host {
   controller: AbortController;
   fallback: boolean;
   scheduled: boolean;
+  authFailed: boolean;
+  authError: CustomEventsUnauthorizedError | null;
 }
 
 export function createCustomEventsClient(deps: {
@@ -103,8 +167,21 @@ export function createCustomEventsClient(deps: {
       connection.headers,
     ]);
     let host = hosts.get(key);
+    function markAuthFailed(h: Host, cause: unknown) {
+      if (h.authFailed) return;
+      const authError = toUnauthorizedError(cause);
+      h.authFailed = true;
+      h.authError = authError;
+      h.controller.abort();
+      for (const state of h.topics.values()) {
+        for (const listener of state.listeners) {
+          listener.onError?.(authError);
+        }
+      }
+    }
     function restart(h: Host) {
       h.controller.abort();
+      if (h.authFailed) return;
       h.controller = new AbortController();
       const signal = h.controller.signal;
       if (!h.topics.size || !deps.active()) return;
@@ -126,17 +203,33 @@ export function createCustomEventsClient(deps: {
         await Promise.all(
           Array.from(h.topics, async ([t, state]) => {
             const first = state.listeners.values().next().value;
-            if (!first || state.due > now) return;
+            if (!first || state.due > now || h.authFailed || signal.aborted) return;
             try {
-              deliver(t, await first.poll(signal));
+              const payload = await first.poll(signal);
+              if (signal.aborted || h.authFailed) return;
+              deliver(t, payload);
+              if (
+                payload &&
+                typeof payload === "object" &&
+                "ok" in payload &&
+                payload.ok === false &&
+                isCustomEventsAuthError(payload)
+              ) {
+                markAuthFailed(h, payload);
+                return;
+              }
             } catch (error) {
-              if (!signal.aborted)
-                for (const listener of state.listeners) listener.onError?.(error);
+              if (signal.aborted) return;
+              if (isCustomEventsAuthError(error)) {
+                markAuthFailed(h, error);
+                return;
+              }
+              for (const listener of state.listeners) listener.onError?.(error);
             }
             state.due = Date.now() + Math.max(200, first.interval());
           }),
         );
-        if (signal.aborted) return;
+        if (signal.aborted || h.authFailed) return;
         const delay = Math.max(
           0,
           Math.min(...Array.from(h.topics.values(), (s) => s.due)) - Date.now(),
@@ -172,10 +265,28 @@ export function createCustomEventsClient(deps: {
           try {
             do {
               dirty.delete(topic);
-              deliver(topic, await first.poll(signal));
-            } while (!signal.aborted && dirty.has(topic));
+              const refreshed = await first.poll(signal);
+              if (signal.aborted || h.authFailed) return;
+              deliver(topic, refreshed);
+              if (
+                refreshed &&
+                typeof refreshed === "object" &&
+                "ok" in refreshed &&
+                refreshed.ok === false &&
+                isCustomEventsAuthError(refreshed)
+              ) {
+                markAuthFailed(h, refreshed);
+                return;
+              }
+            } while (!signal.aborted && !h.authFailed && dirty.has(topic));
           } catch (error) {
-            if (!signal.aborted) first.onError?.(error);
+            if (!signal.aborted) {
+              if (isCustomEventsAuthError(error)) {
+                markAuthFailed(h, error);
+              } else {
+                first.onError?.(error);
+              }
+            }
           } finally {
             pending.delete(topic);
           }
@@ -197,6 +308,10 @@ export function createCustomEventsClient(deps: {
             typeof error.status === "number"
               ? error.status
               : null;
+          if (status === 401 || isCustomEventsAuthError(error)) {
+            markAuthFailed(h, error);
+            return;
+          }
           if (status === 404 || status === 415) {
             h.fallback = true;
             void poll();
@@ -205,7 +320,7 @@ export function createCustomEventsClient(deps: {
           for (const state of h.topics.values())
             for (const listener of state.listeners) listener.onError?.(error);
         }
-        if (signal.aborted) return;
+        if (signal.aborted || h.authFailed) return;
         const cancel = () => clearTimeout(timer);
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", cancel);
@@ -223,6 +338,8 @@ export function createCustomEventsClient(deps: {
         controller: new AbortController(),
         fallback: false,
         scheduled: false,
+        authFailed: false,
+        authError: null,
       };
       let active = deps.active();
       h.stop = deps.onActiveChange(() => {
@@ -236,11 +353,11 @@ export function createCustomEventsClient(deps: {
     }
     const current = host;
     const schedule = () => {
-      if (current.scheduled) return;
+      if (current.scheduled || current.authFailed) return;
       current.scheduled = true;
       queueMicrotask(() => {
         current.scheduled = false;
-        if (current.topics.size) restart(current);
+        if (current.topics.size && !current.authFailed) restart(current);
       });
     };
     let state = current.topics.get(topic);
@@ -250,8 +367,11 @@ export function createCustomEventsClient(deps: {
       schedule();
     }
     state.listeners.add(sub);
-    if (state.last !== undefined && deps.active())
+    if (current.authFailed && current.authError) {
+      sub.onError?.(current.authError);
+    } else if (state.last !== undefined && deps.active()) {
       sub.receive(state.last, current.controller.signal);
+    }
     return () => {
       if (!state.listeners.delete(sub) || state.listeners.size) return;
       current.topics.delete(topic);

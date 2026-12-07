@@ -9,6 +9,8 @@ import {
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -313,8 +315,12 @@ describe("subagentStatusRoute", () => {
       const response = await runWithDb(
         "read",
         (sql) =>
-          Effect.all([
-            sql`
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            const t0 = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 120_000));
+            const t1 = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000));
+            const t2 = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 30_000));
+            yield* sql`
               INSERT INTO orchestration_v2_projection_provider_threads (
                 provider_thread_id,
                 thread_id,
@@ -331,11 +337,17 @@ describe("subagentStatusRoute", () => {
                 'antigravity',
                 'antigravity',
                 'active',
-                '2026-12-02T01:00:00.000Z',
-                ${JSON.stringify({ nativeThreadId: rootSessionId })}
+                ${t0},
+                ${JSON.stringify({
+                  nativeThreadRef: {
+                    driver: "antigravity",
+                    nativeId: rootSessionId,
+                    strength: "strong",
+                  },
+                })}
               )
-            `,
-            sql`
+            `;
+            yield* sql`
               INSERT INTO orchestration_v2_projection_subagents (
                 subagent_id,
                 thread_id,
@@ -361,9 +373,9 @@ describe("subagentStatusRoute", () => {
                 'thread:subagent:revived',
                 'provider_native',
                 'failed',
-                '2026-12-02T01:00:00.000Z',
-                '2026-12-02T01:01:00.000Z',
-                '2026-12-02T01:01:00.000Z',
+                ${t0},
+                ${t1},
+                ${t1},
                 ${JSON.stringify({
                   title: "@backend-native",
                   role: "worker",
@@ -381,9 +393,9 @@ describe("subagentStatusRoute", () => {
                 'thread:subagent:parked',
                 'provider_native',
                 'failed',
-                '2026-12-02T01:00:00.000Z',
-                '2026-12-02T01:02:00.000Z',
-                '2026-12-02T01:02:00.000Z',
+                ${t0},
+                ${t2},
+                ${t2},
                 ${JSON.stringify({
                   title: "@idle-worker",
                   role: "worker",
@@ -392,8 +404,8 @@ describe("subagentStatusRoute", () => {
                 'antigravity',
                 'antigravity'
               )
-            `,
-          ]).pipe(Effect.asVoid),
+            `;
+          }),
         "?rootThreadId=parent-swarm",
         { antigravityProfileDirectories: [profileDir] },
       );
@@ -405,13 +417,216 @@ describe("subagentStatusRoute", () => {
         subagentId: "sub-revived",
         status: "running",
         completedAt: null,
+        depth: 1,
+        parentSubagentId: null,
       });
       expect(body.subagents[1]).toMatchObject({
         subagentId: "sub-parked",
         status: "failed",
+        depth: 1,
+        parentSubagentId: null,
       });
     } finally {
       await NodeFSP.rm(profileDir, { recursive: true, force: true });
     }
+  });
+
+  it("skips disk reconciliation for expired, archived, or closed parents and caches live Swarm lookups within TTL", async () => {
+    const rootSessionActive = "11111111-1111-4000-8000-111111111111";
+    const rootSessionArchived = "22222222-2222-4000-8000-222222222222";
+    const rootSessionClosed = "33333333-3333-4000-8000-333333333333";
+    const rootSessionExpired = "44444444-4444-4000-8000-444444444444";
+
+    const readCalls: Array<{ readonly profileDirectory: string; readonly rootSessionId: string }> =
+      [];
+    const readSwarmLiveMembers: SubagentStatusRouteOptions["readSwarmLiveMembers"] = (input) =>
+      Effect.sync(() => {
+        readCalls.push(input);
+        return [
+          {
+            name: "backend-native",
+            nativeTaskIds: ["swarm:live-worker"],
+            running: true,
+          },
+        ];
+      });
+
+    const seedLayer = Layer.effectDiscard(
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.gen(function* () {
+          const nowMs = yield* Clock.currentTimeMillis;
+          const recentIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 30_000));
+          const staleIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 10 * 60 * 60 * 1_000));
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, archived_at, deleted_at, payload_json
+            ) VALUES
+            ('parent-active', 'proj-1', 'Active', 'antigravity', 'full-access', 'default', ${recentIso}, ${recentIso}, NULL, NULL, '{}'),
+            ('parent-archived', 'proj-1', 'Archived', 'antigravity', 'full-access', 'default', ${recentIso}, ${recentIso}, ${recentIso}, NULL, '{}'),
+            ('parent-closed', 'proj-1', 'Closed', 'antigravity', 'full-access', 'default', ${recentIso}, ${recentIso}, NULL, NULL, '{}'),
+            ('parent-expired', 'proj-1', 'Expired', 'antigravity', 'full-access', 'default', ${staleIso}, ${staleIso}, NULL, NULL, '{}')
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_provider_threads (
+              provider_thread_id, thread_id, provider, driver, provider_instance_id, status, updated_at, payload_json
+            ) VALUES
+            ('pt-active', 'parent-active', 'antigravity', 'antigravity', 'antigravity', 'active', ${recentIso},
+              ${JSON.stringify({ nativeThreadRef: { driver: "antigravity", nativeId: rootSessionActive, strength: "strong" } })}),
+            ('pt-archived', 'parent-archived', 'antigravity', 'antigravity', 'antigravity', 'active', ${recentIso},
+              ${JSON.stringify({ nativeThreadRef: { driver: "antigravity", nativeId: rootSessionArchived, strength: "strong" } })}),
+            ('pt-closed', 'parent-closed', 'antigravity', 'antigravity', 'antigravity', 'closed', ${recentIso},
+              ${JSON.stringify({ nativeThreadRef: { driver: "antigravity", nativeId: rootSessionClosed, strength: "strong" } })}),
+            ('pt-expired', 'parent-expired', 'antigravity', 'antigravity', 'antigravity', 'idle', ${staleIso},
+              ${JSON.stringify({ nativeThreadRef: { driver: "antigravity", nativeId: rootSessionExpired, strength: "strong" } })})
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_subagents (
+              subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id,
+              origin, status, started_at, completed_at, updated_at, payload_json, driver, provider_instance_id
+            ) VALUES
+            ('sub-active', 'parent-active', 'run-1', 'n-1', 'antigravity', 'child-active', 'provider_native', 'failed', ${recentIso}, ${recentIso}, ${recentIso},
+              ${JSON.stringify({ title: "@backend-native", nativeTaskRef: { driver: "antigravity", nativeId: "swarm:live-worker" } })}, 'antigravity', 'antigravity'),
+            ('sub-archived', 'parent-archived', 'run-2', 'n-2', 'antigravity', 'child-archived', 'provider_native', 'failed', ${recentIso}, ${recentIso}, ${recentIso},
+              ${JSON.stringify({ title: "@backend-native", nativeTaskRef: { driver: "antigravity", nativeId: "swarm:live-worker" } })}, 'antigravity', 'antigravity'),
+            ('sub-closed', 'parent-closed', 'run-3', 'n-3', 'antigravity', 'child-closed', 'provider_native', 'failed', ${recentIso}, ${recentIso}, ${recentIso},
+              ${JSON.stringify({ title: "@backend-native", nativeTaskRef: { driver: "antigravity", nativeId: "swarm:live-worker" } })}, 'antigravity', 'antigravity'),
+            ('sub-expired', 'parent-expired', 'run-4', 'n-4', 'antigravity', 'child-expired', 'provider_native', 'failed', ${staleIso}, ${staleIso}, ${staleIso},
+              ${JSON.stringify({ title: "@backend-native", nativeTaskRef: { driver: "antigravity", nativeId: "swarm:live-worker" } })}, 'antigravity', 'antigravity')
+          `;
+        }).pipe(Effect.orDie),
+      ),
+    );
+
+    const routeLayer = createSubagentStatusRouteLayer({
+      antigravityProfileDirectories: ["/virtual/profile"],
+      swarmReconcileWindowMs: 60 * 60 * 1_000,
+      swarmCacheTtlMs: 30_000,
+      readSwarmLiveMembers,
+    });
+    const appLayer = Layer.merge(routeLayer, seedLayer).pipe(
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+      Layer.provideMerge(makeAuthLayer("read")),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
+    try {
+      const first = await handler(new Request(`http://127.0.0.1:3773${SUBAGENT_STATUSES_PATH}`));
+      expect(first.status).toBe(200);
+      const firstBody = (await first.json()) as SubagentStatusesResponse;
+      // Only parent-active should trigger a disk lookup; archived, closed, and expired parents are skipped.
+      expect(readCalls).toHaveLength(1);
+      expect(readCalls[0]?.rootSessionId).toBe(rootSessionActive);
+      const byId = new Map(firstBody.subagents.map((entry) => [entry.subagentId, entry]));
+      expect(byId.get("sub-active")?.status).toBe("running");
+      expect(byId.get("sub-archived")?.status).toBe("failed");
+      expect(byId.get("sub-closed")?.status).toBe("failed");
+      expect(byId.get("sub-expired")?.status).toBe("failed");
+
+      // Second request inside cache TTL reuses cached Swarm live members with zero extra reads.
+      const second = await handler(new Request(`http://127.0.0.1:3773${SUBAGENT_STATUSES_PATH}`));
+      expect(second.status).toBe(200);
+      expect(readCalls).toHaveLength(1);
+      const secondBody = (await second.json()) as SubagentStatusesResponse;
+      expect(secondBody.subagents.find((entry) => entry.subagentId === "sub-active")?.status).toBe(
+        "running",
+      );
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("exposes depth >= 2 nested /boost subagents with hierarchy metadata even under tight global LIMIT", async () => {
+    const response = await runWithDb(
+      "read",
+      (sql) =>
+        Effect.all([
+          sql`
+            INSERT INTO orchestration_v2_projection_subagents (
+              subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id,
+              origin, status, updated_at, payload_json, driver, provider_instance_id
+            ) VALUES
+            ('sub-l1', 'root-boost', 'run-1', 'n-1', 'codex', 'thread-l1', 'orchestrator', 'completed', '2026-12-01T00:00:01.000Z',
+              ${JSON.stringify({ title: "Boost Planner" })}, 'codex', 'codex-main'),
+            ('sub-l2', 'thread-l1', 'run-2', 'n-2', 'codex', 'thread-l2', 'orchestrator', 'completed', '2026-12-01T00:00:02.000Z',
+              ${JSON.stringify({ title: "Boost Worker" })}, 'codex', 'codex-main'),
+            ('sub-l3', 'thread-l2', 'run-3', 'n-3', 'codex', 'thread-l3', 'orchestrator', 'running', '2026-12-01T00:00:03.000Z',
+              ${JSON.stringify({ title: "Boost Leaf" })}, 'codex', 'codex-main'),
+            ('sub-other', 'other-root', 'run-4', 'n-4', 'codex', 'thread-other', 'orchestrator', 'completed', '2026-12-01T00:00:09.000Z',
+              ${JSON.stringify({ title: "Unrelated Recent" })}, 'codex', 'codex-main')
+          `,
+        ]).pipe(Effect.asVoid),
+      // limit=1 only grabs the single active sub-l3 initially; ancestor closure must still pull sub-l2 and sub-l1.
+      "?limit=1",
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as SubagentStatusesResponse;
+    const byChild = new Map(body.subagents.map((entry) => [entry.childThreadId, entry]));
+    expect(byChild.get("thread-l1")).toMatchObject({
+      subagentId: "sub-l1",
+      parentThreadId: "root-boost",
+      depth: 1,
+      parentSubagentId: null,
+    });
+    expect(byChild.get("thread-l2")).toMatchObject({
+      subagentId: "sub-l2",
+      parentThreadId: "thread-l1",
+      depth: 2,
+      parentSubagentId: "sub-l1",
+    });
+    expect(byChild.get("thread-l3")).toMatchObject({
+      subagentId: "sub-l3",
+      parentThreadId: "thread-l2",
+      depth: 3,
+      parentSubagentId: "sub-l2",
+    });
+  });
+
+  it("discovers nested descendants bridged via orchestration_v2_projection_threads lineage", async () => {
+    const response = await runWithDb(
+      "read",
+      (sql) =>
+        Effect.all([
+          sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, archived_at, deleted_at, payload_json
+            ) VALUES
+            ('mid-thread', 'proj-1', 'Mid Boost', 'codex', 'full-access', 'default',
+              '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', NULL, NULL,
+              ${JSON.stringify({
+                lineage: {
+                  parentThreadId: "root-lineage",
+                  rootThreadId: "root-lineage",
+                  relationshipToParent: "subagent",
+                },
+              })}),
+            ('fork-thread', 'proj-1', 'Normal Fork', 'codex', 'full-access', 'default',
+              '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', NULL, NULL,
+              ${JSON.stringify({
+                lineage: {
+                  parentThreadId: "root-lineage",
+                  rootThreadId: "root-lineage",
+                  relationshipToParent: "fork",
+                },
+              })})
+          `,
+          sql`
+            INSERT INTO orchestration_v2_projection_subagents (
+              subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id,
+              origin, status, updated_at, payload_json, driver, provider_instance_id
+            ) VALUES
+            ('sub-deep', 'mid-thread', 'run-1', 'n-1', 'codex', 'leaf-thread', 'orchestrator', 'running', '2026-12-01T00:00:05.000Z',
+              ${JSON.stringify({ title: "Deep Worker" })}, 'codex', 'codex-main'),
+            ('sub-under-fork', 'fork-thread', 'run-2', 'n-2', 'codex', 'fork-child', 'orchestrator', 'running', '2026-12-01T00:00:06.000Z',
+              ${JSON.stringify({ title: "Fork Worker" })}, 'codex', 'codex-main')
+          `,
+        ]).pipe(Effect.asVoid),
+      "?rootThreadId=root-lineage",
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as SubagentStatusesResponse;
+    expect(body.subagents.map((entry) => entry.subagentId)).toEqual(["sub-deep"]);
   });
 });

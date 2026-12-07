@@ -457,25 +457,48 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   }, gate.withPermit);
 
   if (fallbackDir && fallbackFile && legacyFallbackFile) {
-    // The reporter atomically replaces the file, so watch its parent directory.
+    // The reporter atomically replaces the file, so watch each existing parent directory without polling watchFile.
     yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
           await NodeFSP.mkdir(fallbackDir, { recursive: true });
           const fallbackName = NodePath.basename(fallbackFile);
-          const watcher = NodeFS.watch(fallbackDir, { persistent: false }, (_, name) => {
-            if (name === null || name === fallbackName) Queue.offerUnsafe(wake, undefined);
+          const legacyDir = NodePath.dirname(legacyFallbackFile);
+          const legacyName = NodePath.basename(legacyFallbackFile);
+          const sameDir = NodePath.relative(fallbackDir, legacyDir) === "";
+          const watchers: NodeFS.FSWatcher[] = [];
+          const primaryWatcher = NodeFS.watch(fallbackDir, { persistent: false }, (_, name) => {
+            if (name === null || name === fallbackName || (sameDir && name === legacyName)) {
+              Queue.offerUnsafe(wake, undefined);
+            }
           });
-          watcher.on("error", () => watcher.close());
-          const onLegacyChange = () => Queue.offerUnsafe(wake, undefined);
-          NodeFS.watchFile(
-            legacyFallbackFile,
-            { persistent: false, interval: 1_000 },
-            onLegacyChange,
-          );
+          primaryWatcher.on("error", () => primaryWatcher.close());
+          watchers.push(primaryWatcher);
+
+          if (!sameDir) {
+            const legacyDirExists = await NodeFSP.stat(legacyDir).then(
+              (stat) => stat.isDirectory(),
+              () => false,
+            );
+            if (legacyDirExists) {
+              try {
+                const legacyWatcher = NodeFS.watch(legacyDir, { persistent: false }, (_, name) => {
+                  if (name === null || name === legacyName) {
+                    Queue.offerUnsafe(wake, undefined);
+                  }
+                });
+                legacyWatcher.on("error", () => legacyWatcher.close());
+                watchers.push(legacyWatcher);
+              } catch {
+                // Keep primary directory watch active if legacy parent watch cannot be attached.
+              }
+            }
+          }
+
           return () => {
-            watcher.close();
-            NodeFS.unwatchFile(legacyFallbackFile, onLegacyChange);
+            for (const watcher of watchers) {
+              watcher.close();
+            }
           };
         },
         catch: (cause) => new BuildProgressWatchError({ cause }),

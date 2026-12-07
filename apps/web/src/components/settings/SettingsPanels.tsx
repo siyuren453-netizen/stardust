@@ -1,8 +1,8 @@
 import { appBaseName } from "~/branding";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { SidebarCategorySettingsSection } from "./SidebarCategorySettings";
-import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdates";
-import { StardustStatsRow } from "./StardustStats";
+import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdateSettings";
+import { StardustStatsRow } from "./StardustStatsRow";
 import { useUiText } from "~/i18n/useUiText";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -1662,7 +1662,7 @@ export function ThreadsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SidebarCategorySettingsSection />
-      <SettingsSection id="new-projects" title="New projects">
+      <SettingsSection id="new-projects" title={gt("New projects")}>
         <SettingsRow
           serverScoped
           settingKeys={["addProjectBaseDirectory"]}
@@ -2225,7 +2225,7 @@ export function AboutSettingsPanel() {
         {platformProfile.isWindowsDesktop && (
           <SettingsRow
             title="Windows"
-            description={uiText("WSL and voice input are currently unavailable on Windows.")}
+            description={uiText("WSL is currently unavailable on Windows.")}
           />
         )}
         {isElectron && <StardustStatsRow />}

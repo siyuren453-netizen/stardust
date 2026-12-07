@@ -18,6 +18,7 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -167,10 +168,12 @@ function LinkedThreadEntry(props: {
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
-  if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  if (entry.type !== "message") return null;
   if (entry.message.role === "user") {
+    const presentedText = resolveUserMessagePresentation(entry.message).text;
+    if (presentedText.trim() === "") return null;
     const userMarkdown = replaceComposerContextReferences(
-      entry.message.text,
+      presentedText,
       (ref) => `[${ref.label}](t3-context://v1/${ref.kind}/${ref.contextId})`,
     );
     return (
@@ -183,6 +186,7 @@ function LinkedThreadEntry(props: {
       </View>
     );
   }
+  if (entry.message.text.trim() === "") return null;
   return (
     <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
   );

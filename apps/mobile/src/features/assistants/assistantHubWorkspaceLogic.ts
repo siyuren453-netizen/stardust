@@ -3,12 +3,15 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import { getGlimmerDepthTokens, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import { resolveAssistantThreadRunStartedAtMs } from "../../custom/AssistantHubPanel";
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import {
@@ -558,8 +561,121 @@ export function resolveAssistantComposerPaddingBottom(input: {
 }
 
 export function formatAssistantUserMessageMarkdown(text: string): string {
+  if (isAttachmentOnlyBootstrapPrompt(text)) {
+    return "";
+  }
   return replaceComposerContextReferences(
     text,
     (ref) => `[${ref.label}](t3-context://v1/${ref.kind}/${ref.contextId})`,
   );
+}
+
+export function countCrossProjectBoardStatuses(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  activeEnvironmentId: EnvironmentId | null,
+): { needs_you: number; running: number; error: number; done: number } {
+  const counts = { needs_you: 0, running: 0, error: 0, done: 0 };
+  for (const thread of threads) {
+    if (activeEnvironmentId !== null && thread.environmentId !== activeEnvironmentId) continue;
+    if (thread.deletedAt !== null && thread.deletedAt !== undefined) continue;
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined) continue;
+    counts[classifyBoardStatus(thread).status] += 1;
+  }
+  return counts;
+}
+
+export function resolveAssistantHubSheetAppearance(input: {
+  readonly appearance: MobileThemeAppearance;
+  readonly isRainyWindow: boolean;
+  readonly themeVariables?: MobileThemeVariables | undefined;
+}): {
+  readonly depthTokens: GlimmerDepthTokens;
+  readonly activeAccentColor: string;
+  readonly presetSheetStyle: {
+    readonly backgroundColor: string;
+    readonly borderTopLeftRadius: number;
+    readonly borderTopRightRadius: number;
+  };
+  readonly presetScrimColor: string;
+} {
+  const isDark = input.appearance === "dark";
+  const depthTokens = getGlimmerDepthTokens(input.appearance);
+  return {
+    depthTokens,
+    activeAccentColor: input.isRainyWindow
+      ? depthTokens.lampText
+      : (input.themeVariables?.["--color-primary"] ?? depthTokens.lampText),
+    presetSheetStyle: {
+      backgroundColor: input.isRainyWindow
+        ? depthTokens.sheet
+        : (input.themeVariables?.["--color-card"] ?? depthTokens.sheet),
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+    },
+    presetScrimColor: isDark ? "rgba(4, 9, 18, 0.58)" : "rgba(14, 26, 32, 0.28)",
+  };
+}
+
+export function resolveActiveAssistantEnvironment<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly connection: { readonly phase: string };
+  },
+>(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
+  return (
+    (selectedEnvironmentId !== null
+      ? environments.find((entry) => entry.environmentId === selectedEnvironmentId)
+      : undefined) ??
+    environments.find((entry) => entry.connection.phase === "connected") ??
+    environments[0] ??
+    null
+  );
+}
+
+export function formatPreparedConnectionKey(
+  prepared: {
+    readonly httpBaseUrl: string;
+    readonly httpAuthorization?:
+      | { readonly _tag: "Dpop"; readonly accessToken: string }
+      | { readonly _tag: "Bearer"; readonly token: string }
+      | { readonly _tag: string }
+      | null
+      | undefined;
+  } | null,
+): string | null {
+  if (!prepared) return null;
+  const auth = prepared.httpAuthorization;
+  const credential =
+    auth?._tag === "Dpop" && "accessToken" in auth
+      ? auth.accessToken
+      : auth?._tag === "Bearer" && "token" in auth
+        ? auth.token
+        : "";
+  return `${prepared.httpBaseUrl}\0${credential}`;
+}
+
+export function buildAssistantHubLookupMaps(input: {
+  readonly projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly title: string;
+  }>;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+}): {
+  readonly projectTitleByKey: Map<string, string>;
+  readonly environmentLabelById: Map<EnvironmentId, string>;
+} {
+  return {
+    projectTitleByKey: new Map(
+      input.projects.map(
+        (project) => [`${project.environmentId}:${project.id}`, project.title] as const,
+      ),
+    ),
+    environmentLabelById: new Map(
+      input.environments.map((entry) => [entry.environmentId, entry.label] as const),
+    ),
+  };
 }

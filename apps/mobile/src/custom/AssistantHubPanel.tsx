@@ -3,7 +3,7 @@ import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { useGT, useMessages } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import { memo, useState, type ReactNode } from "react";
-import { Pressable, useColorScheme, View, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -406,6 +406,10 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly selectedThreadId?: string | null | undefined;
   /** 本地已读时间映射（key 为 `${environmentId}:${threadId}`） */
   readonly localVisitsByKey?: Readonly<Record<string, string>> | undefined;
+  /** 项目名称映射（key 为 `${environmentId}:${projectId}`），用于在交办任务行展示所属项目 */
+  readonly projectTitleByKey?: ReadonlyMap<string, string> | undefined;
+  /** 主机名称映射（多主机时在交办任务行展示所属主机） */
+  readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string> | undefined;
   /** 当前外观主题（浅色/深色） */
   readonly appearance?: MobileThemeAppearance | undefined;
   /** 是否处于微光主题；非微光主题遵循宿主主题主色以避免钴蓝泄漏 */
@@ -515,6 +519,22 @@ function FeedRow(props: {
   );
 }
 
+export function formatDelegatedTaskPreview(input: {
+  readonly statusLabel: string;
+  readonly projectTitle?: string | null | undefined;
+  readonly environmentLabel?: string | null | undefined;
+  readonly replyText?: string | null | undefined;
+}): string {
+  return [
+    input.statusLabel.trim(),
+    input.projectTitle?.trim() || "",
+    input.environmentLabel?.trim() || "",
+    input.replyText?.trim() || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
   props: AssistantHubPanelProps<T>,
 ) {
@@ -556,7 +576,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       : [];
   return (
     <NativeScrollView
-      className="flex-1 bg-screen"
+      className={props.isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
       keyboardShouldPersistTaps="handled"
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
@@ -572,7 +592,14 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           className="mx-4 mb-2 rounded-xl bg-subtle px-3 py-2 text-foreground"
         />
       ) : null}
-      <View accessibilityRole="tablist" className="mb-1 flex-row gap-1 px-4">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        accessibilityRole="tablist"
+        className="mb-1.5 grow-0"
+        contentContainerClassName="flex-row items-center gap-1.5 px-4 py-0.5"
+      >
         {(
           [
             ["all", gt("All")],
@@ -586,9 +613,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             accessibilityRole="tab"
             accessibilityState={{ selected: filter === id }}
             onPress={() => setFilter(id)}
-            className={`min-h-7 justify-center rounded-full px-3 ${filter === id ? "bg-subtle-strong" : ""}`}
+            className={`min-h-[36px] shrink-0 justify-center rounded-full px-3.5 ${filter === id ? "bg-subtle-strong" : ""}`}
           >
             <AppText
+              numberOfLines={1}
               className={
                 filter === id
                   ? "font-t3-semibold text-sm text-foreground"
@@ -599,7 +627,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             </AppText>
           </Pressable>
         ))}
-      </View>
+      </ScrollView>
       {assistants.map((card, index) => {
         const payload = {
           assistant: card.thread,
@@ -677,43 +705,58 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           onPress={rooms}
         />
       ) : null}
-      {tasks.map((task) => (
-        <FeedRow
-          key={task.key}
-          name={displayThreadTitle(task.thread.title, m)}
-          time={formatAssistantListTime(task.thread.updatedAt, now)}
-          mood={
-            task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status
-          }
-          appearance={resolvedAppearance}
-          preview={[
-            task.status === "error"
-              ? gt("Error")
-              : task.status === "waiting"
-                ? gt("Needs your input")
-                : task.assistant.title,
-            task.thread.assistantReply?.text,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          avatar={
-            <AssistantAvatarSvg
-              preset={assistantAvatarPreset(task.assistant.assistantProfile)}
-              appearance={props.appearance}
-              size={30}
-              hideStatusDot
-            />
-          }
-          onPress={() =>
-            props.onOpenDelegatedTask?.({
-              threadId: task.thread.id,
-              environmentId: task.thread.environmentId,
-              thread: task.thread,
-              assistant: task.assistant,
-            })
-          }
-        />
-      ))}
+      {tasks.map((task) => {
+        const taskProjectId =
+          "projectId" in task.thread && typeof task.thread.projectId === "string"
+            ? task.thread.projectId
+            : null;
+        const projectTitle = taskProjectId
+          ? props.projectTitleByKey?.get(`${task.thread.environmentId}:${taskProjectId}`)
+          : undefined;
+        const environmentLabel =
+          props.environmentLabelById && props.environmentLabelById.size > 1
+            ? props.environmentLabelById.get(task.thread.environmentId)
+            : undefined;
+        const statusLabel =
+          task.status === "error"
+            ? gt("Error")
+            : task.status === "waiting"
+              ? gt("Needs your input")
+              : task.assistant.title;
+        return (
+          <FeedRow
+            key={task.key}
+            name={displayThreadTitle(task.thread.title, m)}
+            time={formatAssistantListTime(task.thread.updatedAt, now)}
+            mood={
+              task.status === "running" ? "working" : task.status === "done" ? "idle" : task.status
+            }
+            appearance={resolvedAppearance}
+            preview={formatDelegatedTaskPreview({
+              statusLabel,
+              projectTitle,
+              environmentLabel,
+              replyText: task.thread.assistantReply?.text,
+            })}
+            avatar={
+              <AssistantAvatarSvg
+                preset={assistantAvatarPreset(task.assistant.assistantProfile)}
+                appearance={props.appearance}
+                size={30}
+                hideStatusDot
+              />
+            }
+            onPress={() =>
+              props.onOpenDelegatedTask?.({
+                threadId: task.thread.id,
+                environmentId: task.thread.environmentId,
+                thread: task.thread,
+                assistant: task.assistant,
+              })
+            }
+          />
+        );
+      })}
       {!assistants.length &&
       !butler &&
       !tasks.length &&

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 
@@ -42,14 +43,12 @@ import {
   type SubagentArchivesOverview,
 } from "./sessionDataClient";
 
-/* oxlint-disable t3code/no-untranslated-copy -- Glimmer session data management uses concise Chinese copy */
-
-const RETENTION_OPTIONS = [7, 14, 30].map((value) => ({ value, label: `${value} 天` }));
-const CLEANUP_OPTIONS = [{ value: 3, label: "3 天" }, ...RETENTION_OPTIONS];
+const RETENTION_DAY_VALUES = [7, 14, 30] as const;
+const CLEANUP_DAY_VALUES = [3, 7, 14, 30] as const;
 const THREAD_FILTERS = [
-  { value: "all", label: "全部" },
-  { value: "archived", label: "已归档" },
-  { value: "subagents", label: "子智能体" },
+  { value: "all", label: msg("All") },
+  { value: "archived", label: msg("Archived") },
+  { value: "subagents", label: msg("Subagents") },
 ] as const;
 const THREAD_PAGE_SIZE = 30;
 
@@ -65,13 +64,15 @@ interface ActionNotice {
 function errorMessage(error: unknown) {
   return error instanceof Error && error.message !== "Network request failed"
     ? error.message
-    : "暂时无法连接主机，请检查连接后再试。";
+    : m(msg("Could not reach the host. Check your connection and try again."));
 }
 
 export function SessionDataManagementSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
 }) {
+  const gt = useGT();
+  const resolveMessages = useMessages();
   const prepared = Option.getOrNull(usePreparedConnection(props.environmentId));
   const connection = useMemo(() => resolveMobileCustomApiConnection(prepared), [prepared]);
   const canSaveRetention = useAtomValue(
@@ -94,6 +95,15 @@ export function SessionDataManagementSection(props: {
   const [visibleCount, setVisibleCount] = useState(THREAD_PAGE_SIZE);
   const requestInFlight = useRef(false);
   const scanLifetime = useRef<AbortController | null>(null);
+
+  const cleanupOptions = CLEANUP_DAY_VALUES.map((value) => ({
+    value,
+    label: gt("{days, plural, one {{days} day} other {{days} days}}", { days: value }),
+  }));
+  const threadFilterOptions = THREAD_FILTERS.map((entry) => ({
+    value: entry.value,
+    label: resolveMessages(entry.label),
+  }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches storage from the selected host and cancels stale scans
   useEffect(() => {
@@ -157,10 +167,10 @@ export function SessionDataManagementSection(props: {
 
   function showConfirm(title: string, message: string, onConfirm: () => void) {
     const lifetime = scanLifetime.current;
-    Dialog.alert(title, `主机：${props.environmentLabel}\n${message}`, [
-      { text: "取消", style: "cancel" },
+    Dialog.alert(title, gt("Host: {host}\n{message}", { host: props.environmentLabel, message }), [
+      { text: gt("Cancel"), style: "cancel" },
       {
-        text: "确认清理",
+        text: gt("Confirm cleanup"),
         style: "destructive",
         onPress: () => {
           if (lifetime && !lifetime.signal.aborted) onConfirm();
@@ -176,7 +186,7 @@ export function SessionDataManagementSection(props: {
   }
 
   const totals = (
-    <SettingsSection title="会话数据管理">
+    <SettingsSection title={gt("Session data")}>
       <View className="gap-3 p-4">
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <View className="min-w-0 flex-1 gap-1">
@@ -190,7 +200,7 @@ export function SessionDataManagementSection(props: {
             ) : null}
           </View>
           <Button
-            label="刷新占用"
+            label={gt("Refresh usage")}
             tone="secondary"
             size="compact"
             disabled={!connection || busy}
@@ -198,11 +208,11 @@ export function SessionDataManagementSection(props: {
             onPress={refresh}
           />
         </View>
-        {!connection ? <Notice message="正在等待主机连接。" /> : null}
+        {!connection ? <Notice message={gt("Waiting for host connection.")} /> : null}
         {scanning && !overview ? (
           <View className="flex-row items-center gap-2">
             <AppActivityIndicator />
-            <AppText className="text-foreground-muted">正在统计主机占用…</AppText>
+            <AppText className="text-foreground-muted">{gt("Measuring host storage…")}</AppText>
           </View>
         ) : null}
         {scan?.error && !scanning && connection ? (
@@ -243,10 +253,16 @@ export function SessionDataManagementSection(props: {
   );
 
   function confirmDelete(input: Parameters<typeof deleteSessionDataThreads>[1], summary: string) {
-    showConfirm("永久删除会话？", summary, () => {
+    showConfirm(gt("Delete sessions permanently?"), summary, () => {
       void run("threads", async () => {
         const result = await deleteSessionDataThreads(activeConnection, input);
-        return `已删除 ${result.deletedCount} 个会话，跳过 ${result.skippedCount} 个，释放附件 ${formatSessionDataBytes(result.freedAttachmentBytes)}。`;
+        return m(
+          msg("Deleted {deleted} sessions, skipped {skipped}, freed {size} of attachments.", {
+            deleted: result.deletedCount,
+            skipped: result.skippedCount,
+            size: formatSessionDataBytes(result.freedAttachmentBytes),
+          }),
+        );
       });
     });
   }
@@ -264,21 +280,27 @@ export function SessionDataManagementSection(props: {
         // client types may still omit them during a rolling update.
         input: { patch: { storageCleanup } as never },
       });
-      if (result._tag !== "Success") throw new Error("保存失败，请检查主机连接后再试。");
-      return "自动清理设置已保存到主机。";
+      if (result._tag !== "Success") {
+        throw new Error(
+          m(msg("Could not save settings. Check the host connection and try again.")),
+        );
+      }
+      return m(msg("Automatic cleanup settings saved to the host."));
     });
   }
 
   return (
     <View className="gap-6">
       {totals}
-      <SettingsSection title="一键瘦身">
+      <SettingsSection title={gt("Quick cleanup")}>
         <View className="gap-3 p-4">
           <AppText className="text-foreground-muted">
-            数据库预计可回收 {formatSessionDataBytes(overview.database.reclaimableBytes)}
+            {gt("Estimated reclaimable database space: {size}", {
+              size: formatSessionDataBytes(overview.database.reclaimableBytes),
+            })}
           </AppText>
           <Button
-            label="压缩数据库并回收空间"
+            label={gt("Compact database and reclaim space")}
             tone="secondary"
             fullWidth
             disabled={busy}
@@ -286,16 +308,24 @@ export function SessionDataManagementSection(props: {
             onPress={() => {
               void run("database", async () => {
                 const result = await compactSessionDatabase(activeConnection);
-                return `压缩前 ${formatSessionDataBytes(result.beforeBytes)}，压缩后 ${formatSessionDataBytes(result.afterBytes)}，已释放 ${formatSessionDataBytes(result.freedBytes)}。`;
+                return m(
+                  msg("Compacted from {before} to {after}, freeing {freed}.", {
+                    before: formatSessionDataBytes(result.beforeBytes),
+                    after: formatSessionDataBytes(result.afterBytes),
+                    freed: formatSessionDataBytes(result.freedBytes),
+                  }),
+                );
               });
             }}
           />
           {actionNotice("database")}
         </View>
         <View className="gap-3 border-t border-border-subtle p-4">
-          <AppText className="font-t3-medium text-foreground">清理过期缓存与历史记录</AppText>
+          <AppText className="font-t3-medium text-foreground">
+            {gt("Clean expired caches and history")}
+          </AppText>
           <SegmentedControl
-            options={CLEANUP_OPTIONS}
+            options={cleanupOptions}
             selected={cacheDays}
             onSelect={(days) => {
               if (!busy) setCacheDays(days);
@@ -311,33 +341,52 @@ export function SessionDataManagementSection(props: {
                     label={bucket.label}
                     value={
                       bytes === null
-                        ? `共 ${formatSessionDataBytes(bucket.totalBytes)} · 清理时核算`
-                        : `可清理 ${formatSessionDataBytes(bytes)}`
+                        ? gt("Total {size} · calculated on cleanup", {
+                            size: formatSessionDataBytes(bucket.totalBytes),
+                          })
+                        : gt("{size} cleanable", { size: formatSessionDataBytes(bytes) })
                     }
                   />
                 );
               })}
             </View>
           ) : (
-            <AppText className="text-foreground-muted">这台主机没有可清理的数据项。</AppText>
+            <AppText className="text-foreground-muted">
+              {gt("No cleanable data items on this host.")}
+            </AppText>
           )}
           <Button
-            label={`清理 ${cacheDays} 天前的数据`}
+            label={gt(
+              "{days, plural, one {Clean data older than {days} day} other {Clean data older than {days} days}}",
+              { days: cacheDays },
+            )}
             tone="danger"
             fullWidth
             disabled={busy || !hasCleanableItems}
             loading={pending === "provider"}
             onPress={() =>
               showConfirm(
-                "清理过期数据？",
-                `清理超过 ${cacheDays} 天的数据。\n${cleanableEntries.map(({ bucket }) => bucket.label).join("、")}`,
+                gt("Clean expired data?"),
+                gt(
+                  "{days, plural, one {Clean data older than {days} day.\n{buckets}} other {Clean data older than {days} days.\n{buckets}}}",
+                  {
+                    days: cacheDays,
+                    buckets: cleanableEntries.map(({ bucket }) => bucket.label).join(", "),
+                  },
+                ),
                 () => {
                   void run("provider", async () => {
                     const result = await cleanProviderSessionData(activeConnection, {
                       bucketIds: cleanableEntries.map(({ cleanableId }) => cleanableId),
                       olderThanDays: cacheDays,
                     });
-                    return `已清理 ${result.removedCount} 项，跳过 ${result.skippedCount} 项，释放 ${formatSessionDataBytes(result.freedBytes)}。`;
+                    return m(
+                      msg("Cleaned {removed} items, skipped {skipped}, freed {freed}.", {
+                        removed: result.removedCount,
+                        skipped: result.skippedCount,
+                        freed: formatSessionDataBytes(result.freedBytes),
+                      }),
+                    );
                   });
                 },
               )
@@ -347,24 +396,30 @@ export function SessionDataManagementSection(props: {
         </View>
       </SettingsSection>
 
-      <SettingsSection title="会话占用管理">
+      <SettingsSection title={gt("Session storage")}>
         <View className="gap-3 p-4">
           <SegmentedControl
-            options={CLEANUP_OPTIONS}
+            options={cleanupOptions}
             selected={archiveDays}
             onSelect={(days) => {
               if (!busy) setArchiveDays(days);
             }}
           />
           <Button
-            label={`清理 ${archiveDays} 天前已归档会话`}
+            label={gt(
+              "{days, plural, one {Clean archived sessions older than {days} day} other {Clean archived sessions older than {days} days}}",
+              { days: archiveDays },
+            )}
             tone="danger"
             fullWidth
             disabled={busy || !hasDeletableArchives}
             onPress={() =>
               confirmDelete(
                 { archivedOlderThanDays: archiveDays },
-                `清理 ${archiveDays} 天前已归档的会话，受保护助手、置顶和运行中的会话会保留。删除后无法找回。`,
+                gt(
+                  "{days, plural, one {Clean archived sessions older than {days} day. Protected assistants, pinned threads, and active threads are kept. Deleted sessions cannot be recovered.} other {Clean archived sessions older than {days} days. Protected assistants, pinned threads, and active threads are kept. Deleted sessions cannot be recovered.}}",
+                  { days: archiveDays },
+                ),
               )
             }
           />
@@ -372,7 +427,7 @@ export function SessionDataManagementSection(props: {
         </View>
         <View className="gap-3 border-t border-border-subtle p-4">
           <SegmentedControl
-            options={THREAD_FILTERS}
+            options={threadFilterOptions}
             selected={filter}
             onSelect={(value) => {
               if (busy || value === filter) return;
@@ -382,7 +437,7 @@ export function SessionDataManagementSection(props: {
             }}
           />
           {threads.length === 0 ? (
-            <AppText className="text-foreground-muted">这里还没有会话。</AppText>
+            <AppText className="text-foreground-muted">{gt("No sessions here yet.")}</AppText>
           ) : (
             <View>
               {threads.slice(0, visibleCount).map((thread) => (
@@ -406,10 +461,16 @@ export function SessionDataManagementSection(props: {
           {selectedThreads.length > 0 ? (
             <View className="gap-2">
               <AppText className="text-foreground-muted">
-                {`会话约 ${formatSessionDataBytes(selectedBytes.estimatedBytes)} · 附件 ${formatSessionDataBytes(selectedBytes.attachmentBytes)}`}
+                {gt("Sessions ~{estimated} · Attachments {attachments}", {
+                  estimated: formatSessionDataBytes(selectedBytes.estimatedBytes),
+                  attachments: formatSessionDataBytes(selectedBytes.attachmentBytes),
+                })}
               </AppText>
               <Button
-                label={`删除选中的 ${selectedThreads.length} 个会话`}
+                label={gt(
+                  "{count, plural, one {Delete {count} selected session} other {Delete {count} selected sessions}}",
+                  { count: selectedThreads.length },
+                )}
                 tone="danger"
                 fullWidth
                 disabled={busy}
@@ -417,7 +478,10 @@ export function SessionDataManagementSection(props: {
                 onPress={() =>
                   confirmDelete(
                     { threadIds: selectedThreads.map((thread) => thread.threadId) },
-                    `将永久删除选中的 ${selectedThreads.length} 个会话及其附件。`,
+                    gt(
+                      "{count, plural, one {Permanently delete {count} selected session and its attachments.} other {Permanently delete {count} selected sessions and their attachments.}}",
+                      { count: selectedThreads.length },
+                    ),
                   )
                 }
               />
@@ -425,7 +489,10 @@ export function SessionDataManagementSection(props: {
           ) : null}
           {threads.length > visibleCount ? (
             <Button
-              label={`显示更多（${visibleCount}/${threads.length}）`}
+              label={gt("Show more ({shown}/{total})", {
+                shown: visibleCount,
+                total: threads.length,
+              })}
               tone="secondary"
               fullWidth
               onPress={() => setVisibleCount((count) => count + THREAD_PAGE_SIZE)}
@@ -436,12 +503,26 @@ export function SessionDataManagementSection(props: {
 
       {subagentArchives &&
       (subagentArchives.archives.length > 0 || subagentArchives.candidates.length > 0) ? (
-        <SettingsSection title="子代理归档管理">
+        <SettingsSection title={gt("Subagent archives")}>
           <View className="gap-3 p-4">
             <AppText className="text-foreground-muted">
               {subagentArchives.archives.length > 0
-                ? `已归档 ${subagentArchives.archives.length} 项（共 ${formatSessionDataBytes(subagentArchives.archives.reduce((sum, item) => sum + item.totalBytes, 0))}），永久删除后可立即释放主机磁盘空间。`
-                : `发现 ${subagentArchives.candidates.length} 个超过 ${subagentArchives.staleAfterDays} 天未更新的子代理目录，可先归档再按需永久删除。`}
+                ? gt(
+                    "{count, plural, one {{count} archived item ({size}). Permanently delete to free host disk space right away.} other {{count} archived items ({size}). Permanently delete to free host disk space right away.}}",
+                    {
+                      count: subagentArchives.archives.length,
+                      size: formatSessionDataBytes(
+                        subagentArchives.archives.reduce((sum, item) => sum + item.totalBytes, 0),
+                      ),
+                    },
+                  )
+                : gt(
+                    "{count, plural, one {Found {count} subagent directory inactive for over {days} days. Archive first, then delete permanently as needed.} other {Found {count} subagent directories inactive for over {days} days. Archive first, then delete permanently as needed.}}",
+                    {
+                      count: subagentArchives.candidates.length,
+                      days: subagentArchives.staleAfterDays,
+                    },
+                  )}
             </AppText>
             {subagentArchives.archives.length > 0 ? (
               <View className="gap-2.5">
@@ -453,13 +534,20 @@ export function SessionDataManagementSection(props: {
                     onRestore={() => {
                       void run("subagent-archives", async () => {
                         await restoreSubagentArchive(activeConnection, archive.id);
-                        return `已还原归档「${archive.name}」。`;
+                        return m(msg('Restored archive "{name}".', { name: archive.name }));
                       });
                     }}
                     onPermanentDelete={() => {
                       showConfirm(
-                        "永久删除该归档？",
-                        `将永久删除子代理归档「${archive.name}」（${archive.fileCount} 个文件，${formatSessionDataBytes(archive.totalBytes)}）以释放磁盘空间，删除后无法恢复。`,
+                        gt("Delete archive permanently?"),
+                        gt(
+                          '{count, plural, one {Permanently delete subagent archive "{name}" ({count} file, {size}) to free disk space. This cannot be undone.} other {Permanently delete subagent archive "{name}" ({count} files, {size}) to free disk space. This cannot be undone.}}',
+                          {
+                            name: archive.name,
+                            count: archive.fileCount,
+                            size: formatSessionDataBytes(archive.totalBytes),
+                          },
+                        ),
                         () => {
                           void run("subagent-archives", async () => {
                             const result = await deleteSubagentArchive(
@@ -468,7 +556,12 @@ export function SessionDataManagementSection(props: {
                             );
                             const freed =
                               result.freedBytes > 0 ? result.freedBytes : archive.totalBytes;
-                            return `已永久删除归档「${archive.name}」，释放 ${formatSessionDataBytes(freed)}。`;
+                            return m(
+                              msg('Permanently deleted archive "{name}", freeing {size}.', {
+                                name: archive.name,
+                                size: formatSessionDataBytes(freed),
+                              }),
+                            );
                           });
                         },
                       );
@@ -480,7 +573,9 @@ export function SessionDataManagementSection(props: {
             {subagentArchives.candidates.length > 0 ? (
               <View className="gap-2 border-t border-border-subtle pt-3">
                 <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  可归档旧目录（前 {Math.min(5, subagentArchives.candidates.length)} 项）
+                  {gt("Archivable old directories (first {count})", {
+                    count: Math.min(5, subagentArchives.candidates.length),
+                  })}
                 </AppText>
                 {subagentArchives.candidates.slice(0, 5).map((candidate) => (
                   <View
@@ -492,18 +587,29 @@ export function SessionDataManagementSection(props: {
                         {candidate.name}
                       </AppText>
                       <AppText textRole="footnote" className="text-foreground-muted">
-                        {`${candidate.sourceKind === "antigravity-brain" ? "Antigravity" : "临时目录"} · ${candidate.fileCount} 文件 · ${formatSessionDataBytes(candidate.totalBytes)} · ${candidate.ageDays} 天前`}
+                        {gt(
+                          "{files, plural, one {{source} · {files} file · {size} · {days}d ago} other {{source} · {files} files · {size} · {days}d ago}}",
+                          {
+                            source:
+                              candidate.sourceKind === "antigravity-brain"
+                                ? "Antigravity"
+                                : gt("Temp directory"),
+                            files: candidate.fileCount,
+                            size: formatSessionDataBytes(candidate.totalBytes),
+                            days: candidate.ageDays,
+                          },
+                        )}
                       </AppText>
                     </View>
                     <Button
-                      label="归档"
+                      label={gt("Archive", { $context: "verb, archives an item" })}
                       tone="secondary"
                       size="compact"
                       disabled={busy}
                       onPress={() => {
                         void run("subagent-archives", async () => {
                           await archiveSubagentCandidate(activeConnection, candidate.id);
-                          return `已归档「${candidate.name}」。`;
+                          return m(msg('Archived "{name}".', { name: candidate.name }));
                         });
                       }}
                     />
@@ -516,22 +622,24 @@ export function SessionDataManagementSection(props: {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title="自动定期瘦身">
+      <SettingsSection title={gt("Automatic cleanup")}>
         <View className="gap-4 p-4">
           <RetentionRow
-            label="自动清理过期已归档会话"
+            label={gt("Auto-clean expired archived sessions")}
             days={overview.retention.archivedThreadsAfterDays}
             disabled={busy || !canSaveRetention}
             onChange={(days) => saveRetention("archivedThreadsAfterDays", days)}
           />
           <RetentionRow
-            label="自动清理过期 Agent 历史缓存"
+            label={gt("Auto-clean expired agent history cache")}
             days={overview.retention.providerSessionDataAfterDays}
             disabled={busy || !canSaveRetention}
             onChange={(days) => saveRetention("providerSessionDataAfterDays", days)}
           />
           {!canSaveRetention ? (
-            <AppText className="text-foreground-muted">当前连接没有权限修改主机设置。</AppText>
+            <AppText className="text-foreground-muted">
+              {gt("This connection does not have permission to change host settings.")}
+            </AppText>
           ) : null}
           {actionNotice("retention")}
         </View>
@@ -541,26 +649,37 @@ export function SessionDataManagementSection(props: {
 }
 
 function StorageBreakdown({ overview }: { readonly overview: SessionDataOverview }) {
+  const gt = useGT();
   const cacheBytes = overview.buckets
     .filter((bucket) => bucket.id.startsWith("antigravity-") || bucket.id === "codex-cache")
     .reduce((sum, bucket) => sum + bucket.totalBytes, 0);
   const rows = [
-    { label: "数据库", bytes: overview.database.fileBytes + overview.database.walBytes },
-    { label: "Agent 缓存", bytes: cacheBytes },
     {
-      label: "附件",
+      key: "database",
+      label: gt("Database"),
+      bytes: overview.database.fileBytes + overview.database.walBytes,
+    },
+    { key: "cache", label: gt("Agent cache"), bytes: cacheBytes },
+    {
+      key: "attachments",
+      label: gt("Attachments"),
       bytes: overview.buckets.find((bucket) => bucket.id === "attachments")?.totalBytes,
     },
-    { label: "日志", bytes: overview.buckets.find((bucket) => bucket.id === "logs")?.totalBytes },
     {
-      label: "中转箱",
+      key: "logs",
+      label: gt("Logs"),
+      bytes: overview.buckets.find((bucket) => bucket.id === "logs")?.totalBytes,
+    },
+    {
+      key: "file-transfer",
+      label: gt("File Transfer"),
       bytes: overview.buckets.find((bucket) => bucket.id === "file-transfer")?.totalBytes,
     },
   ];
   return (
     <View className="gap-2 border-t border-border-subtle pt-3">
       {rows.map((row) => (
-        <SizeRow key={row.label} label={row.label} value={formatSessionDataBytes(row.bytes ?? 0)} />
+        <SizeRow key={row.key} label={row.label} value={formatSessionDataBytes(row.bytes ?? 0)} />
       ))}
     </View>
   );
@@ -585,8 +704,10 @@ function SubagentArchiveItemRow(props: {
   readonly onRestore: () => void;
   readonly onPermanentDelete: () => void;
 }) {
+  const gt = useGT();
   const { archive } = props;
-  const sourceLabel = archive.sourceKind === "antigravity-brain" ? "Antigravity" : "临时目录";
+  const sourceLabel =
+    archive.sourceKind === "antigravity-brain" ? "Antigravity" : gt("Temp directory");
   return (
     <View className="gap-2 rounded-xl border border-border-subtle bg-subtle/40 p-3">
       <View className="gap-0.5">
@@ -594,13 +715,24 @@ function SubagentArchiveItemRow(props: {
           {archive.name}
         </AppText>
         <AppText textRole="footnote" className="text-foreground-muted">
-          {`${sourceLabel} · ${archive.fileCount} 个文件 · ${formatSessionDataBytes(archive.totalBytes)}`}
+          {gt(
+            "{files, plural, one {{source} · {files} file · {size}} other {{source} · {files} files · {size}}}",
+            {
+              source: sourceLabel,
+              files: archive.fileCount,
+              size: formatSessionDataBytes(archive.totalBytes),
+            },
+          )}
         </AppText>
       </View>
       <View className="flex-row gap-2">
         <View className="flex-1">
           <Button
-            label={archive.originalExists ? "原路径已存在" : "还原"}
+            label={
+              archive.originalExists
+                ? gt("Original path exists")
+                : gt("Restore", { $context: "verb, restores an archive" })
+            }
             tone="secondary"
             size="compact"
             fullWidth
@@ -610,7 +742,7 @@ function SubagentArchiveItemRow(props: {
         </View>
         <View className="flex-1">
           <Button
-            label="永久删除"
+            label={gt("Delete permanently")}
             tone="danger"
             size="compact"
             fullWidth
@@ -629,32 +761,39 @@ function ThreadRow(props: {
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
+  const gt = useGT();
+  const resolveMessages = useMessages();
   const { thread } = props;
   const protectedThread = isSessionDataThreadProtected(thread);
   const checked = props.selected && !protectedThread;
-  const title = thread.title ? displayThreadTitle(thread.title, m) : "无标题会话";
-  const otherProtectionReasons = [thread.pinned ? "置顶" : "", thread.active ? "运行中" : ""]
+  const title = thread.title
+    ? displayThreadTitle(thread.title, resolveMessages)
+    : gt("Untitled session");
+  const otherProtectionReasons = [
+    thread.pinned ? gt("Pinned") : "",
+    thread.active ? gt("Running") : "",
+  ]
     .filter(Boolean)
-    .join("、");
+    .join(", ");
   const protectionLabel = thread.protectedAssistant
     ? otherProtectionReasons
-      ? `受保护助手（${otherProtectionReasons}）`
-      : "受保护助手"
+      ? gt("Protected assistant ({reasons})", { reasons: otherProtectionReasons })
+      : gt("Protected assistant")
     : otherProtectionReasons
-      ? `${otherProtectionReasons}，受保护`
+      ? gt("{reasons}, protected", { reasons: otherProtectionReasons })
       : "";
   const size = formatSessionDataBytes(thread.estimatedBytes);
   const details = [
     thread.projectName,
-    thread.archived ? "已归档" : "",
-    thread.isSubagent ? "子智能体" : "",
+    thread.archived ? gt("Archived") : "",
+    thread.isSubagent ? gt("Subagent") : "",
   ]
     .filter(Boolean)
     .join(" · ");
   return (
     <RowPressable
       accessibilityRole="checkbox"
-      accessibilityLabel={[title, details, size, protectionLabel].filter(Boolean).join("，")}
+      accessibilityLabel={[title, details, size, protectionLabel].filter(Boolean).join(", ")}
       accessibilityState={{ checked, disabled: protectedThread || props.disabled }}
       disabled={protectedThread || props.disabled}
       onPress={props.onPress}
@@ -689,13 +828,16 @@ function RetentionRow(props: {
   readonly disabled: boolean;
   readonly onChange: (days: number | null) => void;
 }) {
+  const gt = useGT();
   const { days } = props;
-  const options =
-    days !== null && !RETENTION_OPTIONS.some((entry) => entry.value === days)
-      ? [...RETENTION_OPTIONS, { value: days, label: `${days} 天` }].sort(
-          (left, right) => left.value - right.value,
-        )
-      : RETENTION_OPTIONS;
+  const dayValues =
+    days !== null && !(RETENTION_DAY_VALUES as readonly number[]).includes(days)
+      ? [...RETENTION_DAY_VALUES, days].sort((left, right) => left - right)
+      : [...RETENTION_DAY_VALUES];
+  const options = dayValues.map((value) => ({
+    value,
+    label: gt("{days, plural, one {{days} day} other {{days} days}}", { days: value }),
+  }));
   return (
     <View className="gap-2">
       <View className="flex-row items-center gap-3">
@@ -719,5 +861,3 @@ function RetentionRow(props: {
     </View>
   );
 }
-
-/* oxlint-enable t3code/no-untranslated-copy */

@@ -96,6 +96,7 @@ interface StardustInstaller {
   readonly start: (update: PreparedUpdate, relaunch: boolean) => void | Promise<void>;
   readonly installBeforeQuit?: boolean;
   readonly onRegularQuit?: () => Promise<void>;
+  readonly readLastInstallError?: (expectedVersion?: string) => Promise<string | null>;
 }
 
 async function createDownloadDirectory(
@@ -727,6 +728,18 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
             try: () => deps.checkActiveWork!(),
             catch: () => ({ activeTaskCount: 0, activeBuildCount: 0 }),
           }).pipe(Effect.orElseSucceed(() => ({ activeTaskCount: 0, activeBuildCount: 0 }))),
+        }
+      : {}),
+    ...(installer.readLastInstallError
+      ? {
+          readLastInstallError: Effect.fn("StardustUpdater.readLastInstallError")(function (
+            expectedVersion?: string,
+          ) {
+            return Effect.tryPromise({
+              try: () => installer.readLastInstallError!(expectedVersion),
+              catch: () => null,
+            }).pipe(Effect.orElseSucceed(() => null));
+          }),
         }
       : {}),
     on: Effect.fn("StardustUpdater.on")(function (eventName, listener) {

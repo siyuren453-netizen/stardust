@@ -362,3 +362,36 @@ it("shows arriving artifacts immediately without animations under reduced motion
   );
   expect(animate).not.toHaveBeenCalled();
 });
+
+it("uses Windows file manager copy and keeps 280px featured card actions untruncated", async () => {
+  using _locale = testUiLocale("zh-CN");
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  await using screen = await render(
+    <div style={{ width: 280 }}>
+      <ArtifactWall
+        environmentId={"environment-local" as EnvironmentId}
+        threadId={"win-thread" as ThreadId}
+        onAttach={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const card = await vi.waitFor(() => {
+    const node = screen.container.querySelector<HTMLElement>("[data-artifact-featured]");
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  expect(card.textContent).toContain("在文件资源管理器中显示");
+  expect(card.textContent).not.toContain("Finder");
+  const actionButtons = [
+    ...card.querySelectorAll<HTMLButtonElement>(
+      "button[data-artifact-attach], button[aria-label*='cover.png']",
+    ),
+  ].filter((btn) => !btn.classList.contains("aspect-16/10"));
+  expect(actionButtons.length).toBeGreaterThanOrEqual(2);
+  for (const button of actionButtons) {
+    const label = button.querySelector<HTMLElement>("span.truncate") ?? button;
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+  }
+});

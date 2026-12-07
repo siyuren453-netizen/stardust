@@ -24,6 +24,8 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render, stubGlobal } from "../../../test/render";
+import { ShellStatusBar } from "../shell/ShellStatusBar";
+import { SidebarProvider } from "../ui/sidebar";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -150,4 +152,27 @@ it("yields header quota and secondary chips at narrow widths so the title stays 
     .element();
   expect(titleButton.getBoundingClientRect().width).toBeGreaterThanOrEqual(200);
   expect(titleButton.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+});
+
+it("omits duplicate header quota on wide desktop when ShellStatusBar is mounted", async () => {
+  await using screen = await render(
+    <SidebarProvider>
+      <div data-glimmer-shell="true" style={{ width: 1280 }}>
+        <ChatHeader
+          activeThreadEnvironmentId={EnvironmentId.make("environment")}
+          activeThreadId={ThreadId.make("thread")}
+          activeThreadTitle="Desktop thread"
+          isServerThread
+          activeProject={null}
+          parentThreadLink={null}
+          onOpenThread={() => {}}
+          rightPanelOpen={false}
+          onNewThreadInProject={() => {}}
+        />
+        <ShellStatusBar />
+      </div>
+    </SidebarProvider>,
+  );
+
+  expect(screen.container.querySelector("[data-chat-header-quota]")).toBeNull();
 });

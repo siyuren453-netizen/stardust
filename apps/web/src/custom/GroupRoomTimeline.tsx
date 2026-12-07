@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   ArrowUpRightIcon,
   Columns2Icon,
@@ -196,6 +197,7 @@ export function GroupRoomTimeline({
             }
 
             if (message.role === "user") {
+              const displayText = isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text;
               return (
                 <div key={message.id} className="flex justify-end">
                   <article className="max-w-[90%] min-w-0 rounded-lg bg-muted px-3.5 py-2.5 text-foreground sm:max-w-2xl">
@@ -205,9 +207,11 @@ export function GroupRoomTimeline({
                       </span>
                       <span>{formatRoomMessageTime(message.createdAt, locale)}</span>
                     </div>
-                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed">
-                      {message.text}
-                    </p>
+                    {displayText.trim().length > 0 ? (
+                      <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed">
+                        {displayText}
+                      </p>
+                    ) : null}
                     {message.attachments && message.attachments.length > 0 ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {message.attachments.map((attachment) => {

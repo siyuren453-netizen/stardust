@@ -31,6 +31,7 @@ import {
   fetchMobileHeavyLoadQueueStatus,
   formatMobileQueueElapsed,
   prioritizeMobileHeavyLoadQueueEntry,
+  subscribeMobileHeavyLoadQueue,
   updateMobileHeavyLoadQueueConfig,
   type MobileHeavyLoadQueueSnapshot,
 } from "./heavyLoadQueue";
@@ -112,70 +113,44 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
     connectionKey !== null && errorState.key === connectionKey ? errorState.message : null;
   const hasQueueActivity = snapshot.active.length > 0 || snapshot.queued.length > 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted heavy-load queue config and live entries from the connected host with abort cleanup on connection change or unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to heavy-load queue SSE stream (with low-frequency fallback and 401 stop) while this screen is active
   useEffect(() => {
     if (!screenActive || !resolvedConnection || connectionKey === null) {
       return;
     }
-    const controller = new AbortController();
-    let mounted = true;
-
-    void fetchMobileHeavyLoadQueueStatus({
-      connection: resolvedConnection,
-      fetchImpl: props.fetchImpl,
-      signal: controller.signal,
-    }).then((result) => {
-      if (!mounted || controller.signal.aborted) return;
-      if (result.ok) {
-        setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
-        setErrorState({ key: connectionKey, message: null });
-      } else {
-        setSnapshotState((current) =>
-          current.key === connectionKey
-            ? current
-            : { key: connectionKey, snapshot: EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT },
-        );
-        setErrorState({ key: connectionKey, message: result.error });
-      }
-    });
-
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
+    return subscribeMobileHeavyLoadQueue(
+      resolvedConnection,
+      {
+        onSnapshot: (nextSnapshot) => {
+          setNowMs(Date.now());
+          setSnapshotState({ key: connectionKey, snapshot: nextSnapshot });
+          setErrorState({ key: connectionKey, message: null });
+        },
+        onError: (error) => {
+          setSnapshotState((current) =>
+            current.key === connectionKey
+              ? current
+              : { key: connectionKey, snapshot: EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT },
+          );
+          setErrorState({ key: connectionKey, message: error.message });
+        },
+      },
+      { fetchImpl: props.fetchImpl },
+    );
   }, [connectionKey, props.fetchImpl, resolvedConnection, screenActive]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes active/queued rows every 4s only while queue entries are live and this screen is active, with in-flight deduplication
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates local elapsed wait timer once per second only while queue entries are live and this screen is active (no network requests)
   useEffect(() => {
-    if (!screenActive || !resolvedConnection || connectionKey === null || !hasQueueActivity) {
+    if (!screenActive || !hasQueueActivity) {
       return;
     }
-    let active = true;
-    let inFlight = false;
-    const controller = new AbortController();
-    const pollTimer = setInterval(() => {
+    const timer = setInterval(() => {
       setNowMs(Date.now());
-      if (inFlight) return;
-      inFlight = true;
-      void fetchMobileHeavyLoadQueueStatus({
-        connection: resolvedConnection,
-        fetchImpl: props.fetchImpl,
-        signal: controller.signal,
-      })
-        .then((result) => {
-          if (!active || controller.signal.aborted || !result.ok) return;
-          setSnapshotState({ key: connectionKey, snapshot: result.snapshot });
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    }, 4_000);
+    }, 1_000);
     return () => {
-      active = false;
-      clearInterval(pollTimer);
-      controller.abort();
+      clearInterval(timer);
     };
-  }, [connectionKey, hasQueueActivity, props.fetchImpl, resolvedConnection, screenActive]);
+  }, [hasQueueActivity, screenActive]);
 
   const controlsDisabled = Boolean(props.disabled) || !isConnected || loading || saving;
   const canOpenThread =

@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   createPanoramicHostRefresh,
@@ -56,4 +56,52 @@ it("publishes each host independently, keeps failed host data, and ignores a can
   );
   await fetchRecovered(local, 0);
   expect(results.get(local)).toEqual({ data: "", error: null, lastSuccessAt: 123 });
+});
+
+it("applies exponential failure backoff for offline hosts and resets on recovery or forced refresh", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-07T00:00:00.000Z"));
+    const offline = EnvironmentId.make("offline-host");
+    const controller = new AbortController();
+    let shouldFail = true;
+    const load = vi.fn(async () =>
+      shouldFail
+        ? ({ ok: false, error: "Host unreachable" } as const)
+        : ({ ok: true, data: "online" } as const),
+    );
+    const refresh = createPanoramicHostRefresh(controller.signal, load, () => undefined, {
+      failureBackoffBaseMs: 15_000,
+      failureBackoffMaxMs: 60_000,
+    });
+
+    // First failure arms a 15s cooldown.
+    await refresh(offline, 0);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Polling during cooldown is skipped even with maxAgeMs = 0.
+    vi.advanceTimersByTime(14_000);
+    await refresh(offline, 0);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Once cooldown elapses, next poll runs and doubles backoff to 30s on second failure.
+    vi.advanceTimersByTime(1_000);
+    await refresh(offline, 0);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(29_000);
+    await refresh(offline, 0);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    // Manual forced refresh bypasses cooldown immediately and clears backoff once online.
+    shouldFail = false;
+    await refresh(offline, 0, { force: true });
+    expect(load).toHaveBeenCalledTimes(3);
+
+    // Immediately after recovery, normal polling works without cooldown.
+    await refresh(offline, 0);
+    expect(load).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });

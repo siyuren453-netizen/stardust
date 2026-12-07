@@ -10,6 +10,7 @@ import { authenticateRawRouteWithScope } from "../http.ts";
 import * as Build from "./buildProgressService.ts";
 import * as Files from "./fileTransferService.ts";
 import * as Rooms from "./groupRoomsService.ts";
+import * as LoadQueue from "./heavyLoadQueueService.ts";
 import * as Peers from "./peerThreadDispatchService.ts";
 import * as Metrics from "./systemMetricsService.ts";
 
@@ -19,6 +20,7 @@ const topics = [
   "peer-dispatch",
   "system-metrics",
   "group-rooms",
+  "load-queue",
 ] as const;
 const decodeTopics = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Literals(topics)).check(
@@ -116,6 +118,21 @@ const handler = Effect.gen(function* () {
       case "group-rooms": {
         const rooms = yield* Rooms.GroupRoomsService;
         streams.push(frames(topic, yield* rooms.subscribe));
+        break;
+      }
+      case "load-queue": {
+        const queue = yield* LoadQueue.HeavyLoadQueueService;
+        const updates = yield* listen(queue.subscribe);
+        const snapshot = yield* queue.getStatus;
+        streams.push(
+          frames(
+            topic,
+            Stream.concat(
+              Stream.make(snapshot),
+              updates.pipe(Stream.filter((event) => event.version > snapshot.version)),
+            ),
+          ),
+        );
         break;
       }
     }

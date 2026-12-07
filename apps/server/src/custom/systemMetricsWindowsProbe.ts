@@ -14,9 +14,11 @@ export const DEFAULT_OS_PROBE_TIMEOUT_MS = 4_500;
 
 const OSH_REDISCOVERY_MS = 5 * 60_000;
 
+const OSH_MISSING_COOLDOWN_MS = 30 * 60_000;
+
 const OSH_MAX_SAMPLE_AGE_MS = 30_000;
 
-const WINDOWS_TEMP_REDISCOVER_INTERVAL_MS = 60_000;
+const WINDOWS_TEMP_REDISCOVER_INTERVAL_MS = 10 * 60_000;
 
 const WINDOWS_WORKER_GRACEFUL_EXIT_MS = 500;
 
@@ -178,9 +180,32 @@ $serverPid = ${safeServerPid}
 $serverPpid = ${safeServerPpid}
 $tempClock = [System.Diagnostics.Stopwatch]::StartNew()
 $tempSource = $null
+$tempMisses = 0
 $lastTempDiscoveryMs = -${rediscoverMs}L
 $tempRediscoverMs = ${rediscoverMs}L
 $sensorPriority = @('CPU Package', 'Core Max', 'Core Average', 'Tctl', 'Tdie', 'CPU')
+
+function Find-HwMonitorNamespaces {
+  $found = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+  $searcher = $null
+  $results = $null
+  try {
+    $searcher = New-Object System.Management.ManagementObjectSearcher('root', "SELECT Name FROM __Namespace WHERE Name = 'LibreHardwareMonitor' OR Name = 'OpenHardwareMonitor'")
+    $results = $searcher.Get()
+    foreach ($obj in $results) {
+      try {
+        $n = [string]$obj['Name']
+        if ($n.Length -gt 0) { [void]$found.Add($n) }
+      } finally {
+        try { $obj.Dispose() } catch {}
+      }
+    }
+  } catch {} finally {
+    if ($null -ne $results) { try { $results.Dispose() } catch {} }
+    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
+  }
+  return $found
+}
 
 function Read-HwMonitorTemp([string]$ns) {
   $searcher = $null
@@ -220,7 +245,9 @@ function Read-HwMonitorTemp([string]$ns) {
 }
 
 function Read-CachedCpuTemp {
-  if ($script:tempSource -eq 'lhm') {
+  if ($script:tempSource -eq 'disabled') {
+    return @($null, $null)
+  } elseif ($script:tempSource -eq 'lhm') {
     $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
     if ($null -ne $v) { return @($v, 'cpu_sensor') }
     $script:tempSource = $null
@@ -236,11 +263,21 @@ function Read-CachedCpuTemp {
   }
 
   $script:lastTempDiscoveryMs = $script:tempClock.ElapsedMilliseconds
-  $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
-  if ($null -ne $v) { $script:tempSource = 'lhm'; return @($v, 'cpu_sensor') }
-  $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
-  if ($null -ne $v) { $script:tempSource = 'ohm'; return @($v, 'cpu_sensor') }
-  $script:tempSource = 'none'
+  $namespaces = Find-HwMonitorNamespaces
+  if ($namespaces.Contains('LibreHardwareMonitor')) {
+    $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
+    if ($null -ne $v) { $script:tempSource = 'lhm'; $script:tempMisses = 0; return @($v, 'cpu_sensor') }
+  }
+  if ($namespaces.Contains('OpenHardwareMonitor')) {
+    $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
+    if ($null -ne $v) { $script:tempSource = 'ohm'; $script:tempMisses = 0; return @($v, 'cpu_sensor') }
+  }
+  $script:tempMisses += 1
+  if ($script:tempMisses -ge 2) {
+    $script:tempSource = 'disabled'
+  } else {
+    $script:tempSource = 'none'
+  }
   return @($null, $null)
 }
 
@@ -589,6 +626,9 @@ async function discoverOshTaskDirectories(timeoutMs: number): Promise<string[]> 
     ["/Query", "/TN", "OmenSuperHub_Logon", "/XML"],
     timeoutMs,
   );
+  if (!task.ok || task.stdout.trim().length === 0) {
+    return [];
+  }
   const readPath = (tag: string) =>
     new RegExp(`<${tag}>([^<]+)</${tag}>`, "iu")
       .exec(task.stdout)?.[1]
@@ -605,15 +645,19 @@ async function discoverOshTaskDirectories(timeoutMs: number): Promise<string[]> 
 
 export function makeOshTemperatureReader({
   overrideDir = process.env.GLIMMER_OSH_DIR?.trim(),
-  defaultDir = "D:\\Tools\\OmenSuperHub",
+  defaultDir,
   discoverTaskDirectories = () => discoverOshTaskDirectories(DEFAULT_OS_PROBE_TIMEOUT_MS),
+  missingCooldownMs = OSH_MISSING_COOLDOWN_MS,
 }: {
   overrideDir?: string | undefined;
-  defaultDir?: string;
+  defaultDir?: string | undefined;
   discoverTaskDirectories?: () => Promise<string[]>;
+  missingCooldownMs?: number | undefined;
 } = {}) {
+  const safeMissingCooldownMs = Math.max(1_000, Math.trunc(missingCooldownMs));
   let cachedPaths: string[] = [];
   let nextDiscoveryMs = -Infinity;
+  let missingUntilMs = -Infinity;
   const readSample = async (path: string, nowMs: number) => {
     try {
       const stat = await NodeFSP.stat(path);
@@ -629,19 +673,39 @@ export function makeOshTemperatureReader({
       return null;
     }
   };
+  const directoryExists = async (dir: string): Promise<boolean> => {
+    try {
+      return (await NodeFSP.stat(dir)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
 
   return async (nowMs: number): Promise<number | null> => {
+    const configuredDirs = [overrideDir?.trim(), defaultDir?.trim()].filter(
+      (dir): dir is string => dir !== undefined && dir.length > 0,
+    );
     if (!overrideDir?.trim()) return null;
-    for (const dir of [overrideDir, defaultDir]) {
-      if (!dir) continue;
+    if (nowMs < missingUntilMs) return null;
+
+    for (const dir of configuredDirs) {
       const temperature = await readSample(NodePath.join(dir, "cpu_temp.txt"), nowMs);
       if (temperature !== null) return temperature;
     }
     if (nowMs >= nextDiscoveryMs) {
-      nextDiscoveryMs = nowMs + OSH_REDISCOVERY_MS;
-      cachedPaths = (await discoverTaskDirectories().catch(() => [])).map((dir) =>
-        NodePath.join(dir, "cpu_temp.txt"),
-      );
+      const discovered = await discoverTaskDirectories().catch(() => []);
+      cachedPaths = [...new Set(discovered)].map((dir) => NodePath.join(dir, "cpu_temp.txt"));
+      nextDiscoveryMs =
+        nowMs + (cachedPaths.length > 0 ? OSH_REDISCOVERY_MS : safeMissingCooldownMs);
+      if (cachedPaths.length === 0) {
+        const anyConfiguredDirExists = (
+          await Promise.all(configuredDirs.map((dir) => directoryExists(dir)))
+        ).some(Boolean);
+        if (!anyConfiguredDirExists) {
+          missingUntilMs = nowMs + safeMissingCooldownMs;
+          return null;
+        }
+      }
     }
     for (const path of cachedPaths) {
       const temperature = await readSample(path, nowMs);

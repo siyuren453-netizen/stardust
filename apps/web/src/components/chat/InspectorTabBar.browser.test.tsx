@@ -1,6 +1,6 @@
 import { testUiLocale } from "../../../test/uiLocale";
 import "~/index.css";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import {
   INSPECTOR_TAB_STORAGE_KEY,
@@ -103,5 +103,35 @@ it("keeps the shared spring slider node when switching tabs", async () => {
       .querySelector<HTMLElement>("[data-inspector-tabs]")!
       .style.getPropertyValue("--inspector-tab-index"),
   ).toBe("2");
+  localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
+});
+
+it("sizes inspector tabs to fit their labels without truncation inside a 280px card and aligns the slider", async () => {
+  using _locale = testUiLocale("zh-CN");
+  localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
+  await using screen = await render(
+    <div style={{ width: 280 }}>
+      <Harness available={["artifacts", "history", "subtasks", "project"]} />
+    </div>,
+    { router: false },
+  );
+
+  const buttons = [
+    ...screen.container.querySelectorAll<HTMLButtonElement>("[aria-label=检查器] button"),
+  ];
+  expect(buttons).toHaveLength(4);
+  for (const button of buttons) {
+    expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth + 1);
+  }
+
+  const subtasksButton = screen.getByRole("button", { name: "子任务", exact: true });
+  await subtasksButton.click();
+  await vi.waitFor(() => {
+    const slider = screen.container.querySelector<HTMLElement>("[data-inspector-tab-slider]")!;
+    const buttonRect = subtasksButton.element().getBoundingClientRect();
+    const sliderRect = slider.getBoundingClientRect();
+    expect(Math.abs(sliderRect.width - buttonRect.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(sliderRect.left - buttonRect.left)).toBeLessThanOrEqual(1);
+  });
   localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
 });

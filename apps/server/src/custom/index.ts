@@ -22,7 +22,6 @@ import * as PersonalSyncRoute from "./personalSyncRoute.ts";
 import * as PersonalSyncService from "./personalSyncService.ts";
 import * as ProfileSubRoute from "./profileSubRoute.ts";
 import * as SessionDataRoute from "./sessionDataRoute.ts";
-import * as SessionDataService from "./sessionDataService.ts";
 import * as SystemMetricsRoute from "./systemMetricsRoute.ts";
 import * as SystemMetricsService from "./systemMetricsService.ts";
 import * as SubagentArchiveRoute from "./subagentArchiveRoute.ts";
@@ -72,5 +71,4 @@ export const observersLayer = Layer.mergeAll(
   BarkPushService.layerMilestoneDispatcher,
   PeerThreadDispatchService.layerWakeRecovery,
   BuildCommandObserver.layer,
-  SessionDataService.layerSessionDataPrewarm,
 );

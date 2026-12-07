@@ -125,7 +125,8 @@ export function HeavyLoadQueueBanner({
     hasActiveTask,
     hasQueuedEntry: cachedQueuedEntry !== null,
   });
-  const subscriptionKey = shouldSubscribe ? envKey : null;
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const subscriptionKey = shouldSubscribe && !keepAliveHidden ? envKey : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to server SSE heavy-load queue snapshots only while the thread has an active or queued task
   useEffect(() => {
@@ -138,7 +139,6 @@ export function HeavyLoadQueueBanner({
     });
   }, [environmentId, subscriptionKey]);
 
-  const keepAliveHidden = use(KeepAliveHiddenContext);
   const snapshot =
     subscriptionKey !== null && snapshotState.key === subscriptionKey
       ? snapshotState.snapshot

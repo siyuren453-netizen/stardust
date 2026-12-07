@@ -39,7 +39,7 @@ export const PULL_REQUEST_STATE_PRESENTATION = {
   },
   draft: {
     label: msg("Draft", { $context: "pull request state" }),
-    toneClassName: "text-zinc-500 dark:text-zinc-400/80",
+    toneClassName: "text-muted-foreground",
     Icon: PullRequestGlyph.draft,
   },
   closed: {

@@ -44,6 +44,8 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { sharedWindowsTrayKeepAlive } from "../window/WindowsDesktopPolish.ts";
 import { getDesktopActiveTaskCount } from "./desktopUpdateActiveTasks.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
@@ -448,6 +450,7 @@ export const make = Effect.gen(function* () {
   const localEnvironmentAuth = yield* Effect.serviceOption(
     DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth,
   );
+  const desktopWindowOption = yield* Effect.serviceOption(DesktopWindow.DesktopWindow);
   const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
@@ -468,6 +471,7 @@ export const make = Effect.gen(function* () {
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
+  const notAppliedReasonRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
@@ -906,8 +910,8 @@ export const make = Effect.gen(function* () {
   );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.all([Ref.get(notAppliedVersionRef), Ref.get(notAppliedReasonRef)]).pipe(
+      Effect.map(([notAppliedVersion, notAppliedReason]) => ({
         ...createBaseUpdateState(channel, disabledReason, environment, runningVersion),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
@@ -918,6 +922,14 @@ export const make = Effect.gen(function* () {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
         }),
+        ...(Option.isNone(disabledReason) && Option.isSome(notAppliedReason)
+          ? {
+              status: "error" as const,
+              message: notAppliedReason.value,
+              errorContext: "install" as const,
+              canRetry: true,
+            }
+          : {}),
       })),
     );
 
@@ -1113,11 +1125,13 @@ export const make = Effect.gen(function* () {
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 const stardustError = findStardustUpdateError(error.cause);
-                const message = stardustUpdateUserMessage(error.cause) ?? error.message;
+                const causeSummary = describeUpdateErrorCause(error.cause);
+                const message =
+                  stardustUpdateUserMessage(error.cause) ?? `${error.message} ${causeSummary}`;
                 yield* recoverFailedInstall(message);
                 yield* logUpdaterError(error.message, {
                   errorTag: error._tag,
-                  cause: describeUpdateErrorCause(error.cause),
+                  cause: causeSummary,
                   channel: error.channel,
                   isSilent: error.isSilent,
                   isForceRunAfter: error.isForceRunAfter,
@@ -1253,8 +1267,19 @@ export const make = Effect.gen(function* () {
     yield* downloadAvailableUpdate(false);
   }).pipe(Effect.asVoid, Effect.withSpan("desktop.updates.downloadInBackground"));
 
+  const waitForMainWindowBeforeStartupCheck = Option.match(desktopWindowOption, {
+    onNone: () => Effect.void,
+    onSome: (desktopWindow) =>
+      Effect.suspend(() =>
+        sharedWindowsTrayKeepAlive.isStartHiddenPending()
+          ? Effect.void
+          : desktopWindow.awaitFirstReveal,
+      ),
+  });
+
   const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
-    yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
+    yield* waitForMainWindowBeforeStartupCheck.pipe(
+      Effect.andThen(Effect.sleep(AUTO_UPDATE_STARTUP_DELAY)),
       Effect.andThen(checkForUpdates("startup")),
       Effect.andThen(downloadInBackgroundIfEnabled),
       Effect.catchCause((cause) => {
@@ -1365,11 +1390,14 @@ export const make = Effect.gen(function* () {
       }),
       cause,
     });
+    const causeSummary = describeUpdateErrorCause(error.cause);
+    const surfacedMessage =
+      stardustUpdateUserMessage(error.cause) ?? `${error.message} ${causeSummary}`;
     if (Option.isSome(activeAction) && activeAction.value === "install") {
-      yield* recoverFailedInstall(error.message);
+      yield* recoverFailedInstall(surfacedMessage);
       yield* logUpdaterError(error.message, {
         errorTag: error._tag,
-        cause: describeUpdateErrorCause(error.cause),
+        cause: causeSummary,
         operation: error.operation,
       });
       return;
@@ -1380,7 +1408,7 @@ export const make = Effect.gen(function* () {
       yield* updateState(({ trackMismatch: _trackMismatch, ...current }) => ({
         ...current,
         status: "error",
-        message: error.message,
+        message: surfacedMessage,
         checkedAt,
         downloadPercent: null,
         errorContext: current.errorContext,
@@ -1390,7 +1418,7 @@ export const make = Effect.gen(function* () {
 
     yield* logUpdaterError(error.message, {
       errorTag: error._tag,
-      cause: describeUpdateErrorCause(error.cause),
+      cause: causeSummary,
       operation: error.operation,
     });
   });
@@ -1498,10 +1526,19 @@ export const make = Effect.gen(function* () {
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
+      const lastInstallError = electronUpdater.readLastInstallError
+        ? yield* electronUpdater.readLastInstallError(Option.getOrUndefined(notAppliedVersion))
+        : null;
+      const notAppliedReason =
+        Option.isSome(notAppliedVersion) && lastInstallError !== null
+          ? Option.some(redactMessage(lastInstallError))
+          : Option.none<string>();
+      yield* Ref.set(notAppliedReasonRef, notAppliedReason);
       if (Option.isSome(notAppliedVersion)) {
         yield* logUpdaterWarning("the last update install did not apply", {
           version: runningVersion,
           targetVersion: notAppliedVersion.value,
+          ...(Option.isSome(notAppliedReason) ? { reason: notAppliedReason.value } : {}),
         });
       }
 
@@ -1683,12 +1720,14 @@ export const make = Effect.gen(function* () {
           Effect.as(true),
           Effect.catch((error) =>
             Effect.gen(function* () {
-              const message = stardustUpdateUserMessage(error.cause) ?? error.message;
+              const causeSummary = describeUpdateErrorCause(error.cause);
+              const message =
+                stardustUpdateUserMessage(error.cause) ?? `${error.message} ${causeSummary}`;
               yield* updateState((state) =>
                 reduceDesktopUpdateStateOnInstallFailure(state, message),
               );
               yield* logUpdaterError(error.message, {
-                cause: describeUpdateErrorCause(error.cause),
+                cause: causeSummary,
               });
               return false;
             }),

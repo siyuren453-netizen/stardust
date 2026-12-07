@@ -2,7 +2,7 @@ import { testUiLocale } from "../../../test/uiLocale";
 import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
-import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdates";
+import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdateSettings";
 import { useCommunityUpdates } from "../../state/communityUpdates";
 it("keeps modified workbenches on source review and only offers downloads after opting into standard mode", async () => {
   using _locale = testUiLocale("zh-CN");

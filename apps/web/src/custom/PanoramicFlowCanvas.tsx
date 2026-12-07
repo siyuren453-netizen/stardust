@@ -165,11 +165,15 @@ function RunningElapsedText({
   );
 }
 
-function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null }): boolean {
+function useNarrowCanvasContainer(
+  containerRef: { current: HTMLDivElement | null },
+  enabled = true,
+): boolean {
   const [isNarrow, setIsNarrow] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track canvas container width via ResizeObserver so phone viewports and narrow panes render the stacked card layout while wide containers keep the 3-column flow graph.
   useEffect(() => {
+    if (!enabled) return;
     const element = containerRef.current;
     if (!element) return;
     const sync = (width: number) => {
@@ -182,7 +186,7 @@ function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null
       const entry = entries[0];
       if (entry) sync(entry.contentRect.width);
     });
-  }, [containerRef]);
+  }, [containerRef, enabled]);
 
   return isNarrow;
 }
@@ -301,8 +305,9 @@ export type PanoramicFlowCanvasProps = SessionsCanvasProps | AssistantsCanvasPro
 
 function SessionsCanvasBody(props: SessionsCanvasProps) {
   const { t } = useOverviewText();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const isMobile = useNarrowCanvasContainer(containerRef);
+  const isMobile = useNarrowCanvasContainer(containerRef, !keepAliveHidden);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [expandedSessions, setExpandedSessions] = useState<ReadonlySet<string>>(() => new Set());
@@ -365,7 +370,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
   const showMobileList = isMobile && mobileViewMode === "list";
   const topologyKey = buildFlowTopologyKey(allNodeIds, props.data.edges);
-  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList);
+  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList && !keepAliveHidden);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);
@@ -623,8 +628,9 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
 
 function AssistantsCanvasBody(props: AssistantsCanvasProps) {
   const { t } = useOverviewText();
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const isMobile = useNarrowCanvasContainer(containerRef);
+  const isMobile = useNarrowCanvasContainer(containerRef, !keepAliveHidden);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [mobileViewMode, setMobileViewMode] = useState<"list" | "canvas">("list");
@@ -659,7 +665,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
   const showMobileList = isMobile && mobileViewMode === "list";
   const topologyKey = buildFlowTopologyKey(allNodeIds, props.data.edges);
-  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList);
+  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList && !keepAliveHidden);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);

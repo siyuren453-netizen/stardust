@@ -7,9 +7,12 @@ import {
 import {
   AuthSettingsWriteScope,
   DEFAULT_MODEL_FALLBACK_CHAINS,
+  PROVIDER_DISPLAY_NAMES,
   ProviderInstanceId,
   isManagedSettingPath,
+  isProviderDriverKind,
   type EnvironmentId,
+  type ServerProvider,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
@@ -46,6 +49,8 @@ import {
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeId, MobileThemeVariables } from "../../lib/mobileTheme";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -60,17 +65,65 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 
 export const SETTINGS_QUOTA_POOL_ROUTE_NAME = "SettingsQuotaPool";
 
-function resolveQuotaToneColor(tone: QuotaRemainingTone, appearance: "light" | "dark"): string {
-  const tokens = getGlimmerDepthTokens(appearance);
+function humanizeFallbackInstanceSegment(value: string): string {
+  return value
+    .replace(/([a-z])([A-Z])/gu, "$1 $2")
+    .replace(/[_-]+/gu, " ")
+    .trim()
+    .replace(/\b\w/gu, (char) => char.toUpperCase());
+}
+
+function formatFallbackProviderInstanceId(instanceId: string): string {
+  const trimmed = instanceId.trim();
+  if (!trimmed) return instanceId;
+  const acpMatch = /^acpRegistry[:_](.+)$/u.exec(trimmed);
+  if (acpMatch?.[1]) {
+    return humanizeFallbackInstanceSegment(acpMatch[1]);
+  }
+  const colonIndex = trimmed.indexOf(":");
+  if (colonIndex > 0) {
+    const prefix = trimmed.slice(0, colonIndex);
+    const suffix = trimmed.slice(colonIndex + 1);
+    if (isProviderDriverKind(prefix)) {
+      const driverLabel = PROVIDER_DISPLAY_NAMES[prefix] ?? humanizeFallbackInstanceSegment(prefix);
+      const suffixLabel = humanizeFallbackInstanceSegment(suffix);
+      return suffixLabel ? `${driverLabel} · ${suffixLabel}` : driverLabel;
+    }
+  }
+  if (isProviderDriverKind(trimmed)) {
+    return PROVIDER_DISPLAY_NAMES[trimmed] ?? humanizeFallbackInstanceSegment(trimmed);
+  }
+  return humanizeFallbackInstanceSegment(trimmed);
+}
+
+function resolveQuotaToneColor(
+  tone: QuotaRemainingTone,
+  appearance: "light" | "dark",
+  themeId: MobileThemeId,
+  themeVariables: MobileThemeVariables,
+): string {
+  if (themeId === "rainy-window") {
+    const tokens = getGlimmerDepthTokens(appearance);
+    switch (tone) {
+      case "healthy":
+        return tokens.ok;
+      case "warning":
+        return tokens.warn;
+      case "critical":
+        return tokens.bad;
+      default:
+        return tokens.t3;
+    }
+  }
   switch (tone) {
     case "healthy":
-      return tokens.ok;
+      return appearance === "dark" ? "#4CC38A" : "#157A42";
     case "warning":
-      return tokens.warn;
+      return themeVariables["--color-warning-foreground"];
     case "critical":
-      return tokens.bad;
+      return themeVariables["--color-danger-foreground"];
     default:
-      return tokens.t3;
+      return themeVariables["--color-foreground-muted"];
   }
 }
 
@@ -80,9 +133,9 @@ function QuotaProgressBar(props: {
   readonly resetsInMs: number | null;
 }) {
   const t = useCodexQuotaPoolText();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const tone = quotaRemainingTone(props.percent);
-  const toneColor = resolveQuotaToneColor(tone, themeAppearance);
+  const toneColor = resolveQuotaToneColor(tone, themeAppearance, themeId, themeVariables);
   const clamped = Math.max(0, Math.min(100, props.percent));
   return (
     <View className="flex-row items-center gap-2">
@@ -116,11 +169,11 @@ function CodexPoolPreviewAccountRow(props: {
   readonly isFirst: boolean;
 }) {
   const t = useCodexQuotaPoolText();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const { account } = props;
   const unusable = !account.usable;
   const dotTone = unusable ? "unavailable" : quotaRemainingTone(account.bottleneckRemainingPercent);
-  const dotColor = resolveQuotaToneColor(dotTone, themeAppearance);
+  const dotColor = resolveQuotaToneColor(dotTone, themeAppearance, themeId, themeVariables);
   const statusLabel = account.authIssue
     ? t(account.authIssue)
     : account.blocked
@@ -357,8 +410,20 @@ function EnvironmentQuotaPoolContent(props: {
     : [...CODEX_QUOTA_POOL_THRESHOLDS, currentThreshold].sort((left, right) => left - right);
 
   const configuredModelChains = settings.modelFallbackChains;
+  const providerModelBySlug = new Map<string, ServerProvider["models"][number]>();
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (!providerModelBySlug.has(model.slug)) {
+        providerModelBySlug.set(model.slug, model);
+      }
+    }
+  }
+  const formatFallbackModelLabel = (slug: string) =>
+    formatMobileModelDisplayName(slug, providerModelBySlug.get(slug)) ?? slug;
   const modelCatalog = collectFallbackModelCatalogOptions(providers, configuredModelChains);
-  const modelLabelBySlug = new Map(modelCatalog.map((option) => [option.slug, option.label]));
+  const modelLabelBySlug = new Map(
+    modelCatalog.map((option) => [option.slug, formatFallbackModelLabel(option.slug)]),
+  );
   const activeModelSummaries = collectEffectiveModelFallbackSummaries(configuredModelChains);
   const activeSourceModel =
     (selectedSourceModel && modelLabelBySlug.has(selectedSourceModel)
@@ -603,18 +668,19 @@ function EnvironmentQuotaPoolContent(props: {
                       setSelectedSourceModel(entry.source);
                     }}
                     className={cn(
-                      "flex-row items-center gap-1.5 rounded-xl border px-2.5 py-1.5 active:opacity-75",
+                      "max-w-full flex-row items-center gap-1.5 rounded-xl border px-2.5 py-1.5 active:opacity-75",
                       isSelected
                         ? "border-primary bg-primary/10"
                         : "border-border-subtle bg-subtle/60",
                     )}
                     style={{ borderWidth: StyleSheet.hairlineWidth }}
                   >
-                    <Text className="font-mono text-2xs text-foreground">
-                      {entry.source} → {entry.targets.join(" → ")}
+                    <Text className="min-w-0 shrink text-2xs font-t3-medium text-foreground">
+                      {formatFallbackModelLabel(entry.source)} →{" "}
+                      {entry.targets.map(formatFallbackModelLabel).join(" → ")}
                     </Text>
                     {entry.isDefault ? (
-                      <View className="rounded bg-subtle-strong px-1 py-0.5">
+                      <View className="shrink-0 rounded bg-subtle-strong px-1 py-0.5">
                         <Text className="text-3xs font-t3-medium text-foreground-muted">
                           {t("Default")}
                         </Text>
@@ -665,7 +731,7 @@ function EnvironmentQuotaPoolContent(props: {
                 title={t("Source model")}
                 actions={modelCatalog.map((option) => ({
                   id: option.slug,
-                  title: option.label,
+                  title: formatFallbackModelLabel(option.slug),
                   state: option.slug === activeSourceModel ? ("on" as const) : ("off" as const),
                 }))}
                 onPressAction={({ nativeEvent }) => setSelectedSourceModel(nativeEvent.event)}
@@ -673,9 +739,10 @@ function EnvironmentQuotaPoolContent(props: {
                 <View className="min-h-11 flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2">
                   <Text
                     numberOfLines={1}
-                    className="min-w-0 flex-1 font-mono text-xs text-foreground"
+                    className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
                   >
-                    {modelLabelBySlug.get(activeSourceModel) ?? activeSourceModel}
+                    {modelLabelBySlug.get(activeSourceModel) ??
+                      formatFallbackModelLabel(activeSourceModel)}
                   </Text>
                   <SymbolView
                     name="chevron.down"
@@ -697,9 +764,8 @@ function EnvironmentQuotaPoolContent(props: {
                   key={slug}
                   index={index}
                   total={currentModelChain.length}
-                  title={modelLabelBySlug.get(slug) ?? slug}
+                  title={modelLabelBySlug.get(slug) ?? formatFallbackModelLabel(slug)}
                   badge={currentModelChainState.isDefault ? t("Default") : undefined}
-                  mono
                   disabled={modelChainDisabled}
                   onMoveUp={() =>
                     updateModelChain(reorderFallbackItems(currentModelChain, index, -1))
@@ -719,7 +785,7 @@ function EnvironmentQuotaPoolContent(props: {
                   title={t("Add from catalog")}
                   actions={availableBackupModels.map((option) => ({
                     id: option.slug,
-                    title: option.label,
+                    title: formatFallbackModelLabel(option.slug),
                   }))}
                   onPressAction={({ nativeEvent }) => addBackupModelSlug(nativeEvent.event)}
                 >
@@ -849,7 +915,7 @@ function EnvironmentQuotaPoolContent(props: {
                     key={instanceId}
                     index={index}
                     total={providerChain.length}
-                    title={entry?.label ?? instanceId}
+                    title={entry?.label ?? formatFallbackProviderInstanceId(instanceId)}
                     badge={entry?.billingMode === "metered" ? t("Usage-based") : undefined}
                     disabled={providerChainDisabled}
                     onMoveUp={() =>

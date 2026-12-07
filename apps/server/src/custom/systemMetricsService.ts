@@ -97,7 +97,8 @@ export {
 
 export const SYSTEM_METRICS_SAMPLE_INTERVAL_MS = 2_000;
 
-export const SYSTEM_METRICS_POLL_LEASE_MS = 12_000;
+// Keep warm probe workers alive past the 15s summary cadence without running a 2s background loop.
+export const SYSTEM_METRICS_POLL_LEASE_MS = 25_000;
 
 export const SYSTEM_METRICS_HISTORY_LIMIT = 30;
 
@@ -211,6 +212,8 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   let activeFiber: Fiber.Fiber<void, never> | null = null;
   let samplerGeneration = 0;
   let pollLeaseExpiresAtMs: number | null = null;
+  let pollLeaseExpiryFiber: Fiber.Fiber<void, never> | null = null;
+  let pollLeaseExpiryGeneration = 0;
   let gpuIdleShutdownFiber: Fiber.Fiber<void, never> | null = null;
   let gpuIdleShutdownGeneration = 0;
 
@@ -260,47 +263,108 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     }
   });
 
-  const scheduleGpuIdleShutdown = Effect.gen(function* () {
-    if (nvidiaGpuWorker === null || !nvidiaGpuWorker.isRunning()) {
+  const cancelPollLeaseExpiry = Effect.gen(function* () {
+    pollLeaseExpiryGeneration += 1;
+    const fiber = pollLeaseExpiryFiber;
+    pollLeaseExpiryFiber = null;
+    if (fiber !== null) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
+
+  const scheduleGpuIdleShutdown = Effect.fn("SystemMetricsService.scheduleGpuIdleShutdown")(
+    function* (delayMs: number = gpuIdleShutdownMs) {
+      if (nvidiaGpuWorker === null || !nvidiaGpuWorker.isRunning()) {
+        return;
+      }
+      if (delayMs <= 0) {
+        nvidiaGpuWorker.stopForIdle();
+        return;
+      }
+      yield* cancelGpuIdleShutdown;
+      const generation = gpuIdleShutdownGeneration;
+      const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            if (generation !== gpuIdleShutdownGeneration) {
+              return;
+            }
+            const nowMs = yield* Clock.currentTimeMillis;
+            if (!hasActiveDemandAt(nowMs)) {
+              nvidiaGpuWorker.stopForIdle();
+            }
+            if (generation === gpuIdleShutdownGeneration) {
+              gpuIdleShutdownFiber = null;
+            }
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+      gpuIdleShutdownFiber = fiber;
+    },
+  );
+
+  const schedulePollLeaseExpiry = Effect.gen(function* () {
+    if (subscribers.size > 0) {
       return;
     }
-    if (gpuIdleShutdownMs <= 0) {
-      nvidiaGpuWorker.stopForIdle();
+    const nowMs = yield* Clock.currentTimeMillis;
+    const expiresAt = pollLeaseExpiresAtMs;
+    if (expiresAt === null || nowMs >= expiresAt) {
+      pollLeaseExpiresAtMs = null;
+      windowsProbeWorker.dispose();
+      const gpuRemainingMs =
+        lastSampledAtMs === null ? 0 : Math.max(0, gpuIdleShutdownMs - (nowMs - lastSampledAtMs));
+      yield* scheduleGpuIdleShutdown(gpuRemainingMs);
       return;
     }
-    yield* cancelGpuIdleShutdown;
-    const generation = gpuIdleShutdownGeneration;
-    const fiber = yield* Effect.sleep(Duration.millis(gpuIdleShutdownMs)).pipe(
+    yield* cancelPollLeaseExpiry;
+    const generation = pollLeaseExpiryGeneration;
+    const remainingMs = Math.max(0, expiresAt - nowMs);
+    const fiber = yield* Effect.sleep(Duration.millis(remainingMs)).pipe(
       Effect.andThen(
         Effect.gen(function* () {
-          if (generation !== gpuIdleShutdownGeneration) {
+          if (generation !== pollLeaseExpiryGeneration) {
             return;
           }
-          const nowMs = yield* Clock.currentTimeMillis;
-          if (!hasActiveDemandAt(nowMs)) {
-            nvidiaGpuWorker.stopForIdle();
+          const wakeNowMs = yield* Clock.currentTimeMillis;
+          if (subscribers.size > 0 || isPollLeaseActiveAt(wakeNowMs)) {
+            return;
           }
-          if (generation === gpuIdleShutdownGeneration) {
-            gpuIdleShutdownFiber = null;
+          pollLeaseExpiresAtMs = null;
+          windowsProbeWorker.dispose();
+          const gpuRemainingMs =
+            lastSampledAtMs === null
+              ? 0
+              : Math.max(0, gpuIdleShutdownMs - (wakeNowMs - lastSampledAtMs));
+          yield* scheduleGpuIdleShutdown(gpuRemainingMs);
+          if (generation === pollLeaseExpiryGeneration) {
+            pollLeaseExpiryFiber = null;
           }
         }),
       ),
       Effect.forkIn(serviceScope),
     );
-    gpuIdleShutdownFiber = fiber;
+    pollLeaseExpiryFiber = fiber;
   });
 
   const stopSamplerForIdle = Effect.gen(function* () {
     samplingActive = false;
-    pollLeaseExpiresAtMs = null;
     samplerGeneration += 1;
     const fiber = activeFiber;
     activeFiber = null;
-    windowsProbeWorker.dispose();
     if (fiber !== null) {
       yield* Fiber.interrupt(fiber);
     }
-    yield* scheduleGpuIdleShutdown;
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (isPollLeaseActiveAt(nowMs)) {
+      yield* schedulePollLeaseExpiry;
+      return;
+    }
+    pollLeaseExpiresAtMs = null;
+    yield* cancelPollLeaseExpiry;
+    windowsProbeWorker.dispose();
+    yield* scheduleGpuIdleShutdown();
   });
 
   const shutdownServiceNow = Effect.gen(function* () {
@@ -310,6 +374,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     const fiber = activeFiber;
     activeFiber = null;
     windowsProbeWorker.dispose();
+    yield* cancelPollLeaseExpiry;
     yield* cancelGpuIdleShutdown;
     nvidiaGpuWorker?.dispose();
     if (fiber !== null) {
@@ -583,43 +648,38 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
         return;
       }
       const beforeSleepNow = yield* Clock.currentTimeMillis;
-      if (!hasActiveDemandAt(beforeSleepNow)) {
+      if (subscribers.size === 0) {
         if (generation === samplerGeneration) {
           samplingActive = false;
           activeFiber = null;
-          if (!isPollLeaseActiveAt(beforeSleepNow)) {
+          if (isPollLeaseActiveAt(beforeSleepNow)) {
+            yield* schedulePollLeaseExpiry;
+          } else {
             pollLeaseExpiresAtMs = null;
+            windowsProbeWorker.dispose();
+            yield* scheduleGpuIdleShutdown();
           }
-          windowsProbeWorker.dispose();
-          yield* scheduleGpuIdleShutdown;
         }
         return;
       }
 
       if (!immediate) {
-        const sleepMs =
-          subscribers.size > 0
-            ? sampleIntervalMs
-            : Math.min(
-                sampleIntervalMs,
-                Math.max(0, (pollLeaseExpiresAtMs ?? beforeSleepNow) - beforeSleepNow),
-              );
-        if (sleepMs > 0) {
-          yield* Effect.sleep(Duration.millis(sleepMs));
-        }
+        yield* Effect.sleep(Duration.millis(sampleIntervalMs));
         if (generation !== samplerGeneration) {
           return;
         }
         const afterSleepNow = yield* Clock.currentTimeMillis;
-        if (!hasActiveDemandAt(afterSleepNow)) {
+        if (subscribers.size === 0) {
           if (generation === samplerGeneration) {
             samplingActive = false;
             activeFiber = null;
-            if (!isPollLeaseActiveAt(afterSleepNow)) {
+            if (isPollLeaseActiveAt(afterSleepNow)) {
+              yield* schedulePollLeaseExpiry;
+            } else {
               pollLeaseExpiresAtMs = null;
+              windowsProbeWorker.dispose();
+              yield* scheduleGpuIdleShutdown();
             }
-            windowsProbeWorker.dispose();
-            yield* scheduleGpuIdleShutdown;
           }
           return;
         }
@@ -644,8 +704,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   });
 
   const stopSamplerIfIdle = Effect.gen(function* () {
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (hasActiveDemandAt(nowMs)) {
+    if (subscribers.size > 0) {
       return;
     }
     yield* stopSamplerForIdle;
@@ -724,6 +783,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       };
     }
     pollLeaseExpiresAtMs = Math.max(pollLeaseExpiresAtMs ?? 0, nowMs + pollLeaseMs);
+    yield* cancelPollLeaseExpiry;
     yield* cancelGpuIdleShutdown;
 
     const payload =
@@ -733,7 +793,9 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       nowMs - lastSampledAtMs >= sampleIntervalMs
         ? yield* collectAndPublish
         : latestPayload;
-    yield* ensureSamplerRunning(false);
+    if (subscribers.size === 0) {
+      yield* schedulePollLeaseExpiry;
+    }
     return payload;
   });
 
@@ -742,6 +804,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   )(function* (listener) {
     const nowMs = yield* Clock.currentTimeMillis;
     subscribers.add(listener);
+    yield* cancelPollLeaseExpiry;
     yield* cancelGpuIdleShutdown;
 
     const hasFreshPayload =

@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { normalizeSearchText } from "~/lib/utils";
 import { uiText } from "../i18n";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -240,6 +241,8 @@ export function useCommandPaletteThreadItems(input: {
     });
   });
   const threadItems = useThreadActionItems({ activeThread, runThread, recentOnly });
+  const { environments } = useEnvironments();
+  const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const { projectByKey } = useProjectLookups();
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
@@ -294,8 +297,41 @@ export function useCommandPaletteThreadItems(input: {
   const spotlightItems: CommandPaletteActionItem[] = messageSearch.matches.map((match) => {
     const local = itemForMatch(match);
     const target = scopeThreadRef(match.environmentId, match.threadId);
+    const rawProjectTitle =
+      projectByKey.get(`${match.environmentId}:${match.projectId}`)?.title ??
+      local?.threadSearch?.projectTitle ??
+      null;
+    const projectTitle = rawProjectTitle?.trim()
+      ? stardustDisplayText(rawProjectTitle.trim())
+      : null;
+    const environmentLabel =
+      environments.length > 1
+        ? (projectEnvironmentLocationById.get(match.environmentId)?.label ?? null)
+        : null;
+    const matchTitle = match.title ?? local?.title ?? match.threadId;
+    const parsedMessageAt = match.messageCreatedAt
+      ? Date.parse(match.messageCreatedAt)
+      : Number.NaN;
+    const threadSearch =
+      local?.threadSearch !== undefined
+        ? {
+            ...local.threadSearch,
+            ...(projectTitle ? { projectTitle } : {}),
+            ...(environmentLabel ? { environmentLabel } : {}),
+          }
+        : projectTitle || environmentLabel
+          ? {
+              id: match.threadId,
+              title: stardustDisplayText(
+                typeof matchTitle === "string" ? matchTitle : match.threadId,
+              ),
+              projectTitle,
+              environmentLabel,
+              activityAt: Number.isFinite(parsedMessageAt) ? parsedMessageAt : null,
+            }
+          : undefined;
     const subtitle = [
-      projectByKey.get(`${match.environmentId}:${match.projectId}`)?.title,
+      projectTitle,
       match.archivedAt ? uiText("Archived") : "",
       match.isSubagent ? uiText("Subtask") : "",
       match.matchedQuery && match.matchedQuery !== messageSearch.query
@@ -307,10 +343,11 @@ export function useCommandPaletteThreadItems(input: {
     return {
       kind: "action",
       value: `thread:${match.environmentId}:${match.threadId}`,
-      title: match.title ?? local?.title ?? match.threadId,
+      title: matchTitle,
       searchTerms: [messageSearch.query, match.title ?? "", match.snippet],
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       description: subtitle,
+      ...(threadSearch ? { threadSearch } : {}),
       ...(match.archivedAt && match.messageId
         ? {
             titleTrailingContent: (
@@ -326,21 +363,45 @@ export function useCommandPaletteThreadItems(input: {
           }
         : {}),
       ...(match.isSubagent !== undefined ? { searchSubagent: match.isSubagent } : {}),
-      searchRelatedItems: (match.familyThreads ?? []).map((member) => ({
-        kind: "action",
-        value: `thread:${match.environmentId}:${member.threadId}`,
-        title: member.title,
-        description: member.archivedAt ? uiText("Archived") : "",
-        searchTerms: [member.title],
-        searchRecency: Date.parse(member.updatedAt),
-        icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          await navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(scopeThreadRef(match.environmentId, member.threadId)),
-          });
-        },
-      })),
+      searchRelatedItems: (match.familyThreads ?? []).map((member) => {
+        const memberLocal = itemByValue.get(`thread:${match.environmentId}:${member.threadId}`);
+        const memberProjectTitle = memberLocal?.threadSearch?.projectTitle ?? projectTitle;
+        const memberUpdatedAt = Date.parse(member.updatedAt);
+        const memberThreadSearch =
+          memberLocal?.threadSearch !== undefined
+            ? {
+                ...memberLocal.threadSearch,
+                ...(memberProjectTitle ? { projectTitle: memberProjectTitle } : {}),
+                ...(environmentLabel ? { environmentLabel } : {}),
+              }
+            : memberProjectTitle || environmentLabel
+              ? {
+                  id: member.threadId,
+                  title: stardustDisplayText(member.title),
+                  projectTitle: memberProjectTitle,
+                  environmentLabel,
+                  activityAt: Number.isFinite(memberUpdatedAt) ? memberUpdatedAt : null,
+                }
+              : undefined;
+        return {
+          kind: "action",
+          value: `thread:${match.environmentId}:${member.threadId}`,
+          title: member.title,
+          description: [memberProjectTitle, member.archivedAt ? uiText("Archived") : ""]
+            .filter(Boolean)
+            .join(" \u00B7 "),
+          searchTerms: [member.title],
+          searchRecency: memberUpdatedAt,
+          ...(memberThreadSearch ? { threadSearch: memberThreadSearch } : {}),
+          icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(scopeThreadRef(match.environmentId, member.threadId)),
+            });
+          },
+        };
+      }),
       ...(local?.timestamp ? { timestamp: local.timestamp } : {}),
       ...(match.messageId
         ? {

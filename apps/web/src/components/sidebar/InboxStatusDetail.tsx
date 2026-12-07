@@ -19,11 +19,13 @@ export function InboxStatusDetail({
   board,
   reason,
   detail,
+  projectName,
 }: {
   thread: SidebarThreadSummary;
   board: BoardTask | null;
   reason: string;
   detail: string | null;
+  projectName?: string | null;
 }) {
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   // oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Internal inbox reason, translated by inboxLabel.
@@ -65,8 +67,10 @@ export function InboxStatusDetail({
       ? detail
       : (lastRequestSentence(assistant) ?? detail);
   const description = approval ? approvalPresentation(approval).summary : (reached ?? summary);
+  const projectDisplay = projectName?.trim() ? stardustDisplayText(projectName.trim()) : null;
   return (
     <span data-sidebar-status-line className="block truncate text-xs text-sidebar-muted-foreground">
+      {projectDisplay ? `${projectDisplay} · ` : ""}
       {inboxLabel(reason)}
       {description ? ` · ${stardustDisplayText(description)}` : ""}
     </span>

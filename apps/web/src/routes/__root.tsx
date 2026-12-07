@@ -18,10 +18,10 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { appDisplayName, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPaletteHost as CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
-import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
-import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
+import { GuestShareDialogHost } from "../components/chat/GuestShareDialogHost";
+import { UseInAnotherAppDialogHost } from "../components/mcp/useInAnotherAppState";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";

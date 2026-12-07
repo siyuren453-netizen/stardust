@@ -17,19 +17,21 @@ import {
 } from "./customHttp";
 import {
   EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
+  MOBILE_HEAVY_LOAD_QUEUE_FALLBACK_ACTIVE_POLL_MS,
   cancelMobileHeavyLoadQueueEntry,
-  fetchMobileHeavyLoadQueueStatus,
   findMobileQueuedEntryForThread,
   formatMobileQueueElapsed,
+  isHeavyLoadQueueAuthStatus,
   prioritizeMobileHeavyLoadQueueEntry,
   shouldPollMobileHeavyLoadQueue,
+  subscribeMobileHeavyLoadQueue,
   type FetchMobileHeavyLoadQueueResult,
   type MobileHeavyLoadQueueSnapshot,
 } from "./heavyLoadQueue";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load concurrency banner renders concise Chinese UI copy */
 
-export const HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS = 1_500;
+export const HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS = MOBILE_HEAVY_LOAD_QUEUE_FALLBACK_ACTIVE_POLL_MS;
 export const HEAVY_LOAD_QUEUE_CLOCK_INTERVAL_MS = 1_000;
 
 export function isHeavyLoadQueueBannerActive(input: {
@@ -87,6 +89,7 @@ export interface HeavyLoadQueuePollerDeps {
     readonly snapshot: MobileHeavyLoadQueueSnapshot;
     readonly nowMs: number;
   }) => void;
+  readonly onAuthExpired?: ((status: number) => void) | undefined;
   readonly intervalMs?: number | undefined;
   readonly now?: (() => number) | undefined;
 }
@@ -121,11 +124,17 @@ export function createHeavyLoadQueuePoller(deps: HeavyLoadQueuePollerDeps): Heav
     activeController = null;
   };
 
+  const stop = () => {
+    running = false;
+    activeConnection = null;
+    clearTimer();
+    abortInFlight();
+  };
+
   const loadStatus = () => {
-    if (disposed || !running || activeConnection === null) {
+    if (disposed || !running || activeConnection === null || activeController !== null) {
       return;
     }
-    abortInFlight();
     const seq = requestSeq + 1;
     requestSeq = seq;
     const controller = new AbortController();
@@ -145,6 +154,9 @@ export function createHeavyLoadQueuePoller(deps: HeavyLoadQueuePollerDeps): Heav
           }
           if (result.ok) {
             deps.onSnapshot({ snapshot: result.snapshot, nowMs: now() });
+          } else if (isHeavyLoadQueueAuthStatus(result.status)) {
+            stop();
+            deps.onAuthExpired?.(result.status ?? 401);
           }
         },
         () => {
@@ -153,13 +165,6 @@ export function createHeavyLoadQueuePoller(deps: HeavyLoadQueuePollerDeps): Heav
           }
         },
       );
-  };
-
-  const stop = () => {
-    running = false;
-    activeConnection = null;
-    clearTimer();
-    abortInFlight();
   };
 
   return {
@@ -272,7 +277,6 @@ export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingAction, setPendingAction] = useState<"prioritize" | "cancel" | null>(null);
-  const pollerRef = useRef<HeavyLoadQueuePoller | null>(null);
   const clockControllerRef = useRef<HeavyLoadQueueClockController | null>(null);
 
   const hasQueuedEntries = snapshot.queued.length > 0;
@@ -285,36 +289,25 @@ export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
     enabled: props.enabled,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes heavy-load queue polling and elapsed clock timers on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes elapsed clock timer on unmount
   useEffect(() => {
     return () => {
-      pollerRef.current?.dispose();
-      pollerRef.current = null;
       clockControllerRef.current?.dispose();
       clockControllerRef.current = null;
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server heavy-load queue endpoint only while active thread is starting/pending or queue is non-empty
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the heavy-load queue SSE stream (with low-frequency fallback) only while active thread is starting/pending or queue is non-empty
   useEffect(() => {
     if (!shouldPoll || connection === null) {
-      pollerRef.current?.stop();
       return;
     }
-    if (pollerRef.current === null) {
-      pollerRef.current = createHeavyLoadQueuePoller({
-        fetchStatus: fetchMobileHeavyLoadQueueStatus,
-        onSnapshot: ({ snapshot: nextSnapshot, nowMs: updatedAtMs }) => {
-          setNowMs(updatedAtMs);
-          setSnapshot(nextSnapshot);
-        },
-      });
-    }
-    const poller = pollerRef.current;
-    poller.start(connection);
-    return () => {
-      poller.stop();
-    };
+    return subscribeMobileHeavyLoadQueue(connection, {
+      onSnapshot: (nextSnapshot) => {
+        setNowMs(Date.now());
+        setSnapshot(nextSnapshot);
+      },
+    });
   }, [connection, shouldPoll]);
 
   const queuedEntry = snapshot.enabled

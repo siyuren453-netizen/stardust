@@ -291,6 +291,23 @@ export const isHostFsError = (error: unknown): error is HostFsError =>
   isHostFsTooLargeError(error) ||
   isHostFsIoError(error);
 
+export const HOST_FS_SEARCH_SKIP_DIRS: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  ".git",
+  "target",
+  ".next",
+  "build",
+  "out",
+  ".turbo",
+  ".nuxt",
+  ".cache",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
+
 const WINDOWS_ALWAYS_PROTECTED_RELATIVE_PREFIXES: readonly string[] = [
   "windows\\system32",
   "windows\\syswow64",

@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Vite build config plugin reads lucide-react's ESM export map once at build time.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -119,6 +122,182 @@ function slimWebLocaleChunks(): Plugin {
         return "{}";
       }
       return;
+    },
+  };
+}
+
+/**
+ * Production web builds standardize on `@pierre/highlights` (`PREFERRED_HIGHLIGHTER = "highlights"`),
+ * so `@pierre/diffs`'s Shiki backend and theme catalogs are unreachable in both main and worker bundles.
+ */
+function slimUnusedShikiInBuild(target: "main" | "worker" = "main"): Plugin {
+  const stubShikiBackendId = `\0slim-pierre-shiki-backend-${target}`;
+  const stubShikiCoreId = `\0slim-pierre-shiki-core-${target}`;
+  const stubShikiLangsId = `\0slim-pierre-shiki-langs-${target}`;
+  const stubShikiEmptyId = `\0slim-pierre-shiki-empty-${target}`;
+  const stubPierreThemesId = `\0slim-pierre-themes-${target}`;
+  const shikiBackendPattern =
+    /[/\\]@pierre[/\\]diffs[/\\]dist[/\\](?:highlighter[/\\]backends[/\\]shiki|worker[/\\]shiki-[^/\\]+)\.js$/;
+  const pierreImporterPattern = /[/\\]@pierre[/\\]diffs[/\\]/;
+
+  return {
+    name: `slim-unused-shiki-${target}`,
+    apply: "build",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (importer && pierreImporterPattern.test(importer)) {
+        if (source === "shiki/core") return stubShikiCoreId;
+        if (source === "shiki/langs") return stubShikiLangsId;
+        if (source === "shiki/wasm" || source.startsWith("shiki/engine/")) return stubShikiEmptyId;
+        if (source === "@pierre/theming/themes") return stubPierreThemesId;
+        if (/shiki(?:-[^/\\]+)?\.js$/.test(source)) return stubShikiBackendId;
+      }
+      return null;
+    },
+    load(id) {
+      if (id === stubShikiBackendId || shikiBackendPattern.test(id)) {
+        return `export class ShikiHighlighter {
+  static create() {
+    throw new Error("Shiki highlighter is omitted from production builds; use highlights.");
+  }
+}`;
+      }
+      if (id === stubShikiCoreId) {
+        return `export function normalizeTheme() {
+  throw new Error("Shiki core is omitted from production builds.");
+}
+export function createCssVariablesTheme() {
+  throw new Error("Shiki core is omitted from production builds.");
+}`;
+      }
+      if (id === stubShikiLangsId) {
+        return `export const bundledLanguages = {};`;
+      }
+      if (id === stubShikiEmptyId) {
+        return `export default undefined;`;
+      }
+      if (id === stubPierreThemesId) {
+        return `export const themes = { getTheme: () => undefined };`;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Rewrites named `import { FooIcon } from "lucide-react"` in app source to direct icon ESM files
+ * so `app-core` does not walk `lucide-react`'s barrel (`export * as icons`) into all ~1,900 icons.
+ * `lucideIconByName.ts` still namespace-imports `"lucide-react"` inside its own lazy chunk.
+ */
+function directLucideIconImports(): Plugin {
+  const namedImportPattern = /\bimport\s*\{([^}]+)\}\s*from\s*["']lucide-react["']\s*;?/g;
+  let esmDir = "";
+  let exportToFile: Map<string, string> | null = null;
+
+  function loadExportMap(): Map<string, string> | null {
+    if (exportToFile !== null) return exportToFile;
+    const barrelPath = NodePath.resolve(
+      import.meta.dirname,
+      "node_modules/lucide-react/dist/esm/lucide-react.js",
+    );
+    if (!NodeFS.existsSync(barrelPath)) return null;
+    esmDir = NodePath.dirname(barrelPath).replaceAll("\\", "/");
+    const source = NodeFS.readFileSync(barrelPath, "utf8");
+    const map = new Map<string, string>();
+    const reExportPattern = /export\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]/g;
+    for (const match of source.matchAll(reExportPattern)) {
+      const specifiers = match[1]!;
+      const relFile = match[2]!.replace(/^\.\//, "");
+      for (const part of specifiers.split(",")) {
+        const aliasMatch = /^\s*default\s+as\s+([A-Za-z0-9_$]+)\s*$/.exec(part);
+        if (aliasMatch) {
+          map.set(aliasMatch[1]!, `${esmDir}/${relFile}`);
+        }
+      }
+    }
+    exportToFile = map;
+    return map;
+  }
+
+  return {
+    name: "stardust:direct-lucide-icon-imports",
+    apply: "build",
+    transform(code, id) {
+      if (
+        !code.includes("lucide-react") ||
+        /[\\/]node_modules[\\/]/.test(id) ||
+        /[\\/]lucideIconByName\.ts$/.test(id)
+      ) {
+        return null;
+      }
+      const map = loadExportMap();
+      if (!map || map.size === 0) return null;
+
+      let changed = false;
+      const next = code.replace(namedImportPattern, (fullMatch, specifierList: string) => {
+        const directLines: string[] = [];
+        const fallbackSpecs: string[] = [];
+        for (const rawPart of specifierList.split(",")) {
+          const trimmed = rawPart.trim();
+          if (!trimmed) continue;
+          if (/^type\s+/.test(trimmed)) {
+            fallbackSpecs.push(trimmed);
+            continue;
+          }
+          const asMatch = /^([A-Za-z0-9_$]+)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(trimmed);
+          if (!asMatch) {
+            fallbackSpecs.push(trimmed);
+            continue;
+          }
+          const imported = asMatch[1]!;
+          const local = asMatch[2] ?? imported;
+          const targetFile = map.get(imported);
+          if (targetFile) {
+            directLines.push(`import ${local} from ${JSON.stringify(targetFile)};`);
+            changed = true;
+          } else {
+            fallbackSpecs.push(trimmed);
+          }
+        }
+        if (directLines.length === 0) return fullMatch;
+        if (fallbackSpecs.length > 0) {
+          directLines.push(`import { ${fallbackSpecs.join(", ")} } from "lucide-react";`);
+        }
+        return directLines.join("\n");
+      });
+      return changed ? { code: next, map: null } : null;
+    },
+  };
+}
+
+/** Shares one hashed `@pierre/highlights` WASM payload between the main bundle and diff worker. */
+function sharedPierreHighlightsWasm(target: "main" | "worker" = "main"): Plugin {
+  const proxyId = `\0shared-pierre-highlights-wasm-${target}`;
+  const wasmModulePattern = /[/\\]@pierre[/\\]highlights[/\\]dist[/\\]highlights\.wasm\.mjs$/;
+  let resolvedWasmPath: string | null = null;
+
+  return {
+    name: `shared-pierre-highlights-wasm-${target}`,
+    apply: "build",
+    enforce: "pre",
+    async resolveId(source, importer) {
+      if (
+        source !== "./highlights.wasm.mjs" ||
+        !importer ||
+        !/[/\\]@pierre[/\\]highlights[/\\]/.test(importer)
+      ) {
+        return null;
+      }
+      const resolved = await this.resolve(source, importer, { skipSelf: true });
+      if (!resolved || !wasmModulePattern.test(resolved.id)) return null;
+      resolvedWasmPath = resolved.id;
+      return proxyId;
+    },
+    load(id) {
+      if (id !== proxyId || !resolvedWasmPath) return null;
+      return `import wasmUrl from ${JSON.stringify(`${resolvedWasmPath}?url&no-inline`)};
+const mod = await import(/* @vite-ignore */ wasmUrl);
+export default mod.default;`;
     },
   };
 }
@@ -411,6 +590,9 @@ export default defineConfig(({ command }) => {
       sharedHeicDecoder(),
       slimOfficeCjkFonts(),
       slimWebLocaleChunks(),
+      slimUnusedShikiInBuild("main"),
+      sharedPierreHighlightsWasm("main"),
+      directLucideIconImports(),
       bootModulePreloadPlugin(),
       { name: "stardust:theme-boot", transformIndexHtml: (html) => injectThemeBootData(html) },
       devCompressionPlugin(),
@@ -516,6 +698,7 @@ export default defineConfig(({ command }) => {
             ? {}
             : {
                 codeSplitting: {
+                  minSize: 20_000,
                   groups: [
                     {
                       name: "vendor-react",
@@ -533,13 +716,19 @@ export default defineConfig(({ command }) => {
                       priority: 30,
                     },
                     {
+                      name: "vendor-lucide-shared",
+                      test: /[/\\]node_modules[/\\]lucide-react[/\\]dist[/\\]esm[/\\]icons[/\\](?!index\.js)/,
+                      minShareCount: 3,
+                      priority: 26,
+                    },
+                    {
                       name: "vendor-ui",
-                      test: /[/\\]node_modules[/\\](@base-ui|lucide-react|@floating-ui|clsx|tailwind-merge|class-variance-authority|gt-react|zustand)[/\\]/,
+                      test: /[/\\]node_modules[/\\](@base-ui|@floating-ui|clsx|tailwind-merge|class-variance-authority|gt-react|zustand)[/\\]/,
                       priority: 25,
                     },
                     {
                       name: "app-core",
-                      test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\]|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]))/,
+                      test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\](?!lucideIconByName|syntaxHighlighting|incrementalHighlighting|diffRendering|readableSyntaxTheme)|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]|cloud[/\\](?!ConnectOnboarding|RelayClientInstall)|custom[/\\](?:i18n[/\\]|(?:customEventsClient|customHttpClient|ergonomicsPreferences|personalPreferences|multiHostEnvironments|activeComposerRegistry|pet[/\\]petPreferences)\.ts$)))/,
                       minShareCount: 2,
                       priority: 15,
                     },
@@ -554,7 +743,15 @@ export default defineConfig(({ command }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [sharedHeicDecoder(), slimOfficeCjkFonts("worker")] },
+    worker: {
+      format: "es",
+      plugins: () => [
+        sharedHeicDecoder(),
+        slimOfficeCjkFonts("worker"),
+        slimUnusedShikiInBuild("worker"),
+        sharedPierreHighlightsWasm("worker"),
+      ],
+    },
     test: {
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },

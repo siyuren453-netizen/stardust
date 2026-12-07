@@ -13,11 +13,6 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
   useNavigation: () => ({ dispatch: vi.fn(), navigate: vi.fn() }),
 }));
-vi.mock("gt-react-native", () => ({
-  msg: (message: string) => message,
-  useGT: () => (message: string) => message,
-  useMessages: () => (message: string) => message,
-}));
 vi.mock("react-native", () => ({
   Keyboard: { dismiss: vi.fn() },
   Platform: { OS: "ios" },
@@ -199,7 +194,9 @@ import { makeThreadShellFixture } from "../../test-fixtures";
 import { resolveSwarmMemberToneColors } from "./BoardSwarmDetailSheet";
 import { resolveBoardThreadProviderVisual } from "./BoardTaskCard";
 import {
+  BOARD_HOST_FAILURE_BACKOFF_BASE_MS,
   createMultiHostSubagentController,
+  resolveBoardTreeProjectHeaderLabel,
   selectBoardFamilyMountRoots,
   selectMultiHostSwarmState,
   type BoardSwarmHostSnapshot,
@@ -385,9 +382,12 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(combinedBoardSource).not.toContain("iosTopContentInset");
     expect(combinedBoardSource).not.toContain("headerTopPadding");
 
-    // Zero nonsense copy or redundant status filter pill bar.
+    // Zero nonsense copy or redundant status filter pill bar, and proper separators in cards and delegation headers.
     expect(combinedBoardSource).not.toContain("没有子任务");
     expect(combinedBoardSource).not.toContain("筛选：{activeTallyItem.label}");
+    expect(cardSource).not.toContain('.join(" ? ")');
+    expect(listSources[0]).toContain('gt("Delegation filters: {summary}"');
+    expect(listSources[0]).not.toContain("item.thread.projectId === null");
 
     // Strict 16pt horizontal margins and >=44pt touch target baseline.
     expect(BOARD_HORIZONTAL_INSET).toBe(16);
@@ -441,20 +441,32 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     const tiles = selectBoardKpiTiles({
       counts: { total: 11, needsYou: 2, running: 3, error: 0, done: 6 },
       totalActiveSubagents: 4,
-      rangeShortLabel: "7天",
+      rangeShortLabel: "7d",
     });
     expect(tiles).toEqual([
-      { bucket: "needs_you", label: "待确认", count: 2, tone: "warn", subtitle: "需要你处理" },
-      { bucket: "running", label: "运行中", count: 3, tone: "live", subtitle: "含 4 个活跃子任务" },
-      { bucket: "error", label: "异常", count: 0, tone: "error", subtitle: "运行健康" },
+      {
+        bucket: "needs_you",
+        label: "Needs attention",
+        count: 2,
+        tone: "warn",
+        subtitle: "Waiting on you",
+      },
+      {
+        bucket: "running",
+        label: "Running",
+        count: 3,
+        tone: "live",
+        subtitle: "Includes 4 active subtasks",
+      },
+      { bucket: "error", label: "Errors", count: 0, tone: "error", subtitle: "Healthy" },
       {
         bucket: "done",
-        label: "已完成",
+        label: "Completed",
         count: 6,
         totalCount: 11,
         tone: "done",
-        badge: "7天",
-        subtitle: "总计 11 项",
+        badge: "7d",
+        subtitle: "11 total",
       },
     ]);
     expect(tiles.reduce((sum, tile) => sum + tile.count, 0)).toBe(11);
@@ -650,7 +662,66 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
         environmentLabelById: new Map([["env-1", "MacBook"]]),
         projectNameByKey: new Map([["proj-1", "stardust"]]),
       }),
-    ).toEqual(["状态：异常", "时间：近 7 天", "主机：MacBook", "项目：stardust", "关键词：“超时”"]);
+    ).toEqual([
+      "Status: Errors",
+      "Time: Last 7 days",
+      "Host: MacBook",
+      "Project: stardust",
+      'Query: "超时"',
+    ]);
+  });
+
+  it("uses isScratchProject and multi-host host names for delegation tree project headers", () => {
+    const envMac = EnvironmentId.make("env-mac");
+    const envWin = EnvironmentId.make("env-win");
+    const scratchProjectId = ProjectId.make("proj-scratch");
+    const sharedProjectId = ProjectId.make("proj-stardust");
+
+    const scratchItem = {
+      projectKey: JSON.stringify([envMac, scratchProjectId]),
+      projectName: "No project",
+      isScratchProject: true,
+      thread: makeThreadShellFixture({ environmentId: envMac, projectId: scratchProjectId }),
+    };
+    const macStardust = {
+      projectKey: JSON.stringify([envMac, sharedProjectId]),
+      projectName: "stardust",
+      isScratchProject: false,
+      thread: makeThreadShellFixture({ environmentId: envMac, projectId: sharedProjectId }),
+    };
+    const winStardust = {
+      projectKey: JSON.stringify([envWin, sharedProjectId]),
+      projectName: "stardust",
+      isScratchProject: false,
+      thread: makeThreadShellFixture({ environmentId: envWin, projectId: sharedProjectId }),
+    };
+    const envLabels = new Map<string, string>([
+      [envMac, "Mac Studio"],
+      [envWin, "Win Desk"],
+    ]);
+    const allItems = [scratchItem, macStardust, winStardust];
+
+    expect(
+      resolveBoardTreeProjectHeaderLabel({
+        item: scratchItem,
+        allItems,
+        environmentLabelById: envLabels,
+      }),
+    ).toBe("No project");
+    expect(
+      resolveBoardTreeProjectHeaderLabel({
+        item: macStardust,
+        allItems,
+        environmentLabelById: envLabels,
+      }),
+    ).toBe("stardust · Mac Studio");
+    expect(
+      resolveBoardTreeProjectHeaderLabel({
+        item: winStardust,
+        allItems,
+        environmentLabelById: envLabels,
+      }),
+    ).toBe("stardust · Win Desk");
   });
 
   it("formats zero-nonsense meta lines, subtask progress, provider icons, and running timer timestamps", () => {
@@ -748,7 +819,7 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
       running: 1,
       needsYou: 0,
       error: 0,
-      summaryText: "子任务 1/2 · 1 运行中",
+      summaryText: "Subtasks 1/2 · 1 running",
     });
     expect(formatBoardSubtaskProgress(soloItem)).toBeNull();
 
@@ -844,7 +915,8 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(unsubscribed).toHaveBeenCalledTimes(2);
   });
 
-  it("refreshes fast hosts while a slow host is pending and keeps the last good boards on failure", async () => {
+  it("refreshes fast hosts while a slow host is pending, backs off failed hosts, and recovers after cooldown", async () => {
+    vi.useFakeTimers();
     const { hostA, hostB, calls, controller, succeed, state } = setupSwarmHosts();
     const targets = [hostA, hostB];
     controller.load({ targets, mode: "initial" });
@@ -879,11 +951,94 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(state().failedHosts.map((host) => host.environmentId)).toEqual([hostB.environmentId]);
     expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-5", "win-2"]);
 
+    // Immediate poll skips hostB while it is in failure backoff cooldown, refreshing only hostA.
     controller.load({ targets, mode: "poll" });
-    await succeed(9);
+    expect(calls).toHaveLength(9);
+    expect(calls[8]?.url).toBe(hostA.connection.httpBaseUrl);
+    await succeed(8, "mac-5");
+
+    // Once cooldown elapses, poll retries hostB and clears its failure state.
+    vi.advanceTimersByTime(BOARD_HOST_FAILURE_BACKOFF_BASE_MS);
+    controller.load({ targets, mode: "poll" });
+    expect(calls).toHaveLength(11);
+    await succeed(10);
     expect(state().failedHosts).toEqual([]);
     expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-5"]);
     controller.pause();
+  });
+
+  it("stops automatic retries on 401 unauthorized and coalesces duplicate in-flight subagent requests", async () => {
+    vi.useFakeTimers();
+    const { hostA, calls, controller } = setupSwarmHosts();
+    controller.load({ targets: [hostA], mode: "poll" });
+    calls[0]!.deferred.resolve({ ok: false, status: 401, error: "Unauthorized" });
+    await calls[0]!.deferred.promise;
+
+    vi.advanceTimersByTime(120_000);
+    controller.load({ targets: [hostA], mode: "poll" });
+    controller.load({ targets: [hostA], mode: "resume" });
+    expect(calls).toHaveLength(1);
+    controller.pause();
+
+    // Coalesce duplicate in-flight subagent fetches & apply exponential failure backoff.
+    let nowValue = 1_000;
+    const subagentCalls: Array<{
+      readonly signal: AbortSignal;
+      readonly deferred: ReturnType<
+        typeof createDeferred<
+          | { ok: true; scannedAt: string; subagents: [] }
+          | { ok: false; status?: number; error: string }
+        >
+      >;
+    }> = [];
+    const subController = createMultiHostSubagentController({
+      now: () => nowValue,
+      fetchSubagents: ({ signal }) => {
+        const deferred = createDeferred<
+          | { ok: true; scannedAt: string; subagents: [] }
+          | { ok: false; status?: number; error: string }
+        >();
+        subagentCalls.push({ signal, deferred });
+        return deferred.promise;
+      },
+      onChange: vi.fn(),
+    });
+
+    subController.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set([hostA.environmentId]),
+      mode: "initial",
+    });
+    // Duplicate manual load while in-flight coalesces onto the existing request without aborting it.
+    subController.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set([hostA.environmentId]),
+      mode: "manual",
+    });
+    expect(subagentCalls).toHaveLength(1);
+    expect(subagentCalls[0]?.signal.aborted).toBe(false);
+
+    subagentCalls[0]!.deferred.resolve({ ok: false, error: "offline" });
+    await subagentCalls[0]!.deferred.promise;
+
+    // Within failure backoff window, refresh/initial skips the offline host.
+    nowValue += BOARD_HOST_FAILURE_BACKOFF_BASE_MS - 1;
+    subController.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set([hostA.environmentId]),
+      mode: "refresh",
+    });
+    expect(subagentCalls).toHaveLength(1);
+
+    // After backoff expires, next refresh retries.
+    nowValue += 1;
+    subController.load({
+      targets: [hostA],
+      knownEnvironmentIds: new Set([hostA.environmentId]),
+      mode: "refresh",
+    });
+    expect(subagentCalls).toHaveLength(2);
+    subController.pause();
   });
 
   it("reuses recent boards when resuming and immediately honors a manual refresh", async () => {

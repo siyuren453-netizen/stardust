@@ -1,6 +1,10 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -572,5 +576,105 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar cross-project context", () => {
+  it("shows project names in non-folder sections and search results while hiding them inside project folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const alphaProject = { ...project("alpha"), title: "Alpha App" };
+    const betaProject = { ...project("beta"), title: "Beta API" };
+    const pinnedThread = makeThreadFixture({
+      environmentId: alphaProject.environmentId,
+      projectId: alphaProject.id,
+      id: ThreadId.make("pinned-alpha"),
+      title: "Pinned release checklist",
+      pinnedAt: "2026-01-03T00:00:00.000Z",
+    });
+    const folderThread = makeThreadFixture({
+      environmentId: betaProject.environmentId,
+      projectId: betaProject.id,
+      id: ThreadId.make("active-beta"),
+      title: "Folder scoped work",
+    });
+    const settledThread = makeThreadFixture({
+      environmentId: betaProject.environmentId,
+      projectId: betaProject.id,
+      id: ThreadId.make("settled-beta"),
+      title: "Settled cleanup",
+      settledOverride: "settled",
+      settledAt: "2026-01-02T00:00:00.000Z",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([pinnedThread, folderThread, settledThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alphaProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: alphaProject.environmentId,
+        projectId: alphaProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const pinnedKey = scopedThreadKey(scopeThreadRef(pinnedThread.environmentId, pinnedThread.id));
+    const folderKey = scopedThreadKey(scopeThreadRef(folderThread.environmentId, folderThread.id));
+    const settledKey = scopedThreadKey(
+      scopeThreadRef(settledThread.environmentId, settledThread.id),
+    );
+
+    const pinnedRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${pinnedKey}"]`,
+    )!;
+    expect(pinnedRow.querySelector("[data-sidebar-project-name]")?.textContent).toBe("Alpha App");
+
+    const folderRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${folderKey}"]`,
+    )!;
+    expect(folderRow.querySelector("[data-sidebar-project-name]")).toBeNull();
+
+    const settledShelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (settledShelf.getAttribute("aria-expanded") === "false")
+      await act(() => settledShelf.click());
+    const settledRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${settledKey}"]`,
+    )!;
+    expect(settledRow.querySelector("[data-sidebar-project-name]")?.textContent).toBe("Beta API");
+
+    const searchInput = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(searchInput, "Pinned release");
+    const searchOption = screen.getByRole("option", { name: /Pinned release checklist/ });
+    await expect.element(searchOption).toBeVisible();
+    expect(searchOption.element().querySelector("[data-sidebar-search-project]")?.textContent).toBe(
+      "Alpha App",
+    );
   });
 });

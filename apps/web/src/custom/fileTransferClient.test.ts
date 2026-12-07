@@ -1149,5 +1149,86 @@ describe("fileTransferClient pure logic", () => {
         expect(renameRes.entry.name).toBe("GUIDE.md");
       }
     });
+
+    it("filters common build artifact directories from host search results", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          Response.json({
+            ok: true,
+            truncated: false,
+            scannedCount: 6,
+            entries: [
+              {
+                name: "index.ts",
+                path: "D:\\repo\\src\\index.ts",
+                relativePath: "src/index.ts",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: ".ts",
+                isHidden: false,
+              },
+              {
+                name: "index.js",
+                path: "D:\\repo\\node_modules\\pkg\\index.js",
+                relativePath: "node_modules/pkg/index.js",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: ".js",
+                isHidden: false,
+              },
+              {
+                name: "index.js",
+                path: "D:\\repo\\dist\\index.js",
+                relativePath: "dist/index.js",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: ".js",
+                isHidden: false,
+              },
+              {
+                name: "config",
+                path: "D:\\repo\\.git\\config",
+                relativePath: ".git/config",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: "",
+                isHidden: true,
+              },
+              {
+                name: "app.rlib",
+                path: "D:\\repo\\target\\debug\\app.rlib",
+                relativePath: "target/debug/app.rlib",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: ".rlib",
+                isHidden: false,
+              },
+              {
+                name: "chunk.js",
+                path: "D:\\repo\\.next\\static\\chunk.js",
+                relativePath: ".next/static/chunk.js",
+                kind: "file",
+                size: 120,
+                mtimeMs: 1_700_000_000_000,
+                extension: ".js",
+                isHidden: true,
+              },
+            ],
+          }),
+        ),
+      );
+
+      const result = await searchHostFs({ root: "D:\\repo", q: "index", recursive: true });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data.entries.map((entry) => entry.relativePath)).toEqual(["src/index.ts"]);
+      }
+    });
   });
 });

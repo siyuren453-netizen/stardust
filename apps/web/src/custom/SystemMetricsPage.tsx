@@ -1253,7 +1253,10 @@ export function SystemMetricsPage() {
 
                 {/* Heavy-load concurrency guard entry preserved */}
                 <div className="border-t border-(--glimmer-line) pt-4 pb-2">
-                  <HeavyLoadQueueMetricsCard environmentId={effectiveEnvironmentId} />
+                  <HeavyLoadQueueMetricsCard
+                    environmentId={effectiveEnvironmentId}
+                    paused={paused}
+                  />
                 </div>
               </>
             ) : null}

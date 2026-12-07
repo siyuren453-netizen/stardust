@@ -390,8 +390,8 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
   note: {
     label: msg("Note"),
     Icon: InfoIcon,
-    borderClassName: "border-blue-500/70",
-    titleClassName: "text-blue-600 dark:text-blue-400",
+    borderClassName: "border-primary/70",
+    titleClassName: "text-primary",
   },
   tip: {
     label: msg("Tip"),

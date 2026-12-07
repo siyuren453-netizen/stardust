@@ -116,4 +116,92 @@ describe("custom events coordinator", () => {
     expect(receive).toHaveBeenCalledWith({ version: 2 }, expect.anything());
     release();
   });
+
+  it("stops retrying on 401 unauthorized in SSE and fallback polling until credentials change", async () => {
+    vi.useFakeTimers();
+    try {
+      let active = true;
+      let wake = () => {};
+      const open = vi.fn(
+        async (connection: { readonly bearerToken?: string | null | undefined }) => {
+          if (connection.bearerToken === "expired") {
+            throw Object.assign(new Error("HTTP 401"), { status: 401 });
+          }
+        },
+      );
+      const client = createCustomEventsClient({
+        open,
+        active: () => active,
+        onActiveChange: (listener) => {
+          wake = listener;
+          return vi.fn();
+        },
+      });
+      const onError = vi.fn();
+      const poll = vi.fn(async () => null);
+      const releaseExpired = client(
+        { httpBaseUrl: "https://host.test", bearerToken: "expired" },
+        "file-transfer",
+        { poll, interval: () => 500, receive: vi.fn(), onError },
+      );
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0]?.[0]).toMatchObject({
+        status: 401,
+        code: "unauthorized",
+        requiresReauth: true,
+      });
+
+      // Must not retry after backoff or foreground wakeup while credentials remain expired.
+      await vi.advanceTimersByTimeAsync(60_000);
+      active = false;
+      wake();
+      active = true;
+      wake();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(poll).not.toHaveBeenCalled();
+
+      // Reconnecting with fresh credentials creates a clean host entry.
+      const releaseFresh = client(
+        { httpBaseUrl: "https://host.test", bearerToken: "fresh" },
+        "file-transfer",
+        { poll, interval: () => 500, receive: vi.fn() },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open).toHaveBeenCalledTimes(2);
+
+      releaseExpired();
+      releaseFresh();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Fallback polling also stops immediately when poll returns a 401 failure payload.
+      const pollOnError = vi.fn();
+      const failingPoll = vi.fn(async () => ({ ok: false, status: 401, error: "unauthorized" }));
+      const pollClient = createCustomEventsClient({
+        open: null,
+        active: () => true,
+        onActiveChange: () => () => {},
+      });
+      const releasePoll = pollClient(
+        { httpBaseUrl: "https://host.test", bearerToken: "expired-poll" },
+        "file-transfer",
+        { poll: failingPoll, interval: () => 500, receive: vi.fn(), onError: pollOnError },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(failingPoll).toHaveBeenCalledTimes(1);
+      expect(pollOnError).toHaveBeenCalledTimes(1);
+      expect(pollOnError.mock.calls[0]?.[0]).toMatchObject({
+        status: 401,
+        code: "unauthorized",
+        requiresReauth: true,
+      });
+      releasePoll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

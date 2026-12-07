@@ -13,7 +13,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { useGT } from "gt-react-native";
+import { msg, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -69,8 +69,6 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
-
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party API configuration UI intentionally renders concise Chinese copy */
 
 const INITIAL_VISIBLE_SCANNED_MODELS = 50;
 
@@ -129,7 +127,7 @@ function useCustomApiSettingsWriter(environment: SettingsTarget) {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : "保存第三方 API 设置失败，请重试。",
+          : m(msg("Could not save custom API settings. Try again.")),
       );
     }
     return false;
@@ -183,7 +181,12 @@ export function CustomApiAccountsSection({
         setError(result.error);
         return;
       }
-      setBridgeNotice(`已接入「${result.displayName}」，共 ${result.modelCount} 个模型。`);
+      setBridgeNotice(
+        gt(
+          '{count, plural, one {Connected "{name}" with {count} model.} other {Connected "{name}" with {count} models.}}',
+          { name: result.displayName, count: result.modelCount },
+        ),
+      );
       if (readEnvironmentScope(environment.environmentId, AuthOrchestrationReadScope)) {
         await refreshProviders({
           environmentId: environment.environmentId,
@@ -259,8 +262,8 @@ export function CustomApiAccountsSection({
       : undefined;
 
   const sectionTitle = showEnvironmentLabel
-    ? `第三方 API（自定义接口）· ${environment.label}`
-    : "第三方 API（自定义接口）";
+    ? gt("Custom APIs · {environment}", { environment: environment.label })
+    : gt("Custom APIs");
 
   return (
     <>
@@ -269,12 +272,16 @@ export function CustomApiAccountsSection({
         titleIcon={
           <SymbolView name="cable.connector" size={14} tintColorClassName="accent-icon-muted" />
         }
-        footer="支持 OpenAI 兼容、Anthropic 兼容中转站与本地 Ollama；保存后可在对话模型选择器中直接选用。"
+        footer={gt(
+          "Supports OpenAI-compatible, Anthropic-compatible endpoints, and local Ollama. Saved models appear in the conversation model picker.",
+        )}
       >
         {summaries.length === 0 ? (
           <View className="px-4 py-3.5">
             <AppText textRole="caption" className="text-foreground-muted">
-              暂未配置第三方 API。点击下方「新增第三方 API」填写中转站地址与密钥即可开始使用。
+              {gt(
+                'No custom APIs configured yet. Tap "Add custom API" below to enter an endpoint URL and API key.',
+              )}
             </AppText>
           </View>
         ) : (
@@ -325,8 +332,8 @@ export function CustomApiAccountsSection({
         <View className="border-t border-border-subtle">
           <ListActionRow
             icon="plus"
-            label="新增第三方 API"
-            description="接入 OpenAI 兼容、Anthropic 兼容或本地 Ollama"
+            label={gt("Add custom API")}
+            description={gt("Connect OpenAI-compatible, Anthropic-compatible, or local Ollama")}
             disabled={disabled}
             onPress={() => {
               setError(null);
@@ -378,8 +385,14 @@ function CustomApiInstanceRow({
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }) {
-  const statusLabel = summary.enabled ? "已启用" : "已停用";
-  const modelLabel = summary.modelCount > 0 ? `${summary.modelCount} 个模型` : "未配置模型";
+  const gt = useGT();
+  const statusLabel = summary.enabled ? gt("Enabled") : gt("Disabled");
+  const modelLabel =
+    summary.modelCount > 0
+      ? gt("{count, plural, one {{count} model} other {{count} models}}", {
+          count: summary.modelCount,
+        })
+      : gt("No models configured");
 
   return (
     <View className={cn("gap-2.5 px-4 py-3.5", divider && "border-t border-border-subtle")}>
@@ -403,11 +416,15 @@ function CustomApiInstanceRow({
             </View>
           </View>
           <AppText textRole="caption" numberOfLines={1} className="font-mono text-foreground-muted">
-            {summary.normalizedBaseUrl || "未设置接口地址"}
+            {summary.normalizedBaseUrl || gt("Base URL not set")}
           </AppText>
           <AppText textRole="footnote" className="text-foreground-muted">
-            {`${statusLabel} · ${modelLabel}`}
-            {summary.hasSavedApiKey ? " · 已配置密钥" : ""}
+            {summary.hasSavedApiKey
+              ? gt("{status} · {models} · API key saved", {
+                  status: statusLabel,
+                  models: modelLabel,
+                })
+              : gt("{status} · {models}", { status: statusLabel, models: modelLabel })}
           </AppText>
           {summary.statusMessage && summary.modelCount === 0 ? (
             <AppText textRole="footnote" className="text-foreground-secondary" numberOfLines={2}>
@@ -423,7 +440,11 @@ function CustomApiInstanceRow({
             </View>
           ) : (
             <ThemedSwitch
-              accessibilityLabel={`${summary.enabled ? "停用" : "启用"} ${summary.displayName}`}
+              accessibilityLabel={
+                summary.enabled
+                  ? gt("Disable {name}", { name: summary.displayName })
+                  : gt("Enable {name}", { name: summary.displayName })
+              }
               value={summary.enabled}
               disabled={disabled || summary.managedLocked}
               onValueChange={onToggleEnabled}
@@ -434,14 +455,14 @@ function CustomApiInstanceRow({
 
       <View className="flex-row flex-wrap items-center justify-end gap-2">
         <Button
-          label="接入 Claude"
+          label={gt("Connect to Claude")}
           tone="secondary"
           size="compact"
           disabled={disabled || !canBridge}
           onPress={() => onBridge("claudeAgent")}
         />
         <Button
-          label="接入 Codex"
+          label={gt("Connect to Codex")}
           tone="secondary"
           size="compact"
           disabled={disabled || !canBridge}
@@ -449,7 +470,7 @@ function CustomApiInstanceRow({
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`编辑 ${summary.displayName}`}
+          accessibilityLabel={gt("Edit {name}", { name: summary.displayName })}
           disabled={disabled}
           onPress={onEdit}
           hitSlop={4}
@@ -458,14 +479,14 @@ function CustomApiInstanceRow({
         >
           <SymbolView name="pencil" size={12} tintColorClassName="accent-icon" />
           <AppText textRole="micro" className="font-t3-medium text-foreground">
-            编辑
+            {gt("Edit", { $context: "verb, edits an item" })}
           </AppText>
         </Pressable>
 
         {!summary.managedLocked ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`删除 ${summary.displayName}`}
+            accessibilityLabel={gt("Delete {name}", { name: summary.displayName })}
             disabled={disabled}
             onPress={onDelete}
             hitSlop={4}
@@ -474,7 +495,7 @@ function CustomApiInstanceRow({
           >
             <SymbolView name="trash" size={12} tintColorClassName="accent-danger-foreground" />
             <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
-              删除
+              {gt("Delete", { $context: "verb, deletes an item" })}
             </AppText>
           </Pressable>
         ) : null}
@@ -507,6 +528,7 @@ function CustomApiEditorSheet({
   readonly initialDraft: CustomApiInstanceDraft;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const preparedOption = usePreparedConnection(environment.environmentId);
   const connection = resolveMobileCustomApiConnection(Option.getOrNull(preparedOption));
@@ -606,11 +628,17 @@ function CustomApiEditorSheet({
     setShowAllScanned(false);
 
     if (outcome.models.length === 0) {
-      setScanNotice("接口未返回可用模型，你仍可在下方手动添加模型 ID。");
+      setScanNotice(
+        gt("The endpoint returned no models. You can still add a model ID manually below."),
+      );
       return;
     }
 
-    setScanNotice(`已扫描到 ${outcome.models.length} 个模型`);
+    setScanNotice(
+      gt("{count, plural, one {Found {count} model} other {Found {count} models}}", {
+        count: outcome.models.length,
+      }),
+    );
 
     // On first scan when no models are configured yet, auto-select up to 20 scanned models.
     if (draft.models.length === 0) {
@@ -656,7 +684,7 @@ function CustomApiEditorSheet({
 
   return (
     <Sheet
-      title={isEditing ? "编辑第三方 API" : "新增第三方 API"}
+      title={isEditing ? gt("Edit custom API") : gt("Add custom API")}
       onClose={onClose}
       dismissDisabled={saving}
     >
@@ -675,7 +703,7 @@ function CustomApiEditorSheet({
         >
           <View className="gap-2">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-              协议类型
+              {gt("Protocol")}
             </AppText>
             <SegmentedControl
               options={PROTOCOL_SEGMENT_OPTIONS}
@@ -687,16 +715,16 @@ function CustomApiEditorSheet({
 
           <View className="gap-1.5">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-              显示名称
+              {gt("Display name")}
             </AppText>
             <AppTextInput
-              accessibilityLabel="显示名称"
+              accessibilityLabel={gt("Display name")}
               value={draft.displayName}
               onChangeText={(value) => {
                 setDraft((current) => ({ ...current, displayName: value }));
                 setSaveError(null);
               }}
-              placeholder="例如：DeepSeek / 硅基流动 / 本地 Ollama"
+              placeholder={gt("e.g. DeepSeek / OpenRouter / Local Ollama")}
               editable={!saving}
               returnKeyType="next"
             />
@@ -704,10 +732,10 @@ function CustomApiEditorSheet({
 
           <View className="gap-1.5">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-              接口地址（Base URL）
+              {gt("Base URL")}
             </AppText>
             <AppTextInput
-              accessibilityLabel="接口地址（Base URL）"
+              accessibilityLabel={gt("Base URL")}
               value={draft.baseUrl}
               onChangeText={(value) => {
                 setDraft((current) => ({ ...current, baseUrl: value }));
@@ -728,11 +756,13 @@ function CustomApiEditorSheet({
               </AppText>
             ) : urlValidation.ok && urlValidation.wasNormalized ? (
               <AppText textRole="footnote" className="font-mono text-foreground-muted">
-                将自动规范化为：{urlValidation.normalizedUrl}
+                {gt("Normalized to: {url}", { url: urlValidation.normalizedUrl })}
               </AppText>
             ) : (
               <AppText textRole="footnote" className="text-foreground-muted">
-                填写根地址即可，粘贴 /v1/chat/completions 或 /api/chat 也会自动规范化。
+                {gt(
+                  "Enter the base URL; pasting /v1/chat/completions or /api/chat is normalized automatically.",
+                )}
               </AppText>
             )}
           </View>
@@ -740,12 +770,12 @@ function CustomApiEditorSheet({
           <View className="gap-1.5">
             <View className="flex-row items-center justify-between gap-2">
               <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-                API 密钥
+                {gt("API key")}
               </AppText>
               {isKeyUnchanged ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="清除已保存的 API 密钥"
+                  accessibilityLabel={gt("Clear saved API key")}
                   disabled={saving}
                   onPress={() =>
                     setDraft((current) => ({
@@ -758,13 +788,13 @@ function CustomApiEditorSheet({
                   className="rounded-lg px-2 py-0.5 active:opacity-70"
                 >
                   <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
-                    清除密钥
+                    {gt("Clear key")}
                   </AppText>
                 </Pressable>
               ) : draft.hasSavedApiKey && draft.apiKeyMode === "clear" ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="恢复保留原密钥"
+                  accessibilityLabel={gt("Keep saved API key")}
                   disabled={saving}
                   onPress={() =>
                     setDraft((current) => ({
@@ -777,14 +807,14 @@ function CustomApiEditorSheet({
                   className="rounded-lg px-2 py-0.5 active:opacity-70"
                 >
                   <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                    保留原密钥
+                    {gt("Keep saved key")}
                   </AppText>
                 </Pressable>
               ) : null}
             </View>
 
             <SecretTextInput
-              accessibilityLabel="API 密钥"
+              accessibilityLabel={gt("API key")}
               value={draft.apiKeyInput}
               onChangeText={(value) => {
                 setDraft((current) => ({
@@ -804,26 +834,28 @@ function CustomApiEditorSheet({
               editable={!saving}
               placeholder={
                 isKeyUnchanged
-                  ? "••••••（已保存，留空保留原密钥）"
+                  ? gt("•••••• (saved; leave blank to keep)")
                   : draft.protocol === "ollama"
-                    ? "本机 Ollama 可留空"
-                    : "输入 API Key（如 sk-...）"
+                    ? gt("Optional for local Ollama")
+                    : gt("Enter API key (e.g. sk-...)")
               }
             />
 
             {isKeyUnchanged && baseUrlChangedFromSaved && draft.protocol !== "ollama" ? (
               <AppText textRole="footnote" className="text-danger-foreground">
-                接口地址已变更，出于安全不会复用旧密钥，请重新输入 API 密钥。
+                {gt(
+                  "Base URL changed. For security, the previous key will not be reused. Enter the API key again.",
+                )}
               </AppText>
             ) : isKeyUnchanged ? (
               <AppText textRole="footnote" className="text-foreground-muted">
                 {draft.existingSecretReference
-                  ? "当前使用主机密钥库引用，留空保存将保留原引用。"
-                  : "密钥已加密保存在主机上，留空保存将保留原密钥。"}
+                  ? gt("Using a host keychain reference. Leave blank to keep it.")
+                  : gt("API key is encrypted on the host. Leave blank to keep it.")}
               </AppText>
             ) : draft.apiKeyMode === "clear" ? (
               <AppText textRole="footnote" className="text-foreground-muted">
-                保存后将清空已保存的 API 密钥。
+                {gt("Saving will remove the saved API key.")}
               </AppText>
             ) : null}
           </View>
@@ -835,14 +867,14 @@ function CustomApiEditorSheet({
             <View className="flex-row items-center justify-between gap-2">
               <View className="min-w-0 flex-1 gap-0.5">
                 <AppText textRole="body" className="font-t3-semibold text-foreground">
-                  扫描可用模型
+                  {gt("Scan available models")}
                 </AppText>
                 <AppText textRole="footnote" className="text-foreground-muted">
-                  从接口拉取模型目录并勾选启用
+                  {gt("Fetch the model catalog from the endpoint and pick which to enable")}
                 </AppText>
               </View>
               <Button
-                label={scanning ? "扫描中…" : "一键扫描模型"}
+                label={scanning ? gt("Scanning…") : gt("Scan models")}
                 icon="arrow.clockwise"
                 tone="secondary"
                 size="compact"
@@ -877,13 +909,13 @@ function CustomApiEditorSheet({
                     tintColorClassName="accent-icon-muted"
                   />
                   <AppTextInput
-                    accessibilityLabel="筛选扫描到的模型"
+                    accessibilityLabel={gt("Filter scanned models")}
                     value={scanFilter}
                     onChangeText={(value) => {
                       setScanFilter(value);
                       setShowAllScanned(false);
                     }}
-                    placeholder="搜索模型 ID 或名称…"
+                    placeholder={gt("Search model ID or name…")}
                     autoCapitalize="none"
                     autoCorrect={false}
                     className="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-sm text-foreground"
@@ -891,7 +923,7 @@ function CustomApiEditorSheet({
                   {scanFilter.length > 0 ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="清空模型搜索"
+                      accessibilityLabel={gt("Clear model search")}
                       onPress={() => setScanFilter("")}
                       hitSlop={6}
                     >
@@ -902,7 +934,10 @@ function CustomApiEditorSheet({
 
                 <View className="flex-row flex-wrap items-center justify-between gap-2">
                   <AppText textRole="micro" className="text-foreground-muted">
-                    已选 {selectedScannedCount} / 共 {scannedModels.length} 个
+                    {gt("{selected} selected / {total} total", {
+                      selected: selectedScannedCount,
+                      total: scannedModels.length,
+                    })}
                   </AppText>
                   <View className="flex-row flex-wrap items-center gap-1.5">
                     <Pressable
@@ -920,7 +955,7 @@ function CustomApiEditorSheet({
                           selectedOnly ? "text-primary-foreground" : "text-foreground",
                         )}
                       >
-                        仅看已选
+                        {gt("Selected only")}
                       </AppText>
                     </Pressable>
                     <Pressable
@@ -937,7 +972,7 @@ function CustomApiEditorSheet({
                       className="rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
                     >
                       <AppText textRole="micro" className="font-t3-medium text-foreground">
-                        {hasFilterQuery ? "全选匹配" : "全选"}
+                        {hasFilterQuery ? gt("Select matching") : gt("Select all")}
                       </AppText>
                     </Pressable>
                     <Pressable
@@ -954,7 +989,7 @@ function CustomApiEditorSheet({
                       className="rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
                     >
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                        清空勾选
+                        {gt("Clear selection")}
                       </AppText>
                     </Pressable>
                   </View>
@@ -962,7 +997,7 @@ function CustomApiEditorSheet({
 
                 {displayedScannedModels.length === 0 ? (
                   <AppText textRole="caption" className="py-2 text-center text-foreground-muted">
-                    没有符合当前筛选条件的模型。
+                    {gt("No models match the current filter.")}
                   </AppText>
                 ) : (
                   <View className="gap-1">
@@ -1020,8 +1055,12 @@ function CustomApiEditorSheet({
                         className="items-center rounded-xl bg-subtle py-2 active:opacity-75"
                       >
                         <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                          展开剩余 {filteredScannedModels.length - INITIAL_VISIBLE_SCANNED_MODELS}{" "}
-                          个模型
+                          {gt(
+                            "{count, plural, one {Show {count} more model} other {Show {count} more models}}",
+                            {
+                              count: filteredScannedModels.length - INITIAL_VISIBLE_SCANNED_MODELS,
+                            },
+                          )}
                         </AppText>
                       </Pressable>
                     ) : null}
@@ -1036,12 +1075,14 @@ function CustomApiEditorSheet({
             style={{ borderWidth: StyleSheet.hairlineWidth }}
           >
             <AppText textRole="body" className="font-t3-semibold text-foreground">
-              已配置模型（{draft.models.length}）
+              {gt("Configured models ({count})", { count: draft.models.length })}
             </AppText>
 
             {draft.models.length === 0 ? (
               <AppText textRole="caption" className="text-foreground-muted">
-                暂未选择模型。可点击上方「一键扫描模型」，或在下方手动添加模型 ID。
+                {gt(
+                  'No models selected yet. Tap "Scan models" above or add a model ID manually below.',
+                )}
               </AppText>
             ) : (
               <View className="flex-row flex-wrap gap-2">
@@ -1069,7 +1110,7 @@ function CustomApiEditorSheet({
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`移除模型 ${entry.slug}`}
+                      accessibilityLabel={gt("Remove model {slug}", { slug: entry.slug })}
                       disabled={saving}
                       onPress={() =>
                         setDraft((current) => ({
@@ -1089,13 +1130,13 @@ function CustomApiEditorSheet({
 
             <View className="gap-2 border-t border-border-subtle pt-3">
               <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-                手动添加模型
+                {gt("Add model manually")}
               </AppText>
               <AppTextInput
-                accessibilityLabel="手动模型 ID"
+                accessibilityLabel={gt("Model ID")}
                 value={manualSlug}
                 onChangeText={setManualSlug}
-                placeholder="模型 ID（例如 deepseek-reasoner）"
+                placeholder={gt("Model ID (e.g. deepseek-reasoner)")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 editable={!saving}
@@ -1105,17 +1146,17 @@ function CustomApiEditorSheet({
               <View className="flex-row items-center gap-2">
                 <View className="min-w-0 flex-1">
                   <AppTextInput
-                    accessibilityLabel="模型显示名称（可选）"
+                    accessibilityLabel={gt("Display name (optional)")}
                     value={manualName}
                     onChangeText={setManualName}
-                    placeholder="显示名称（可选）"
+                    placeholder={gt("Display name (optional)")}
                     editable={!saving}
                     onSubmitEditing={handleAddManualModel}
                     returnKeyType="done"
                   />
                 </View>
                 <Button
-                  label="添加"
+                  label={gt("Add")}
                   icon="plus"
                   tone="secondary"
                   size="compact"
@@ -1132,14 +1173,14 @@ function CustomApiEditorSheet({
           >
             <View className="min-w-0 flex-1 gap-0.5">
               <AppText textRole="body" className="text-foreground">
-                启用该第三方 API
+                {gt("Enable this custom API")}
               </AppText>
               <AppText textRole="footnote" className="text-foreground-muted">
-                停用后将暂时从对话模型选择器中隐藏
+                {gt("When disabled, its models are hidden from the conversation model picker")}
               </AppText>
             </View>
             <ThemedSwitch
-              accessibilityLabel="启用该第三方 API"
+              accessibilityLabel={gt("Enable this custom API")}
               value={draft.enabled}
               disabled={saving}
               onValueChange={(next) => setDraft((current) => ({ ...current, enabled: next }))}
@@ -1157,11 +1198,17 @@ function CustomApiEditorSheet({
 
           <View className="flex-row items-center gap-3 pt-1">
             <View className="flex-1">
-              <Button label="取消" tone="secondary" fullWidth disabled={saving} onPress={onClose} />
+              <Button
+                label={gt("Cancel")}
+                tone="secondary"
+                fullWidth
+                disabled={saving}
+                onPress={onClose}
+              />
             </View>
             <View className="flex-1">
               <Button
-                label={isEditing ? "保存更改" : "保存并启用"}
+                label={isEditing ? gt("Save changes") : gt("Save and enable")}
                 tone="primary"
                 fullWidth
                 loading={saving}
@@ -1175,4 +1222,3 @@ function CustomApiEditorSheet({
     </Sheet>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

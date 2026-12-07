@@ -115,6 +115,35 @@ export function SubagentRow(props: {
   );
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function stripLeadingQualifier(value: string, qualifier: string | null | undefined): string {
+  const trimmedQualifier = qualifier?.trim();
+  if (!trimmedQualifier) return value;
+  const pattern = new RegExp(`^${escapeRegExp(trimmedQualifier)}(?:\\s*[.:/-]\\s*|\\s+)`, "iu");
+  return value.replace(pattern, "").trim() || value;
+}
+
+export function formatSubagentMetadataLine(input: {
+  readonly providerName?: string | null | undefined;
+  readonly modelLabel?: string | null | undefined;
+  readonly effort?: string | null | undefined;
+}): string {
+  const providerName = input.providerName?.trim() || null;
+  const rawModelLabel = input.modelLabel?.trim() || null;
+  const dedupedModelLabel =
+    rawModelLabel && providerName
+      ? rawModelLabel.toLowerCase() === providerName.toLowerCase()
+        ? null
+        : stripLeadingQualifier(rawModelLabel, providerName)
+      : rawModelLabel;
+  return [providerName, dedupedModelLabel, input.effort?.trim() || null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function SubagentMetadata(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
@@ -137,9 +166,15 @@ function SubagentMetadata(props: {
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
   });
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === subagent.providerInstanceId,
-  );
+  const targetInstanceId = subagent.providerInstanceId ?? subagent.modelSelection?.instanceId;
+  const matchingByDriver =
+    subagent.remoteChild === undefined && subagent.driver !== undefined
+      ? providers.filter((candidate) => candidate.driver === subagent.driver)
+      : [];
+  const provider =
+    (targetInstanceId
+      ? providers.find((candidate) => candidate.instanceId === targetInstanceId)
+      : undefined) ?? (matchingByDriver.length === 1 ? matchingByDriver[0] : undefined);
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
   // A remote task's own driver is only a "remote" label.
   const driver =
@@ -177,6 +212,12 @@ function SubagentMetadata(props: {
     formatSubagentEffort({ modelSlug, modelSelection: selection, provider }),
     messages,
   );
+  const providerName = provider ? resolveProviderInstanceDisplayName(provider) : null;
+  const metadataLine = formatSubagentMetadataLine({
+    providerName,
+    modelLabel: fullModelLabel,
+    effort,
+  });
   return (
     <View className="min-w-0 flex-row items-center gap-1.5">
       {showBadge ? (
@@ -184,7 +225,7 @@ function SubagentMetadata(props: {
           provider={provider.driver}
           iconUrl={provider.iconUrl}
           size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
+          displayName={providerName ?? resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
           showBadge
         />
@@ -194,9 +235,7 @@ function SubagentMetadata(props: {
         <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
       )}
       <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-        {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
-        {fullModelLabel}
-        {effort ? ` · ${effort}` : ""}
+        {metadataLine}
       </Text>
       {workspace.map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.

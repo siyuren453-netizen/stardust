@@ -415,22 +415,25 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
 
   const pruneExpiredItemsUnlocked = Effect.fn("FileTransferService.pruneExpired")(function* (
     sweepParts: boolean,
+    nowMs: number,
   ) {
-    const nowMs = yield* Clock.currentTimeMillis;
     pruneExpiredDownloadTickets(nowMs);
     const removedCount = yield* removeItemsUnlocked(
       currentItems.filter((item) => item.expiresAtMs <= nowMs),
       "expire",
     );
-    if (sweepParts) yield* sweepUploads(nowMs);
     const removedOrphanParts = sweepParts ? yield* sweepOrphanPartFiles() : 0;
     return { removedCount, removedOrphanParts };
   });
 
-  const runCleanup = (sweepParts: boolean) =>
-    stateLock
-      .withPermits(1)(pruneExpiredItemsUnlocked(sweepParts))
-      .pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+  const runCleanup = Effect.fn("FileTransferService.runCleanup")(
+    function* (sweepParts: boolean) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      yield* stateLock.withPermits(1)(pruneExpiredItemsUnlocked(sweepParts, nowMs));
+      if (sweepParts) yield* sweepUploads(nowMs);
+    },
+    Effect.catch((error) => Effect.logWarning(error.message)),
+  );
 
   if (loaded._tag === "Success" && loaded.success.migrated) {
     yield* persistCurrentIndex("migrate.persist").pipe(
@@ -748,18 +751,25 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     "FileTransferService.clearItems",
   )(function* (scope) {
     yield* requireIndex;
-    return yield* stateLock.withPermits(1)(
-      Effect.gen(function* () {
-        if (scope === "expired") {
-          const result = yield* pruneExpiredItemsUnlocked(true);
+    if (scope === "expired") {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const result = yield* stateLock.withPermits(1)(
+        Effect.gen(function* () {
+          const pruned = yield* pruneExpiredItemsUnlocked(true, nowMs);
           return {
             scope,
-            removedCount: result.removedCount,
-            removedOrphanParts: result.removedOrphanParts,
+            removedCount: pruned.removedCount,
+            removedOrphanParts: pruned.removedOrphanParts,
             version: currentVersion,
           };
-        }
+        }),
+      );
+      yield* sweepUploads(nowMs);
+      return result;
+    }
 
+    return yield* stateLock.withPermits(1)(
+      Effect.gen(function* () {
         const removedCount = yield* removeItemsUnlocked(currentItems, "clear");
         const removedOrphanParts = yield* sweepOrphanPartFiles();
         return {

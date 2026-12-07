@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createPackageWithOptions, extractFile, listPackage } from "@electron/asar";
+import { createPackageWithOptions, listPackage } from "@electron/asar";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -42,10 +42,12 @@ import {
   packWindowsServerAsar,
   preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
+  resolveDesktopRuntimeDependencies,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveWindowsFileExclusions,
   resolveBuildOptions,
   resolveGitHubPublishConfig,
   stageWslRuntimeArchive,
@@ -845,17 +847,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isFalse(
           yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/linux-x64")),
         );
-        assert.equal(
-          extractFile(
-            asarPath,
-            path.join("node_modules", "node-pty", "prebuilds", "linux-x64", "pty.node"),
-          ).toString(),
-          "\x7fELF",
+        const packedFiles = listPackage(asarPath, { isPack: false }).map((entry) =>
+          entry.replaceAll("\\", "/"),
+        );
+        assert.notInclude(packedFiles, "/node_modules/node-pty/prebuilds/linux-x64/pty.node");
+        assert.notInclude(
+          packedFiles,
+          "/node_modules/node-pty/third_party/conpty/1.0.0/win10-x64/OpenConsole.exe",
         );
         for (const wrongArch of [
           "prebuilds/win32-arm64",
           "prebuilds/win32-ia32",
           "third_party/conpty/1.0.0/win10-x86",
+          "third_party/conpty/1.0.0/win10-x64",
         ]) {
           assert.isFalse(
             yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty", wrongArch)),
@@ -1814,6 +1818,32 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
+  it.effect("honors T3CODE_DESKTOP_PRODUCT_NAME for macOS DMG builds", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "3.1.9",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.propertyVal(config, "productName", "Glimmer");
+      assert.nestedPropertyVal(config, "dmg.title", "Glimmer 3.1.9 Installer");
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_DESKTOP_PRODUCT_NAME: "Glimmer",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
@@ -2173,4 +2203,234 @@ it.effect("rejects stale bundled web client when apps/web/dist has newer main ha
     yield* fs.writeFileString(bundledIndex, freshHtml);
     yield* validateBundledClientFreshness(webIndex, bundledIndex);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "trims unused Windows desktop shell packages, duplicate resources, and enables maximum NSIS compression",
+  () =>
+    Effect.gen(function* () {
+      const desktopDeps = {
+        "@napi-rs/keyring": "1.3.0",
+        "@crowecawcaw/xa11y": "0.13.0",
+        "@clerk/electron-passkeys": "1.0.0",
+        "electron-webauthn": "1.0.0",
+        "ffi-rs": "1.0.0",
+        "playwright-core": "1.64.1",
+      };
+      assert.deepStrictEqual(resolveDesktopRuntimeDependencies(desktopDeps, {}, "win"), {
+        "@crowecawcaw/xa11y": "0.13.0",
+        "@clerk/electron-passkeys": "1.0.0",
+        "ffi-rs": "1.0.0",
+      });
+      assert.deepStrictEqual(resolveDesktopRuntimeDependencies(desktopDeps, {}, "mac"), {
+        "@napi-rs/keyring": "1.3.0",
+        "@crowecawcaw/xa11y": "0.13.0",
+        "@clerk/electron-passkeys": "1.0.0",
+        "electron-webauthn": "1.0.0",
+        "ffi-rs": "1.0.0",
+      });
+
+      const exclusions = [...DESKTOP_FILE_EXCLUSIONS, ...resolveWindowsFileExclusions("x64")];
+      const isExcluded = (file: string) =>
+        exclusions.some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
+
+      for (const shouldDrop of [
+        "apps/desktop/resources/resource-monitor/stardust-resource-monitor.exe",
+        "apps/desktop/prod-resources/resource-monitor/stardust-resource-monitor.exe",
+        "apps/desktop/prod-resources/third-party-licenses.json",
+        "apps/desktop/prod-resources/LICENSE",
+        "apps/desktop/prod-resources/NOTICE",
+        "apps/desktop/resources/dmg/dmg-background-latest.png",
+        "apps/desktop/prod-resources/dmg/dmg-background-latest.png",
+        "apps/desktop/resources/linux/com.opensourcexiaoxin.stardust.metainfo.xml",
+        "apps/desktop/resources/installer.nsh",
+        "apps/desktop/resources/icon.ico",
+        "node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node",
+        "node_modules/@electron-webauthn/macos/index.node",
+        "node_modules/@clerk/electron-passkeys-win32-x64-msvc/electron-passkeys.win32-x64-msvc.node",
+        "node_modules/@yuuang/ffi-rs-win32-ia32-msvc/ffi-rs.win32-ia32-msvc.node",
+        "node_modules/some-pkg/types/index.d.ts",
+        "node_modules/some-pkg/tests/sample.js",
+        "node_modules/some-pkg/native/libfoo.so.1",
+        "node_modules/some-pkg/native/libfoo.dylib",
+      ]) {
+        assert.isTrue(isExcluded(shouldDrop), `expected excluded: ${shouldDrop}`);
+      }
+
+      for (const shouldKeep of [
+        "apps/desktop/prod-resources/icon.ico",
+        "apps/desktop/dist-electron/main.cjs",
+        "node_modules/@clerk/electron-passkeys/index.js",
+        "node_modules/@clerk/electron-passkeys/electron-passkeys.win32-x64-msvc.node",
+        "node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node",
+        "node_modules/ffi-rs/index.js",
+      ]) {
+        assert.isFalse(isExcluded(shouldKeep), `expected kept: ${shouldKeep}`);
+      }
+
+      const nsisConfig = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "3.1.9",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "x64",
+      );
+      assert.propertyVal(nsisConfig, "compression", "maximum");
+
+      const dirConfig = yield* createBuildConfig(
+        "win",
+        "dir",
+        "3.1.9",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "x64",
+      );
+      assert.notProperty(dirConfig, "compression");
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "slims Windows server.asar while preserving offline speech, Office preview, and Windows runtime binaries",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-win-server-slim-" });
+      const sourceDir = path.join(root, "server");
+
+      const fixtures: ReadonlyArray<readonly [string, string]> = [
+        // Must be excluded
+        ["node_modules/pkg/index.d.ts", "export type T = number;"],
+        ["node_modules/pkg/index.d.mts", "export type T = number;"],
+        ["node_modules/pkg/index.d.cts", "export type T = number;"],
+        ["node_modules/pkg/test/a.js", "test"],
+        ["node_modules/pkg/tests/b.js", "tests"],
+        ["node_modules/pkg/__tests__/c.js", "__tests__"],
+        ["node_modules/pkg/README.md", "# readme"],
+        ["node_modules/pkg/native/liba.so", "\x7fELF"],
+        ["node_modules/pkg/native/libb.so.1", "\x7fELF"],
+        ["node_modules/pkg/native/libc.dylib", "\xfe\xed\xfa\xcf"],
+        ["node_modules/node-pty/prebuilds/darwin-arm64/pty.node", "darwin"],
+        ["node_modules/node-pty/prebuilds/linux-x64/pty.node", "\x7fELF"],
+        ["node_modules/node-pty/third_party/conpty/1.25/win10-x64/OpenConsole.exe", "MZ dup"],
+        ["node_modules/node-pty/build/Release/conpty/OpenConsole.exe", "MZ dup-release"],
+        ["node_modules/node-pty/src/win/conpty.cc", "int main() {}"],
+        ["node_modules/@yuuang/ffi-rs-win32-ia32-msvc/ffi-rs.win32-ia32-msvc.node", "MZ ia32"],
+        ["node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node", "MZ keyring"],
+        ["node_modules/playwright-core/lib/vite/traceViewer/index.html", "<html></html>"],
+        ["node_modules/playwright-core/bin/reinstall_chrome_beta_linux.sh", "#!/bin/sh"],
+        ["node_modules/@cursor/sdk/dist/bundled/index.js", "bun bundle"],
+        ["node_modules/@cursor/sdk/dist/esm/index.mjs", "esm bundle"],
+        ["node_modules/zod/src/v4/index.ts", "ts source"],
+        ["node_modules/undici/docs/api.md", "docs"],
+        ["node_modules/undici/types/index.d.ts", "types"],
+        ["node_modules/koffi/lib/native/base/base.cc", "cpp"],
+        ["node_modules/koffi/vendor/node-addon-api/napi.h", "header"],
+        ["node_modules/koffi/src/koffi/src/ffi.cc", "cpp"],
+        ["node_modules/node-addon-api/napi.h", "header"],
+        // Must be preserved
+        ["apps/server/dist/bin.mjs", "console.log('ok');"],
+        ["apps/server/dist/client/assets/office_bg.wasm", "\0asm"],
+        ["apps/server/dist/client/assets/NotoSansSC-Regular.otf", "OTTO"],
+        ["apps/server/dist/client/third-party-licenses.json", "[]"],
+        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll", "MZ vulkan"],
+        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll", "MZ transcribe"],
+        ["node_modules/node-pty/prebuilds/win32-x64/conpty.node", "MZ conpty"],
+        ["node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll", "MZ conpty-dll"],
+        ["node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe", "MZ openconsole"],
+        ["node_modules/playwright-core/lib/coreBundle.js", "module.exports = {};"],
+        ["node_modules/@cursor/sdk/dist/cjs/index.js", "module.exports = {};"],
+        ["node_modules/koffi/index.js", "module.exports = require('./src/koffi/index.js');"],
+        ["node_modules/koffi/src/koffi/index.js", "module.exports = {};"],
+        ["node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node", "MZ koffi"],
+        ["node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node", "MZ ffi64"],
+      ];
+
+      for (const [relativePath, content] of fixtures) {
+        const target = path.join(sourceDir, relativePath);
+        yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+        yield* fs.writeFileString(target, content);
+      }
+
+      const asarPath = path.join(root, WINDOWS_SERVER_ASAR_RESOURCE);
+      yield* packWindowsServerAsar({ sourceDir, asarPath, arch: "x64" });
+      const packed = new Set(
+        listPackage(asarPath, { isPack: false }).map((entry) => entry.replaceAll("\\", "/")),
+      );
+
+      for (const excluded of [
+        "/node_modules/pkg/index.d.ts",
+        "/node_modules/pkg/index.d.mts",
+        "/node_modules/pkg/index.d.cts",
+        "/node_modules/pkg/test/a.js",
+        "/node_modules/pkg/tests/b.js",
+        "/node_modules/pkg/__tests__/c.js",
+        "/node_modules/pkg/README.md",
+        "/node_modules/pkg/native/liba.so",
+        "/node_modules/pkg/native/libb.so.1",
+        "/node_modules/pkg/native/libc.dylib",
+        "/node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
+        "/node_modules/node-pty/prebuilds/linux-x64/pty.node",
+        "/node_modules/node-pty/third_party/conpty/1.25/win10-x64/OpenConsole.exe",
+        "/node_modules/node-pty/build/Release/conpty/OpenConsole.exe",
+        "/node_modules/node-pty/src/win/conpty.cc",
+        "/node_modules/@yuuang/ffi-rs-win32-ia32-msvc/ffi-rs.win32-ia32-msvc.node",
+        "/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node",
+        "/node_modules/playwright-core/lib/vite/traceViewer/index.html",
+        "/node_modules/playwright-core/bin/reinstall_chrome_beta_linux.sh",
+        "/node_modules/@cursor/sdk/dist/bundled/index.js",
+        "/node_modules/@cursor/sdk/dist/esm/index.mjs",
+        "/node_modules/zod/src/v4/index.ts",
+        "/node_modules/undici/docs/api.md",
+        "/node_modules/undici/types/index.d.ts",
+        "/node_modules/koffi/lib/native/base/base.cc",
+        "/node_modules/koffi/vendor/node-addon-api/napi.h",
+        "/node_modules/koffi/src/koffi/src/ffi.cc",
+        "/node_modules/node-addon-api/napi.h",
+      ]) {
+        assert.isFalse(packed.has(excluded), `expected excluded from server.asar: ${excluded}`);
+      }
+
+      for (const preserved of [
+        "/apps/server/dist/bin.mjs",
+        "/apps/server/dist/client/assets/office_bg.wasm",
+        "/apps/server/dist/client/assets/NotoSansSC-Regular.otf",
+        "/apps/server/dist/client/third-party-licenses.json",
+        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll",
+        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+        "/node_modules/node-pty/prebuilds/win32-x64/conpty.node",
+        "/node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll",
+        "/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
+        "/node_modules/playwright-core/lib/coreBundle.js",
+        "/node_modules/@cursor/sdk/dist/cjs/index.js",
+        "/node_modules/koffi/index.js",
+        "/node_modules/koffi/src/koffi/index.js",
+        "/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
+        "/node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node",
+      ]) {
+        assert.isTrue(packed.has(preserved), `expected preserved in server.asar: ${preserved}`);
+      }
+
+      const unpackedRoot = `${asarPath}.unpacked`;
+      for (const unpackedBinary of [
+        "node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll",
+        "node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+        "node_modules/node-pty/prebuilds/win32-x64/conpty.node",
+        "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
+        "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
+        "node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node",
+      ]) {
+        assert.isTrue(
+          yield* fs.exists(path.join(unpackedRoot, unpackedBinary)),
+          `expected unpacked native binary: ${unpackedBinary}`,
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

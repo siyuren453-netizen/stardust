@@ -655,6 +655,90 @@ describe("thoughtTranslator config & secret isolation", () => {
     expect(sentTexts[0]!.length).toBeLessThanOrEqual(240);
     expect(sentTexts[0]).toBe(normalized);
   });
+
+  it("caps concurrent translation requests to 4 in FIFO order and skips aborted queued items", async () => {
+    updateThoughtTranslatorConfig({ mode: "machine" });
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let releaseImmediately = false;
+    const startedOrder: string[] = [];
+    const resolvers: Array<() => void> = [];
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      const label = body.text ?? "";
+      startedOrder.push(label);
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      if (!releaseImmediately) {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      inFlight -= 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "machine",
+          translatedText: `译:${label}`,
+          latencyMs: 5,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const cancelQueued = new AbortController();
+    const promises = Array.from({ length: 18 }, (_, index) =>
+      requestThoughtTranslation({
+        text: `Thought item ${index + 1}`,
+        kind: "title",
+        signal: index === 6 ? cancelQueued.signal : undefined,
+        fetchImpl: fetchSpy,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(startedOrder).toHaveLength(4);
+    });
+    expect(peakInFlight).toBe(4);
+
+    // Abort item 7 while still waiting in the frontend queue — it must never hit fetch.
+    cancelQueued.abort();
+    await expect(promises[6]).rejects.toMatchObject({ name: "AbortError" });
+
+    releaseImmediately = true;
+    for (const resolve of resolvers.splice(0)) {
+      resolve();
+    }
+
+    const settled = await Promise.allSettled(promises);
+    expect(peakInFlight).toBe(4);
+    expect(fetchSpy).toHaveBeenCalledTimes(17);
+    expect(startedOrder).not.toContain("Thought item 7");
+    expect(startedOrder.slice(0, 6)).toEqual([
+      "Thought item 1",
+      "Thought item 2",
+      "Thought item 3",
+      "Thought item 4",
+      "Thought item 5",
+      "Thought item 6",
+    ]);
+    for (let i = 0; i < settled.length; i += 1) {
+      if (i === 6) {
+        expect(settled[i]?.status).toBe("rejected");
+        continue;
+      }
+      expect(settled[i]).toEqual({
+        status: "fulfilled",
+        value: {
+          ok: true,
+          translatedText: `译:Thought item ${i + 1}`,
+          fromCache: false,
+        },
+      });
+    }
+  });
 });
 
 describe("parseSourcePathSpans", () => {

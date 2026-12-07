@@ -37,6 +37,7 @@ function Get-GlimmerAssetNames {
     param([string]$Version)
     return @{
         win = "Glimmer-Windows-v$Version-x64-Setup.exe"
+        mac = "Glimmer-macOS-v$Version-arm64.dmg"
         android = "Glimmer-Android-v$Version.apk"
         ios = "Glimmer-iOS-v$Version.ipa"
     }
@@ -135,16 +136,22 @@ function Sync-GlimmerPortableDirectory {
     )
     $HasTarget = Test-Path -LiteralPath $TargetDir -PathType Container
     if (-not $HasTarget) {
-        Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+        if ([IO.Path]::GetPathRoot($SourceDir) -ieq [IO.Path]::GetPathRoot($TargetDir)) {
+            [IO.Directory]::Move($SourceDir, $TargetDir)
+        } else {
+            Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+        }
         return 'moved'
     }
     if ($BackupDir -and (Test-Path -LiteralPath $BackupDir)) {
         Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # Use Win32 atomic Directory.Move instead of PowerShell Move-Item, which can partially relocate
+    # unlocked files into BackupDir before failing on a locked sibling file.
     $MovedTarget = $false
     for ($Attempt = 1; $Attempt -le $MoveRetries; $Attempt++) {
         try {
-            Move-Item -LiteralPath $TargetDir -Destination $BackupDir
+            [IO.Directory]::Move($TargetDir, $BackupDir)
             $MovedTarget = $true
             break
         } catch {
@@ -153,42 +160,127 @@ function Sync-GlimmerPortableDirectory {
     }
     if ($MovedTarget) {
         try {
-            Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+            if ([IO.Path]::GetPathRoot($SourceDir) -ieq [IO.Path]::GetPathRoot($TargetDir)) {
+                [IO.Directory]::Move($SourceDir, $TargetDir)
+            } else {
+                Move-Item -LiteralPath $SourceDir -Destination $TargetDir
+            }
             return 'swapped'
         } catch {
             if (-not (Test-Path -LiteralPath $TargetDir) -and (Test-Path -LiteralPath $BackupDir)) {
-                Move-Item -LiteralPath $BackupDir -Destination $TargetDir
+                [IO.Directory]::Move($BackupDir, $TargetDir)
             }
             throw
         }
     }
 
     # Anti-cheat or antivirus tools (e.g. SGuard64.exe) can keep read handles on unchanged native
-    # DLL/.node files. Fall back to a hash-verified in-place overlay so identical locked files stay
-    # intact while every changed file must update cleanly.
+    # DLL/.node files. Fall back to a hash-verified transactional in-place overlay so identical
+    # locked files stay intact while any mid-update failure rolls back every previous write.
     $SourceResolved = (Resolve-Path -LiteralPath $SourceDir).ProviderPath.TrimEnd('\')
-    $SourceFiles = @(Get-ChildItem -LiteralPath $SourceResolved -Recurse -File)
-    $ExpectedRelative = @{}
-    foreach ($File in $SourceFiles) {
-        $Relative = $File.FullName.Substring($SourceResolved.Length + 1)
-        $ExpectedRelative[$Relative.ToLowerInvariant()] = $true
-        $Destination = Join-Path $TargetDir $Relative
-        $ParentDir = [IO.Path]::GetDirectoryName($Destination)
-        if (-not (Test-Path -LiteralPath $ParentDir)) {
-            New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
-        }
-        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
-            $SourceHash = (Get-FileHash -LiteralPath $File.FullName).Hash
-            $TargetHash = (Get-FileHash -LiteralPath $Destination).Hash
-            if ($SourceHash -ceq $TargetHash) { continue }
-        }
-        try {
-            Copy-Item -LiteralPath $File.FullName -Destination $Destination -Force
-        } catch {
-            throw "目标文件被外部程序占用且内容已变更，无法安全原地更新：$Relative（$($_.Exception.Message)）"
-        }
-    }
     $TargetResolved = (Resolve-Path -LiteralPath $TargetDir).ProviderPath.TrimEnd('\')
+    $RollbackDir = Join-Path ([IO.Path]::GetDirectoryName($TargetResolved)) ('.glimmer-overlay-rollback-' + [guid]::NewGuid().ToString('N'))
+    $SourceFiles = @(Get-ChildItem -LiteralPath $SourceResolved -Recurse -File | Sort-Object FullName)
+    $ExpectedRelative = @{}
+    $BackedUpFiles = New-Object 'System.Collections.Generic.List[object]'
+    $CreatedFiles = New-Object 'System.Collections.Generic.List[string]'
+    $CreatedDirs = New-Object 'System.Collections.Generic.List[string]'
+
+    try {
+        foreach ($File in $SourceFiles) {
+            $Relative = $File.FullName.Substring($SourceResolved.Length + 1)
+            $ExpectedRelative[$Relative.ToLowerInvariant()] = $true
+            $Destination = Join-Path $TargetResolved $Relative
+            $ParentDir = [IO.Path]::GetDirectoryName($Destination)
+            if (-not (Test-Path -LiteralPath $ParentDir)) {
+                $MissingDirs = New-Object 'System.Collections.Generic.List[string]'
+                $Cursor = $ParentDir
+                while ($Cursor -and -not (Test-Path -LiteralPath $Cursor) -and $Cursor.Length -gt $TargetResolved.Length) {
+                    $MissingDirs.Add($Cursor)
+                    $Cursor = [IO.Path]::GetDirectoryName($Cursor)
+                }
+                for ($Index = $MissingDirs.Count - 1; $Index -ge 0; $Index--) {
+                    $DirToCreate = $MissingDirs[$Index]
+                    New-Item -ItemType Directory -Path $DirToCreate -Force | Out-Null
+                    $CreatedDirs.Add($DirToCreate)
+                }
+            }
+            $ExistedBefore = Test-Path -LiteralPath $Destination -PathType Leaf
+            if ($ExistedBefore) {
+                $SourceHash = (Get-FileHash -LiteralPath $File.FullName).Hash
+                $TargetHash = (Get-FileHash -LiteralPath $Destination).Hash
+                if ($SourceHash -ceq $TargetHash) { continue }
+
+                $BackupPath = Join-Path $RollbackDir $Relative
+                $BackupParent = [IO.Path]::GetDirectoryName($BackupPath)
+                if (-not (Test-Path -LiteralPath $BackupParent)) {
+                    New-Item -ItemType Directory -Path $BackupParent -Force | Out-Null
+                }
+                Copy-Item -LiteralPath $Destination -Destination $BackupPath -Force
+                $BackedUpFiles.Add(@{
+                    Destination = $Destination
+                    Backup = $BackupPath
+                    OriginalHash = $TargetHash
+                })
+            } else {
+                $CreatedFiles.Add($Destination)
+            }
+            try {
+                Copy-Item -LiteralPath $File.FullName -Destination $Destination -Force
+            } catch {
+                throw "目标文件被外部程序占用且内容已变更，无法安全原地更新：$Relative（$($_.Exception.Message)）"
+            }
+        }
+    } catch {
+        $OriginalError = $_.Exception.Message
+        $RollbackErrors = New-Object 'System.Collections.Generic.List[string]'
+        for ($Index = $BackedUpFiles.Count - 1; $Index -ge 0; $Index--) {
+            $Entry = $BackedUpFiles[$Index]
+            try {
+                if (Test-Path -LiteralPath $Entry.Destination -PathType Leaf) {
+                    $CurrentHash = (Get-FileHash -LiteralPath $Entry.Destination).Hash
+                    if ($CurrentHash -ceq $Entry.OriginalHash) { continue }
+                }
+                Copy-Item -LiteralPath $Entry.Backup -Destination $Entry.Destination -Force
+            } catch {
+                $RollbackErrors.Add("$($Entry.Destination): $($_.Exception.Message)")
+            }
+        }
+        for ($Index = $CreatedFiles.Count - 1; $Index -ge 0; $Index--) {
+            $CreatedPath = $CreatedFiles[$Index]
+            if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
+                try {
+                    Remove-Item -LiteralPath $CreatedPath -Force
+                } catch {
+                    $RollbackErrors.Add("${CreatedPath}: $($_.Exception.Message)")
+                }
+            }
+        }
+        for ($Index = $CreatedDirs.Count - 1; $Index -ge 0; $Index--) {
+            $CreatedDir = $CreatedDirs[$Index]
+            if (Test-Path -LiteralPath $CreatedDir -PathType Container) {
+                try {
+                    $Remaining = @(Get-ChildItem -LiteralPath $CreatedDir -Force)
+                    if ($Remaining.Count -eq 0) {
+                        Remove-Item -LiteralPath $CreatedDir -Force
+                    }
+                } catch {
+                    $RollbackErrors.Add("${CreatedDir}: $($_.Exception.Message)")
+                }
+            }
+        }
+        if ($RollbackErrors.Count -eq 0) {
+            if (Test-Path -LiteralPath $RollbackDir) {
+                Remove-Item -LiteralPath $RollbackDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            throw "$OriginalError；已自动回滚本次原地更新的全部变更。"
+        }
+        throw "$OriginalError；自动回滚部分失败（旧文件备份保留在 $RollbackDir）：$($RollbackErrors -join '; ')"
+    }
+
+    if (Test-Path -LiteralPath $RollbackDir) {
+        Remove-Item -LiteralPath $RollbackDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     foreach ($Existing in @(Get-ChildItem -LiteralPath $TargetResolved -Recurse -File)) {
         $Relative = $Existing.FullName.Substring($TargetResolved.Length + 1).ToLowerInvariant()
         if (-not $ExpectedRelative.ContainsKey($Relative)) {

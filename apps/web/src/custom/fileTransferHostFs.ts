@@ -26,6 +26,7 @@ import {
 } from "./fileTransferUrls";
 import { notifyAuthRecoveredSubscriptions } from "./fileTransferEvents";
 import { formatFileTransferBytes } from "./fileTransferPresentation";
+import { shouldSkipHostFsSearchEntry } from "./webFileTransferHelpers";
 import {
   type FileTransferUploadProgress,
   resolveDirectCookieUrl,
@@ -361,7 +362,7 @@ export async function searchHostFs(input: {
     const entries: HostFsEntry[] = [];
     for (const rawEntry of payload.entries) {
       const parsed = parseHostFsEntry(rawEntry);
-      if (parsed) entries.push(parsed);
+      if (parsed && !shouldSkipHostFsSearchEntry(parsed)) entries.push(parsed);
     }
     notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {

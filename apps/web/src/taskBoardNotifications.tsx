@@ -13,7 +13,7 @@ import {
   shouldPresentBoardSummary,
 } from "./taskBoard.logic";
 import { useRightPanelStore } from "./rightPanelStore";
-import { TaskBoardSnooze } from "./components/TaskBoardPanel";
+import { TaskBoardSnooze } from "./components/TaskBoardIndicators";
 import { toastManager } from "./components/ui/toast";
 const STORAGE_KEY = "t3code:task-board-notifications:v1";
 export function startTaskBoardNotifications(

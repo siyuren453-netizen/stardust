@@ -229,10 +229,9 @@ it("renders real-data speed/price tags and respects low-quota priority in ModelP
     const codexMetaEls = [...screen.container.querySelectorAll<HTMLElement>("[data-v9-mp-meta]")];
     expect(codexMetaEls.map((node) => node.textContent)).toEqual(["4 档 · 剩 5%", "3 档 · 剩 5%"]);
     expect(codexMetaEls.every((node) => node.getAttribute("data-low") === "true")).toBe(true);
-    // Undocked cascading effort column stays scoped to the viewed provider instead of leaking Gemini.
-    const cascading = screen.container.querySelector<HTMLElement>("[data-cascading-effort-column]");
-    expect(cascading).not.toBeNull();
-    expect(cascading!.textContent).not.toContain("Gemini 4 Neon");
+    // Undocked pickers (settings/assistant dialogs) must not render the deprecated side cascading effort column
+    // or jump the popup width from 416px to 544px.
+    expect(screen.container.querySelector("[data-cascading-effort-column]")).toBeNull();
   } finally {
     nowSpy.mockRestore();
     vi.mocked(useUsage).mockReset();
@@ -293,6 +292,65 @@ it("omits the side cascading effort column when docked so model names never crus
     await screen.getByRole("button", { name: "Codex" }).click();
     expect(screen.container.querySelector("[data-cascading-effort-column]")).toBeNull();
     expect(screen.container.textContent).toContain("GPT-5.4 Very Long Model Name");
+  } finally {
+    vi.mocked(useUsage).mockReset();
+  }
+});
+
+it("keeps undocked popups at 416px without a cascading effort column and formats sub-provider labels with middle dot", async () => {
+  const envId = EnvironmentId.make("env-local");
+  const baseEntry = makeInstanceEntry({
+    id: "antigravity-sub",
+    driver: "antigravity",
+    displayName: "Gemini",
+    models: [
+      {
+        ...makeReasoningModel("gemini-4-neon", "Gemini 4 Neon", 4),
+        subProvider: "Vertex",
+      },
+    ],
+    usedPercent: 10,
+  });
+  const subEntry: ProviderInstanceEntry = {
+    ...baseEntry,
+    snapshot: {
+      ...baseEntry.snapshot,
+      subProviders: [{ name: "Vertex" }],
+    },
+  };
+  vi.mocked(useUsage).mockReturnValue({
+    merged: mergeUsage([], USAGE_CONTRACT_VERSION),
+    environments: [],
+    selectedEnvironments: [],
+    isPending: false,
+    isPartial: false,
+    shown: null,
+    refresh: vi.fn(async () => {}),
+  });
+
+  try {
+    await using screen = await render(
+      <div data-v9-model-picker-popup="" style={{ width: "416px" }}>
+        <ModelPickerContent
+          environmentId={envId}
+          activeInstanceId={subEntry.instanceId}
+          model="gemini-4-neon"
+          lockedProvider={null}
+          instanceEntries={[subEntry]}
+          modelOptionsByInstance={new Map([[subEntry.instanceId, subEntry.models]])}
+          terminalOpen={false}
+          onInstanceModelChange={() => {}}
+          searchInputRef={createRef<HTMLInputElement>()}
+        />
+      </div>,
+      { router: false },
+    );
+
+    const popup = screen.container.querySelector<HTMLElement>("[data-v9-model-picker-popup]")!;
+    expect(popup.style.width).toBe("416px");
+    expect(screen.container.querySelector("[data-cascading-effort-column]")).toBeNull();
+    expect(screen.container.textContent).toContain("Gemini · Vertex");
+    expect(screen.container.textContent).not.toContain("Gemini ? Vertex");
   } finally {
     vi.mocked(useUsage).mockReset();
   }

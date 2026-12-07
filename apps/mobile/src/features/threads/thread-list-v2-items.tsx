@@ -1866,39 +1866,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : null}
         <View className="mt-1 flex-row items-center gap-2">
           <View className="min-w-0 flex-1">
-            {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected && selectedThreadRowColors.mutedForegroundClassName,
-                )}
-                style={
-                  selected
-                    ? undefined
-                    : {
-                        color:
-                          status === "limited"
-                            ? glimmerTokens.statusWarnColor
-                            : glimmerTokens.statusErrorColor,
-                      }
-                }
-                numberOfLines={1}
-              >
-                {thread.runtime.lastError}
-              </Text>
-            ) : (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                )}
-                numberOfLines={1}
-              >
-                {cardSubtitle}
-              </Text>
-            )}
+            <Text
+              className={cn(
+                "text-xs",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : rowAppearance.mutedForegroundClassName,
+              )}
+              numberOfLines={1}
+            >
+              {cardSubtitle}
+            </Text>
           </View>
           {props.subagentSummary && props.subagentSummary.total > 0 ? (
             <View className="shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
@@ -1973,6 +1951,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Pressable>
           ) : null}
         </View>
+        {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+          <Text
+            className={cn(
+              "mt-0.5 text-xs",
+              selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : themeId !== "rainy-window"
+                  ? rawStatus === "limited"
+                    ? "text-warning-foreground"
+                    : "text-danger-foreground"
+                  : undefined,
+            )}
+            style={
+              selected || themeId !== "rainy-window"
+                ? undefined
+                : {
+                    color:
+                      rawStatus === "limited"
+                        ? glimmerTokens.statusWarnColor
+                        : glimmerTokens.statusErrorColor,
+                  }
+            }
+            numberOfLines={1}
+          >
+            {thread.runtime.lastError}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

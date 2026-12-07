@@ -4,6 +4,7 @@ import {
   DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
   EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   cancelMobileHeavyLoadQueueEntry,
+  createMobileHeavyLoadQueueSubscriber,
   fetchMobileHeavyLoadQueueStatus,
   findMobileQueuedEntryForThread,
   formatMobileQueueElapsed,
@@ -291,5 +292,98 @@ describe("mobile heavy-load queue client", () => {
       queueId: "tkt_wait_1",
       threadId: "t-ticket-b",
     });
+  });
+
+  it("shares one SSE stream per host, falls back with background pause, and stops retrying on 401", async () => {
+    vi.useFakeTimers();
+    try {
+      let active = true;
+      let wake = () => {};
+      const snapshotV1 = { ...EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT, version: 1 };
+      const snapshotV2 = { ...EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT, version: 2 };
+
+      const openStream = vi.fn(
+        async (
+          connection: { readonly bearerToken?: string | null | undefined },
+          signal: AbortSignal,
+          deliver: (snapshot: typeof snapshotV1) => void,
+        ) => {
+          if (connection.bearerToken === "expired") {
+            throw Object.assign(new Error("HTTP 401"), { status: 401 });
+          }
+          if (connection.bearerToken === "legacy") {
+            throw Object.assign(new Error("Not found"), { status: 404 });
+          }
+          deliver(snapshotV1);
+          await new Promise<void>((resolve) => {
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      );
+      const fetchStatus = vi.fn(async () => ({ ok: true as const, snapshot: snapshotV2 }));
+      const subscriber = createMobileHeavyLoadQueueSubscriber({
+        openStream,
+        fetchStatus,
+        active: () => active,
+        onActiveChange: (listener) => {
+          wake = listener;
+          return () => {};
+        },
+        fallbackActivePollMs: 5_000,
+        fallbackIdlePollMs: 12_000,
+      });
+
+      // 1. Two listeners on the same host share one SSE stream and receive published updates.
+      const conn = { httpBaseUrl: "https://host.test", bearerToken: "ok" };
+      const seenA: number[] = [];
+      const seenB: number[] = [];
+      const unsubA = subscriber.subscribe(conn, { onSnapshot: (s) => seenA.push(s.version) });
+      const unsubB = subscriber.subscribe(conn, { onSnapshot: (s) => seenB.push(s.version) });
+      await Promise.resolve();
+      expect(openStream).toHaveBeenCalledTimes(1);
+      expect(seenA).toEqual([1]);
+      expect(seenB).toEqual([1]);
+
+      subscriber.publish(conn, snapshotV2);
+      expect(seenA).toEqual([1, 2]);
+      expect(seenB).toEqual([1, 2]);
+      unsubA();
+      unsubB();
+
+      // 2. 401 stops retries permanently for that credential.
+      const onAuthError = vi.fn();
+      const unsubAuth = subscriber.subscribe(
+        { httpBaseUrl: "https://host.test", bearerToken: "expired" },
+        { onSnapshot: vi.fn(), onError: onAuthError },
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(openStream).toHaveBeenCalledTimes(2);
+      expect(onAuthError).toHaveBeenCalledTimes(1);
+      expect(onAuthError.mock.calls[0]?.[0]).toMatchObject({ status: 401, authExpired: true });
+      unsubAuth();
+
+      // 3. 404 falls back to low-frequency polling and pauses in background.
+      const legacySnapshots: number[] = [];
+      const unsubLegacy = subscriber.subscribe(
+        { httpBaseUrl: "https://host.test", bearerToken: "legacy" },
+        { onSnapshot: (s) => legacySnapshots.push(s.version) },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchStatus).toHaveBeenCalledTimes(1);
+      expect(legacySnapshots).toEqual([2]);
+
+      active = false;
+      wake();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetchStatus).toHaveBeenCalledTimes(1);
+
+      active = true;
+      wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchStatus).toHaveBeenCalledTimes(2);
+      unsubLegacy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -9,7 +9,7 @@ import {
   threadListStatus,
 } from "../shell/ThreadListPresentation";
 import type { ThreadSubagentSummary } from "../shell/threadSubagentCounts";
-import { TaskBoardDot } from "../TaskBoardPanel";
+import { TaskBoardDot } from "../TaskBoardIndicators";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { displayThreadTitle } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
@@ -686,6 +686,7 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
+  showProjectName?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -1576,6 +1577,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         </div>
         <div className="shell-thread-detail">
           <div className="shell-thread-detail-main">
+            {props.showProjectName && props.projectDisplayName ? (
+              <>
+                <span
+                  data-sidebar-project-name=""
+                  className="min-w-0 max-w-[55%] shrink truncate text-2xs text-muted-foreground"
+                >
+                  {stardustDisplayText(props.projectDisplayName)}
+                </span>
+                <span aria-hidden className="shrink-0 text-2xs text-muted-foreground/60">
+                  ·
+                </span>
+              </>
+            ) : null}
             <ThreadStatusLine
               thread={thread}
               status={displayStatus}
@@ -1835,14 +1849,36 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
-          {props.searchMatch ? (
-            <ThreadSearchMatchExcerpt
-              match={{
-                source: props.searchMatch.source,
-                snippet: props.searchMatch.snippet,
-                query: props.searchMatchQuery ?? props.searchQuery,
-              }}
-            />
+          {props.projectDisplayName || props.searchMatch ? (
+            <span className="flex min-w-0 items-center gap-1.5">
+              {props.projectDisplayName ? (
+                <span
+                  data-sidebar-search-project=""
+                  className={cn(
+                    "min-w-0 truncate text-2xs text-muted-foreground",
+                    props.searchMatch ? "max-w-[42%] shrink-0" : "flex-1",
+                  )}
+                >
+                  {stardustDisplayText(props.projectDisplayName)}
+                </span>
+              ) : null}
+              {props.projectDisplayName && props.searchMatch ? (
+                <span aria-hidden className="shrink-0 text-2xs text-muted-foreground/60">
+                  ·
+                </span>
+              ) : null}
+              {props.searchMatch ? (
+                <span className="flex min-w-0 flex-1">
+                  <ThreadSearchMatchExcerpt
+                    match={{
+                      source: props.searchMatch.source,
+                      snippet: props.searchMatch.snippet,
+                      query: props.searchMatchQuery ?? props.searchQuery,
+                    }}
+                  />
+                </span>
+              ) : null}
+            </span>
           ) : null}
         </span>
       </ThreadHoverCardTrigger>

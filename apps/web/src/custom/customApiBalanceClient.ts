@@ -83,6 +83,18 @@ export type QueryCustomApiBalanceOutcome =
   | CustomApiBalanceResult
   | { readonly ok: false; readonly error: string };
 
+const CUSTOM_API_BALANCE_TIMEOUT_MS = 30_000;
+
+function isBalanceRequestTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  if ("timedOut" in error && (error as { timedOut?: unknown }).timedOut === true) {
+    return true;
+  }
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
 export interface QueryCustomApiBalanceInput {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly instanceId?: ProviderInstanceId | undefined;
@@ -309,6 +321,7 @@ export async function queryCustomApiBalance(
     response = await fetchWebCustomApi("/api/custom/custom-api-balance", {
       method: "POST",
       target,
+      timeoutMs: CUSTOM_API_BALANCE_TIMEOUT_MS,
       headers: {
         "content-type": "application/json",
         accept: "application/json",
@@ -316,8 +329,13 @@ export async function queryCustomApiBalance(
       body: JSON.stringify(payload),
       ...(input.signal ? { signal: input.signal } : {}),
     });
-  } catch {
-    return { ok: false, error: translate("Connection unavailable. Reconnect and try again.") };
+  } catch (error) {
+    return {
+      ok: false,
+      error: isBalanceRequestTimeoutError(error)
+        ? translate("Balance query timed out. Try again later.")
+        : translate("Connection unavailable. Reconnect and try again."),
+    };
   }
 
   let body: unknown = null;

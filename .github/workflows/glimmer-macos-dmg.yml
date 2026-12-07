@@ -1,0 +1,135 @@
+name: Build Glimmer macOS DMG
+run-name: Glimmer macOS ${{ inputs.app_version || github.ref_name }}
+
+on:
+  push:
+    tags:
+      - "macos-dmg-*"
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: App version, or leave blank for stardust.version.json
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos-dmg:
+    name: Build unsigned macOS arm64 DMG
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      COPYFILE_DISABLE: "1"
+      T3CODE_DESKTOP_PLATFORM: mac
+      T3CODE_DESKTOP_TARGET: dmg
+      T3CODE_DESKTOP_ARCH: arm64
+      T3CODE_DESKTOP_OUTPUT_DIR: release/glimmer-mac
+      T3CODE_DESKTOP_PRODUCT_NAME: Glimmer
+      T3CODE_DESKTOP_SIGNED: "false"
+      T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+      T3CODE_TELEMETRY_ENABLED: "false"
+      VITE_RELEASE_CHANNEL: stable
+      T3CODE_DESKTOP_WEB_ASSET_BRAND: production
+      NODE_OPTIONS: --max-old-space-size=6144
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)"
+          if [[ -n "$xcode_app" ]]; then
+            sudo xcode-select --switch "$xcode_app/Contents/Developer"
+            echo "DEVELOPER_DIR=$xcode_app/Contents/Developer" >> "$GITHUB_ENV"
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-version
+          fi
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Resolve requested app version
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$APP_VERSION" ]]; then
+            resolved_version="${APP_VERSION#v}"
+          else
+            resolved_version=$(node -p 'require("./stardust.version.json").version')
+          fi
+          {
+            echo "T3CODE_DESKTOP_VERSION=$resolved_version"
+            echo "RESOLVED_APP_VERSION=$resolved_version"
+          } >> "$GITHUB_ENV"
+          echo "Resolved macOS app version: $resolved_version"
+
+      - name: Align package versions
+        shell: bash
+        run: node scripts/update-release-package-versions.ts "$RESOLVED_APP_VERSION"
+
+      - name: Restore macOS resource monitor cache
+        id: resource_monitor_cache
+        uses: actions/cache@v4
+        with:
+          path: native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor
+          key: glimmer-resource-monitor-macos-arm64-${{ hashFiles('native/resource-monitor/Cargo.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust toolchain
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build native resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-apple-darwin
+
+      - name: Build macOS DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          unset T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL
+          node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dmg --no-signed --output-dir "$T3CODE_DESKTOP_OUTPUT_DIR"
+
+      - name: Package versioned Glimmer macOS DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          built_dmg="$(find "$T3CODE_DESKTOP_OUTPUT_DIR" -maxdepth 2 -name '*.dmg' -type f -print | head -n 1)"
+          if [[ -z "$built_dmg" || ! -s "$built_dmg" ]]; then
+            echo "::error::No macOS DMG artifact was produced in $T3CODE_DESKTOP_OUTPUT_DIR"
+            ls -la "$T3CODE_DESKTOP_OUTPUT_DIR" || true
+            exit 1
+          fi
+          versioned_dmg_name="Glimmer-macOS-v${RESOLVED_APP_VERSION}-arm64.dmg"
+          versioned_dmg_path="$GITHUB_WORKSPACE/${versioned_dmg_name}"
+          cp -f "$built_dmg" "$versioned_dmg_path"
+          shasum -a 256 "$versioned_dmg_path"
+          ls -lh "$versioned_dmg_path"
+          {
+            echo "RELEASE_ASSET_PATH=${versioned_dmg_path}"
+          } >> "$GITHUB_ENV"
+          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
+          ### 已生成微光 macOS (Apple Silicon) 安装镜像
+          - 产物文件：\`${versioned_dmg_name}\`
+          - 版本号：\`${RESOLVED_APP_VERSION}\`
+          - 下载后双击打开并将 **Glimmer.app** 拖入 **Applications**；首次打开若提示未公证，请在「系统设置 → 隐私与安全性」点击「仍要打开」。
+          EOF
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glimmer-macOS-dmg
+          path: ${{ env.RELEASE_ASSET_PATH }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1049,7 +1049,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
           expect(probeCount).toBe(2);
           yield* Fiber.join(recovered);
         } else {
-          expect((yield* snapshot.refresh).usageLimits?.access?.status).toBe("allowed");
+          const refreshed = yield* snapshot.refresh.pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+          expect(refreshed.usageLimits?.access?.status).toBe("allowed");
         }
         expect(probeCount).toBe(2);
 

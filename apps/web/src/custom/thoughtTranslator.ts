@@ -17,6 +17,12 @@ import { useSyncExternalStore } from "react";
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 import { vialTranslateText } from "./i18n/vialTranslateText";
 import {
+  createAbortError,
+  enqueueThoughtTranslation,
+  resetThoughtTranslationQueueForTests,
+  resolveThoughtTranslationTimeoutMs,
+} from "./thoughtTranslateQueue";
+import {
   canAutoSyncPersonalState,
   fetchPersonalSyncDocument,
   patchPersonalSyncDocument,
@@ -64,15 +70,6 @@ interface InFlightTranslation {
 
 const translationCache = new Map<string, string>();
 const inFlightTranslations = new Map<string, InFlightTranslation>();
-
-function createAbortError(): Error {
-  if (typeof DOMException !== "undefined") {
-    return new DOMException("The operation was aborted.", "AbortError");
-  }
-  const error = new Error("The operation was aborted.");
-  error.name = "AbortError";
-  return error;
-}
 
 function waitForInFlightTranslation(
   cacheKey: string,
@@ -775,31 +772,32 @@ export async function requestThoughtTranslation(input: {
 
   const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
     try {
-      const response = await fetchWebCustomApi("/api/custom/translate", {
-        method: "POST",
-        target,
-        fetchImpl,
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode: config.mode,
-          text,
-          targetLang: config.targetLang,
-          kind,
-          ...(input.forceRetry ? { forceRetry: true } : {}),
-          ...(input.isStreaming ? { isStreaming: true } : {}),
-          ...(config.mode === "llm"
-            ? {
-                baseUrl: config.baseUrl,
-                model: config.model,
-                ...(explicitApiKey.length > 0 ? { apiKey: explicitApiKey } : {}),
-              }
-            : {}),
+      const timeoutMs = resolveThoughtTranslationTimeoutMs(kind, text.length);
+      const response = await enqueueThoughtTranslation(controller.signal, () =>
+        fetchWebCustomApi("/api/custom/translate", {
+          method: "POST",
+          target,
+          fetchImpl,
+          timeoutMs,
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            mode: config.mode,
+            text,
+            targetLang: config.targetLang,
+            kind,
+            ...(input.forceRetry ? { forceRetry: true } : {}),
+            ...(input.isStreaming ? { isStreaming: true } : {}),
+            ...(config.mode === "llm"
+              ? {
+                  baseUrl: config.baseUrl,
+                  model: config.model,
+                  ...(explicitApiKey.length > 0 ? { apiKey: explicitApiKey } : {}),
+                }
+              : {}),
+          }),
         }),
-      });
+      );
 
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (!response.ok || !payload || payload.ok !== true) {
@@ -1056,5 +1054,6 @@ export function __resetThoughtTranslatorStateForTests(): void {
   configSyncInFlight = false;
   pendingConfigPush = null;
   inFlightSyncPromise = null;
+  resetThoughtTranslationQueueForTests();
   clearThoughtTranslationCache();
 }

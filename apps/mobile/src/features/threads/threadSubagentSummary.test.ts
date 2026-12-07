@@ -206,4 +206,78 @@ describe("threadSubagentSummary", () => {
     });
     expect(merged.subagents[1]?.id).toBe(oldSub.id);
   });
+
+  it("collects L2/L3 nested /boost descendant threads with depth and rolls counts up to ancestors", () => {
+    const envId = EnvironmentId.make("env-1");
+    const rootId = ThreadId.make("root-boost");
+    const l1 = makeShell({
+      id: "child-l1",
+      title: "/boost Planner",
+      lineage: {
+        parentThreadId: rootId,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+        rootThreadId: rootId,
+      },
+      updatedAt: "2026-01-01T00:01:00Z",
+    });
+    const l2 = makeShell({
+      id: "child-l2",
+      title: "Backend Worker",
+      lineage: {
+        parentThreadId: l1.id,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+        rootThreadId: rootId,
+      },
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-l2"),
+        providerInstanceId: ProviderInstanceId.make("codex-1"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:02:00Z",
+      },
+      updatedAt: "2026-01-01T00:02:00Z",
+    });
+    const l3 = makeShell({
+      id: "child-l3",
+      title: "Leaf Verifier",
+      lineage: {
+        parentThreadId: l2.id,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+        rootThreadId: rootId,
+      },
+      updatedAt: "2026-01-01T00:03:00Z",
+    });
+
+    const summary = buildThreadSubagentSummaryByParentKey([l1, l2, l3]);
+    expect(summary.get(scopedThreadKey(envId, rootId))).toEqual({ total: 3, running: 1 });
+    expect(summary.get(scopedThreadKey(envId, l1.id))).toEqual({ total: 2, running: 1 });
+    expect(summary.get(scopedThreadKey(envId, l2.id))).toEqual({ total: 1, running: 0 });
+
+    const merged = mergeThreadAllSubagents({
+      target: { environmentId: envId, threadId: rootId },
+      projection: null,
+      threads: [l1, l2, l3],
+    });
+    expect(merged.totalCount).toBe(3);
+    expect(merged.liveCount).toBe(1);
+    expect(merged.hasBoost).toBe(true);
+    expect(
+      merged.subagents.map((sub) => ({
+        child: sub.childThreadId,
+        depth: merged.depthBySubagentId.get(sub.id),
+        boost: merged.boostSubagentIds.has(sub.id),
+      })),
+    ).toEqual([
+      { child: l1.id, depth: 1, boost: true },
+      { child: l2.id, depth: 2, boost: true },
+      { child: l3.id, depth: 3, boost: true },
+    ]);
+  });
 });

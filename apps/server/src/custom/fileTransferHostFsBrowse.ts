@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as DateTime from "effect/DateTime";
 import {
+  HOST_FS_SEARCH_SKIP_DIRS,
   HostFsValidationError,
   HostFsForbiddenError,
   type HostFsError,
@@ -19,8 +20,6 @@ const HOST_FS_SEARCH_DEFAULT_LIMIT = 100;
 const HOST_FS_SEARCH_MAX_LIMIT = 200;
 const HOST_FS_SEARCH_DEFAULT_MAX_DEPTH = 6;
 const HOST_FS_SEARCH_DEFAULT_MAX_SCANNED = 2_000;
-
-const HOST_FS_SEARCH_SKIP_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
 const STAT_BATCH_CONCURRENCY = 32;
 export const DEFAULT_HOST_FS_LIST_LIMIT = 500;

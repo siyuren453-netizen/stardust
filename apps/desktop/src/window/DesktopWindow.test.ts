@@ -2298,4 +2298,30 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect(
+    "resolves awaitFirstReveal only when the main window reveals, not when the connecting splash shows",
+    () =>
+      Effect.gen(function* () {
+        const splash = makeFakeBrowserWindow();
+        const main = makeFakeBrowserWindow();
+        const scenario = yield* makeSplashScenario([splash.window, main.window], "en-US");
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const revealFiber = yield* desktopWindow.awaitFirstReveal.pipe(Effect.forkChild);
+
+          yield* desktopWindow.showConnectingSplash;
+          splash.windowListeners.get("ready-to-show")?.();
+          yield* Effect.yieldNow;
+          assert.equal(vi.mocked(splash.window.show).mock.calls.length, 1);
+          assert.isUndefined(revealFiber.pollUnsafe());
+
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          main.windowListeners.get("ready-to-show")?.();
+          yield* Fiber.join(revealFiber);
+          splash.windowListeners.get("closed")?.();
+        }).pipe(Effect.provide(scenario.layer));
+      }),
+  );
 });

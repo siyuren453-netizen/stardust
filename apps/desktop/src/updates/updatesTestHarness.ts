@@ -18,6 +18,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import type { ActiveWorkSummary } from "./stardustUpdate.ts";
@@ -35,6 +36,8 @@ export interface UpdatesHarnessOptions {
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly checkActiveWork?: Effect.Effect<ActiveWorkSummary>;
+  readonly readLastInstallError?: (expectedVersion?: string) => Effect.Effect<string | null>;
+  readonly awaitFirstReveal?: Effect.Effect<void>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
   readonly backendDesiredRunning?: boolean;
@@ -127,6 +130,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         installSteps.push("quitAndInstall");
       }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
     ...(options.checkActiveWork ? { checkActiveWork: options.checkActiveWork } : {}),
+    ...(options.readLastInstallError ? { readLastInstallError: options.readLastInstallError } : {}),
     on: (eventName, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -324,7 +328,17 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
   });
 
-  const layer = DesktopUpdates.layer.pipe(
+  const updatesLayer = options.awaitFirstReveal
+    ? DesktopUpdates.layer.pipe(
+        Layer.provide(
+          Layer.mock(DesktopWindow.DesktopWindow, {
+            awaitFirstReveal: options.awaitFirstReveal,
+          }),
+        ),
+      )
+    : DesktopUpdates.layer;
+
+  const layer = updatesLayer.pipe(
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),

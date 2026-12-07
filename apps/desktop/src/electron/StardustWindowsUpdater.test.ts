@@ -3,12 +3,20 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
-import { makeStardustWindowsUpdater } from "./StardustWindowsUpdater.ts";
-import { STARDUST_LATEST_RELEASE_API } from "../updates/stardustUpdate.ts";
+import {
+  WINDOWS_INSTALL_ERROR_FILE,
+  WINDOWS_INSTALLER_TIMEOUT_MS,
+  makeStardustWindowsUpdater,
+} from "./StardustWindowsUpdater.ts";
+import {
+  STARDUST_LATEST_RELEASE_API,
+  stardustUpdateUserMessage,
+} from "../updates/stardustUpdate.ts";
 
 const installerName = "T3-Stardust-v1.3.1-Windows-x64-Setup.exe";
 const bytes = "fixture installer content";
@@ -96,6 +104,10 @@ it.effect("verifies a legacy Windows asset before handing off to per-user setup"
     expect(script).toMatch(/Wait-InstallProcesses\s+\$ready = \$true\s+\$result = Start-Process/);
     expect(script).toMatch(/Wait-InstallProcesses\s+Invoke-WithFileRetries/);
     expect(script).toContain("-Raw -Encoding UTF8");
+    expect(script).toContain(`$installerTimeoutMs = ${WINDOWS_INSTALLER_TIMEOUT_MS}`);
+    expect(script).toContain("if (-not $result.WaitForExit($installerTimeoutMs))");
+    expect(script).toContain("Stop-Process -Id $result.Id -Force -ErrorAction SilentlyContinue");
+    expect(script).toContain(WINDOWS_INSTALL_ERROR_FILE);
   }),
 );
 
@@ -163,11 +175,42 @@ it.effect("stays open and can retry when the installer helper fails to start", (
     const install = fixture.service
       .quitAndInstall({ isSilent: true, isForceRunAfter: true })
       .pipe(Effect.exit);
-    expect(Exit.isFailure(yield* install)).toBe(true);
+    const firstExit = yield* install;
+    expect(Exit.isFailure(firstExit)).toBe(true);
+    if (Exit.isFailure(firstExit)) {
+      const failure = Cause.squash(firstExit.cause);
+      expect(stardustUpdateUserMessage(failure)).toContain("spawn EACCES");
+    }
     expect(fixture.quitCount()).toBe(0);
     expect(Exit.isSuccess(yield* install)).toBe(true);
     expect(fixture.quitCount()).toBe(1);
     expect(fixture.scripts).toHaveLength(2);
+  }),
+);
+
+it.effect("reads and clears the last Windows installer failure details including UTF-8 BOM", () =>
+  Effect.gen(function* () {
+    const fixture = yield* withFixture(false);
+    const cache = updateCache(fixture.localAppData);
+    NodeFS.mkdirSync(cache, { recursive: true });
+    const errorPath = NodePath.join(cache, WINDOWS_INSTALL_ERROR_FILE);
+    NodeFS.writeFileSync(
+      errorPath,
+      `\uFEFF${JSON.stringify({
+        targetVersion: "1.3.1",
+        reason: "Installer timed out after 300 seconds (blocked by antivirus or locked files).",
+        rolledBack: true,
+        backupPath: null,
+      })}`,
+      "utf8",
+    );
+
+    const message = yield* fixture.service.readLastInstallError!("1.3.1");
+    expect(message).toBe(
+      "Installer timed out after 300 seconds (blocked by antivirus or locked files). Previous version was restored.",
+    );
+    expect(NodeFS.existsSync(errorPath)).toBe(false);
+    expect(yield* fixture.service.readLastInstallError!("1.3.1")).toBeNull();
   }),
 );
 

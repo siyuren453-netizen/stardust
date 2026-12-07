@@ -1,6 +1,7 @@
 import "~/index.css";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -19,6 +20,7 @@ const entities = vi.hoisted(() => ({
   activeThread: undefined as Thread | undefined,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
+  searchMatches: [] as ReadonlyArray<EnvironmentThreadSearchMatch>,
 }));
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
@@ -51,6 +53,15 @@ vi.mock("../state/entities", async (original) => ({
   useVisibleThreadShells: () => entities.threads,
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
+vi.mock("../state/queries", async (original) => ({
+  ...(await original<typeof import("../state/queries")>()),
+  useThreadSearch: (_environmentIds: unknown, query: string) => ({
+    matches: query.trim().length > 0 ? entities.searchMatches : [],
+    query: query.trim(),
+    isPending: false,
+    failed: false,
+  }),
+}));
 
 function setup(state: Partial<typeof entities> = {}) {
   // Earlier browser test files share this origin's localStorage; a remembered project
@@ -61,6 +72,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
+  entities.searchMatches = state.searchMatches ?? [];
   entities.handleNewThread.mockClear();
 }
 
@@ -374,5 +386,78 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("keeps project context visible alongside Spotlight message snippets and related family items", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const alpha = makeProject("AlphaRepo");
+    const beta = makeProject("BetaRepo");
+    setup({
+      projects: [alpha, beta],
+      searchMatches: [
+        {
+          environmentId,
+          threadId: ThreadId.make("spotlight-single"),
+          projectId: alpha.id,
+          source: "assistant",
+          snippet: "Matched deployment token in config",
+          messageCreatedAt: "2026-03-04T00:00:00.000Z",
+          messageId: MessageId.make("msg-1"),
+          title: "Deploy pipeline audit",
+          score: 500,
+        },
+        {
+          environmentId,
+          threadId: ThreadId.make("spotlight-family-1"),
+          projectId: beta.id,
+          source: "user",
+          snippet: "Check token rotation in worker",
+          messageCreatedAt: "2026-03-04T01:00:00.000Z",
+          messageId: MessageId.make("msg-2"),
+          title: "Token rotation round 1",
+          score: 400,
+          familyKey: "fam-token",
+          familyTitle: "Token rotation workstream",
+          familyThreads: [
+            {
+              threadId: ThreadId.make("spotlight-family-2"),
+              title: "Token rotation latest",
+              updatedAt: "2026-03-05T00:00:00.000Z",
+              archivedAt: null,
+            },
+            {
+              threadId: ThreadId.make("spotlight-family-1"),
+              title: "Token rotation round 1",
+              updatedAt: "2026-03-04T01:00:00.000Z",
+              archivedAt: "2026-03-04T02:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "token" });
+
+    const singleOption = page.getByRole("option", { name: /Deploy pipeline audit/ });
+    await expect.element(singleOption).toBeVisible();
+    expect(singleOption.element().textContent).toContain("AlphaRepo");
+    expect(singleOption.element().textContent).toContain("Matched deployment token in config");
+    expect(
+      singleOption.element().querySelector('[data-slot="palette-thread-project-context"]')
+        ?.textContent,
+    ).toBe("AlphaRepo");
+
+    const familyOption = page.getByRole("option", { name: /Token rotation workstream/ });
+    await expect.element(familyOption).toBeVisible();
+    expect(
+      familyOption.element().querySelector('[data-slot="palette-thread-project-context"]')
+        ?.textContent,
+    ).toBe("BetaRepo");
+
+    await familyOption.click();
+    const relatedOption = page.getByRole("option", { name: /Token rotation latest/ }).first();
+    await expect.element(relatedOption).toBeVisible();
+    expect(relatedOption.element().textContent).toContain("BetaRepo");
   });
 });

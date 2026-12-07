@@ -1500,7 +1500,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     },
   );
 
-  it("keeps HUD popover footer actions on a single row and avoids hardcoded cobalt text on non-stardust themes", async () => {
+  it("wraps HUD popover footer actions cleanly inside 356px without clipping and avoids hardcoded cobalt/warning colors on non-stardust themes", async () => {
     using _theme = quotaTheme("ember");
     document.documentElement.classList.add("dark");
     await page.viewport(1440, 900);
@@ -1538,9 +1538,12 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         ),
       );
       expect(footerButtons.length).toBeGreaterThanOrEqual(3);
-      const firstTop = footerButtons[0]!.getBoundingClientRect().top;
+      const popupRect = popup.getBoundingClientRect();
+      expect(popup.scrollWidth).toBeLessThanOrEqual(popup.clientWidth + 1);
       for (const btn of footerButtons) {
-        expect(Math.abs(btn.getBoundingClientRect().top - firstTop)).toBeLessThanOrEqual(2);
+        const btnRect = btn.getBoundingClientRect();
+        expect(btnRect.left).toBeGreaterThanOrEqual(popupRect.left - 0.5);
+        expect(btnRect.right).toBeLessThanOrEqual(popupRect.right + 0.5);
       }
 
       const cobaltText = getComputedStyle(popup)
@@ -1549,6 +1552,13 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         .toLowerCase();
       expect(cobaltText).not.toBe("#66b3ff");
       expect(cobaltText).not.toBe("#005bb5");
+
+      const warnText = getComputedStyle(popup)
+        .getPropertyValue("--q-warn-text")
+        .trim()
+        .toLowerCase();
+      expect(warnText).not.toBe("#fbbf24");
+      expect(warnText).not.toBe("#9a4306");
 
       const claudeRing = screen.container.querySelector<SVGSVGElement>(
         '[data-quota-capsule-trigger] svg[data-driver="claudeAgent"]',
@@ -1560,5 +1570,64 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     } finally {
       document.documentElement.classList.remove("dark");
     }
+  });
+
+  it("renders bottom status bar quota popover with full-width progress bars, non-duplicated updated label, and customize/all-sources controls", async () => {
+    using _locale = testUiLocale("zh-CN");
+    await page.viewport(1280, 812);
+    const unavailableAccount: QuotaAccount = {
+      ...accounts[3]!,
+      id: "cursor-none",
+      limits: undefined,
+    };
+    const allAccounts = [accounts[0]!, accounts[1]!, unavailableAccount];
+    const cards = buildSidebarQuotaCards({ accounts: allAccounts, codexPool: null, now });
+    const rows = buildSidebarQuotaSummaryRows({ accounts: allAccounts, codexPool: null, now });
+
+    function ShellQuotaPopoverHarness() {
+      const [open, setOpen] = useState(false);
+      const [prefs, setPrefs] = useState(DEFAULT_QUOTA_PREFERENCES);
+      return (
+        <footer className="shell-status-bar">
+          <SidebarQuotaSummaryCardView
+            rows={rows}
+            cards={cards}
+            accounts={allAccounts}
+            preferences={prefs}
+            onPreferences={setPrefs}
+            now={now}
+            variant="shell"
+            side="top"
+            align="start"
+            open={open}
+            onOpenChange={setOpen}
+            onRefresh={noop}
+            onOpenUsage={noop}
+            updatedLabel="刚刚更新"
+          />
+        </footer>
+      );
+    }
+
+    await using screen = await render(<ShellQuotaPopoverHarness />);
+    screen.container.querySelector<HTMLButtonElement>("[data-sidebar-quota-trigger]")!.click();
+    const popup = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLElement>("[data-sidebar-quota-popup]");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+
+    expect(popup.textContent).toContain("刚刚更新");
+    expect(popup.textContent).not.toContain("更新于 刚刚更新");
+    expect(popup.scrollWidth).toBeLessThanOrEqual(popup.clientWidth + 1);
+
+    const progressBar = popup.querySelector<HTMLElement>('[role="progressbar"]')!;
+    expect(progressBar.getBoundingClientRect().width).toBeGreaterThan(240);
+
+    await page.getByRole("button", { name: "全部 3 个来源" }).click();
+    expect(popup.querySelector('[data-sidebar-quota-card="cursor-none"]')).not.toBeNull();
+
+    await page.getByRole("button", { name: "常显设置" }).click();
+    await expect.element(page.getByRole("heading", { name: "常显设置" })).toBeVisible();
   });
 });

@@ -10,7 +10,12 @@ import { expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
+import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -188,4 +193,22 @@ it("selects reasoning levels by clicking tick buttons and keeps labels visible a
   await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
   await userEvent.click(screen.getByRole("button", { name: "Low" }));
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+});
+
+it("renders concise Access label in the permissions row instead of verbose footer jargon", async () => {
+  await using screen = await render(
+    <ComposerPickerFooter
+      traits={null}
+      runtimeMode="auto"
+      runtimeModeOptions={(["full-access", "auto", "approval-required"] as const).map((mode) =>
+        resolveRuntimeModeOption(mode),
+      )}
+      onRuntimeModeChange={() => {}}
+    />,
+    { router: false },
+  );
+
+  const label = screen.container.querySelector<HTMLElement>("[data-v9-perm-label]")!;
+  expect(label.textContent?.trim()).toBe("Access");
+  expect(label.textContent).not.toContain("footer");
 });

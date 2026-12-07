@@ -10,13 +10,16 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   dedupeSubagentBodies,
+  dedupeTextDelta,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
+  commandHadNoMatches,
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
@@ -167,7 +170,7 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
       const { output, ...projected } = item;
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
-      const failed = commandIndicatesFailure(item);
+      const failed = !commandHadNoMatches(item) && commandIndicatesFailure(item);
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
@@ -380,12 +383,17 @@ function remember<K, V>(memory: Map<K, V>, key: K, value: V): void {
  * subagent record) ships blank and marked. The other order, or a forgotten record, only costs
  * bytes: the repeat ships whole.
  */
-export function makeLiveBodyDeduper(): (
-  item: OrchestrationV2ThreadStreamItem,
-) => OrchestrationV2ThreadStreamItem {
+export function makeLiveBodyDeduper(options?: {
+  readonly dedupeBodies?: boolean;
+  readonly acceptTextDeltas?: boolean;
+}): (item: OrchestrationV2ThreadStreamItem) => OrchestrationV2ThreadStreamItem {
+  const dedupeBodies = options?.dedupeBodies ?? true;
+  const acceptTextDeltas = options?.acceptTextDeltas === true;
   const messageText = new Map<MessageId, string>();
+  const reasoningText = new Map<TurnItemId, string>();
   const checkpointFiles = new Map<CheckpointId, OrchestrationV2Checkpoint["files"]>();
   const subagents = new Map<NodeId, Pick<OrchestrationV2Subagent, "prompt" | "result">>();
+  let lastSequence = -1;
   const source = {
     messageText: (id: MessageId) => messageText.get(id),
     checkpointFiles: (id: CheckpointId) => checkpointFiles.get(id),
@@ -396,28 +404,68 @@ export function makeLiveBodyDeduper(): (
   return (item) => {
     if (item.kind === "snapshot") {
       // The client now holds exactly these records; their bodies are never blanked.
-      const { messages, checkpoints, subagents: records } = item.projection;
+      lastSequence = item.snapshotSequence;
+      const {
+        messages,
+        checkpoints,
+        subagents: records,
+        turnItems,
+        visibleTurnItems,
+      } = item.projection;
       for (const message of messages) remember(messageText, message.id, message.text);
-      for (const checkpoint of checkpoints)
-        remember(checkpointFiles, checkpoint.id, checkpoint.files);
-      for (const subagent of records) rememberSubagent(subagent);
+      if (dedupeBodies) {
+        for (const checkpoint of checkpoints)
+          remember(checkpointFiles, checkpoint.id, checkpoint.files);
+        for (const subagent of records) rememberSubagent(subagent);
+      }
+      if (acceptTextDeltas) {
+        const threadId = item.projection.thread.id;
+        for (const row of visibleTurnItems) {
+          if (
+            (row.visibility === "local" || row.sourceThreadId === threadId) &&
+            row.item.type === "reasoning"
+          ) {
+            remember(reasoningText, row.item.id, row.item.text);
+          }
+        }
+        for (const turnItem of turnItems) {
+          if (turnItem.type === "reasoning") {
+            remember(reasoningText, turnItem.id, turnItem.text);
+          }
+        }
+      }
       return item;
     }
     if (item.kind !== "event") return item;
+    const isMonotonic = item.sequence > lastSequence;
+    if (isMonotonic) lastSequence = item.sequence;
     const { event } = item;
     switch (event.type) {
-      case "message.updated":
-        remember(messageText, event.payload.id, event.payload.text);
-        return item;
+      case "message.updated": {
+        const payload =
+          acceptTextDeltas && isMonotonic
+            ? dedupeTextDelta(event.payload, messageText.get(event.payload.id))
+            : event.payload;
+        if (isMonotonic) remember(messageText, event.payload.id, event.payload.text);
+        return payload === event.payload ? item : { ...item, event: { ...event, payload } };
+      }
       case "checkpoint.captured":
-        remember(checkpointFiles, event.payload.id, event.payload.files);
+        if (dedupeBodies) remember(checkpointFiles, event.payload.id, event.payload.files);
         return item;
       case "subagent.updated": {
+        if (!dedupeBodies) return item;
         const payload = dedupeSubagentBodies(event.payload, subagents.get(event.payload.id));
         rememberSubagent(event.payload);
         return payload === event.payload ? item : { ...item, event: { ...event, payload } };
       }
       case "turn-item.updated": {
+        if (event.payload.type === "reasoning") {
+          if (!acceptTextDeltas || !isMonotonic) return item;
+          const payload = dedupeTextDelta(event.payload, reasoningText.get(event.payload.id));
+          remember(reasoningText, event.payload.id, event.payload.text);
+          return payload === event.payload ? item : { ...item, event: { ...event, payload } };
+        }
+        if (!dedupeBodies) return item;
         const payload = dedupeTurnItemBodies(event.payload, source);
         return payload === event.payload ? item : { ...item, event: { ...event, payload } };
       }

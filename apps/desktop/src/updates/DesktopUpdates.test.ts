@@ -320,6 +320,32 @@ describe("DesktopUpdates", () => {
     },
   );
 
+  it.effect(
+    "defers the startup update check until the main window has revealed when DesktopWindow is present",
+    () =>
+      Effect.gen(function* () {
+        const firstReveal = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          env: { STARDUST_AUTO_UPDATE_CHECK: "1" },
+          awaitFirstReveal: Deferred.await(firstReveal),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+
+            yield* TestClock.adjust("30 seconds");
+            assert.equal(harness.checkCount(), 0);
+
+            yield* Deferred.succeed(firstReveal, undefined);
+            yield* TestClock.adjust("15 seconds");
+            assert.equal(harness.checkCount(), 1);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
   it.effect.each([
     { action: "download", offer: "update-available", found: null, accepted: true },
     { action: "install", offer: "update-downloaded", found: null, accepted: true },
@@ -857,6 +883,33 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect(
+    "surfaces the recorded installer failure reason when a previous install did not apply",
+    () => {
+      const reason =
+        "Installer timed out after 300 seconds (blocked by antivirus or locked files). Previous version was restored.";
+      const harness = makeHarness({
+        installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+        readLastInstallError: (expectedVersion) =>
+          Effect.succeed(expectedVersion === "1.2.4" ? reason : null),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const state = yield* updates.getState;
+          assert.equal(state.status, "error");
+          assert.equal(state.errorContext, "install");
+          assert.equal(state.notAppliedVersion, "1.2.4");
+          assert.equal(state.message, reason);
+          assert.isTrue(state.canRetry);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
   // regression: #19291 an install that did apply was still flagged as not applied
   it.effect("does not flag an install that applied", () => {
     const harness = makeHarness({
@@ -958,6 +1011,7 @@ describe("DesktopUpdates", () => {
 
         const result = yield* updates.install;
         assert.equal(result.state.errorContext, "install");
+        assert.include(result.state.message ?? "", "installer refused");
         assert.deepEqual(harness.installSteps, ["closeSshTunnels", "quitAndInstall"]);
         assert.isFalse((yield* (yield* pool.primary).snapshot).desiredRunning);
       }),

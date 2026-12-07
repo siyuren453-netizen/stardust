@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import {
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -10,8 +11,11 @@ import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  formatOverviewLocationLabel,
   overviewActivity,
   readThreadProjectionOnce,
+  resolveOverviewProjectLabel,
+  resolveOverviewThreadProviderVisual,
   summarizeAttentionThread,
   type ThreadProjectionSnapshotState,
 } from "./overviewActivity";
@@ -90,7 +94,8 @@ describe("overviewActivity attention summaries & on-demand projection loading", 
     });
     expect(summarizeAttentionThread(failedShell, "Stardust")).toEqual({
       kind: "error",
-      description: "Rate limit reached please retry later",
+      description: "Stardust",
+      errorDetail: "Rate limit reached please retry later",
       canReviewInline: false,
       timestamp: "2026-12-05T00:10:00.000Z",
     });
@@ -102,6 +107,7 @@ describe("overviewActivity attention summaries & on-demand projection loading", 
     expect(summarizeAttentionThread(approvalShell, "Glimmer Mobile")).toEqual({
       kind: "approval",
       description: "Glimmer Mobile",
+      errorDetail: null,
       canReviewInline: true,
       timestamp: "2026-12-05T00:15:00.000Z",
     });
@@ -117,6 +123,7 @@ describe("overviewActivity attention summaries & on-demand projection loading", 
     expect(summarizeAttentionThread(userInputShell, null)).toEqual({
       kind: "user_input",
       description: "Which branch should I deploy from?",
+      errorDetail: null,
       canReviewInline: false,
       timestamp: "2026-12-05T00:10:00.000Z",
     });
@@ -124,6 +131,62 @@ describe("overviewActivity attention summaries & on-demand projection loading", 
     const grouped = overviewActivity([failedShell, approvalShell, userInputShell]);
     expect(grouped.waiting).toHaveLength(3);
     expect(grouped.running).toHaveLength(0);
+  });
+
+  it("resolves provider driver/iconUrl from providers catalog and formats project/host location labels", () => {
+    const customInstanceId = ProviderInstanceId.make("inst-custom-123");
+    const shell = makeShell({
+      providerInstanceId: customInstanceId,
+      modelSelection: {
+        instanceId: customInstanceId,
+        model: "claude-opus-4",
+      },
+    });
+
+    expect(
+      resolveOverviewThreadProviderVisual(
+        [
+          {
+            instanceId: customInstanceId,
+            driver: ProviderDriverKind.make("acpRegistry"),
+            iconUrl: "https://example.test/devin.svg",
+          },
+        ],
+        shell,
+      ),
+    ).toEqual({
+      provider: "acpRegistry",
+      iconUrl: "https://example.test/devin.svg",
+    });
+
+    expect(resolveOverviewThreadProviderVisual([], shell)).toEqual({
+      provider: "claudeAgent",
+    });
+
+    expect(resolveOverviewProjectLabel(null)).toBe("No project");
+    expect(resolveOverviewProjectLabel({ title: "Scratch", isScratch: true })).toBe("No project");
+    expect(resolveOverviewProjectLabel({ title: "Stardust", isScratch: false })).toBe("Stardust");
+    expect(
+      formatOverviewLocationLabel({
+        project: { title: "Stardust", isScratch: false },
+        environmentLabel: "Mac Studio",
+        hasMultipleEnvironments: true,
+      }),
+    ).toBe("Stardust · Mac Studio");
+    expect(
+      formatOverviewLocationLabel({
+        project: { title: "Scratch", isScratch: true },
+        environmentLabel: "Mac Studio",
+        hasMultipleEnvironments: true,
+      }),
+    ).toBe("No project · Mac Studio");
+    expect(
+      formatOverviewLocationLabel({
+        project: { title: "Stardust", isScratch: false },
+        environmentLabel: "Mac Studio",
+        hasMultipleEnvironments: false,
+      }),
+    ).toBe("Stardust");
   });
 
   it("unsubscribes immediately after receiving a projection synchronously or asynchronously", async () => {

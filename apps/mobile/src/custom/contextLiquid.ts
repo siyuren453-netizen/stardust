@@ -5,7 +5,13 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 
-import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import {
+  DEFAULT_MOBILE_THEME_ID,
+  getMobileThemeVariables,
+  themeColorWithAlpha,
+  type MobileThemeAppearance,
+  type MobileThemeVariables,
+} from "../lib/mobileTheme";
 
 export const MOBILE_CONTEXT_WARNING_THRESHOLD = 60;
 export const MOBILE_CONTEXT_DANGER_THRESHOLD = 80;
@@ -34,59 +40,52 @@ export interface MobileContextLiquidState {
   readonly compactLabel: string;
 }
 
-const CONTEXT_PALETTE: Readonly<
-  Record<
-    MobileThemeAppearance,
-    Readonly<Record<MobileContextLiquidLevel, MobileContextLiquidPalette>>
-  >
-> = {
-  light: {
-    normal: {
-      accent: "#0071E3",
-      text: "#0071E3",
-      background: "rgba(0, 113, 227, 0.09)",
-      border: "rgba(0, 113, 227, 0.22)",
-      track: "rgba(15, 23, 36, 0.1)",
-    },
-    warning: {
-      accent: "#D97706",
-      text: "#B45309",
-      background: "rgba(217, 119, 6, 0.1)",
-      border: "rgba(217, 119, 6, 0.24)",
-      track: "rgba(217, 119, 6, 0.18)",
-    },
-    danger: {
-      accent: "#D9383A",
-      text: "#B42318",
-      background: "rgba(217, 56, 58, 0.08)",
-      border: "rgba(217, 56, 58, 0.24)",
-      track: "rgba(217, 56, 58, 0.18)",
-    },
-  },
-  dark: {
-    normal: {
-      accent: "#3B9EFF",
-      text: "#EBF4FF",
-      background: "#191C22",
-      border: "rgba(255, 255, 255, 0.08)",
-      track: "rgba(255, 255, 255, 0.1)",
-    },
-    warning: {
-      accent: "#FBBF24",
-      text: "#FDE68A",
-      background: "rgba(251, 191, 36, 0.13)",
-      border: "rgba(251, 191, 36, 0.28)",
-      track: "rgba(251, 191, 36, 0.2)",
-    },
-    danger: {
-      accent: "#F97066",
-      text: "#FDA29B",
-      background: "rgba(249, 112, 102, 0.14)",
-      border: "rgba(249, 112, 102, 0.28)",
-      track: "rgba(249, 112, 102, 0.22)",
-    },
-  },
-};
+function resolveContextLiquidPalette(
+  level: MobileContextLiquidLevel,
+  appearance: MobileThemeAppearance,
+  themeVariables?: Partial<MobileThemeVariables>,
+): MobileContextLiquidPalette {
+  const vars = {
+    ...getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance),
+    ...themeVariables,
+  };
+  switch (level) {
+    case "warning": {
+      const accent = vars["--color-warning-foreground"];
+      return {
+        accent,
+        text: accent,
+        background: vars["--color-warning"],
+        border: vars["--color-warning-border"],
+        track: themeColorWithAlpha(accent, appearance === "dark" ? 0.22 : 0.18),
+      };
+    }
+    case "danger": {
+      const accent = vars["--color-danger-foreground"];
+      return {
+        accent,
+        text: accent,
+        background: vars["--color-danger"],
+        border: vars["--color-danger-border"],
+        track: themeColorWithAlpha(accent, appearance === "dark" ? 0.22 : 0.18),
+      };
+    }
+    default: {
+      const accent = vars["--color-primary"];
+      return {
+        accent,
+        text: vars["--color-primary-text"],
+        background:
+          appearance === "dark" ? vars["--color-card"] : vars["--color-inline-skill-background"],
+        border:
+          appearance === "dark"
+            ? vars["--color-border-subtle"]
+            : vars["--color-inline-skill-border"],
+        track: vars["--color-subtle-strong"],
+      };
+    }
+  }
+}
 
 function finiteNonNegative(value: number | null | undefined): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
@@ -118,8 +117,9 @@ export function resolveMobileContextLevel(usedPercent: number | null): MobileCon
 export function getMobileContextPalette(
   level: MobileContextLiquidLevel,
   appearance: MobileThemeAppearance,
+  themeVariables?: Partial<MobileThemeVariables>,
 ): MobileContextLiquidPalette {
-  return CONTEXT_PALETTE[appearance][level];
+  return resolveContextLiquidPalette(level, appearance, themeVariables);
 }
 
 export function computeMobileContextLiquidState(

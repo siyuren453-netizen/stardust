@@ -1,6 +1,5 @@
 import {
   takeNextTransfer,
-  hasTransferProgressChanged,
   TRANSFER_PROGRESS_THROTTLE_MS,
 } from "@t3tools/client-runtime/file-transfer/queue";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -23,6 +22,13 @@ import {
   type HostFsUploadHandle,
 } from "./fileTransferClient";
 import { fileTransferText } from "./i18n/fileTransferText";
+import {
+  clearAllProgressThrottles,
+  clearTaskProgressThrottle,
+  computeWebFileTransferBadge,
+  dispatchThrottledTaskProgress,
+  type ProgressThrottleSlot,
+} from "./webFileTransferHelpers";
 
 const MAX_CONCURRENT_UPLOADS = 2;
 export const WEB_TRANSFER_PROGRESS_THROTTLE_MS = TRANSFER_PROGRESS_THROTTLE_MS;
@@ -59,6 +65,7 @@ export interface WebFileTransferManagerSnapshot {
   readonly dropboxUploads: readonly WebUploadQueueTask[];
   readonly hostUploads: readonly WebUploadQueueTask[];
   readonly activeHostDownload: WebActiveHostDownload | null;
+  readonly activeHostDownloads: readonly WebActiveHostDownload[];
   readonly hostDownloadErrors: readonly WebHostDownloadError[];
 }
 
@@ -126,17 +133,17 @@ interface PendingHostUpload {
   readonly uploadImpl: typeof uploadHostFsFile;
 }
 
-interface ProgressThrottleSlot<TProgress> {
-  lastEmittedAtMs: number;
-  lastEmittedPercent: number | null;
-  pendingProgress: TProgress | null;
-  timer: ReturnType<typeof setTimeout> | null;
+interface ActiveHostDownloadSlot {
+  readonly id: string;
+  readonly handle: HostFsDownloadHandle;
+  readonly cancelAndSettle: () => void;
 }
 
 const INITIAL_SNAPSHOT: WebFileTransferManagerSnapshot = Object.freeze({
   dropboxUploads: Object.freeze([]),
   hostUploads: Object.freeze([]),
   activeHostDownload: null,
+  activeHostDownloads: Object.freeze([]),
   hostDownloadErrors: Object.freeze([]),
 });
 
@@ -159,6 +166,7 @@ let taskSequence = 0;
 
 let pendingDropboxQueue: PendingDropboxUpload[] = [];
 const activeDropboxHandles = new Map<string, FileTransferUploadHandle>();
+const failedDropboxEntries = new Map<string, PendingDropboxUpload>();
 const dropboxProgressThrottles = new Map<
   string,
   ProgressThrottleSlot<FileTransferUploadProgress>
@@ -166,82 +174,18 @@ const dropboxProgressThrottles = new Map<
 
 let pendingHostQueue: PendingHostUpload[] = [];
 const activeHostHandles = new Map<string, HostFsUploadHandle>();
+const failedHostEntries = new Map<string, PendingHostUpload>();
 const hostProgressThrottles = new Map<string, ProgressThrottleSlot<FileTransferUploadProgress>>();
 
-interface ActiveHostDownloadSlot {
-  readonly id: string;
-  readonly handle: HostFsDownloadHandle;
-  readonly cancelAndSettle: () => void;
-}
-
-let activeHostDownloadHandle: ActiveHostDownloadSlot | null = null;
-let hostDownloadProgressThrottle: ProgressThrottleSlot<HostFsDownloadProgress> | null = null;
+const activeHostDownloadHandles = new Map<string, ActiveHostDownloadSlot>();
+const hostDownloadProgressThrottles = new Map<
+  string,
+  ProgressThrottleSlot<HostFsDownloadProgress>
+>();
 
 function nextTaskId(prefix: "upload" | "host-upload" | "host-download"): string {
   taskSequence += 1;
   return `${prefix}-${taskSequence}`;
-}
-
-function computeBadgeState(snapshot: WebFileTransferManagerSnapshot): WebFileTransferBadgeState {
-  let activeCount = 0;
-  let hasError = snapshot.hostDownloadErrors.length > 0;
-  let totalKnownBytes = 0;
-  let totalLoadedBytes = 0;
-  let fallbackPercentSum = 0;
-  let fallbackPercentCount = 0;
-
-  const inspectUpload = (task: WebUploadQueueTask) => {
-    if (task.status === "error") {
-      hasError = true;
-      return;
-    }
-    activeCount += 1;
-    if (task.sizeBytes > 0) {
-      totalKnownBytes += task.sizeBytes;
-      totalLoadedBytes += Math.min(task.loadedBytes, task.sizeBytes);
-    } else {
-      fallbackPercentSum += task.percent;
-      fallbackPercentCount += 1;
-    }
-  };
-
-  for (const task of snapshot.dropboxUploads) {
-    inspectUpload(task);
-  }
-  for (const task of snapshot.hostUploads) {
-    inspectUpload(task);
-  }
-
-  if (snapshot.activeHostDownload !== null) {
-    activeCount += 1;
-    const { loaded, total, percent } = snapshot.activeHostDownload.progress;
-    if (snapshot.activeHostDownload.hasStreamProgress) {
-      if (total > 0) {
-        totalKnownBytes += total;
-        totalLoadedBytes += Math.min(loaded, total);
-      } else if (percent !== null) {
-        fallbackPercentSum += percent;
-        fallbackPercentCount += 1;
-      }
-    }
-  }
-
-  let progressPercent: number | null = null;
-  if (activeCount > 0) {
-    if (totalKnownBytes > 0) {
-      progressPercent = Math.max(
-        0,
-        Math.min(100, Math.round((totalLoadedBytes / totalKnownBytes) * 100)),
-      );
-    } else if (fallbackPercentCount > 0) {
-      progressPercent = Math.max(
-        0,
-        Math.min(100, Math.round(fallbackPercentSum / fallbackPercentCount)),
-      );
-    }
-  }
-
-  return Object.freeze({ activeCount, progressPercent, hasError });
 }
 
 function setSnapshot(next: WebFileTransferManagerSnapshot): void {
@@ -250,7 +194,7 @@ function setSnapshot(next: WebFileTransferManagerSnapshot): void {
     listener();
   }
 
-  const nextBadge = computeBadgeState(currentSnapshot);
+  const nextBadge = computeWebFileTransferBadge(currentSnapshot);
   if (
     nextBadge.activeCount !== currentBadge.activeCount ||
     nextBadge.progressPercent !== currentBadge.progressPercent ||
@@ -263,6 +207,20 @@ function setSnapshot(next: WebFileTransferManagerSnapshot): void {
   }
 }
 
+function withActiveHostDownloads(
+  activeHostDownloads: readonly WebActiveHostDownload[],
+  extra?: Partial<
+    Omit<WebFileTransferManagerSnapshot, "activeHostDownload" | "activeHostDownloads">
+  >,
+): WebFileTransferManagerSnapshot {
+  return {
+    ...currentSnapshot,
+    ...extra,
+    activeHostDownloads,
+    activeHostDownload: activeHostDownloads[0] ?? null,
+  };
+}
+
 function emitCompletion(event: WebFileTransferCompletionEvent): void {
   for (const listener of completionListeners) {
     listener(event);
@@ -271,138 +229,6 @@ function emitCompletion(event: WebFileTransferCompletionEvent): void {
 
 function emitNotice(notice: WebFileTransferNotice): void {
   transferNotifier?.(notice);
-}
-
-function clearProgressThrottleSlot<TProgress>(
-  slot: ProgressThrottleSlot<TProgress> | null | undefined,
-): void {
-  if (!slot) return;
-  if (slot.timer !== null) {
-    clearTimeout(slot.timer);
-    slot.timer = null;
-  }
-  slot.pendingProgress = null;
-}
-
-function clearTaskProgressThrottle(
-  map: Map<string, ProgressThrottleSlot<FileTransferUploadProgress>>,
-  taskId: string,
-): void {
-  const slot = map.get(taskId);
-  if (slot) {
-    clearProgressThrottleSlot(slot);
-    map.delete(taskId);
-  }
-}
-
-function shouldEmitProgressImmediately(
-  slot: ProgressThrottleSlot<unknown>,
-  nextPercent: number | null,
-  nowMs: number,
-): boolean {
-  if (slot.lastEmittedAtMs === 0) return true;
-  if (nowMs - slot.lastEmittedAtMs >= WEB_TRANSFER_PROGRESS_THROTTLE_MS) return true;
-  return nextPercent === 100 || hasTransferProgressChanged(slot.lastEmittedPercent, nextPercent);
-}
-
-function dispatchThrottledUploadProgress(
-  map: Map<string, ProgressThrottleSlot<FileTransferUploadProgress>>,
-  runGeneration: number,
-  taskId: string,
-  progress: FileTransferUploadProgress,
-  apply: (next: FileTransferUploadProgress) => void,
-): void {
-  if (runGeneration !== managerGeneration) return;
-  let slot = map.get(taskId);
-  if (!slot) {
-    slot = {
-      lastEmittedAtMs: 0,
-      lastEmittedPercent: null,
-      pendingProgress: null,
-      timer: null,
-    };
-    map.set(taskId, slot);
-  }
-
-  const nowMs = Date.now();
-  if (shouldEmitProgressImmediately(slot, progress.percent, nowMs)) {
-    if (slot.timer !== null) {
-      clearTimeout(slot.timer);
-      slot.timer = null;
-    }
-    slot.pendingProgress = null;
-    slot.lastEmittedAtMs = nowMs;
-    slot.lastEmittedPercent = progress.percent;
-    apply(progress);
-    return;
-  }
-
-  slot.pendingProgress = progress;
-  if (slot.timer === null) {
-    const remainingMs = Math.max(
-      1,
-      WEB_TRANSFER_PROGRESS_THROTTLE_MS - (nowMs - slot.lastEmittedAtMs),
-    );
-    const activeSlot = slot;
-    activeSlot.timer = setTimeout(() => {
-      activeSlot.timer = null;
-      if (runGeneration !== managerGeneration) return;
-      const latest = activeSlot.pendingProgress;
-      activeSlot.pendingProgress = null;
-      if (!latest) return;
-      activeSlot.lastEmittedAtMs = Date.now();
-      activeSlot.lastEmittedPercent = latest.percent;
-      apply(latest);
-    }, remainingMs);
-  }
-}
-
-function dispatchThrottledDownloadProgress(
-  runGeneration: number,
-  taskId: string,
-  progress: HostFsDownloadProgress,
-  apply: (next: HostFsDownloadProgress) => void,
-): void {
-  if (runGeneration !== managerGeneration || activeHostDownloadHandle?.id !== taskId) return;
-  if (hostDownloadProgressThrottle === null) {
-    hostDownloadProgressThrottle = {
-      lastEmittedAtMs: 0,
-      lastEmittedPercent: null,
-      pendingProgress: null,
-      timer: null,
-    };
-  }
-  const slot = hostDownloadProgressThrottle;
-  const nowMs = Date.now();
-  if (shouldEmitProgressImmediately(slot, progress.percent, nowMs)) {
-    if (slot.timer !== null) {
-      clearTimeout(slot.timer);
-      slot.timer = null;
-    }
-    slot.pendingProgress = null;
-    slot.lastEmittedAtMs = nowMs;
-    slot.lastEmittedPercent = progress.percent;
-    apply(progress);
-    return;
-  }
-
-  slot.pendingProgress = progress;
-  if (slot.timer === null) {
-    const remainingMs = Math.max(
-      1,
-      WEB_TRANSFER_PROGRESS_THROTTLE_MS - (nowMs - slot.lastEmittedAtMs),
-    );
-    slot.timer = setTimeout(() => {
-      slot.timer = null;
-      if (runGeneration !== managerGeneration || activeHostDownloadHandle?.id !== taskId) return;
-      const latest = slot.pendingProgress;
-      slot.pendingProgress = null;
-      if (!latest) return;
-      slot.lastEmittedAtMs = Date.now();
-      slot.lastEmittedPercent = latest.percent;
-      apply(latest);
-    }, remainingMs);
-  }
 }
 
 function pumpDropboxUploadQueue(): void {
@@ -418,7 +244,7 @@ function pumpDropboxUploadQueue(): void {
     setSnapshot({
       ...currentSnapshot,
       dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
-        task.id === nextEntry.id ? { ...task, status: "uploading" } : task,
+        task.id === nextEntry.id ? { ...task, status: "uploading", error: undefined } : task,
       ),
     });
 
@@ -427,14 +253,12 @@ function pumpDropboxUploadQueue(): void {
       sourceClient: nextEntry.sourceClient,
       maxFileBytes: nextEntry.maxFileBytes,
       onProgress: (progress) => {
-        if (!activeDropboxHandles.has(nextEntry.id)) return;
-        dispatchThrottledUploadProgress(
+        dispatchThrottledTaskProgress(
           dropboxProgressThrottles,
-          runGeneration,
           nextEntry.id,
           progress,
+          () => runGeneration === managerGeneration && activeDropboxHandles.has(nextEntry.id),
           (latest) => {
-            if (!activeDropboxHandles.has(nextEntry.id)) return;
             setSnapshot({
               ...currentSnapshot,
               dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
@@ -464,6 +288,7 @@ function pumpDropboxUploadQueue(): void {
       }
 
       if (result.ok) {
+        failedDropboxEntries.delete(nextEntry.id);
         setSnapshot({
           ...currentSnapshot,
           dropboxUploads: currentSnapshot.dropboxUploads.filter((task) => task.id !== nextEntry.id),
@@ -483,6 +308,7 @@ function pumpDropboxUploadQueue(): void {
           version: result.version,
         });
       } else if (result.aborted) {
+        failedDropboxEntries.delete(nextEntry.id);
         setSnapshot({
           ...currentSnapshot,
           dropboxUploads: currentSnapshot.dropboxUploads.filter((task) => task.id !== nextEntry.id),
@@ -495,6 +321,7 @@ function pumpDropboxUploadQueue(): void {
           fileName: nextEntry.file.name || "file",
         });
       } else {
+        failedDropboxEntries.set(nextEntry.id, nextEntry);
         setSnapshot({
           ...currentSnapshot,
           dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
@@ -530,7 +357,7 @@ function pumpHostUploadQueue(): void {
     setSnapshot({
       ...currentSnapshot,
       hostUploads: currentSnapshot.hostUploads.map((task) =>
-        task.id === nextEntry.id ? { ...task, status: "uploading" } : task,
+        task.id === nextEntry.id ? { ...task, status: "uploading", error: undefined } : task,
       ),
     });
 
@@ -539,14 +366,12 @@ function pumpHostUploadQueue(): void {
       environmentId: nextEntry.environmentId,
       maxFileBytes: nextEntry.maxFileBytes,
       onProgress: (progress) => {
-        if (!activeHostHandles.has(nextEntry.id)) return;
-        dispatchThrottledUploadProgress(
+        dispatchThrottledTaskProgress(
           hostProgressThrottles,
-          runGeneration,
           nextEntry.id,
           progress,
+          () => runGeneration === managerGeneration && activeHostHandles.has(nextEntry.id),
           (latest) => {
-            if (!activeHostHandles.has(nextEntry.id)) return;
             setSnapshot({
               ...currentSnapshot,
               hostUploads: currentSnapshot.hostUploads.map((task) =>
@@ -576,6 +401,7 @@ function pumpHostUploadQueue(): void {
       }
 
       if (result.ok) {
+        failedHostEntries.delete(nextEntry.id);
         setSnapshot({
           ...currentSnapshot,
           hostUploads: currentSnapshot.hostUploads.filter((task) => task.id !== nextEntry.id),
@@ -598,6 +424,7 @@ function pumpHostUploadQueue(): void {
           ...(result.renamedFrom !== undefined ? { renamedFrom: result.renamedFrom } : {}),
         });
       } else if (result.aborted) {
+        failedHostEntries.delete(nextEntry.id);
         setSnapshot({
           ...currentSnapshot,
           hostUploads: currentSnapshot.hostUploads.filter((task) => task.id !== nextEntry.id),
@@ -611,6 +438,7 @@ function pumpHostUploadQueue(): void {
           targetDir: nextEntry.targetDir,
         });
       } else {
+        failedHostEntries.set(nextEntry.id, nextEntry);
         setSnapshot({
           ...currentSnapshot,
           hostUploads: currentSnapshot.hostUploads.map((task) =>
@@ -680,17 +508,6 @@ export function useWebFileTransferBadge(): {
   );
 }
 
-export function useActiveHostDownloadPath(environmentId: EnvironmentId | null): string | null {
-  return useSyncExternalStore(
-    subscribeWebFileTransferManager,
-    () => {
-      const active = currentSnapshot.activeHostDownload;
-      return active && (active.environmentId ?? null) === environmentId ? active.path : null;
-    },
-    () => null,
-  );
-}
-
 export function subscribeWebFileTransferCompletion(
   listener: (event: WebFileTransferCompletionEvent) => void,
 ): () => void {
@@ -757,9 +574,27 @@ export function enqueueWebDropboxUploads(
   return nextTasks;
 }
 
+export function retryWebDropboxUpload(taskId: string): boolean {
+  const failed = failedDropboxEntries.get(taskId);
+  if (!failed) return false;
+  failedDropboxEntries.delete(taskId);
+  pendingDropboxQueue.push(failed);
+  setSnapshot({
+    ...currentSnapshot,
+    dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
+      task.id === taskId
+        ? { ...task, status: "queued", loadedBytes: 0, percent: 0, error: undefined }
+        : task,
+    ),
+  });
+  pumpDropboxUploadQueue();
+  return true;
+}
+
 export function cancelOrDismissWebDropboxUpload(taskId: string): void {
   const existingTask = currentSnapshot.dropboxUploads.find((task) => task.id === taskId);
   pendingDropboxQueue = pendingDropboxQueue.filter((entry) => entry.id !== taskId);
+  failedDropboxEntries.delete(taskId);
   clearTaskProgressThrottle(dropboxProgressThrottles, taskId);
 
   const activeHandle = activeDropboxHandles.get(taskId);
@@ -845,9 +680,27 @@ export function enqueueWebHostUploads(
   return nextTasks;
 }
 
+export function retryWebHostUpload(taskId: string): boolean {
+  const failed = failedHostEntries.get(taskId);
+  if (!failed) return false;
+  failedHostEntries.delete(taskId);
+  pendingHostQueue.push(failed);
+  setSnapshot({
+    ...currentSnapshot,
+    hostUploads: currentSnapshot.hostUploads.map((task) =>
+      task.id === taskId
+        ? { ...task, status: "queued", loadedBytes: 0, percent: 0, error: undefined }
+        : task,
+    ),
+  });
+  pumpHostUploadQueue();
+  return true;
+}
+
 export function cancelOrDismissWebHostUpload(taskId: string): void {
   const existingTask = currentSnapshot.hostUploads.find((task) => task.id === taskId);
   pendingHostQueue = pendingHostQueue.filter((entry) => entry.id !== taskId);
+  failedHostEntries.delete(taskId);
   clearTaskProgressThrottle(hostProgressThrottles, taskId);
 
   const activeHandle = activeHostHandles.get(taskId);
@@ -883,52 +736,54 @@ export function startWebHostDownload(
     readonly downloadImpl?: typeof downloadHostFsFile | undefined;
   },
 ): string {
-  cancelWebHostDownload();
-
   const environmentId = options?.environmentId;
-
   const runGeneration = managerGeneration;
   const taskId = nextTaskId("host-download");
   const downloadImpl = options?.downloadImpl ?? downloadHostFsFile;
   let settled = false;
 
-  setSnapshot({
-    ...currentSnapshot,
-    activeHostDownload: {
-      id: taskId,
-      environmentId,
-      path: entry.path,
-      name: entry.name,
-      progress: {
-        loaded: 0,
-        total: Math.max(0, entry.size),
-        percent: null,
-      },
-      hasStreamProgress: false,
+  const initialDownload: WebActiveHostDownload = {
+    id: taskId,
+    environmentId,
+    path: entry.path,
+    name: entry.name,
+    progress: {
+      loaded: 0,
+      total: Math.max(0, entry.size),
+      percent: null,
     },
-    hostDownloadErrors: currentSnapshot.hostDownloadErrors.filter(
-      (error) => (error.environmentId ?? null) !== (environmentId ?? null),
-    ),
-  });
+    hasStreamProgress: false,
+  };
+
+  setSnapshot(
+    withActiveHostDownloads([...currentSnapshot.activeHostDownloads, initialDownload], {
+      hostDownloadErrors: currentSnapshot.hostDownloadErrors.filter(
+        (error) =>
+          (error.environmentId ?? null) !== (environmentId ?? null) || error.name !== entry.name,
+      ),
+    }),
+  );
 
   const handle = downloadImpl(entry, {
     environmentId,
     onProgress: (progress) => {
       if (settled) return;
-      dispatchThrottledDownloadProgress(runGeneration, taskId, progress, (latest) => {
-        if (settled || activeHostDownloadHandle?.id !== taskId) return;
-        setSnapshot({
-          ...currentSnapshot,
-          activeHostDownload: {
-            id: taskId,
-            environmentId,
-            path: entry.path,
-            name: entry.name,
-            progress: latest,
-            hasStreamProgress: true,
-          },
-        });
-      });
+      dispatchThrottledTaskProgress(
+        hostDownloadProgressThrottles,
+        taskId,
+        progress,
+        () =>
+          !settled && runGeneration === managerGeneration && activeHostDownloadHandles.has(taskId),
+        (latest) => {
+          setSnapshot(
+            withActiveHostDownloads(
+              currentSnapshot.activeHostDownloads.map((item) =>
+                item.id === taskId ? { ...item, progress: latest, hasStreamProgress: true } : item,
+              ),
+            ),
+          );
+        },
+      );
     },
   });
 
@@ -943,26 +798,23 @@ export function startWebHostDownload(
     }
     settled = true;
 
-    if (activeHostDownloadHandle?.id === taskId) {
-      clearProgressThrottleSlot(hostDownloadProgressThrottle);
-      hostDownloadProgressThrottle = null;
-      activeHostDownloadHandle = null;
-    }
+    clearTaskProgressThrottle(hostDownloadProgressThrottles, taskId);
+    activeHostDownloadHandles.delete(taskId);
 
-    setSnapshot({
-      ...currentSnapshot,
-      activeHostDownload:
-        currentSnapshot.activeHostDownload?.id === taskId
-          ? null
-          : currentSnapshot.activeHostDownload,
-      hostDownloadErrors:
-        outcome.status === "failed"
-          ? [
-              ...currentSnapshot.hostDownloadErrors,
-              { id: taskId, environmentId, name: entry.name, error: outcome.error },
-            ]
-          : currentSnapshot.hostDownloadErrors,
-    });
+    setSnapshot(
+      withActiveHostDownloads(
+        currentSnapshot.activeHostDownloads.filter((item) => item.id !== taskId),
+        {
+          hostDownloadErrors:
+            outcome.status === "failed"
+              ? [
+                  ...currentSnapshot.hostDownloadErrors,
+                  { id: taskId, environmentId, name: entry.name, error: outcome.error },
+                ]
+              : currentSnapshot.hostDownloadErrors,
+        },
+      ),
+    );
 
     if (outcome.status === "cancelled" && outcome.triggerCancel) {
       handle.cancel();
@@ -1000,13 +852,13 @@ export function startWebHostDownload(
     }
   };
 
-  activeHostDownloadHandle = {
+  activeHostDownloadHandles.set(taskId, {
     id: taskId,
     handle,
     cancelAndSettle: () => {
       settleDownload({ status: "cancelled", triggerCancel: true });
     },
-  };
+  });
 
   void handle.promise.then(
     (result) => {
@@ -1030,29 +882,55 @@ export function startWebHostDownload(
   return taskId;
 }
 
-export function cancelWebHostDownload(): void {
-  const existing = activeHostDownloadHandle;
-  if (existing) {
-    existing.cancelAndSettle();
+export function cancelWebHostDownload(taskId?: string): void {
+  if (taskId !== undefined) {
+    const slot = activeHostDownloadHandles.get(taskId);
+    if (slot) {
+      slot.cancelAndSettle();
+      return;
+    }
+    const existing = currentSnapshot.activeHostDownloads.find((item) => item.id === taskId);
+    clearTaskProgressThrottle(hostDownloadProgressThrottles, taskId);
+    if (existing) {
+      setSnapshot(
+        withActiveHostDownloads(
+          currentSnapshot.activeHostDownloads.filter((item) => item.id !== taskId),
+        ),
+      );
+      emitCompletion({
+        kind: "host-download",
+        taskId: existing.id,
+        environmentId: existing.environmentId,
+        status: "cancelled",
+        path: existing.path,
+        fileName: existing.name,
+      });
+    }
     return;
   }
 
-  const activeTask = currentSnapshot.activeHostDownload;
-  clearProgressThrottleSlot(hostDownloadProgressThrottle);
-  hostDownloadProgressThrottle = null;
-  if (activeTask !== null) {
-    setSnapshot({
-      ...currentSnapshot,
-      activeHostDownload: null,
-    });
-    emitCompletion({
-      kind: "host-download",
-      taskId: activeTask.id,
-      environmentId: activeTask.environmentId,
-      status: "cancelled",
-      path: activeTask.path,
-      fileName: activeTask.name,
-    });
+  const slots = Array.from(activeHostDownloadHandles.values());
+  if (slots.length > 0) {
+    for (const slot of slots) {
+      slot.cancelAndSettle();
+    }
+    return;
+  }
+
+  const orphans = currentSnapshot.activeHostDownloads;
+  clearAllProgressThrottles(hostDownloadProgressThrottles);
+  if (orphans.length > 0) {
+    setSnapshot(withActiveHostDownloads([]));
+    for (const activeTask of orphans) {
+      emitCompletion({
+        kind: "host-download",
+        taskId: activeTask.id,
+        environmentId: activeTask.environmentId,
+        status: "cancelled",
+        path: activeTask.path,
+        fileName: activeTask.name,
+      });
+    }
   }
 }
 
@@ -1071,31 +949,26 @@ export function __resetWebFileTransferManagerForTests(): void {
   transferNotifier = null;
 
   pendingDropboxQueue = [];
+  failedDropboxEntries.clear();
   for (const handle of activeDropboxHandles.values()) {
     handle.cancel();
   }
   activeDropboxHandles.clear();
-  for (const slot of dropboxProgressThrottles.values()) {
-    clearProgressThrottleSlot(slot);
-  }
-  dropboxProgressThrottles.clear();
+  clearAllProgressThrottles(dropboxProgressThrottles);
 
   pendingHostQueue = [];
+  failedHostEntries.clear();
   for (const handle of activeHostHandles.values()) {
     handle.cancel();
   }
   activeHostHandles.clear();
-  for (const slot of hostProgressThrottles.values()) {
-    clearProgressThrottleSlot(slot);
-  }
-  hostProgressThrottles.clear();
+  clearAllProgressThrottles(hostProgressThrottles);
 
-  clearProgressThrottleSlot(hostDownloadProgressThrottle);
-  hostDownloadProgressThrottle = null;
-  if (activeHostDownloadHandle) {
-    activeHostDownloadHandle.handle.cancel();
-    activeHostDownloadHandle = null;
+  clearAllProgressThrottles(hostDownloadProgressThrottles);
+  for (const slot of activeHostDownloadHandles.values()) {
+    slot.handle.cancel();
   }
+  activeHostDownloadHandles.clear();
 
   stateListeners.clear();
   badgeListeners.clear();

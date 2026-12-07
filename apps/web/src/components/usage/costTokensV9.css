@@ -35,12 +35,12 @@
   --ac-soft: color-mix(in srgb, var(--ac) 11%, transparent);
   --ac-glow: color-mix(in srgb, var(--ac) 24%, transparent);
   --tok-cache-bg: var(--ac);
-  --tok-fresh-bg: #555c68;
-  --tok-fresh-line: rgba(255, 255, 255, 0.48);
-  --tok-fresh-stroke: #434954;
-  --tok-output-bg: #eef0f4;
-  --tok-output-dot: #323742;
-  --tok-output-stroke: #4b5260;
+  --tok-fresh-bg: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground));
+  --tok-fresh-line: color-mix(in srgb, var(--card) 52%, transparent);
+  --tok-fresh-stroke: color-mix(in srgb, var(--foreground) 68%, var(--card));
+  --tok-output-bg: color-mix(in srgb, var(--muted) 72%, var(--card));
+  --tok-output-dot: color-mix(in srgb, var(--foreground) 82%, var(--card));
+  --tok-output-stroke: color-mix(in srgb, var(--foreground) 58%, var(--card));
 
   --ctv9-prov-codex: var(--ac);
   --ctv9-prov-claude: #c25e3e;
@@ -66,17 +66,17 @@
   --sel-surface: color-mix(in srgb, var(--foreground, #000000) 5%, transparent);
   --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
-  --ok: var(--glimmer-ok, #15803d);
-  --ok-text: #166534;
-  --ok-bg: rgba(21, 128, 61, 0.13);
-  --warn: var(--glimmer-warn, #9a4306);
-  --warn-bg: rgba(154, 67, 6, 0.13);
-  --bad: var(--glimmer-bad, #b91c1c);
-  --bad-bg: rgba(185, 28, 28, 0.12);
+  --ok: var(--glimmer-ok, var(--success));
+  --ok-text: var(--glimmer-ok-text, var(--glimmer-ok, var(--success-foreground)));
+  --ok-bg: color-mix(in srgb, var(--ok) 13%, transparent);
+  --warn: var(--warning-foreground);
+  --warn-bg: color-mix(in srgb, var(--warning) 14%, transparent);
+  --bad: var(--destructive-foreground);
+  --bad-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
   --blue: var(--glimmer-lamp-text, var(--ac));
   --blue-bg: color-mix(in srgb, var(--blue) 12%, transparent);
-  --violet: #6d4cd4;
-  --violet-bg: rgba(109, 76, 212, 0.12);
+  --violet: var(--ac-text, var(--ac));
+  --violet-bg: color-mix(in srgb, var(--violet) 12%, transparent);
 
   --shadow-card:
     0 0 0 0.5px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(0, 0, 0, 0.035);
@@ -111,25 +111,25 @@
     --ctv9-prov-other: #a78bfa;
 
     --tok-cache-bg: var(--ac);
-    --tok-fresh-bg: #4a5160;
-    --tok-fresh-line: rgba(255, 255, 255, 0.42);
-    --tok-fresh-stroke: #737c8e;
-    --tok-output-bg: #d8dde6;
-    --tok-output-dot: #2a2f3a;
-    --tok-output-stroke: #f0f3f8;
+    --tok-fresh-bg: color-mix(in srgb, var(--muted-foreground) 46%, var(--card));
+    --tok-fresh-line: color-mix(in srgb, var(--foreground) 38%, transparent);
+    --tok-fresh-stroke: color-mix(in srgb, var(--muted-foreground) 72%, var(--card));
+    --tok-output-bg: color-mix(in srgb, var(--foreground) 86%, var(--card));
+    --tok-output-dot: color-mix(in srgb, var(--background) 84%, var(--foreground));
+    --tok-output-stroke: var(--foreground);
 
     --ac-text: color-mix(in srgb, var(--ac) 88%, var(--fg));
-    --ok: var(--glimmer-ok, #34d399);
-    --ok-text: #34d399;
-    --ok-bg: rgba(52, 211, 153, 0.16);
-    --warn: var(--glimmer-warn, #fbbf24);
-    --warn-bg: rgba(251, 191, 36, 0.18);
-    --bad: var(--glimmer-bad, #f97066);
-    --bad-bg: rgba(249, 112, 102, 0.16);
+    --ok: var(--glimmer-ok, var(--success-foreground));
+    --ok-text: var(--glimmer-ok-text, var(--glimmer-ok, var(--success-foreground)));
+    --ok-bg: color-mix(in srgb, var(--ok) 16%, transparent);
+    --warn: var(--warning-foreground);
+    --warn-bg: color-mix(in srgb, var(--warning) 18%, transparent);
+    --bad: var(--destructive-foreground);
+    --bad-bg: color-mix(in srgb, var(--destructive) 16%, transparent);
     --blue: var(--glimmer-lamp-text, var(--ac));
     --blue-bg: color-mix(in srgb, var(--blue) 18%, transparent);
-    --violet: #a78bfa;
-    --violet-bg: rgba(167, 139, 250, 0.16);
+    --violet: var(--ac-text, var(--ac));
+    --violet-bg: color-mix(in srgb, var(--violet) 16%, transparent);
 
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
   }

@@ -35,7 +35,15 @@ vi.mock("../features/threads/ThreadSubagentsBar", () => ({
 vi.mock("../lib/useTabScreenActive", () => ({
   useTabScreenActive: () => true,
 }));
+vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({
+    themeId: "default",
+    themeAppearance: "dark",
+    themeVariables: {},
+  }),
+}));
 vi.mock("../state/entities", () => ({
+  useEnvironmentServerConfig: () => null,
   useThreadShell: () => null,
 }));
 vi.mock("../state/session", () => ({
@@ -44,7 +52,9 @@ vi.mock("../state/session", () => ({
 
 import type { CustomServerConnection } from "./customHttp";
 import {
+  fetchMobileSubagentStatuses,
   filterSubagentsForThread,
+  isBoostSubagentEntry,
   selectRelevantSwarmBoardForReview,
   type FetchMobileSwarmBoardsResult,
   type MobileSubagentStatusEntry,
@@ -53,6 +63,7 @@ import {
 import {
   SWARM_OPEN_POLL_MS,
   createThreadSwarmPoller,
+  formatSwarmProviderInstanceLabel,
   resolveThreadSwarmPillSummary,
   shouldPollThreadSwarm,
 } from "./ThreadSwarmSheet";
@@ -259,7 +270,7 @@ describe("ThreadSwarmSheet gating and poller", () => {
     expect(completedPill).toMatchObject({
       visible: true,
       live: false,
-      label: "Swarm · 已完成",
+      label: "Swarm · Completed",
     });
 
     const subagents: MobileSubagentStatusEntry[] = [
@@ -322,8 +333,164 @@ describe("ThreadSwarmSheet gating and poller", () => {
     expect(sharedRowsPill).toMatchObject({
       visible: true,
       live: true,
-      label: "协作 · 1",
+      label: "Collaboration · 1",
       runningCount: 1,
     });
+  });
+
+  it("formats raw provider instance identifiers into readable display names", () => {
+    expect(formatSwarmProviderInstanceLabel("claudeAgent:work")).toBe("Claude · Work");
+    expect(formatSwarmProviderInstanceLabel("acpRegistry_devin")).toBe("Devin");
+    expect(
+      formatSwarmProviderInstanceLabel("claudeAgent:work", [
+        {
+          instanceId: "claudeAgent:work" as never,
+          driver: "claudeAgent" as never,
+          displayName: "Work Claude",
+        },
+      ]),
+    ).toBe("Work Claude");
+  });
+
+  it("queries /api/custom/subagent-statuses with rootThreadId, recognizes Boost markers, preserves L2/L3 nested subagents, and stops Swarm polling on 401", async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      requestedUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          scannedAt: "2026-12-01T10:02:00.000Z",
+          subagents: [
+            {
+              subagentId: "sub-l1",
+              parentThreadId: "root-boost",
+              childThreadId: "thread-l1",
+              origin: "orchestrator",
+              status: "completed",
+              title: "Boost Planner",
+              role: "planner",
+              providerInstanceId: "codex",
+              startedAt: "2026-12-01T10:00:00.000Z",
+              completedAt: "2026-12-01T10:01:00.000Z",
+              updatedAt: "2026-12-01T10:01:00.000Z",
+              depth: 1,
+              parentSubagentId: null,
+            },
+            {
+              subagentId: "sub-l2",
+              parentThreadId: "thread-l1",
+              childThreadId: "thread-l2",
+              origin: "orchestrator",
+              status: "running",
+              title: "Implementation Worker",
+              role: "implementation",
+              providerInstanceId: "codex",
+              startedAt: "2026-12-01T10:01:05.000Z",
+              completedAt: null,
+              updatedAt: "2026-12-01T10:01:30.000Z",
+              depth: 2,
+              parentSubagentId: "sub-l1",
+            },
+            {
+              subagentId: "sub-l3",
+              parentThreadId: "thread-l2",
+              childThreadId: "thread-l3",
+              origin: "orchestrator",
+              status: "running",
+              title: "Leaf Verifier",
+              role: "test",
+              providerInstanceId: "codex",
+              startedAt: "2026-12-01T10:01:10.000Z",
+              completedAt: null,
+              updatedAt: "2026-12-01T10:01:45.000Z",
+              depth: 3,
+              parentSubagentId: "sub-l2",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const result = await fetchMobileSubagentStatuses({
+      connection: makeConnection("https://host.local"),
+      rootThreadId: "root-boost",
+      limit: 120,
+      fetchImpl: fetchMock,
+    });
+    expect(requestedUrls[0]).toContain("rootThreadId=root-boost");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const filtered = filterSubagentsForThread(result.subagents, "root-boost", {
+      scopedToRoot: true,
+    });
+    expect(
+      filtered.map((entry) => ({
+        id: entry.subagentId,
+        depth: entry.depth,
+        boost: isBoostSubagentEntry(entry),
+      })),
+    ).toEqual([
+      { id: "sub-l1", depth: 1, boost: true },
+      { id: "sub-l2", depth: 2, boost: true },
+      { id: "sub-l3", depth: 3, boost: true },
+    ]);
+
+    // Bridges L2 subagents whose L1 parent only lives in sharedSubagentRows (lineage thread).
+    const bridged = filterSubagentsForThread(
+      [
+        {
+          subagentId: "sub-deep",
+          parentThreadId: "lineage-mid",
+          childThreadId: "leaf-thread",
+          origin: "app_owned",
+          status: "running",
+          title: "Deep Worker",
+          role: null,
+          providerInstanceId: "codex",
+          startedAt: null,
+          completedAt: null,
+          updatedAt: "2026-12-01T10:02:00.000Z",
+          depth: 1,
+          parentSubagentId: null,
+        },
+      ],
+      "root-lineage",
+      {
+        extraRootThreadIds: ["lineage-mid"],
+        scopedToRoot: true,
+        parentBoostByThreadId: new Map([["lineage-mid", true]]),
+      },
+    );
+    expect(bridged).toHaveLength(1);
+    expect(bridged[0]).toMatchObject({ subagentId: "sub-deep", depth: 2, isBoost: true });
+
+    // Recognizes Boost from sharedSubagentRows title even when origin is app_owned.
+    const boostFromSharedRow = resolveThreadSwarmPillSummary({
+      relevantBoard: null,
+      threadSubagents: [],
+      subagentRows: [{ isActive: true, origin: "app_owned", title: "/boost Planner" }],
+    });
+    expect(boostFromSharedRow).toMatchObject({ visible: true, live: true, label: "Boost · 1" });
+
+    // Stops polling immediately on 401 unauthorized.
+    vi.useFakeTimers();
+    const fetchBoards = vi.fn(async () => ({
+      ok: false as const,
+      status: 401,
+      error: "Unauthorized",
+    }));
+    const poller = createThreadSwarmPoller({ fetchBoards, onBoards: vi.fn() });
+    poller.start({
+      connection: makeConnection("https://host.local"),
+      connectionKey: "k-401",
+      sheetOpen: true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(poller.isRunning()).toBe(false);
+    vi.advanceTimersByTime(SWARM_OPEN_POLL_MS * 5);
+    expect(fetchBoards).toHaveBeenCalledTimes(1);
+    poller.dispose();
   });
 });

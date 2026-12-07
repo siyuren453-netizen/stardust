@@ -34,7 +34,11 @@ import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
-import { mergeThreadAllSubagents, type MergedThreadSubagents } from "./threadSubagentSummary";
+import {
+  isBoostThreadSubagent,
+  mergeThreadAllSubagents,
+  type MergedThreadSubagents,
+} from "./threadSubagentSummary";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -58,6 +62,10 @@ const EMPTY_MERGED_SUBAGENTS: MergedThreadSubagents = {
   subagents: [],
   totalCount: 0,
   liveCount: 0,
+  depthBySubagentId: new Map(),
+  parentSubagentIdBySubagentId: new Map(),
+  boostSubagentIds: new Set(),
+  hasBoost: false,
 };
 
 /** Returns all non-rolled-back subagents across turns plus delegated/subagent child threads. */
@@ -155,10 +163,20 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
       ) : (
         subagents.map((subagent) => {
           const group = workflowGroups.get(subagent.id);
+          const depth = merged.depthBySubagentId.get(subagent.id) ?? 1;
+          const indentLeft = Math.min(3, Math.max(0, depth - 1)) * 14;
+          const isBoost =
+            merged.boostSubagentIds.has(subagent.id) || isBoostThreadSubagent(subagent);
           return group === undefined ? (
-            <View key={subagent.id} className="border-b border-border">
+            <View
+              key={subagent.id}
+              className="border-b border-border"
+              style={indentLeft > 0 ? { marginLeft: indentLeft } : undefined}
+            >
               <AgentRow
                 subagent={subagent}
+                depth={depth}
+                isBoost={isBoost}
                 environmentId={target.environmentId}
                 tickSeconds={hasLiveAgent}
                 onOpen={openChildThread}
@@ -191,10 +209,12 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
 function AgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
+  readonly depth?: number | undefined;
+  readonly isBoost?: boolean | undefined;
   readonly tickSeconds: boolean;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
 }) {
-  const { subagent } = props;
+  const { subagent, depth = 1, isBoost = false } = props;
   const gt = useGT();
   const reach = useLinkedThreadReach(props.environmentId, [subagent]);
   const target = subagentThreadTarget(
@@ -206,6 +226,20 @@ function AgentRow(props: {
 
   const row = (
     <View className="py-3.5">
+      {depth >= 2 || isBoost ? (
+        <View className="mb-1 flex-row items-center gap-1.5">
+          {depth >= 2 ? (
+            <Text className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-t3-medium text-foreground-muted">
+              {`L${depth}`}
+            </Text>
+          ) : null}
+          {isBoost ? (
+            <Text className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-t3-medium text-primary-text">
+              {"/boost"}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <SubagentRow
         environmentId={props.environmentId}
         subagent={subagent}

@@ -160,6 +160,44 @@ it("reconnects with exponential backoff and resets it after a valid snapshot", a
   expect(rooms.onReconnect).toHaveBeenCalledTimes(3);
 });
 
+it("backs off and reconnects on transient HTTP 502/503 responses instead of terminating", async () => {
+  const recovered = stream();
+  fetchEvents
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(recovered.response);
+
+  const files = subscribe("file-transfer", EnvironmentId.make("transient-5xx"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchEvents).toHaveBeenCalledTimes(1);
+  expect(files.onReconnect).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(1_499);
+  expect(fetchEvents).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetchEvents).toHaveBeenCalledTimes(2);
+  expect(files.onReconnect).toHaveBeenCalledTimes(2);
+
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(fetchEvents).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetchEvents).toHaveBeenCalledTimes(3);
+
+  recovered.send(event("file-transfer", "snapshot", { version: 9 }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(files.onMessage).toHaveBeenCalledWith({ version: 9 }, "snapshot", true);
+});
+
+it("still terminates permanently on HTTP 401 without scheduling reconnects", async () => {
+  fetchEvents.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const files = subscribe("file-transfer", EnvironmentId.make("unauthorized-401"));
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(files.finished).resolves.toBe(401);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetchEvents).toHaveBeenCalledTimes(1);
+  expect(files.onReconnect).not.toHaveBeenCalled();
+});
+
 it("pauses hidden pages and reconnects to the current topics when visible", async () => {
   const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" });
   vi.stubGlobal("document", doc);

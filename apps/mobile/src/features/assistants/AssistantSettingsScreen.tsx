@@ -1,7 +1,12 @@
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { ReactNode } from "react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   isReasoningEffortDescriptor,
   localizeReasoningDescriptorLabel,
@@ -36,13 +41,13 @@ import {
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
-import { buildModelOptions } from "../../lib/modelOptions";
+import { buildModelOptions, formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -114,7 +119,7 @@ function AssistantSettingsForm(props: {
   const [delegate, setDelegate] = useState(assistantAllowsDelegation(props.profile));
   const [model, setModel] = useState(props.model);
   const [busy, setBusy] = useState(false);
-  const update = useAtomCommand(threadEnvironment.updateMetadata);
+  const update = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
   const permitted = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const providerChoices = [
     ...new Map(options.map((option) => [option.providerKey, option])).values(),
@@ -164,6 +169,15 @@ function AssistantSettingsForm(props: {
     setBusy(false);
     if (result._tag === "Success") {
       navigation.goBack();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      Alert.alert(
+        gt("Could not save settings"),
+        (failure instanceof Error ? errorDisplayMessage(failure, m) : null) ??
+          gt("Try again in a moment."),
+      );
     }
   }
   const field = (
@@ -180,6 +194,7 @@ function AssistantSettingsForm(props: {
         value={value}
         onChangeText={change}
         multiline={multiline}
+        textAlignVertical={multiline ? "top" : undefined}
         editable={permitted && !busy}
         maxLength={maxLength}
         className="text-base text-foreground"
@@ -246,29 +261,41 @@ function AssistantSettingsForm(props: {
                 <AssistantAvatarSvg preset={avatar} size={38} hideStatusDot />
               </Pressable>
             </Menu>
-            <View className="flex-1 gap-0.5">
-              <AppTextInput
-                accessibilityLabel={gt("Name")}
-                value={name}
-                onChangeText={setName}
-                maxLength={100}
-                editable={permitted && !busy}
-                className="font-t3-semibold text-base text-foreground"
-              />
-              <AppTextInput
-                accessibilityLabel={gt("Role")}
-                value={role}
-                onChangeText={setRole}
-                maxLength={100}
-                editable={permitted && !busy}
-                className="text-sm text-foreground-muted"
-              />
+            <View className="min-w-0 flex-1 gap-2.5">
+              <View className="gap-1">
+                <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Name")}</Text>
+                <AppTextInput
+                  accessibilityLabel={gt("Name")}
+                  placeholder={gt("Assistant name")}
+                  value={name}
+                  onChangeText={setName}
+                  maxLength={100}
+                  editable={permitted && !busy}
+                  className="min-h-11 rounded-xl px-3 py-2 font-t3-semibold text-base text-foreground"
+                />
+              </View>
+              <View className="gap-1">
+                <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Role")}</Text>
+                <AppTextInput
+                  accessibilityLabel={gt("Role")}
+                  placeholder={gt("Role or specialty")}
+                  value={role}
+                  onChangeText={setRole}
+                  maxLength={100}
+                  editable={permitted && !busy}
+                  className="min-h-11 rounded-xl px-3 py-2 text-sm text-foreground"
+                />
+              </View>
             </View>
           </View>
         </SettingsSection>
         <SettingsSection title={gt("Agent and model")} showDividers dividerInsetLeft={14}>
           {picker(
-            <ProviderIcon provider={provider?.driver ?? model.instanceId} size={16} />,
+            <ProviderIcon
+              provider={provider?.driver ?? model.instanceId}
+              iconUrl={provider?.iconUrl}
+              size={16}
+            />,
             gt("Agent"),
             models[0]?.providerLabel ?? model.instanceId,
             providerChoices.map((o) => ({ id: o.providerKey, title: o.providerLabel })),
@@ -284,7 +311,12 @@ function AssistantSettingsForm(props: {
               tintColorClassName="accent-icon-muted"
             />,
             gt("Model"),
-            models.find((o) => o.selection.model === model.model)?.label ?? model.model,
+            models.find((o) => o.selection.model === model.model)?.label ??
+              formatMobileModelDisplayName(
+                model.model,
+                provider?.models.find((candidate) => candidate.slug === model.model),
+              ) ??
+              model.model,
             models.map((o) => ({ id: o.key, title: o.label })),
             (id) => {
               const next = models.find((o) => o.key === id);
@@ -330,12 +362,14 @@ function AssistantSettingsForm(props: {
         <SettingsSection title={gt("Responsibilities")}>
           <AppTextInput
             accessibilityLabel={gt("Instructions")}
+            placeholder={gt("Describe what this assistant should focus on")}
             value={instructions}
             onChangeText={setInstructions}
             multiline
+            textAlignVertical="top"
             maxLength={4000}
             editable={permitted && !busy}
-            className="min-h-14 px-3.5 py-3 text-base text-foreground"
+            className="min-h-24 px-3.5 py-3 text-base text-foreground"
           />
         </SettingsSection>
         <SettingsSection
@@ -390,7 +424,12 @@ function AssistantSettingsForm(props: {
                     </Text>
                   ) : null}
                 </View>
-                <Text className="text-foreground-muted">›</Text>
+                <SymbolView
+                  name={materialEditor === kind ? "chevron.down" : "chevron.right"}
+                  size={12}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
               </Pressable>
             );
           })}

@@ -8,6 +8,7 @@ import {
   neutralizeQuotedTokens,
 } from "./continuationHistory";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   SKILL_MENTION_PATTERN,
   collectComposerInlineTokens,
@@ -76,6 +77,25 @@ describe("continuation history", () => {
     ] as unknown as OrchestrationV2ProjectedTurnItem[];
     expect(continuationMessages(rows, " Needle ").map((r) => r.item.id)).toEqual(["u", "a"]);
     expect(continuationMessages(rows, "").map((r) => r.item.id)).toEqual(["u", "a", "b"]);
+  });
+  it("hides attachment-only bootstrap user prompts from continuation history and search", () => {
+    const rows = [
+      {
+        position: 1,
+        item: { type: "user_message", text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, id: "u1" },
+      },
+      {
+        position: 2,
+        item: {
+          type: "user_message",
+          text: `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
+          id: "u2",
+        },
+      },
+      { position: 3, item: { type: "assistant_message", text: "Analyzed image", id: "a1" } },
+    ] as unknown as OrchestrationV2ProjectedTurnItem[];
+    expect(continuationMessages(rows, "").map((r) => r.item.id)).toEqual(["a1"]);
+    expect(continuationMessages(rows, "attached").map((r) => r.item.id)).toEqual([]);
   });
 });
 

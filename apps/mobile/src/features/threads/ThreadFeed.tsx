@@ -132,6 +132,7 @@ import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspace
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -148,6 +149,11 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { useStableCallback } from "../../lib/useStableCallback";
+import {
+  createStreamingMarkdownCache,
+  splitStreamingMarkdownWithCache,
+} from "./streamingMarkdownCache";
 import {
   Image,
   ScrollView,
@@ -400,7 +406,12 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly runLabels?: ReadonlyMap<
     RunId,
-    { label: string; provider: string; account: string | undefined }
+    {
+      label: string;
+      provider: string;
+      iconUrl?: string | undefined;
+      account: string | undefined;
+    }
   >;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -432,6 +443,7 @@ export interface ThreadFeedProps {
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
+  readonly topOverlayInset?: number;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly contentMaxWidth?: number;
@@ -1332,8 +1344,34 @@ function ArtifactTemplateCard(props: {
   );
 }
 
+const AssistantMarkdownTextBlock = memo(function AssistantMarkdownTextBlock(props: {
+  readonly markdown: string;
+  readonly citationPath: string;
+  readonly onCiteText?: ((text: string, path: string) => void) | undefined;
+  readonly textStyle: NativeMarkdownTextStyle;
+  readonly linkHandlers: MarkdownLinkHandlers;
+  readonly renderImage: MarkdownImageRenderer;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
+  readonly models: ReturnType<typeof useModelMentions>;
+}) {
+  return (
+    <SelectableMarkdownText
+      markdown={props.markdown}
+      skills={props.skills}
+      models={props.models}
+      textStyle={props.textStyle}
+      onCiteText={
+        props.onCiteText ? (text) => props.onCiteText?.(text, props.citationPath) : undefined
+      }
+      {...props.linkHandlers}
+      renderImage={props.renderImage}
+    />
+  );
+});
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -1374,46 +1412,55 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   const onImagePress = props.linkHandlers.onImagePress;
+  const handleImagePress = useStableCallback((href: string) => {
+    onImagePress?.(href, withGallery);
+  });
+  const handleLinkPress = useStableCallback((href: string) => {
+    props.linkHandlers.onLinkPress(href, props.reply);
+  });
+  const handleFileContextMenuAction = useStableCallback((href: string, actionId: string) => {
+    props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply);
+  });
+  const handleCiteText = useStableCallback((text: string, path: string) => {
+    if (!text.trim()) return;
+    if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      Dialog.alert(
+        gt("Quote is too long"),
+        gt("Select up to {max} characters to cite.", {
+          max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(formattingLocale),
+        }),
+      );
+      return;
+    }
+    const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text);
+    if (selectors.length === 0) {
+      Dialog.alert(
+        gt("Unable to locate quote"),
+        gt("Select more surrounding text to cite its source accurately."),
+      );
+      return;
+    }
+    if (selectors.length === 1) cite(selectors[0]!);
+    else setQuoteSelection({ markdown: liveMarkdown, selectors });
+  });
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
-    ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
-    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
-    onFileContextMenuAction: (href, actionId) =>
-      props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
-    linkCustomization: (href) =>
-      withChipIcon(props.linkHandlers.linkCustomization?.(href), threadIcons.get(href)),
+    ...(onImagePress ? { onImagePress: handleImagePress } : {}),
+    onLinkPress: handleLinkPress,
+    onFileContextMenuAction: handleFileContextMenuAction,
+    linkCustomization:
+      threadIcons.size === 0
+        ? props.linkHandlers.linkCustomization
+        : (href) =>
+            withChipIcon(props.linkHandlers.linkCustomization?.(href), threadIcons.get(href)),
   };
 
   return (
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
-        onCiteText={
-          props.onCiteAssistantText && props.citationSource
-            ? (text, path) => {
-                if (!text.trim()) return;
-                if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
-                  Dialog.alert(
-                    gt("Quote is too long"),
-                    gt("Select up to {max} characters to cite.", {
-                      max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(formattingLocale),
-                    }),
-                  );
-                  return;
-                }
-                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text);
-                if (selectors.length === 0) {
-                  Dialog.alert(
-                    gt("Unable to locate quote"),
-                    gt("Select more surrounding text to cite its source accurately."),
-                  );
-                  return;
-                }
-                if (selectors.length === 1) cite(selectors[0]!);
-                else setQuoteSelection({ markdown: liveMarkdown, selectors });
-              }
-            : undefined
-        }
+        streaming={props.streaming}
+        onCiteText={props.onCiteAssistantText && props.citationSource ? handleCiteText : undefined}
         markdownStyles={props.markdownStyles}
         linkHandlers={linkHandlers}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
@@ -1452,6 +1499,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
@@ -1464,6 +1512,7 @@ function AssistantMarkdownBlocks(props: {
   readonly models: ReturnType<typeof useModelMentions>;
 }) {
   const m = useMessages();
+  const [streamingCache] = useState(createStreamingMarkdownCache);
   const { blocks, definitions } = useMemo(() => {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
@@ -1507,26 +1556,63 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
+      const citationPath = `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`;
+      if (props.streaming) {
+        const split = splitStreamingMarkdownWithCache(
+          streamingCache,
+          `markdown:${offset}`,
+          segment.markdown,
+        );
+        if (split.stableChunks.length > 0) {
+          return (
+            <Fragment key={`streaming:${offset}`}>
+              {split.stableChunks.map((chunk) => (
+                <AssistantMarkdownTextBlock
+                  key={`streaming-chunk:${offset}:${chunk.id}`}
+                  markdown={renderCodexInlineDirectivesAsMarkdown(
+                    withReferenceDefinitions(chunk.markdown, definitions),
+                  )}
+                  citationPath={citationPath}
+                  onCiteText={props.onCiteText}
+                  textStyle={props.markdownStyles.nativeTextStyle}
+                  linkHandlers={props.linkHandlers}
+                  renderImage={props.renderImage}
+                  skills={props.skills}
+                  models={props.models}
+                />
+              ))}
+              {split.tail.trim().length > 0 ? (
+                <AssistantMarkdownTextBlock
+                  key={`streaming-tail:${offset}`}
+                  markdown={renderCodexInlineDirectivesAsMarkdown(
+                    withReferenceDefinitions(split.tail, definitions),
+                  )}
+                  citationPath={citationPath}
+                  onCiteText={props.onCiteText}
+                  textStyle={props.markdownStyles.nativeTextStyle}
+                  linkHandlers={props.linkHandlers}
+                  renderImage={props.renderImage}
+                  skills={props.skills}
+                  models={props.models}
+                />
+              ) : null}
+            </Fragment>
+          );
+        }
+      }
       return (
-        <SelectableMarkdownText
+        <AssistantMarkdownTextBlock
           key={`markdown:${offset}`}
           markdown={renderCodexInlineDirectivesAsMarkdown(
             withReferenceDefinitions(segment.markdown, definitions),
           )}
+          citationPath={citationPath}
+          onCiteText={props.onCiteText}
+          textStyle={props.markdownStyles.nativeTextStyle}
+          linkHandlers={props.linkHandlers}
+          renderImage={props.renderImage}
           skills={props.skills}
           models={props.models}
-          textStyle={props.markdownStyles.nativeTextStyle}
-          onCiteText={
-            props.onCiteText
-              ? (text) =>
-                  props.onCiteText?.(
-                    text,
-                    `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`,
-                  )
-              : undefined
-          }
-          {...props.linkHandlers}
-          renderImage={props.renderImage}
         />
       );
     });
@@ -2024,6 +2110,7 @@ function renderFeedEntry(
     readonly expandedWorkRows: Record<string, boolean>;
     readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+    readonly firstAssistantMessageIds: ReadonlySet<string>;
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
     readonly unsettledTurnId: RunId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
@@ -2730,13 +2817,17 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
-    const identity = message.runId ? props.runLabels?.get(message.runId) : null;
+    const identity =
+      message.runId && props.firstAssistantMessageIds.has(message.id)
+        ? props.runLabels?.get(message.runId)
+        : null;
     const assistantContent = (
       <>
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.assistantMarkdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
+              streaming={message.streaming}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
@@ -2769,7 +2860,7 @@ function renderFeedEntry(
       >
         {identity ? (
           <View className="mb-2 flex-row items-center gap-1.5">
-            <ProviderIcon provider={identity.provider} size={15} />
+            <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={15} />
             <Text numberOfLines={1} className="shrink text-sm text-foreground-secondary">
               {identity.label}
             </Text>
@@ -3316,9 +3407,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const bottomContentInset = props.contentBottomInset ?? 18;
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
+  const extraTopOverlayInset = Math.max(0, props.topOverlayInset ?? 0);
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  const topContentInset = (usesNativeAutomaticInsets ? 0 : columnTopInset) + extraTopOverlayInset;
+  const anchorTopInset =
+    (usesNativeAutomaticInsets ? barInset : columnTopInset) + extraTopOverlayInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -3839,6 +3932,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
   const listAppearanceData = {
     gt,
+    runLabels: props.runLabels,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -3897,7 +3991,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
+      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? anchorTopInset : 0) > 6,
     );
     handleMetricsChange();
   };
@@ -4023,6 +4117,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
+  const firstAssistantMessageIds = resolveFirstAssistantMessageIdsByRun(presentedFeed);
   const terminalAssistantMessageIds = (() => {
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
@@ -4339,6 +4434,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             expandedWorkRows,
             workRowSizing,
             workGroupScrollPositions,
+            firstAssistantMessageIds,
             terminalAssistantMessageIds,
             unsettledTurnId,
             compactionLabelsByEntryId,
@@ -4487,7 +4583,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
-                {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {topContentInset > 0 ? <View style={{ height: topContentInset }} /> : null}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}
@@ -4608,4 +4704,29 @@ function MessageImageGalleryScope(props: {
         ]
       : [];
   return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
+}
+
+/**
+ * Returns the first visible non-empty assistant message id per run so turns split by tool calls
+ * only render the model attribution header once above the turn's first assistant message.
+ */
+export function resolveFirstAssistantMessageIdsByRun(
+  entries: ReadonlyArray<ThreadFeedRow>,
+): ReadonlySet<string> {
+  const firstIdsByRun = new Map<RunId, string>();
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message.role !== "assistant" || !entry.message.runId) {
+      continue;
+    }
+    if (firstIdsByRun.has(entry.message.runId)) {
+      continue;
+    }
+    const text = resolveUserMessagePresentation(entry.message).text;
+    const attachments = entry.message.attachments ?? [];
+    if (text.trim().length === 0 && attachments.length === 0) {
+      continue;
+    }
+    firstIdsByRun.set(entry.message.runId, entry.message.id);
+  }
+  return new Set(firstIdsByRun.values());
 }

@@ -16,7 +16,8 @@ import {
   type SystemDiskMetrics,
   type SystemNetworkMetrics,
 } from "./systemMetricsTypes.ts";
-export const IDLE_RESET_THRESHOLD_MS = 15_000;
+// Summary-driven monitoring polls land roughly every 15s plus probe latency; keep deltas intact across them.
+export const IDLE_RESET_THRESHOLD_MS = 35_000;
 
 export const SYSTEM_METRICS_DISK_STAT_TIMEOUT_MS = 1_500;
 

@@ -1,14 +1,20 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../test/render";
+import { useProjects, useQuietThreadShells } from "../state/entities";
+import { makeThreadFixture } from "../test-fixtures";
+import type { Project } from "../types";
 import {
   SwarmBoardView,
   collectSwarmNativeTheme,
   type SwarmBoardSummaryData,
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
+
+vi.mock("../state/entities", { spy: true });
 
 const clipboardWrites = vi.hoisted(() => [] as string[]);
 
@@ -353,5 +359,97 @@ describe("SwarmBoardView native board", () => {
     expect(historyItems).toHaveLength(1);
     await historyItems[0]!.click();
     await expect.element(screen.getByText("Completed goal title")).toBeVisible();
+  });
+
+  it("displays owning project names in active and historical swarm lists", async () => {
+    using _fetchStub = stubNativeFetch(() => 200);
+    const envId = EnvironmentId.make("local");
+    const alphaProject: Project = {
+      id: ProjectId.make("proj-alpha"),
+      environmentId: envId,
+      title: "Alpha Core",
+      workspaceRoot: "/work/alpha",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const betaProject: Project = {
+      id: ProjectId.make("proj-beta"),
+      environmentId: envId,
+      title: "Beta Web",
+      workspaceRoot: "/work/beta",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      scripts: [],
+    };
+    using _restore = {
+      [Symbol.dispose]: () => {
+        vi.mocked(useProjects).mockReset();
+        vi.mocked(useQuietThreadShells).mockReset();
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: envId,
+        projectId: alphaProject.id,
+        id: ThreadId.make("conv-alpha-live"),
+        title: "Alpha swarm host",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        projectId: betaProject.id,
+        id: ThreadId.make("conv-beta-done"),
+        title: "Beta swarm host",
+      }),
+    ]);
+
+    const liveBoard = makeBoard({
+      environmentId: envId,
+      swarmId: "swarm-alpha",
+      conversationId: "conv-alpha-live",
+      status: "active",
+      title: "Alpha live swarm",
+      nativeAvailable: false,
+    });
+    const completedBoard = makeBoard({
+      environmentId: envId,
+      swarmId: "swarm-beta",
+      conversationId: "conv-beta-done",
+      status: "completed",
+      title: "Beta completed swarm",
+      nativeAvailable: false,
+      counts: {
+        totalMembers: 3,
+        activeMembers: 0,
+        runningMembers: 0,
+        waitingMembers: 0,
+        killedMembers: 3,
+        totalWorkers: 2,
+        activeWorkers: 0,
+        runningWorkers: 0,
+        messageCount: 6,
+        lastSeq: 6,
+      },
+    });
+
+    await using screen = await renderView(payloadOf(liveBoard, completedBoard));
+    const activeItem = screen.container.querySelector('[data-slot="swarm-active-item"]')!;
+    expect(activeItem.querySelector('[data-slot="swarm-item-project"]')?.textContent).toBe(
+      "Alpha Core",
+    );
+
+    const historyToggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="swarm-history-toggle"]',
+    )!;
+    await historyToggle.click();
+    const historyItem = screen.container.querySelector('[data-slot="swarm-history-item"]')!;
+    expect(historyItem.querySelector('[data-slot="swarm-item-project"]')?.textContent).toBe(
+      "Beta Web",
+    );
   });
 });

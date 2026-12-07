@@ -1240,6 +1240,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
             : {}),
           acceptDedupedBodies: true as const,
+          acceptTextDeltas: true as const,
         };
         attempt = input;
         return input;

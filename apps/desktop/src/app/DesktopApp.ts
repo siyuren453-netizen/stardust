@@ -517,6 +517,11 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
     ),
   );
   const afterFirstReveal = options.startHiddenToTray ? Effect.void : desktopWindow.awaitFirstReveal;
+  const deferredTasks: Array<Effect.Effect<void>> = [
+    snapShot.initialize,
+    refreshCli,
+    linuxUrlHandler.register,
+  ];
   if (!settings.localEnvironmentEnabled) {
     if (!(yield* Ref.get(state.quitting))) {
       if (!options.startHiddenToTray) {
@@ -541,10 +546,10 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
     }
     yield* ensureWindowsTray;
     yield* startAppActivation;
-    yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
+    deferredTasks.push((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
   }
 
-  for (const task of [snapShot.initialize, refreshCli, linuxUrlHandler.register]) {
+  for (const task of deferredTasks) {
     yield* Effect.forkScoped(afterFirstReveal.pipe(Effect.andThen(task)));
   }
 });
@@ -615,10 +620,6 @@ const startup = Effect.gen(function* () {
       backend: Option.getOrElse(selectedBackend, () => "unknown"),
     });
   }
-  // Sets canInstallUpdates, which the backend bootstrap payload reads.
-  yield* updates.configure;
-  yield* DesktopRemoteUpdates.listen;
-  yield* DesktopStartupRecovery.listen;
   const launchArgs = yield* HostProcess.Arguments;
   const wasOpenedAsHidden = readWasOpenedAsHidden();
   const hiddenLaunchRequested = shouldStartHiddenToTray({
@@ -637,6 +638,10 @@ const startup = Effect.gen(function* () {
   if (startHiddenToTray) {
     yield* logStartupInfo("starting hidden in Windows system tray");
   }
+  // Sets canInstallUpdates, which the backend bootstrap payload reads.
+  yield* updates.configure;
+  yield* DesktopRemoteUpdates.listen;
+  yield* DesktopStartupRecovery.listen;
   const backendStarted = yield* startLocalBackend(startHiddenToTray).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );

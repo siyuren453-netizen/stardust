@@ -284,12 +284,40 @@ describe("HeavyLoadQueueBanner gating and controllers", () => {
     await Promise.resolve();
     expect(updates).toEqual([
       { version: 1, nowMs: 20_000 },
-      { version: 2, nowMs: 27_500 },
+      { version: 2, nowMs: 20_000 + HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS * 5 },
     ]);
 
     poller.dispose();
     poller.start(connection);
     expect(poller.isRunning()).toBe(false);
     expect(requests).toHaveLength(3);
+  });
+
+  it("stops polling immediately on 401 unauthorized and notifies onAuthExpired", async () => {
+    vi.useFakeTimers();
+    const fetchStatus = vi.fn(async () => ({
+      ok: false as const,
+      status: 401,
+      error: "Unauthorized",
+    }));
+    const onAuthExpired = vi.fn();
+
+    const poller = createHeavyLoadQueuePoller({
+      fetchStatus,
+      onSnapshot: vi.fn(),
+      onAuthExpired,
+    });
+
+    poller.start(makeConnection("https://host.local"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    expect(poller.isRunning()).toBe(false);
+    expect(onAuthExpired).toHaveBeenCalledWith(401);
+
+    vi.advanceTimersByTime(HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS * 5);
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    poller.dispose();
   });
 });

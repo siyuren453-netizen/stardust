@@ -3,7 +3,7 @@ import "~/index.css";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
-import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdates";
+import { CommunityUpdatePreferences, CommunityUpdateSettings } from "./CommunityUpdateSettings";
 import { useCommunityUpdates } from "../../state/communityUpdates";
 
 const offered: DesktopUpdateState = {

@@ -134,6 +134,23 @@ export function WorkbenchInbox({
       for (const key of project.providerThreadKeys ?? []) result.set(key, project);
     return result;
   })();
+  const projectByScopedId = (() => {
+    const result = new Map<string, SidebarProjectSnapshot>();
+    for (const project of projects) {
+      result.set(`${project.environmentId}:${project.id}`, project);
+      for (const ref of project.memberProjectRefs ?? []) {
+        result.set(`${ref.environmentId}:${ref.projectId}`, project);
+      }
+    }
+    return result;
+  })();
+  const projectNameForThread = (thread: SidebarThreadSummary | null) => {
+    if (!thread) return null;
+    const project =
+      projectByThread.get(inboxThreadKey(thread)) ??
+      projectByScopedId.get(`${thread.environmentId}:${thread.projectId}`);
+    return project?.displayName?.trim() || project?.title?.trim() || null;
+  };
   const reasons = (() =>
     new Map(
       threads.map((thread) => [
@@ -464,17 +481,22 @@ export function WorkbenchInbox({
       label,
       timestamp: attentionTimestamp(thread),
       detail: label.detail,
+      projectName: projectNameForThread(thread),
     };
   });
-  const boardRows = boardAttention.map((task) => ({
-    key: `board:${task.folder}`,
-    thread: linkedBoardThread(task, threads),
-    boardTask: task,
-    reason: boardResumeReason(task),
-    label: { title: task.title },
-    timestamp: task.state_since ?? "",
-    detail: task.judge?.trim() || task.blocked?.trim() || task.next?.trim() || null,
-  }));
+  const boardRows = boardAttention.map((task) => {
+    const thread = linkedBoardThread(task, threads);
+    return {
+      key: `board:${task.folder}`,
+      thread,
+      boardTask: task,
+      reason: boardResumeReason(task),
+      label: { title: task.title },
+      timestamp: task.state_since ?? "",
+      detail: task.judge?.trim() || task.blocked?.trim() || task.next?.trim() || null,
+      projectName: projectNameForThread(thread),
+    };
+  });
   const allRows = [...threadRows, ...boardRows];
   const badgeRef = useInboxCountBounce(allRows.length);
   const page = attentionPage(allRows, showAllAttention);
@@ -490,6 +512,7 @@ export function WorkbenchInbox({
         row.label.title,
         row.timestamp,
         row.detail ?? "",
+        row.projectName ?? "",
         // Board progress renders from its steps; a stale snapshot would rewind them while leaving.
         row.boardTask ? JSON.stringify([row.boardTask.steps, row.boardTask.current_id]) : "",
       ].join("|"),
@@ -537,7 +560,7 @@ export function WorkbenchInbox({
                   className="relative space-y-px"
                 >
                   {displayedRows.map(
-                    ({ key, thread, boardTask, reason, label, detail, timestamp }) => {
+                    ({ key, thread, boardTask, reason, label, detail, timestamp, projectName }) => {
                       const failed = reason === "运行失败";
                       const isResult = reason === "有新结果";
                       const leaving = !allKeys.has(key);
@@ -599,6 +622,7 @@ export function WorkbenchInbox({
                                 board={boardTask}
                                 reason={reason}
                                 detail={detail}
+                                projectName={projectName}
                               />
                             ) : null}
                           </button>
@@ -681,6 +705,7 @@ export function WorkbenchInbox({
                 >
                   {shownDone.map((thread) => {
                     const ref = scopeThreadRef(thread.environmentId, thread.id);
+                    const projectName = projectNameForThread(thread);
                     return (
                       <li
                         key={inboxThreadKey(thread)}
@@ -702,6 +727,14 @@ export function WorkbenchInbox({
                               {sidebarRelativeTime(thread.settledAt ?? thread.updatedAt)}
                             </span>
                           </span>
+                          {projectName ? (
+                            <span
+                              data-inbox-done-project=""
+                              className="block truncate text-2xs text-sidebar-muted-foreground"
+                            >
+                              {stardustDisplayText(projectName)}
+                            </span>
+                          ) : null}
                         </button>
                         {/* Folding away: drop the menus, which would outlive the inert snapshot. */}
                         {doneSection.closing ? null : (

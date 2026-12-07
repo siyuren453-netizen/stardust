@@ -1,7 +1,7 @@
 html:root [data-v9-unified-model-btn][data-stardust-model-chip] {
-  --chip-rail: #5b4be0;
-  --chip-ink: #1d1d1f;
-  --chip-ink-text: white;
+  --chip-rail: var(--primary);
+  --chip-ink: var(--foreground);
+  --chip-ink-text: var(--card);
   height: 28px;
   min-height: 28px;
   padding-inline: 3px 9px;
@@ -11,9 +11,7 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip] {
   box-shadow: none;
 }
 html:root.dark [data-v9-unified-model-btn][data-stardust-model-chip] {
-  --chip-rail: #a89bff;
-  --chip-ink: #f2f1f7;
-  --chip-ink-text: #131219;
+  --chip-ink-text: var(--background);
 }
 html:root [data-v9-unified-model-btn][data-stardust-model-chip]:is(:hover, [data-popup-open]) {
   background: var(--apple-fill-hover, var(--accent));

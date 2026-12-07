@@ -9,7 +9,9 @@ import {
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -26,6 +28,7 @@ import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
+import * as DesktopSystemProxy from "./DesktopSystemProxy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -235,17 +238,72 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
-  it.effect("starts the Windows backend with cached shell values without awaiting discovery", () =>
+  it.effect.each(["win32", "darwin", "linux"] as const)(
+    "starts the %s backend with cached shell values without awaiting discovery",
+    (platform) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        yield* Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolvePrimary;
+          assert.isTrue(config.bootstrap.shellEnvironmentPrepared);
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration(true, true).pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(DesktopWslServerTree.layerTest()),
+              Layer.provideMerge(layerEnvironment(baseDir, { platform })),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("runs independent primary backend preparation steps concurrently", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped();
+      const shellStarted = yield* Deferred.make<void>();
+      const proxyStarted = yield* Deferred.make<void>();
+      const releaseSteps = yield* Deferred.make<void>();
+
+      const concurrentShellLayer = Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
+        installIntoProcess: Effect.succeed(false),
+        awaitDiscovery: Deferred.succeed(shellStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseSteps)),
+          Effect.as(true),
+        ),
+        awaitUserShellDiscovery: Effect.succeed(true),
+        awaitSettledDiscovery: Effect.void,
+        discoveryFinished: Effect.succeed(true),
+        updates: Stream.empty,
+      });
+      const concurrentProxyLayer = Layer.succeed(DesktopSystemProxy.DesktopSystemProxy, {
+        backendEnvPatch: Deferred.succeed(proxyStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseSteps)),
+          Effect.as({ HTTPS_PROXY: "http://127.0.0.1:7890" }),
+        ),
+      });
+
       yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const config = yield* configuration.resolvePrimary;
+        const fiber = yield* configuration.resolvePrimary.pipe(Effect.forkChild);
+        // Both steps must start before either is released, proving concurrent execution.
+        yield* Deferred.await(shellStarted);
+        yield* Deferred.await(proxyStarted);
+        yield* Deferred.succeed(releaseSteps, undefined);
+        const config = yield* Fiber.join(fiber);
         assert.isTrue(config.bootstrap.shellEnvironmentPrepared);
+        assert.equal(config.env.HTTPS_PROXY, "http://127.0.0.1:7890");
       }).pipe(
         Effect.provide(
-          layerBackendConfiguration(true, true).pipe(
+          DesktopBackendConfiguration.layer.pipe(
+            Layer.provide(concurrentShellLayer),
+            Layer.provide(concurrentProxyLayer),
+            Layer.provide(DesktopState.layer),
             Layer.provideMerge(layerServerExposure),
             Layer.provideMerge(DesktopAppSettings.layerTest()),
             Layer.provideMerge(DesktopWslEnvironment.layerTest()),

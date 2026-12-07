@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   restoreSubagentBodies,
+  restoreTextDelta,
   restoreTurnItemBodies,
   type DedupedBodySource,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
@@ -443,19 +444,25 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
-    case "message.updated":
-      return { ...base, messages: upsertEntity(base.messages, event.payload) };
+    case "message.updated": {
+      const previous = base.messages.findLast((message) => message.id === event.payload.id);
+      const payload = restoreTextDelta(event.payload, previous);
+      return { ...base, messages: upsertEntity(base.messages, payload) };
+    }
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
-      let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
       // Streamed updates land on the newest items, so search from the end.
       let itemIndex = projection.turnItems.length - 1;
-      while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== payload.id) {
+      while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== event.payload.id) {
         itemIndex -= 1;
       }
-      const deferredWork =
-        itemIndex === -1 ? undefined : projection.turnItems[itemIndex]?.deferredWork;
+      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
+      let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
+      if (payload.type === "reasoning" && previous?.type === "reasoning") {
+        payload = restoreTextDelta(payload, previous);
+      }
+      const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
       if (
         partialTimeline &&
@@ -471,7 +478,6 @@ export function applyOrchestrationV2ProjectionEvent(
       const next = { ...base, turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
-      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
       const visible =
         payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }

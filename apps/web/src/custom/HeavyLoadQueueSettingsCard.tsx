@@ -8,8 +8,9 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useLocale } from "gt-react";
 import { ArrowUpRightIcon, PlayIcon, ShieldCheckIcon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 
+import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -113,7 +114,8 @@ interface HeavyLoadQueueErrorState {
   readonly message: string | null;
 }
 
-function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null) {
+function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null, paused = false) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const scope = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentId =
@@ -124,6 +126,7 @@ function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null)
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const envKey = canRead && environmentId !== null ? String(environmentId) : null;
+  const activeSubscription = !keepAliveHidden && !paused;
 
   const [state, setState] = useState<HeavyLoadQueueSettingsState>({
     key: null,
@@ -138,7 +141,7 @@ function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to server SSE heavy-load queue snapshots and fetches persisted config for the active environment
   useEffect(() => {
-    if (envKey === null || environmentId === null) {
+    if (!activeSubscription || envKey === null || environmentId === null) {
       return;
     }
     const controller = new AbortController();
@@ -176,7 +179,7 @@ function useHeavyLoadQueueSettings(explicitEnvironmentId?: EnvironmentId | null)
       controller.abort();
       unsubscribe();
     };
-  }, [envKey, environmentId]);
+  }, [activeSubscription, envKey, environmentId]);
 
   const currentSnapshot =
     envKey !== null && state.key === envKey ? state.snapshot : EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT;
@@ -609,12 +612,14 @@ export function HeavyLoadQueueSettingsSection({
 
 export function HeavyLoadQueueMetricsCard({
   environmentId,
+  paused = false,
 }: {
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly paused?: boolean | undefined;
 } = {}) {
   const locale = useLocale();
   const copy = isChineseLocale(locale) ? COPY_ZH : COPY_EN;
-  const controller = useHeavyLoadQueueSettings(environmentId);
+  const controller = useHeavyLoadQueueSettings(environmentId, paused);
 
   return (
     <section

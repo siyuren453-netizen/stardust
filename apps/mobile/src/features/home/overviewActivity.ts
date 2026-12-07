@@ -1,7 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection, ServerProvider } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { msg } from "gt-react-native";
+
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export function overviewActivity(threads: readonly EnvironmentThreadShell[]) {
   const waiting: EnvironmentThreadShell[] = [];
@@ -15,9 +18,81 @@ export function overviewActivity(threads: readonly EnvironmentThreadShell[]) {
   return { waiting, running };
 }
 
+export interface OverviewThreadProviderVisual {
+  readonly provider: string | null;
+  readonly iconUrl?: string | null | undefined;
+}
+
+export function resolveOverviewThreadProviderVisual(
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "iconUrl">> | undefined,
+  thread: Pick<EnvironmentThreadShell, "providerInstanceId" | "modelSelection" | "runtime">,
+): OverviewThreadProviderVisual {
+  const primaryInstanceId =
+    thread.runtime?.providerInstanceId ??
+    thread.modelSelection?.instanceId ??
+    thread.providerInstanceId;
+  const matched =
+    providers?.find((candidate) => candidate.instanceId === primaryInstanceId) ??
+    providers?.find((candidate) => candidate.instanceId === thread.providerInstanceId);
+  if (matched) {
+    return { provider: matched.driver, iconUrl: matched.iconUrl };
+  }
+  const hints = [
+    thread.runtime?.providerName,
+    thread.modelSelection?.model,
+    String(primaryInstanceId ?? ""),
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ")
+    .toLowerCase();
+  if (hints.includes("claude")) return { provider: "claudeAgent" };
+  if (hints.includes("antigravity") || hints.includes("gemini")) {
+    return { provider: "antigravity" };
+  }
+  if (hints.includes("codex") || hints.includes("gpt") || hints.includes("openai")) {
+    return { provider: "codex" };
+  }
+  if (hints.includes("cursor")) return { provider: "cursor" };
+  if (hints.includes("grok")) return { provider: "grok" };
+  if (hints.includes("opencode")) return { provider: "opencode" };
+  if (hints.includes("kiro")) return { provider: "kiro" };
+  return { provider: null };
+}
+
+export type OverviewProjectLike = {
+  readonly title: string;
+  readonly isScratch?: boolean | null | undefined;
+};
+
+export function resolveOverviewProjectLabel(
+  project: OverviewProjectLike | null | undefined,
+  resolve: MessageResolver = m,
+): string {
+  if (!project || project.isScratch === true) {
+    return resolve(msg("No project"));
+  }
+  const trimmed = project.title.trim();
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "no project") {
+    return resolve(msg("No project"));
+  }
+  return trimmed;
+}
+
+export function formatOverviewLocationLabel(input: {
+  readonly project: OverviewProjectLike | null | undefined;
+  readonly environmentLabel?: string | null | undefined;
+  readonly hasMultipleEnvironments?: boolean | undefined;
+  readonly resolve?: MessageResolver | undefined;
+}): string {
+  const projectLabel = resolveOverviewProjectLabel(input.project, input.resolve ?? m);
+  const hostLabel = input.hasMultipleEnvironments ? input.environmentLabel?.trim() || null : null;
+  return hostLabel ? `${projectLabel} · ${hostLabel}` : projectLabel;
+}
+
 export interface AttentionRowSummary {
   readonly kind: "error" | "approval" | "user_input";
   readonly description: string | null;
+  readonly errorDetail: string | null;
   readonly canReviewInline: boolean;
   readonly timestamp: string;
 }
@@ -44,7 +119,8 @@ export function summarizeAttentionThread(
   if (failed) {
     return {
       kind: "error",
-      description: normalizePreviewText(thread.runtime?.lastError) ?? trimmedProject,
+      description: trimmedProject,
+      errorDetail: normalizePreviewText(thread.runtime?.lastError),
       canReviewInline: false,
       timestamp,
     };
@@ -54,6 +130,7 @@ export function summarizeAttentionThread(
     return {
       kind: "approval",
       description: trimmedProject ?? latestMessagePreview,
+      errorDetail: null,
       canReviewInline: true,
       timestamp,
     };
@@ -62,6 +139,7 @@ export function summarizeAttentionThread(
   return {
     kind: "user_input",
     description: trimmedProject ?? latestMessagePreview,
+    errorDetail: null,
     canReviewInline: false,
     timestamp,
   };

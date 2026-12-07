@@ -552,4 +552,68 @@ describe("live body deduper", () => {
     const first = reply(1, "a");
     expect([first, message(2, "a")].map(makeLiveBodyDeduper())[0]).toBe(first);
   });
+
+  it("ships monotonic streaming text as deltas when acceptTextDeltas is enabled", () => {
+    const reasoningId = TurnItemId.make("reasoning-live");
+    const reasoning = (sequence: number, text: string) =>
+      event(sequence, {
+        type: "turn-item.updated",
+        payload: {
+          ...base,
+          id: reasoningId,
+          status: "running",
+          type: "reasoning",
+          text,
+          streaming: true,
+        },
+      });
+    const dedupe = makeLiveBodyDeduper({ dedupeBodies: true, acceptTextDeltas: true });
+    const delivered = [
+      message(1, "Hello"),
+      reply(2, "Hello"),
+      message(3, "Hello world"),
+      reply(4, "Hello world"),
+      reasoning(5, "Step 1"),
+      reasoning(6, "Step 1\nStep 2"),
+      // Non-prefix rewrite falls back to shipping the full body.
+      message(7, "Replaced"),
+      // Out-of-order replay sequence never emits a delta or clobbers newer memory.
+      message(4, "Hello world"),
+      message(8, "Replaced!"),
+    ].map(dedupe);
+
+    expect(payloadOf(delivered[0]!)).toEqual(message(1, "Hello").event.payload);
+    expect(payloadOf(delivered[1]!)).toEqual({
+      ...reply(2, "Hello").event.payload,
+      text: "",
+      textOmitted: true,
+    });
+    expect(payloadOf(delivered[2]!)).toEqual({
+      ...message(3, "Hello world").event.payload,
+      text: " world",
+      textAppend: true,
+    });
+    expect(payloadOf(delivered[3]!)).toEqual({
+      ...reply(4, "Hello world").event.payload,
+      text: "",
+      textOmitted: true,
+    });
+    expect(payloadOf(delivered[4]!)).toEqual(reasoning(5, "Step 1").event.payload);
+    expect(payloadOf(delivered[5]!)).toEqual({
+      ...reasoning(6, "Step 1\nStep 2").event.payload,
+      text: "\nStep 2",
+      textAppend: true,
+    });
+    expect(payloadOf(delivered[6]!)).toEqual(message(7, "Replaced").event.payload);
+    expect(payloadOf(delivered[7]!)).toEqual(message(4, "Hello world").event.payload);
+    expect(payloadOf(delivered[8]!)).toEqual({
+      ...message(8, "Replaced!").event.payload,
+      text: "!",
+      textAppend: true,
+    });
+
+    // Legacy subscribers without acceptTextDeltas still receive full message text.
+    const legacy = [message(1, "Hello"), message(2, "Hello world")].map(makeLiveBodyDeduper());
+    expect(payloadOf(legacy[1]!)).toEqual(message(2, "Hello world").event.payload);
+  });
 });

@@ -63,11 +63,14 @@ describe("panoramic board", () => {
       settledOverride: "settled",
     });
 
-    expect(classifyBoardStatus(approval)).toEqual({ status: "needs_you", label: "待审批" });
-    expect(classifyBoardStatus(plan)).toEqual({ status: "needs_you", label: "方案待确认" });
-    expect(classifyBoardStatus(running)).toEqual({ status: "running", label: "运行中" });
-    expect(classifyBoardStatus(error)).toEqual({ status: "error", label: "运行失败" });
-    expect(classifyBoardStatus(settled)).toEqual({ status: "done", label: "已完结" });
+    expect(classifyBoardStatus(approval)).toEqual({
+      status: "needs_you",
+      label: "Needs approval",
+    });
+    expect(classifyBoardStatus(plan)).toEqual({ status: "needs_you", label: "Plan ready" });
+    expect(classifyBoardStatus(running)).toEqual({ status: "running", label: "Running" });
+    expect(classifyBoardStatus(error)).toEqual({ status: "error", label: "Failed" });
+    expect(classifyBoardStatus(settled)).toEqual({ status: "done", label: "Settled" });
     expect(boardStatus(approval)).toBe("needs_you");
 
     const needsYouView = buildPanoramicBoard({
@@ -167,28 +170,28 @@ describe("panoramic board", () => {
     expect(
       summarizeBoardError("Failed to open antigravity provider session: spawn antigravity ENOENT"),
     ).toEqual({
-      summary: "引擎会话启动失败，请重试或切换模型",
+      summary: "Failed to start provider session. Retry or switch models.",
       detail: "Failed to open antigravity provider session: spawn antigravity ENOENT",
       matched: true,
     });
 
     expect(summarizeBoardError("Request timed out after 30000ms")).toMatchObject({
-      summary: "请求响应超时，请稍后重试",
+      summary: "Request timed out. Try again later.",
       matched: true,
     });
 
     expect(summarizeBoardError("fetch failed: ECONNREFUSED 127.0.0.1:3773")).toMatchObject({
-      summary: "网络连接异常，请检查主机或网络",
+      summary: "Network error. Check your host or connection.",
       matched: true,
     });
 
     expect(summarizeBoardError("HTTP 401 Unauthorized: token expired")).toMatchObject({
-      summary: "登录或授权已失效，请重新验证",
+      summary: "Sign-in or authorization expired. Re-authenticate to continue.",
       matched: true,
     });
 
     expect(summarizeBoardError("429 Too Many Requests: rate limit exceeded")).toMatchObject({
-      summary: "额度或请求频率受限，请稍后重试",
+      summary: "Quota or rate limit reached. Try again later.",
       matched: true,
     });
 
@@ -295,8 +298,8 @@ describe("panoramic board", () => {
       title: "临时备忘",
     });
 
-    expect(projectDisplayName("No project")).toBe("无项目");
-    expect(projectDisplayName("Scratch", true)).toBe("无项目");
+    expect(projectDisplayName("No project")).toBe("No project");
+    expect(projectDisplayName("Scratch", true)).toBe("No project");
     expect(projectDisplayName("  微光客户端  ")).toBe("微光客户端");
 
     const full = buildPanoramicBoard({
@@ -313,7 +316,7 @@ describe("panoramic board", () => {
       },
       {
         projectKey: BOARD_NO_PROJECT_KEY,
-        name: "无项目",
+        name: "No project",
         count: 2,
       },
     ]);
@@ -326,7 +329,8 @@ describe("panoramic board", () => {
       projectKey: BOARD_NO_PROJECT_KEY,
     });
     expect(onlyNoProject.counts.total).toBe(2);
-    expect(onlyNoProject.items.every((item) => item.projectName === "无项目")).toBe(true);
+    expect(onlyNoProject.items.every((item) => item.isScratchProject)).toBe(true);
+    expect(onlyNoProject.items.every((item) => item.projectName === "No project")).toBe(true);
 
     const byProject = buildPanoramicBoard({
       threads: [appThread, scratchThread, noProjectThread],
@@ -464,25 +468,25 @@ describe("panoramic board", () => {
     const now = Date.parse("2026-11-29T12:00:00Z");
     expect(boardShortModelName("openai/gpt-5.4")).toBe("gpt-5.4");
     expect(boardShortModelName("  ")).toBeNull();
-    expect(formatBoardRelativeTime("2026-11-29T11:59:40Z", now)).toBe("刚刚");
-    expect(formatBoardRelativeTime("2026-11-29T11:45:00Z", now)).toBe("15 分钟前");
-    expect(formatBoardRelativeTime("2026-11-29T09:00:00Z", now)).toBe("3 小时前");
-    expect(formatBoardRelativeTime("2026-11-26T12:00:00Z", now)).toBe("3 天前");
+    expect(formatBoardRelativeTime("2026-11-29T11:59:40Z", now)).toBe("Just now");
+    expect(formatBoardRelativeTime("2026-11-29T11:45:00Z", now)).toBe("15m ago");
+    expect(formatBoardRelativeTime("2026-11-29T09:00:00Z", now)).toBe("3h ago");
+    expect(formatBoardRelativeTime("2026-11-26T12:00:00Z", now)).toBe("3d ago");
     expect(formatBoardRelativeTime("2026-10-05T12:00:00Z", now)).toBe("10-05");
   });
 
   it("parses and sorts native swarm boards and fetches snapshot with auth headers", async () => {
     expect(classifySwarmMemberState({ phase: "RUNNING" })).toEqual({
       state: "running",
-      label: "运行中",
+      label: "Running",
     });
     expect(classifySwarmMemberState({ phase: "WAITING" })).toEqual({
       state: "waiting",
-      label: "待命中",
+      label: "Waiting",
     });
     expect(classifySwarmMemberState({ phase: "RUNNING", killed: true })).toEqual({
       state: "killed",
-      label: "已结束",
+      label: "Ended",
     });
 
     const parsed = parseSwarmBoardsResponse(
@@ -546,7 +550,7 @@ describe("panoramic board", () => {
     expect(parsed[0]?.members.map((member) => member.name)).toEqual(["board-dev", "verifier"]);
     expect(parsed[0]?.members[0]?.model).toBe("Gemini Neon");
     expect(parsed[0]?.latestMessage?.text).toBe("看板逻辑已完成");
-    expect(formatSwarmMemberSummary(parsed[0]!)).toBe("运行中 1 · 待命 1");
+    expect(formatSwarmMemberSummary(parsed[0]!)).toBe("1 running · 1 waiting");
 
     let seenUrl = "";
     let seenAuth = "";
@@ -683,9 +687,11 @@ describe("panoramic board", () => {
     expect(zombie?.activeMembers).toBe(0);
     expect(zombie?.runningMembers).toBe(0);
     expect(zombie?.killedMembers).toBe(3);
-    expect(formatSwarmMemberSummary(zombie!)).toBe("已结束 3");
+    expect(formatSwarmMemberSummary(zombie!)).toBe("3 ended");
 
-    expect(formatSwarmMemberSummary(partitioned.active[0]!)).toBe("运行中 1 · 待命 1 · 已结束 1");
+    expect(formatSwarmMemberSummary(partitioned.active[0]!)).toBe(
+      "1 running · 1 waiting · 1 ended",
+    );
   });
 
   it("traverses multi-level delegation trees in strict DFS pre-order with depth and parentShortTitle", () => {

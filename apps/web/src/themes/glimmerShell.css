@@ -1,3 +1,18 @@
+:root {
+  --glimmer-mark-top: color-mix(in oklab, var(--primary) 76%, white);
+  --glimmer-mark-mid: var(--primary);
+  --glimmer-mark-bottom: color-mix(in oklab, var(--primary) 78%, black);
+  --glimmer-mark-bg-top: color-mix(in oklab, var(--primary) 82%, white);
+  --glimmer-mark-bg-mid: var(--primary);
+  --glimmer-mark-bg-bottom: color-mix(in oklab, var(--primary) 78%, black);
+  --glimmer-mark-core: var(--primary-foreground);
+  --glimmer-mark-halo: color-mix(in oklab, var(--primary-foreground) 92%, var(--primary));
+  --glimmer-mark-rim: color-mix(in oklab, var(--primary-foreground) 78%, var(--primary));
+  --glimmer-mark-star: color-mix(in oklab, var(--primary-foreground) 86%, var(--primary));
+  --glimmer-mark-highlight: var(--primary-foreground);
+  --glimmer-mark-shade: color-mix(in oklab, var(--primary-foreground) 48%, var(--primary));
+}
+
 html:root[data-theme-id="stardust"]:not(.dark) {
   --glimmer-ok: #167c42;
 }
@@ -117,8 +132,12 @@ html:root:is(
   height: 24px;
   padding: 5px;
   border-radius: 7px;
-  color: white;
-  background: linear-gradient(160deg, #4b93ff, #1d66e5);
+  color: var(--primary-foreground);
+  background: linear-gradient(
+    160deg,
+    color-mix(in oklab, var(--primary) 84%, white),
+    color-mix(in oklab, var(--primary) 86%, black)
+  );
 }
 .shell-brand > [data-slot="sidebar-header-collapse"] {
   margin-inline-start: auto;
@@ -464,7 +483,7 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   flex: none;
   display: grid;
   place-items: center;
-  color: var(--folder-ink, #4c8dff);
+  color: var(--folder-ink, color-mix(in oklab, var(--primary) 82%, var(--foreground)));
 }
 .shell-folder-mark[data-color="1"] {
   --folder-ink: #2bb3a3;

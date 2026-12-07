@@ -1011,9 +1011,29 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
   "!**/*.map",
   "!**/*.pdb",
+  "!**/*.d.ts",
+  "!**/*.d.mts",
   "!**/*.d.cts",
   "!patches",
   "!patches/**/*",
+  "!apps/desktop/resources/resource-monitor",
+  "!apps/desktop/resources/resource-monitor/**/*",
+  "!apps/desktop/prod-resources/resource-monitor",
+  "!apps/desktop/prod-resources/resource-monitor/**/*",
+  "!apps/desktop/prod-resources/third-party-licenses.json",
+  "!apps/desktop/prod-resources/LICENSE",
+  "!apps/desktop/prod-resources/NOTICE",
+  "!apps/desktop/prod-resources/stardust-build.json",
+  "!apps/desktop/resources/dmg",
+  "!apps/desktop/resources/dmg/**/*",
+  "!apps/desktop/prod-resources/dmg",
+  "!apps/desktop/prod-resources/dmg/**/*",
+  "!apps/desktop/resources/linux",
+  "!apps/desktop/resources/linux/**/*",
+  "!apps/desktop/prod-resources/linux",
+  "!apps/desktop/prod-resources/linux/**/*",
+  "!apps/desktop/resources/installer.nsh",
+  "!apps/desktop/prod-resources/installer.nsh",
   "!apps/desktop/resources/browser-secret",
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
@@ -1027,6 +1047,51 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
+// Windows desktop main uses DPAPI, Windows Hello, and staged passkey binaries beside index.js.
+export const WINDOWS_FILE_EXCLUSIONS = [
+  "!apps/desktop/resources/icon.ico",
+  "!**/node_modules/@napi-rs/keyring",
+  "!**/node_modules/@napi-rs/keyring/**/*",
+  "!**/node_modules/@napi-rs/keyring-*",
+  "!**/node_modules/@napi-rs/keyring-*/**/*",
+  "!**/node_modules/electron-webauthn",
+  "!**/node_modules/electron-webauthn/**/*",
+  "!**/node_modules/@electron-webauthn",
+  "!**/node_modules/@electron-webauthn/**/*",
+  "!**/node_modules/@clerk/electron-passkeys-*",
+  "!**/node_modules/@clerk/electron-passkeys-*/**/*",
+  "!**/node_modules/@yuuang/ffi-rs-darwin-*",
+  "!**/node_modules/@yuuang/ffi-rs-darwin-*/**/*",
+  "!**/node_modules/@yuuang/ffi-rs-linux-*",
+  "!**/node_modules/@yuuang/ffi-rs-linux-*/**/*",
+  "!**/node_modules/**/prebuilds/darwin-*",
+  "!**/node_modules/**/prebuilds/darwin-*/**/*",
+  "!**/node_modules/**/prebuilds/linux-*",
+  "!**/node_modules/**/prebuilds/linux-*/**/*",
+  "!**/*.so",
+  "!**/*.so.*",
+  "!**/*.dylib",
+  "!**/node_modules/**/test/**/*",
+  "!**/node_modules/**/tests/**/*",
+  "!**/node_modules/**/__tests__/**/*",
+  "!**/node_modules/**/{README,CHANGELOG,HISTORY,CONTRIBUTING}.md",
+] as const;
+
+export function resolveWindowsFileExclusions(arch?: typeof BuildArch.Type) {
+  if (arch === undefined || arch === "universal") {
+    return [...WINDOWS_FILE_EXCLUSIONS];
+  }
+  const unusedArches = ["x64", "arm64", "ia32"].filter((candidate) => candidate !== arch);
+  return [
+    ...WINDOWS_FILE_EXCLUSIONS,
+    ...unusedArches.flatMap((unused) => [
+      `!**/node_modules/@yuuang/ffi-rs-win32-${unused}-*`,
+      `!**/node_modules/@yuuang/ffi-rs-win32-${unused}-*/**/*`,
+      `!**/node_modules/**/prebuilds/win32-${unused}`,
+      `!**/node_modules/**/prebuilds/win32-${unused}/**/*`,
+    ]),
+  ];
+}
 // Windows terminal helpers cannot run on macOS and slow signing and notarization.
 export const MAC_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
@@ -1051,40 +1116,93 @@ export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
 // Large ASAR sidecars avoid NSIS extracting thousands of loose files during installs and updates.
 export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
-export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
-  "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
-export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
-  "**/*.dll",
-  "**/*.exe",
-  "**/*.so",
-  "**/*.so.*",
-  "**/*.dylib",
-] as const;
+export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB = "{**/*.node,**/*.dll,**/*.exe}";
+export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = ["**/*.dll", "**/*.exe"] as const;
 // Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/@cursor/sdk-*",
   "**/node_modules/@cursor/sdk-*/**",
+  // Cursor server provider loads CJS via createRequire; bundled (Bun) and ESM copies are unused.
+  "**/node_modules/@cursor/sdk/dist/bundled",
+  "**/node_modules/@cursor/sdk/dist/bundled/**",
+  "**/node_modules/@cursor/sdk/dist/esm",
+  "**/node_modules/@cursor/sdk/dist/esm/**",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+  "**/node_modules/@napi-rs/keyring",
+  "**/node_modules/@napi-rs/keyring/**",
+  "**/node_modules/@napi-rs/keyring-*",
+  "**/node_modules/@napi-rs/keyring-*/**",
+  "**/node_modules/@yuuang/ffi-rs-darwin-*",
+  "**/node_modules/@yuuang/ffi-rs-darwin-*/**",
+  "**/node_modules/@yuuang/ffi-rs-linux-*",
+  "**/node_modules/@yuuang/ffi-rs-linux-*/**",
+  "**/node_modules/**/prebuilds/darwin-*",
+  "**/node_modules/**/prebuilds/darwin-*/**",
+  "**/node_modules/**/prebuilds/linux-*",
+  "**/node_modules/**/prebuilds/linux-*/**",
+  // node-pty loads conpty.dll/OpenConsole.exe beside conpty.node; third_party and C++ sources are unused at runtime.
+  "**/node_modules/node-pty/third_party/conpty",
+  "**/node_modules/node-pty/third_party/conpty/**",
+  "**/node_modules/node-pty/src",
+  "**/node_modules/node-pty/src/**",
+  // Playwright UI/trace viewer Vite assets and CLI shims are unused by headless server automation.
+  "**/node_modules/playwright-core/lib/vite",
+  "**/node_modules/playwright-core/lib/vite/**",
+  "**/node_modules/playwright-core/bin",
+  "**/node_modules/playwright-core/bin/**",
+  // Build-only TypeScript/C++ sources and package docs; keep runtime JS entrypoints and native binaries.
+  "**/node_modules/zod/src",
+  "**/node_modules/zod/src/**",
+  "**/node_modules/undici/docs",
+  "**/node_modules/undici/docs/**",
+  "**/node_modules/undici/types",
+  "**/node_modules/undici/types/**",
+  "**/node_modules/koffi/lib",
+  "**/node_modules/koffi/lib/**",
+  "**/node_modules/koffi/vendor",
+  "**/node_modules/koffi/vendor/**",
+  "**/node_modules/koffi/doc",
+  "**/node_modules/koffi/doc/**",
+  "**/node_modules/koffi/src/koffi/src",
+  "**/node_modules/koffi/src/koffi/src/**",
+  "**/node_modules/node-addon-api",
+  "**/node_modules/node-addon-api/**",
+  "**/node_modules/@statsig/js-client/src",
+  "**/node_modules/@statsig/js-client/src/**",
+  "**/node_modules/**/{README,CHANGELOG,HISTORY,CONTRIBUTING}.md",
+  "**/node_modules/**/test",
+  "**/node_modules/**/test/**",
+  "**/node_modules/**/tests",
+  "**/node_modules/**/tests/**",
+  "**/node_modules/**/__tests__",
+  "**/node_modules/**/__tests__/**",
   "**/node_modules/.bin",
   "**/node_modules/.bin/**",
   "patches",
   "patches/**",
   "**/*.map",
   "**/*.pdb",
+  "**/*.d.ts",
+  "**/*.d.mts",
+  "**/*.d.cts",
+  "**/*.so",
+  "**/*.so.*",
+  "**/*.dylib",
 ] as const;
 
 export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
-  const unusedPrebuilds = ["x64", "arm64", "ia32"]
-    .filter((candidate) => candidate !== arch)
-    .map((candidate) => `**/node_modules/node-pty/prebuilds/win32-${candidate}`);
-  const unusedConpty = ["x64", "arm64", "ia32", "x86"]
-    .filter((candidate) => candidate !== arch)
-    .map((candidate) => `**/node_modules/node-pty/third_party/conpty/*/win10-${candidate}`);
+  const unusedArches = ["x64", "arm64", "ia32"].filter((candidate) => candidate !== arch);
+  const unusedPrebuilds = unusedArches.map(
+    (candidate) => `**/node_modules/node-pty/prebuilds/win32-${candidate}`,
+  );
+  const unusedFfiRs = unusedArches.map(
+    (candidate) => `**/node_modules/@yuuang/ffi-rs-win32-${candidate}-*`,
+  );
 
   return [
     ...WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
-    ...[...unusedPrebuilds, ...unusedConpty].flatMap((directory) => [directory, `${directory}/**`]),
+    ...[...unusedPrebuilds, ...unusedFfiRs].flatMap((directory) => [directory, `${directory}/**`]),
   ];
 }
 
@@ -2807,13 +2925,14 @@ export const validateBundledClientFreshness = Effect.fn(
 export function resolveDesktopRuntimeDependencies(
   dependencies: Record<string, string> | undefined,
   catalog: Record<string, string>,
+  platform?: typeof BuildPlatform.Type,
 ): Record<string, string> {
   if (!dependencies || Object.keys(dependencies).length === 0) {
     return {};
   }
 
   return resolveCatalogDependencies(
-    selectDesktopRuntimeExternalDependencies(dependencies),
+    selectDesktopRuntimeExternalDependencies(dependencies, platform),
     catalog,
     "apps/desktop",
   );
@@ -2913,6 +3032,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const productNameOverride = Option.getOrUndefined(
+    yield* Config.String("T3CODE_DESKTOP_PRODUCT_NAME").pipe(Config.option),
+  )?.trim();
+  const resolvedProductName =
+    platform === "win"
+      ? STARDUST_WINDOWS_BRAND.displayName
+      : productNameOverride || resolveDesktopProductName(version);
   const buildConfig: Record<string, unknown> = {
     // Keep Windows within the NSIS loose-file budget. It can compile the cache at runtime.
     ...(platform === "win"
@@ -2924,8 +3050,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           ),
         }),
     appId: DESKTOP_APP_ID,
-    productName:
-      platform === "win" ? STARDUST_WINDOWS_BRAND.displayName : resolveDesktopProductName(version),
+    productName: resolvedProductName,
     artifactName:
       platform === "win"
         ? "Stardust-v${version}-Windows-${arch}-Setup.${ext}"
@@ -2945,7 +3070,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ? resolveMacFileExclusions(arch)
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
-          : []),
+          : platform === "win"
+            ? resolveWindowsFileExclusions(arch)
+            : []),
     ],
     directories: {
       buildResources: "apps/desktop/resources",
@@ -3051,7 +3178,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version)} ${version} Installer`,
+      title: `${resolvedProductName} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
@@ -3125,6 +3252,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 
   if (platform === "win") {
     buildConfig.npmRebuild = false;
+    if (target !== "dir") {
+      buildConfig.compression = "maximum";
+    }
     buildConfig.nsis = {
       oneClick: true,
       perMachine: false,
@@ -3246,6 +3376,32 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
     }
     unpackGlobs.push(`**/${posixPath}`);
   }
+  const ignoreGlobs = resolveWindowsServerAsarIgnoreGlobs(input.arch);
+  const prebuildConptyAddon = path.join(
+    input.sourceDir,
+    "node_modules",
+    "node-pty",
+    "prebuilds",
+    `win32-${input.arch}`,
+    "conpty.node",
+  );
+  const releaseConptyAddon = path.join(
+    input.sourceDir,
+    "node_modules",
+    "node-pty",
+    "build",
+    "Release",
+    "conpty.node",
+  );
+  if (
+    (yield* fs.exists(prebuildConptyAddon).pipe(Effect.orElseSucceed(() => false))) &&
+    !(yield* fs.exists(releaseConptyAddon).pipe(Effect.orElseSucceed(() => false)))
+  ) {
+    ignoreGlobs.push(
+      "**/node_modules/node-pty/build/Release/conpty",
+      "**/node_modules/node-pty/build/Release/conpty/**",
+    );
+  }
   yield* Effect.tryPromise({
     try: () =>
       createPackageWithOptions(input.sourceDir, input.asarPath, {
@@ -3254,7 +3410,7 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
         // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
         globOptions: {
           cwd: input.sourceDir,
-          ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
+          ignore: ignoreGlobs,
         },
       }),
     catch: (cause) => new WindowsServerSidecarPackError({ asarPath: input.asarPath, cause }),
@@ -3913,7 +4069,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     resolvedServerDependencies,
   );
   const resolvedDesktopRuntimeDependencies = yield* Effect.try({
-    try: () => resolveDesktopRuntimeDependencies(desktopPackageJson.dependencies, workspaceCatalog),
+    try: () =>
+      resolveDesktopRuntimeDependencies(
+        desktopPackageJson.dependencies,
+        workspaceCatalog,
+        options.platform,
+      ),
     catch: (cause) =>
       new DesktopBuildDependencyResolutionError({
         kind: "desktop-runtime",
@@ -4255,7 +4416,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.remove(path.join(stageAppDir, "patches"), { recursive: true, force: true });
   }
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
-  yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
+  if (options.platform !== "win") {
+    yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
+  }
 
   if (options.platform === "win" && windowsServerAsarPath) {
     yield* report(70, "打包服务端");

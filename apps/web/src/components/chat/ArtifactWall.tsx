@@ -1,5 +1,7 @@
 import { uiText } from "../../i18n";
 import { useTheme } from "~/hooks/useTheme";
+import { platformProfile } from "~/lib/PlatformProfile";
+import { useMessages } from "gt-react";
 import type { EnvironmentId, ThreadId, WallArtifact } from "@t3tools/contracts";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animateWorkbenchOnce, workbenchEase } from "~/lib/workbenchMotion";
@@ -30,12 +32,17 @@ import {
 import { artifactFileUrl, fileFromArtifact } from "../../lib/artifactWallClient";
 import { useWallArtifacts } from "../../useWallArtifacts";
 import { artifactsSince } from "../../artifactShelf";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { shellEnvironment } from "../../state/shell";
 import { Button } from "../ui/button";
-import { cn } from "~/lib/utils";
+import { cn, getLocalFileManagerName } from "~/lib/utils";
+import {
+  revealInFileExplorerLabel,
+  revealInFileExplorerLabelForKind,
+  revealInFileExplorerLabelForOs,
+} from "../preview/fileExplorerLabel";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -60,6 +67,29 @@ export const ArtifactWall = memo(function ArtifactWall({
   onCount?: (count: number) => void;
 }) {
   const appearance = useTheme();
+  const messages = useMessages();
+  const serverConfig = useServerConfigs().get(environmentId);
+  const targetPlatform =
+    serverConfig?.environment.platform?.os === "darwin"
+      ? "Mac"
+      : serverConfig?.environment.platform?.os === "windows"
+        ? "Win"
+        : serverConfig?.shellRevealInFileManagerKind === "finder"
+          ? "Mac"
+          : serverConfig?.shellRevealInFileManagerKind === "file-explorer"
+            ? "Win"
+            : serverConfig?.shellRevealInFileManagerKind === "files" ||
+                serverConfig?.environment.platform?.os === "linux"
+              ? "Linux"
+              : platformProfile.platform;
+  const fileManagerName = uiText(getLocalFileManagerName(targetPlatform, messages));
+  const revealActionLabel = uiText(
+    serverConfig?.environment.platform?.os
+      ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, messages)
+      : serverConfig?.shellRevealInFileManagerKind
+        ? revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, messages)
+        : revealInFileExplorerLabel(platformProfile.platform, messages),
+  );
   const apple =
     (appearance.themeHalves?.[appearance.resolvedTheme] ?? appearance.theme) === "apple";
   const [scope, setScope] = useState<"thread" | "project">("thread");
@@ -280,7 +310,10 @@ export const ArtifactWall = memo(function ArtifactWall({
       environmentId,
       input: { cwd: a.path, editor: "file-manager", reveal: true },
     });
-    if (result._tag === "Failure") setActionError(uiText("Couldn’t show the file in Finder"));
+    if (result._tag === "Failure")
+      setActionError(
+        uiText("Couldn’t show the file in {fileManager}", { fileManager: fileManagerName }),
+      );
   };
   const attach = async (a: WallArtifact) => {
     setBusy(true);
@@ -537,28 +570,29 @@ export const ArtifactWall = memo(function ArtifactWall({
                 })}
               </div>
             ) : null}
-            <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               <button
                 type="button"
                 disabled={busy}
                 aria-label={uiText("Attach {name} to the composer", { name: featured.name })}
                 onClick={() => void attach(featured)}
                 data-artifact-attach
-                className="inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-foreground px-2 text-xs font-medium text-background outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+                className="inline-flex h-8 min-w-fit max-w-full flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-foreground px-2.5 text-xs font-medium text-background outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
               >
-                <PlusIcon aria-hidden className="hidden size-3.5 shrink-0 @2xs:block" />
-                <span className="truncate">
-                  {busy ? uiText("Attaching…") : uiText("Attach to composer")}
-                </span>
+                <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">{busy ? uiText("Attaching…") : uiText("Attach")}</span>
               </button>
               <button
                 type="button"
-                aria-label={uiText("Show {name} in Finder", { name: featured.name })}
+                aria-label={uiText("Show {name} in {fileManager}", {
+                  name: featured.name,
+                  fileManager: fileManagerName,
+                })}
                 onClick={() => void reveal(featured)}
-                className="inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-muted px-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex h-8 min-w-fit max-w-full flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-muted px-2.5 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                <FolderOpenIcon aria-hidden className="hidden size-3.5 shrink-0 @2xs:block" />
-                <span className="truncate">{uiText("Show in Finder")}</span>
+                <FolderOpenIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">{revealActionLabel}</span>
               </button>
             </div>
             <Tooltip>
@@ -765,9 +799,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                           <MenuItem onClick={() => void attach(a)}>
                             {uiText("Attach to composer")}
                           </MenuItem>
-                          <MenuItem onClick={() => void reveal(a)}>
-                            {uiText("Show in Finder")}
-                          </MenuItem>
+                          <MenuItem onClick={() => void reveal(a)}>{revealActionLabel}</MenuItem>
                           <MenuItem onClick={() => void copyPath(a)}>
                             {uiText("Copy path")}
                           </MenuItem>
@@ -1093,7 +1125,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                 ) : null}
                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
                   <Button size="sm" variant="outline" onClick={() => void reveal(selected)}>
-                    {uiText("Show in Finder")}
+                    {revealActionLabel}
                   </Button>
                   <Button size="sm" disabled={busy} onClick={() => void attach(selected)}>
                     {busy ? uiText("Attaching…") : uiText("Attach to composer")}

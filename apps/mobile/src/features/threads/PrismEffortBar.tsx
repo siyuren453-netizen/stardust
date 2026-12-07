@@ -7,8 +7,7 @@ import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from "react-native";
-import Svg, {
-  Circle,
+import {
   Defs,
   Line,
   LinearGradient,
@@ -16,7 +15,12 @@ import Svg, {
   RadialGradient,
   Rect,
   Stop,
+  Circle,
+  Svg,
 } from "react-native-svg";
+
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 type Rgb = readonly [number, number, number];
 
@@ -70,6 +74,8 @@ export function PrismEffortBar(props: {
   readonly currentValue: string | undefined;
   readonly onSelect: (choiceId: string) => void;
 }) {
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const gradId = useId().replace(/:/g, "");
   const [trackWidth, setTrackWidth] = useState(300);
   const lastPickedRef = useRef<string | undefined>(props.currentValue);
@@ -83,6 +89,30 @@ export function PrismEffortBar(props: {
   const ratio = count <= 1 ? 0 : activeIndex / (count - 1);
   const activeChoice = props.choices[activeIndex];
   const accent = samplePrismColor(ratio, 1);
+  const frameBg = isDark
+    ? themeColorWithAlpha(themeVariables["--color-border"], 0.6)
+    : themeColorWithAlpha(themeVariables["--color-border"], 0.85);
+  const trackBg = isDark ? themeVariables["--color-screen"] : themeVariables["--color-subtle"];
+  const trackGradStart = isDark
+    ? themeVariables["--color-screen"]
+    : themeVariables["--color-subtle"];
+  const trackGradMid = isDark ? themeVariables["--color-card"] : themeVariables["--color-card"];
+  const trackGradEnd = isDark
+    ? themeVariables["--color-screen"]
+    : themeVariables["--color-subtle-strong"];
+  const coreColor = isDark ? "#ffffff" : accent;
+  const thumbHighlight = isDark ? "#ffffff" : themeVariables["--color-card"];
+  const starFill = isDark ? "#ffffff" : accent;
+  const litDustColor = isDark ? "#ffffff" : accent;
+  const unlitDustColor = isDark
+    ? themeColorWithAlpha(themeVariables["--color-foreground-muted"], 0.7)
+    : themeVariables["--color-foreground-muted"];
+  const passedDetentColor = isDark
+    ? "rgba(255,255,255,0.9)"
+    : themeColorWithAlpha(themeVariables["--color-foreground"], 0.55);
+  const unpassedDetentColor = isDark
+    ? "rgba(255,255,255,0.24)"
+    : themeColorWithAlpha(themeVariables["--color-foreground-muted"], 0.35);
 
   const w = Math.max(160, trackWidth);
   const h = TRACK_H;
@@ -162,7 +192,7 @@ export function PrismEffortBar(props: {
           height: TRACK_H + 6,
           borderRadius: 15,
           padding: 3,
-          backgroundColor: "rgba(120, 132, 162, 0.22)",
+          backgroundColor: frameBg,
         }}
       >
         <View
@@ -170,40 +200,52 @@ export function PrismEffortBar(props: {
             flex: 1,
             borderRadius: 12,
             overflow: "hidden",
-            backgroundColor: "#090c15",
+            backgroundColor: trackBg,
           }}
         >
           <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`}>
             <Defs>
               <LinearGradient id={`${gradId}-bg`} x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor="#080b14" />
-                <Stop offset="0.5" stopColor="#0d1122" />
-                <Stop offset="1" stopColor="#090b12" />
+                <Stop offset="0" stopColor={trackGradStart} />
+                <Stop offset="0.5" stopColor={trackGradMid} />
+                <Stop offset="1" stopColor={trackGradEnd} />
               </LinearGradient>
               <LinearGradient id={`${gradId}-beam`} x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor="#2676ff" stopOpacity="0.45" />
-                <Stop offset="0.38" stopColor="#38ceff" stopOpacity="0.65" />
-                <Stop offset="0.72" stopColor="#8a66ff" stopOpacity="0.82" />
-                <Stop offset="1" stopColor={accent} stopOpacity="0.96" />
+                <Stop offset="0" stopColor="#2676ff" stopOpacity={isDark ? "0.45" : "0.28"} />
+                <Stop offset="0.38" stopColor="#38ceff" stopOpacity={isDark ? "0.65" : "0.42"} />
+                <Stop offset="0.72" stopColor="#8a66ff" stopOpacity={isDark ? "0.82" : "0.56"} />
+                <Stop offset="1" stopColor={accent} stopOpacity={isDark ? "0.96" : "0.72"} />
               </LinearGradient>
               <LinearGradient id={`${gradId}-core`} x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor="#ffffff" stopOpacity="0.14" />
-                <Stop offset="0.72" stopColor="#ffffff" stopOpacity="0.78" />
-                <Stop offset="1" stopColor="#ffffff" stopOpacity="0.98" />
+                <Stop offset="0" stopColor={coreColor} stopOpacity={isDark ? "0.14" : "0.25"} />
+                <Stop offset="0.72" stopColor={coreColor} stopOpacity={isDark ? "0.78" : "0.75"} />
+                <Stop offset="1" stopColor={coreColor} stopOpacity="0.98" />
               </LinearGradient>
               <LinearGradient id={`${gradId}-glass`} x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0" stopColor="#ffffff" stopOpacity="0.44" />
-                <Stop offset="0.32" stopColor="#ffffff" stopOpacity="0.08" />
-                <Stop offset="0.78" stopColor="#ffffff" stopOpacity="0.04" />
-                <Stop offset="1" stopColor={accent} stopOpacity="0.38" />
+                <Stop
+                  offset="0"
+                  stopColor={thumbHighlight}
+                  stopOpacity={isDark ? "0.44" : "0.94"}
+                />
+                <Stop
+                  offset="0.32"
+                  stopColor={thumbHighlight}
+                  stopOpacity={isDark ? "0.08" : "0.82"}
+                />
+                <Stop
+                  offset="0.78"
+                  stopColor={thumbHighlight}
+                  stopOpacity={isDark ? "0.04" : "0.72"}
+                />
+                <Stop offset="1" stopColor={accent} stopOpacity={isDark ? "0.38" : "0.32"} />
               </LinearGradient>
               <LinearGradient id={`${gradId}-rim`} x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0" stopColor="#ffffff" stopOpacity="0.92" />
-                <Stop offset="0.5" stopColor="#ffffff" stopOpacity="0.3" />
+                <Stop offset="0" stopColor={thumbHighlight} stopOpacity="0.92" />
+                <Stop offset="0.5" stopColor={accent} stopOpacity={isDark ? "0.3" : "0.55"} />
                 <Stop offset="1" stopColor={accent} stopOpacity="0.95" />
               </LinearGradient>
               <RadialGradient id={`${gradId}-glow`} cx="50%" cy="50%" r="50%">
-                <Stop offset="0" stopColor={accent} stopOpacity="0.52" />
+                <Stop offset="0" stopColor={accent} stopOpacity={isDark ? "0.52" : "0.34"} />
                 <Stop offset="1" stopColor={accent} stopOpacity="0" />
               </RadialGradient>
             </Defs>
@@ -218,26 +260,34 @@ export function PrismEffortBar(props: {
               height={16 + ratio * 14}
               rx={12}
               fill={`url(#${gradId}-beam)`}
-              opacity={0.48 + ratio * 0.34}
+              opacity={isDark ? 0.48 + ratio * 0.34 : 0.36 + ratio * 0.28}
             />
 
             {/* Dispersed upper & lower rays */}
             <Path
               d={`M 6 ${ky - 6 - ratio * 5} Q ${kx * 0.55} ${ky - 8 - ratio * 5} ${kx} ${ky}`}
-              stroke="rgba(78,226,255,0.68)"
+              stroke={isDark ? "rgba(78,226,255,0.68)" : "rgba(38,118,255,0.45)"}
               strokeWidth={2}
               fill="none"
             />
             {ratio > 0.25 ? (
               <Path
                 d={`M 6 ${ky + 6 + ratio * 5} Q ${kx * 0.55} ${ky + 8 + ratio * 5} ${kx} ${ky}`}
-                stroke={ratio > 0.65 ? "rgba(255,110,196,0.75)" : "rgba(152,112,255,0.72)"}
+                stroke={
+                  ratio > 0.65
+                    ? isDark
+                      ? "rgba(255,110,196,0.75)"
+                      : "rgba(219,70,165,0.52)"
+                    : isDark
+                      ? "rgba(152,112,255,0.72)"
+                      : "rgba(122,86,232,0.48)"
+                }
                 strokeWidth={2}
                 fill="none"
               />
             ) : null}
 
-            {/* High-energy white beam core */}
+            {/* High-energy beam core */}
             <Line
               x1={8}
               y1={ky}
@@ -259,8 +309,8 @@ export function PrismEffortBar(props: {
                   cx={px}
                   cy={py}
                   r={lit ? dot.r : dot.r * 0.6}
-                  fill={lit ? "#ffffff" : "#9db8ec"}
-                  opacity={lit ? 0.68 : 0.16}
+                  fill={lit ? litDustColor : unlitDustColor}
+                  opacity={lit ? (isDark ? 0.68 : 0.55) : isDark ? 0.16 : 0.22}
                 />
               );
             })}
@@ -275,7 +325,7 @@ export function PrismEffortBar(props: {
                   cx={dx}
                   cy={h - 5}
                   r={idx === activeIndex ? 2 : 1.1}
-                  fill={passed ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.24)"}
+                  fill={passed ? passedDetentColor : unpassedDetentColor}
                 />
               );
             })}
@@ -292,7 +342,7 @@ export function PrismEffortBar(props: {
               stroke={`url(#${gradId}-rim)`}
               strokeWidth={1.3}
             />
-            <Path d={starPath} fill="#ffffff" />
+            <Path d={starPath} fill={starFill} />
           </Svg>
         </View>
       </View>
@@ -310,7 +360,7 @@ export function PrismEffortBar(props: {
                 void Haptics.selectionAsync();
                 props.onSelect(choice.id);
               }}
-              className="min-h-[28px] flex-1 items-center justify-center rounded-md px-1 active:opacity-75"
+              className="min-h-[36px] flex-1 items-center justify-center rounded-md px-1 active:opacity-75"
             >
               <Text
                 numberOfLines={1}

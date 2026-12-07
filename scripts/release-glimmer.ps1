@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Version,
-    [string[]]$Platforms = @('win', 'android', 'ios'),
+    [string[]]$Platforms = @('win', 'mac', 'android', 'ios'),
     [switch]$DryRun,
     [switch]$UpdateLocal,
     [switch]$SkipTests,
@@ -19,6 +19,12 @@ $MobileDir = 'D:\ai\mobile-releases'
 $SessionPath = 'D:\ai\stardust-home\userdata\secrets\agent-shared-session.json'
 $Branch = 'my-custom'
 $CloudWorkflows = @{
+    mac     = @{
+        Workflow     = 'glimmer-macos-dmg.yml'
+        TitlePrefix  = 'Glimmer macOS'
+        ArtifactName = 'Glimmer-macOS-dmg'
+        Label        = 'macOS'
+    }
     android = @{
         Workflow     = 'glimmer-android-apk.yml'
         TitlePrefix  = 'Glimmer Android'
@@ -115,6 +121,7 @@ function Move-OldArtifacts {
     param([string]$Directory, [string]$CurrentName)
     $Pattern = switch -Wildcard ($CurrentName) {
         '*-Windows-*' { '^Glimmer-Windows-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)-x64-Setup\.exe$' }
+        '*.dmg' { '^Glimmer-macOS-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)-arm64\.dmg$' }
         '*.apk' { '^Glimmer-Android-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)\.apk(?:\.idsig)?$' }
         '*.ipa' { '^Glimmer-iOS-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)\.ipa$' }
     }
@@ -182,8 +189,8 @@ $OldTmp = $env:TMP
 Push-Location $Root
 try {
     $Platforms = @(($Platforms -join ',') -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
-    if ($Platforms | Where-Object { $_ -notin @('win', 'android', 'ios') }) {
-        throw '发版平台必须是 win、android 或 ios，可以用逗号分隔。'
+    if ($Platforms | Where-Object { $_ -notin @('win', 'mac', 'android', 'ios') }) {
+        throw '发版平台必须是 win、mac、android 或 ios，可以用逗号分隔。'
     }
     if ($UpdateLocal -and 'win' -notin $Platforms) { throw '-UpdateLocal 需要同时选择 win。' }
     $VersionFile = Join-Path $Root 'stardust.version.json'
@@ -221,7 +228,8 @@ try {
         Write-Host "将提交版本和更新记录并推送 $Branch。所选安装包核对完成后再推送 $Tag 标签。"
         foreach ($Platform in $Platforms) { Write-Host "将构建或复用 $($Names[$Platform])。" }
         if ('win' -in $Platforms) { Write-Host '将生成 release\custom-win-next，校验安装包上传成功后才设为最新发布。' }
-        else { Write-Host '这次只发布手机包；本版发布里已有核对过的 Windows 安装包时保持最新，否则不设为最新。' }
+        else { Write-Host '这次不包含 Windows 包；本版发布里已有核对过的 Windows 安装包时保持最新，否则不设为最新。' }
+        if ('mac' -in $Platforms) { Write-Host '将触发 macOS (arm64) 云端打包并下载 DMG 安装镜像。' }
         if ('android' -in $Platforms) {
             if ($LocalAndroid) { Write-Host '将在本机编译并签名 Android 安装包。' }
             else { Write-Host '将触发 Android 云端打包并下载固定签名产物。' }
@@ -324,7 +332,7 @@ try {
     }
 
     $CloudRunIds = @{}
-    foreach ($CloudPlatform in @('android', 'ios')) {
+    foreach ($CloudPlatform in @('mac', 'android', 'ios')) {
         if ($CloudPlatform -eq 'android' -and $LocalAndroid) { continue }
         if ($CloudPlatform -in $Platforms -and -not $Hashes.ContainsKey($CloudPlatform)) {
             $Spec = $CloudWorkflows[$CloudPlatform]
@@ -366,6 +374,17 @@ try {
             Write-Host "[微光] $Step"
         }
         switch ($Platform) {
+            'mac' {
+                $Spec = $CloudWorkflows['mac']
+                $RunId = $CloudRunIds['mac']
+                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
+                if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
+                    throw "macOS 云端打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
+                }
+                $DownloadDir = Join-Path $StageDir ("mac-" + [guid]::NewGuid().ToString('N'))
+                $null = Invoke-ReleaseCommand gh @('run', 'download', "$RunId", '-R', $Repository, '-n', $Spec.ArtifactName, '-D', $DownloadDir)
+                $BuiltArtifact = Join-Path $DownloadDir $Name
+            }
             'android' {
                 if ($LocalAndroid) {
                     & (Join-Path $PSScriptRoot 'build-android-custom.ps1') -Version $Version -OutApk $BuiltArtifact

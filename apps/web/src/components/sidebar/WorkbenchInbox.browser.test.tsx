@@ -12,6 +12,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import * as entities from "../../state/entities";
 import type { SidebarThreadSummary } from "../../types";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { BoardData } from "../../taskBoard.logic";
 import { WorkbenchInbox } from "./WorkbenchInbox";
@@ -1120,4 +1121,70 @@ it("keeps a returning row's fade when an unrelated row arrives mid-return", asyn
   await screen.rerender(inboxView(["a", "b", "c"]));
   await afterMeasure();
   expect(Math.abs(drawnBox(a).opacity - mid)).toBeLessThan(0.01);
+});
+
+it("displays project names for both Needs my attention and Done today rows", async () => {
+  const today = "2026-11-24T12:00:00.000Z";
+  using _clock = fakeTimers({ now: new Date(today), shouldAdvanceTime: true });
+  using _locale = testUiLocale("zh-CN");
+  const envId = makeThreadFixture().environmentId;
+  const attentionThread: SidebarThreadSummary = {
+    ...makeThreadFixture({
+      id: ThreadId.make("inbox-proj-ask"),
+      title: "Fix deploy pipeline",
+      projectId: "proj-alpha" as SidebarThreadSummary["projectId"],
+    }),
+    hasPendingUserInput: true,
+  };
+  const doneThread: SidebarThreadSummary = {
+    ...makeThreadFixture({
+      id: ThreadId.make("inbox-proj-done"),
+      title: "Verify migration",
+      projectId: "proj-beta" as SidebarThreadSummary["projectId"],
+    }),
+    settledOverride: "settled",
+    settledAt: today,
+  };
+  const alphaSnapshot = {
+    environmentId: envId,
+    id: "proj-alpha",
+    title: "Project Alpha",
+    displayName: "Project Alpha",
+    projectKey: `${envId}:proj-alpha`,
+    workspaceRoot: "/work/alpha",
+    providerThreadKeys: new Set([scopedThreadKey(scopeThreadRef(envId, attentionThread.id))]),
+    memberProjects: [],
+    memberProjectRefs: [{ environmentId: envId, projectId: "proj-alpha" }],
+  } as unknown as SidebarProjectSnapshot;
+  const betaSnapshot = {
+    environmentId: envId,
+    id: "proj-beta",
+    title: "Project Beta",
+    displayName: "Project Beta",
+    projectKey: `${envId}:proj-beta`,
+    workspaceRoot: "/work/beta",
+    providerThreadKeys: new Set<string>(),
+    memberProjects: [],
+    memberProjectRefs: [{ environmentId: envId, projectId: "proj-beta" }],
+  } as unknown as SidebarProjectSnapshot;
+
+  await using screen = await render(
+    <WorkbenchInbox
+      threads={[attentionThread, doneThread]}
+      projects={[alphaSnapshot, betaSnapshot]}
+      activeKey={null}
+      navigate={vi.fn()}
+    />,
+  );
+
+  const attentionRow = screen.container.querySelector('[data-inbox-thread="inbox-proj-ask"]')!;
+  const statusLine = attentionRow.querySelector("[data-sidebar-status-line]")!;
+  expect(statusLine.textContent).toContain("Project Alpha");
+  expect(statusLine.textContent).toContain("待回答");
+  expect(statusLine.querySelector("span")).toBeNull();
+
+  await screen.getByRole("button", { name: /今天已完成/ }).click();
+  const doneRow = screen.container.querySelector('[data-inbox-done-thread="inbox-proj-done"]')!;
+  const doneProject = doneRow.querySelector("[data-inbox-done-project]")!;
+  expect(doneProject.textContent).toBe("Project Beta");
 });

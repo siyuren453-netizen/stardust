@@ -1,5 +1,4 @@
 import { useGT } from "gt-react-native";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread quota pill and sheet intentionally render concise Chinese UI copy */
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -16,6 +15,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { Sheet } from "../components/ui/Sheet";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import {
   limitsLatestRefreshedAtAtom,
   limitsRefreshFailuresAtom,
@@ -24,7 +24,7 @@ import {
 } from "../features/usage/usageLimitsRefresh";
 import { useNowMinuteMs } from "../lib/clock";
 import { cn } from "../lib/cn";
-import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import type { MobileThemeAppearance, MobileThemeVariables } from "../lib/mobileTheme";
 import {
   formatCodexResetDuration,
   quotaRemainingTone,
@@ -56,40 +56,41 @@ interface QuotaPillPalette {
 function resolveQuotaPalette(
   tone: QuotaRemainingTone,
   appearance: MobileThemeAppearance,
+  themeVariables: MobileThemeVariables,
 ): QuotaPillPalette {
   const isDark = appearance === "dark";
   switch (tone) {
     case "critical":
       return {
-        bg: isDark ? "rgba(249, 112, 102, 0.14)" : "rgba(217, 56, 58, 0.08)",
-        border: isDark ? "rgba(249, 112, 102, 0.28)" : "rgba(217, 56, 58, 0.24)",
-        dot: isDark ? "#F97066" : "#D9383A",
-        text: isDark ? "#FDA29B" : "#B42318",
-        bar: isDark ? "#F97066" : "#D9383A",
+        bg: themeVariables["--color-danger"],
+        border: themeVariables["--color-danger-border"],
+        dot: themeVariables["--color-danger-foreground"],
+        text: themeVariables["--color-danger-foreground"],
+        bar: themeVariables["--color-danger-foreground"],
       };
     case "warning":
       return {
-        bg: isDark ? "rgba(251, 191, 36, 0.13)" : "rgba(217, 119, 6, 0.10)",
-        border: isDark ? "rgba(251, 191, 36, 0.28)" : "rgba(217, 119, 6, 0.24)",
-        dot: isDark ? "#FBBF24" : "#D97706",
-        text: isDark ? "#FDE68A" : "#B45309",
-        bar: isDark ? "#FBBF24" : "#D97706",
+        bg: themeVariables["--color-warning"],
+        border: themeVariables["--color-warning-border"],
+        dot: themeVariables["--color-warning-foreground"],
+        text: themeVariables["--color-warning-foreground"],
+        bar: themeVariables["--color-warning-foreground"],
       };
     case "healthy":
       return {
-        bg: isDark ? "#191C22" : "rgba(18, 148, 91, 0.085)",
-        border: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(18, 148, 91, 0.22)",
+        bg: themeVariables["--color-card"],
+        border: themeVariables["--color-border-subtle"],
         dot: isDark ? "#32D583" : "#12945B",
-        text: isDark ? "#F3F5F8" : "#12945B",
-        bar: isDark ? "#3B9EFF" : "#0071E3",
+        text: themeVariables["--color-foreground"],
+        bar: themeVariables["--color-primary"],
       };
     default:
       return {
-        bg: isDark ? "#191C22" : "rgba(15, 23, 36, 0.055)",
-        border: isDark ? "rgba(255, 255, 255, 0.075)" : "rgba(15, 23, 36, 0.09)",
-        dot: isDark ? "#6E7685" : "#838B99",
-        text: isDark ? "#A0A7B4" : "#4E5562",
-        bar: isDark ? "#6E7685" : "#838B99",
+        bg: isDark ? themeVariables["--color-card"] : themeVariables["--color-subtle"],
+        border: themeVariables["--color-border-subtle"],
+        dot: themeVariables["--color-foreground-muted"],
+        text: themeVariables["--color-foreground-muted"],
+        bar: themeVariables["--color-foreground-muted"],
       };
   }
 }
@@ -97,20 +98,21 @@ function resolveQuotaPalette(
 function formatCodexAccountDetail(
   account: NonNullable<ThreadQuotaProviderCard["codexPoolSummary"]>["accounts"][number],
   tPool: ReturnType<typeof useCodexQuotaPoolText>,
+  gt: ReturnType<typeof useGT>,
 ): string {
   if (account.usable) {
     const parts: string[] = [];
     if (account.sessionWindow) {
-      parts.push(`5h ${account.sessionWindow.remainingPercent}%`);
+      parts.push(gt("5h {percent}%", { percent: account.sessionWindow.remainingPercent }));
     }
     if (account.weeklyWindow) {
-      parts.push(`周 ${account.weeklyWindow.remainingPercent}%`);
+      parts.push(gt("Weekly {percent}%", { percent: account.weeklyWindow.remainingPercent }));
     }
-    return parts.length > 0 ? parts.join(" · ") : "可用";
+    return parts.length > 0 ? parts.join(" · ") : gt("Available");
   }
   if (account.authIssue) return tPool(account.authIssue);
   if (account.blocked) return tPool(account.blocked);
-  return "已用完";
+  return gt("Exhausted");
 }
 
 function QuotaWindowProgressRow(props: {
@@ -118,10 +120,16 @@ function QuotaWindowProgressRow(props: {
   readonly appearance: MobileThemeAppearance;
   readonly muted?: boolean | undefined;
 }) {
+  const gt = useGT();
   const tPool = useCodexQuotaPoolText();
+  const { themeVariables } = useAppearancePreferences();
   const percent = props.window.percent;
   const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
-  const palette = resolveQuotaPalette(quotaRemainingTone(percent), props.appearance);
+  const palette = resolveQuotaPalette(
+    quotaRemainingTone(percent),
+    props.appearance,
+    themeVariables,
+  );
 
   return (
     <View className={cn("gap-1", props.muted && "opacity-75")}>
@@ -140,7 +148,9 @@ function QuotaWindowProgressRow(props: {
               numberOfLines={1}
               className="shrink-0 tabular-nums text-foreground-muted"
             >
-              · {formatCodexResetDuration(props.window.resetsInMs, tPool)}后重置
+              {gt("· Resets in {duration}", {
+                duration: formatCodexResetDuration(props.window.resetsInMs, tPool),
+              })}
             </AppText>
           ) : null}
         </View>
@@ -168,7 +178,8 @@ function QuotaProviderOverviewRow(props: {
   readonly appearance: MobileThemeAppearance;
 }) {
   const tPool = useCodexQuotaPoolText();
-  const palette = resolveQuotaPalette(props.card.tone, props.appearance);
+  const { themeVariables } = useAppearancePreferences();
+  const palette = resolveQuotaPalette(props.card.tone, props.appearance, themeVariables);
   const clamped =
     props.card.headlinePercent === null
       ? 0
@@ -210,7 +221,8 @@ function QuotaProviderOverviewRow(props: {
         </View>
         <AppText
           textRole="caption"
-          className="w-10 shrink-0 text-right font-t3-bold tabular-nums"
+          numberOfLines={1}
+          className="min-w-10 shrink-0 text-right font-t3-bold tabular-nums"
           style={{ color: palette.text }}
         >
           {props.card.headlinePercent !== null
@@ -241,6 +253,7 @@ function QuotaProviderOverviewRow(props: {
 export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
   const formattingLocale = useFormattingLocale();
   const gt = useGT();
+  const { themeVariables } = useAppearancePreferences();
   const registry = use(RegistryContext);
   const nowMs = useNowMinuteMs();
   const tPool = useCodexQuotaPoolText();
@@ -266,7 +279,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
     return null;
   }
 
-  const palette = resolveQuotaPalette(overview.pillTone, props.appearance);
+  const palette = resolveQuotaPalette(overview.pillTone, props.appearance, themeVariables);
 
   const handleOpenSheet = () => {
     void Haptics.selectionAsync();
@@ -303,14 +316,16 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
   const activeCard = overview.activeCard;
   const otherCards = overview.cards.filter((card) => card.id !== activeCard?.id);
   const activePalette = activeCard
-    ? resolveQuotaPalette(activeCard.tone, props.appearance)
+    ? resolveQuotaPalette(activeCard.tone, props.appearance, themeVariables)
     : palette;
 
   return (
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${overview.pillLabel}，点击查看全部通道剩余额度`}
+        accessibilityLabel={gt("{label}, tap to view remaining limits across all providers", {
+          label: overview.pillLabel,
+        })}
         onPress={handleOpenSheet}
         hitSlop={4}
         className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
@@ -364,8 +379,8 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
               <View className="min-w-0 flex-1 gap-0.5">
                 <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
                   {props.activeModelLabel
-                    ? `当前模型：${props.activeModelLabel}`
-                    : "实时同步主机各通道额度"}
+                    ? gt("Current model: {model}", { model: props.activeModelLabel })
+                    : gt("Synced live from your host")}
                 </AppText>
                 {refreshStatusText ? (
                   <AppText
@@ -373,7 +388,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                     numberOfLines={1}
                     className={cn(
                       "tabular-nums",
-                      refreshFailed ? "text-amber-500" : "text-foreground-tertiary",
+                      refreshFailed ? "text-warning-foreground" : "text-foreground-tertiary",
                     )}
                   >
                     {refreshStatusText}
@@ -442,7 +457,10 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                       </View>
                       {activeCard.isPooled && activeCard.accountCount >= 2 ? (
                         <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                          智能额度池 · {activeCard.usableCount}/{activeCard.accountCount} 个账号可用
+                          {gt("Smart quota pool · {usable}/{total} accounts ready", {
+                            usable: activeCard.usableCount,
+                            total: activeCard.accountCount,
+                          })}
                         </AppText>
                       ) : activeCard.statusText ? (
                         <AppText
@@ -509,8 +527,11 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                     >
                       <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
                         {codexAccountsExpanded
-                          ? "收起单号明细"
-                          : `查看全部 ${activeCard.codexPoolSummary.accounts.length} 个 Codex 账号`}
+                          ? gt("Hide account details")
+                          : gt(
+                              "{count, plural, one {View {count} Codex account} other {View all {count} Codex accounts}}",
+                              { count: activeCard.codexPoolSummary.accounts.length },
+                            )}
                       </AppText>
                       <SymbolView
                         name={codexAccountsExpanded ? "chevron.up" : "chevron.down"}
@@ -526,6 +547,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                               ? quotaRemainingTone(account.bottleneckRemainingPercent)
                               : "unavailable",
                             props.appearance,
+                            themeVariables,
                           );
                           return (
                             <View
@@ -557,7 +579,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                                       textRole="micro"
                                       className="font-t3-semibold text-foreground"
                                     >
-                                      当前
+                                      {gt("Current", { $context: "active account badge" })}
                                     </AppText>
                                   </View>
                                 ) : null}
@@ -566,7 +588,7 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
                                 textRole="micro"
                                 className="shrink-0 tabular-nums text-foreground-muted"
                               >
-                                {formatCodexAccountDetail(account, tPool)}
+                                {formatCodexAccountDetail(account, tPool, gt)}
                               </AppText>
                             </View>
                           );

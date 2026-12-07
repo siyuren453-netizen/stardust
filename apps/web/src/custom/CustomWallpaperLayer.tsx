@@ -35,6 +35,9 @@ export function CustomWallpaperLayer() {
     return null;
   }
 
+  const isQuietMode = preferences.performancePreset === "quiet";
+  const applyBlur = !isQuietMode && preferences.wallpaper.blurPx > 0;
+
   return (
     <div
       aria-hidden="true"
@@ -48,11 +51,8 @@ export function CustomWallpaperLayer() {
         className="h-full w-full object-cover select-none"
         style={{
           opacity: preferences.wallpaper.opacity / 100,
-          filter:
-            preferences.wallpaper.blurPx > 0
-              ? `blur(${preferences.wallpaper.blurPx}px)`
-              : undefined,
-          transform: preferences.wallpaper.blurPx > 0 ? "scale(1.04)" : undefined,
+          filter: applyBlur ? `blur(${preferences.wallpaper.blurPx}px)` : undefined,
+          transform: applyBlur ? "scale(1.04)" : undefined,
         }}
       />
       {preferences.wallpaper.scrimOpacity > 0 ? (

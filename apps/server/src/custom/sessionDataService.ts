@@ -15,19 +15,16 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
-import { ServerConfig } from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
   ProjectionMaintenanceV2,
   pruneCompletedTurnItemHistory,
 } from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
-import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
 import {
@@ -593,7 +590,6 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
 
 const OVERVIEW_FRESH_MS = 2 * 60_000;
 const OVERVIEW_STALE_MS = 15 * 60_000;
-const OVERVIEW_PREWARM_DELAY = "20 seconds";
 
 type SessionDataOverview = Effect.Success<ReturnType<typeof readSessionDataOverview>>;
 type SessionDataOverviewError = Effect.Error<ReturnType<typeof readSessionDataOverview>>;
@@ -677,17 +673,6 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
   const deferred = entry.inflight ?? (yield* startOverviewRefresh(bucket, entry, config));
   return yield* Deferred.await(deferred);
 });
-
-export const layerSessionDataPrewarm = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const config = yield* ServerConfig;
-    yield* forkParked(
-      Effect.sleep(OVERVIEW_PREWARM_DELAY).pipe(
-        Effect.andThen(getSessionDataOverview(config).pipe(Effect.ignore)),
-      ),
-    );
-  }),
-);
 
 function matchesArchiveCutoff(
   row: { readonly archived_at: string | null; readonly updated_at: string },

@@ -1,9 +1,13 @@
 import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests";
 import { PageAction } from "../../components/ui/PageAction";
 import {
+  formatOverviewLocationLabel,
   overviewActivity,
   readThreadProjectionOnce,
+  resolveOverviewProjectLabel,
+  resolveOverviewThreadProviderVisual,
   summarizeAttentionThread,
+  type OverviewThreadProviderVisual,
 } from "./overviewActivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
@@ -224,12 +228,16 @@ async function buildOnDemandFailureRetryInput(
 
 function AttentionRow({
   thread,
-  projectTitle,
+  locationLabel,
+  providerVisual,
+  showBottomBorder,
   open,
   now,
 }: {
   thread: EnvironmentThreadShell;
-  projectTitle?: string | null;
+  locationLabel?: string | null;
+  providerVisual: OverviewThreadProviderVisual;
+  showBottomBorder: boolean;
   open: () => void;
   now: number;
 }) {
@@ -240,7 +248,7 @@ function AttentionRow({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const summary = summarizeAttentionThread(thread, projectTitle);
+  const summary = summarizeAttentionThread(thread, locationLabel);
   const failed = summary.kind === "error";
   const showInlineApproval = reviewOpen && summary.canReviewInline && allowed;
 
@@ -266,12 +274,18 @@ function AttentionRow({
       : gt("Needs your input");
 
   return (
-    <View className={`border-b border-border px-3.5 py-3 ${failed ? "" : "bg-warning"}`}>
+    <View
+      className={`${showBottomBorder ? "border-b border-border " : ""}px-3.5 py-3 ${failed ? "" : "bg-warning"}`}
+    >
       <Pressable accessibilityRole="button" onPress={open} className="flex-row items-center gap-3">
         <View
           className={`size-7 items-center justify-center rounded-full border-2 ${failed ? "border-danger-foreground" : "border-warning-foreground"}`}
         >
-          <ProviderIcon provider={thread.providerInstanceId} size={16} />
+          <ProviderIcon
+            provider={providerVisual.provider}
+            iconUrl={providerVisual.iconUrl}
+            size={16}
+          />
         </View>
         <View className="min-w-0 flex-1">
           <Text numberOfLines={1} className="text-base text-foreground">
@@ -288,8 +302,13 @@ function AttentionRow({
               <Text className="text-foreground-muted">{` · ${summary.description}`}</Text>
             ) : null}
           </Text>
+          {failed && summary.errorDetail ? (
+            <Text numberOfLines={2} className="mt-0.5 text-xs leading-4 text-danger-foreground">
+              {summary.errorDetail}
+            </Text>
+          ) : null}
         </View>
-        <Text className="text-xs text-foreground-muted">
+        <Text className="shrink-0 text-xs text-foreground-muted">
           {minutes ? gt("{minutes} min", { minutes }) : gt("Just now")}
         </Text>
       </Pressable>
@@ -337,11 +356,20 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
   const m = useMessages();
   const navigation = useNavigation();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
   const screenActive = useTabScreenActive();
   const insets = useSafeAreaInsets();
   const badge = useUnreadFileTransferCount(screenActive);
   const { environments, isReady } = useEnvironments();
+  const hasMultipleEnvironments = environments.length > 1;
+  const environmentLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const env of environments) {
+      map.set(String(env.environmentId), env.label);
+    }
+    return map;
+  }, [environments]);
   const retryEnvironment = useRetryEnvironment();
   const [retryingConnections, setRetryingConnections] = useState(false);
   const presentationsWithProviders = useAtomValue(
@@ -462,15 +490,26 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
       ) : null}
       <Group title={gt("Needs your input")} count={waiting.length}>
         {waiting.length
-          ? waiting.map((thread) => {
+          ? waiting.map((thread, index) => {
               const project = projects.find(
                 (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
               );
+              const providers =
+                presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
+              const providerVisual = resolveOverviewThreadProviderVisual(providers, thread);
+              const locationLabel = formatOverviewLocationLabel({
+                project,
+                environmentLabel: environmentLabelById.get(String(thread.environmentId)),
+                hasMultipleEnvironments,
+                resolve: m,
+              });
               return (
                 <AttentionRow
                   key={key(thread)}
                   thread={thread}
-                  projectTitle={project?.title}
+                  locationLabel={locationLabel}
+                  providerVisual={providerVisual}
+                  showBottomBorder={index < waiting.length - 1}
                   now={now}
                   open={() => open(thread)}
                 />
@@ -497,14 +536,19 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
         }
       >
         {running.length
-          ? running.map((thread) => {
+          ? running.map((thread, index) => {
               const project = projects.find(
                 (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
               );
               const providers =
                 presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
+              const providerVisual = resolveOverviewThreadProviderVisual(providers, thread);
               const matchedProvider = providers.find(
-                (candidate) => candidate.instanceId === thread.modelSelection?.instanceId,
+                (candidate) =>
+                  candidate.instanceId ===
+                  (thread.runtime?.providerInstanceId ??
+                    thread.modelSelection?.instanceId ??
+                    thread.providerInstanceId),
               );
               const matchedModel = matchedProvider?.models.find(
                 (candidate) =>
@@ -515,16 +559,28 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                 thread.modelSelection?.model,
                 matchedModel,
               );
+              const projectLabel = resolveOverviewProjectLabel(project, m);
+              const hostLabel = hasMultipleEnvironments
+                ? (environmentLabelById.get(String(thread.environmentId)) ?? null)
+                : null;
               const since = resolveThreadWorkingStartedAt(thread);
+              const sinceMs = since ? Date.parse(since) : Number.NaN;
+              const runningMinutes = Number.isFinite(sinceMs)
+                ? Math.max(0, Math.floor((now - sinceMs) / 60000))
+                : null;
               return (
                 <Pressable
                   key={key(thread)}
                   accessibilityRole="button"
                   onPress={() => open(thread)}
-                  className="flex-row items-center gap-3 border-b border-border px-3.5 py-3"
+                  className={`flex-row items-center gap-3 px-3.5 py-3 ${index < running.length - 1 ? "border-b border-border" : ""}`}
                 >
                   <View className="size-7 items-center justify-center">
-                    <ProviderIcon provider={thread.providerInstanceId} size={18} />
+                    <ProviderIcon
+                      provider={providerVisual.provider}
+                      iconUrl={providerVisual.iconUrl}
+                      size={18}
+                    />
                   </View>
                   <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
                   <View className="min-w-0 flex-1">
@@ -532,14 +588,14 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
                       {displayThreadTitle(thread.title, m)}
                     </Text>
                     <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                      {[project?.title, modelDisplayName].filter(Boolean).join(" · ")}
+                      {[projectLabel, modelDisplayName, hostLabel].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
-                  {since ? (
-                    <Text className="text-xs text-foreground-muted">
-                      {gt("{minutes} min", {
-                        minutes: Math.max(0, Math.floor((now - Date.parse(since)) / 60000)),
-                      })}
+                  {runningMinutes !== null ? (
+                    <Text className="shrink-0 text-xs text-foreground-muted">
+                      {runningMinutes > 0
+                        ? gt("{minutes} min", { minutes: runningMinutes })
+                        : gt("Just now")}
                     </Text>
                   ) : null}
                   <SymbolView
@@ -569,6 +625,7 @@ export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
           expanded
           visible={screenActive}
           appearance={themeAppearance}
+          isRainyWindow={isRainyWindow}
           selectedEnvironmentId={null}
           onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
         />

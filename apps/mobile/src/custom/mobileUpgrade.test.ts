@@ -6,6 +6,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 
 import type { ThreadFeedEntry } from "../lib/threadActivity";
+import { DEFAULT_MOBILE_THEME_ID, getMobileThemeVariables } from "../lib/mobileTheme";
 import {
   MOBILE_CONTEXT_DANGER_THRESHOLD,
   MOBILE_CONTEXT_WARNING_THRESHOLD,
@@ -210,11 +211,30 @@ describe("mobile context liquid pill logic", () => {
     expect(resolveMobileContextLevel(80)).toBe("danger");
     expect(resolveMobileContextLevel(96)).toBe("danger");
 
-    expect(getMobileContextPalette("normal", "light").accent).toBe("#0071E3");
-    expect(getMobileContextPalette("warning", "light").accent).toBe("#D97706");
-    expect(getMobileContextPalette("danger", "light").accent).toBe("#D9383A");
-    expect(getMobileContextPalette("normal", "dark").accent).toBe("#3B9EFF");
-    expect(getMobileContextPalette("danger", "dark").accent).toBe("#F97066");
+    const lightTheme = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "light");
+    const darkTheme = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark");
+    expect(getMobileContextPalette("normal", "light").accent).toBe(lightTheme["--color-primary"]);
+    expect(getMobileContextPalette("warning", "light").accent).toBe(
+      lightTheme["--color-warning-foreground"],
+    );
+    expect(getMobileContextPalette("danger", "light").accent).toBe(
+      lightTheme["--color-danger-foreground"],
+    );
+    expect(getMobileContextPalette("normal", "dark").accent).toBe(darkTheme["--color-primary"]);
+    expect(getMobileContextPalette("danger", "dark").accent).toBe(
+      darkTheme["--color-danger-foreground"],
+    );
+    expect(
+      getMobileContextPalette("normal", "dark", {
+        "--color-primary": "#12AB89",
+        "--color-primary-text": "#A6F4DF",
+        "--color-card": "#101816",
+      }),
+    ).toMatchObject({
+      accent: "#12AB89",
+      text: "#A6F4DF",
+      background: "#101816",
+    });
 
     const empty = computeMobileContextLiquidState(null);
     expect(empty.hasData).toBe(false);
@@ -477,5 +497,55 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(usagePooledSource).not.toContain("function PoolWindowCard");
     expect(threadComposerSource).not.toContain("themeColorWithAlpha(composerPanel");
     expect(composerSurfaceSource).toContain("Math.max(bottomSafeArea, COMPOSER_BOTTOM_GUTTER)");
+  });
+
+  it("guards single-attribution per run, top overlay clearance, Live Activity project title, and quota pill single-line width", () => {
+    const detailSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
+      "utf8",
+    );
+    const feedSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
+      "utf8",
+    );
+    const composerSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadComposer.tsx"),
+      "utf8",
+    );
+    const quotaPillSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "custom/ThreadQuotaPill.tsx"),
+      "utf8",
+    );
+
+    expect(detailSource).toContain("buildThreadRunAttributionMap");
+    expect(detailSource).toContain("topOverlayInset={topOverlayInset}");
+    expect(feedSource).toContain("resolveFirstAssistantMessageIdsByRun");
+    expect(feedSource).toContain("props.firstAssistantMessageIds.has(message.id)");
+    expect(feedSource).toContain(
+      "{topContentInset > 0 ? <View style={{ height: topContentInset }} /> : null}",
+    );
+    expect(feedSource).toContain("iconUrl={identity.iconUrl}");
+    expect(composerSource).toContain(
+      'projectTitle: project?.title.trim() || props.environmentLabel || gt("Glimmer")',
+    );
+    expect(quotaPillSource).toContain("min-w-10 shrink-0");
+    expect(quotaPillSource).not.toContain('className="w-10 text-right');
+  });
+
+  it("guards on-demand conversation outline computation and streaming markdown stable-prefix caching", () => {
+    const detailSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
+      "utf8",
+    );
+    const feedSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
+      "utf8",
+    );
+
+    expect(detailSource).toContain(
+      "outlineOpen && !props.draftMode ? extractConversationOutlineItems(selectedThreadFeed) : []",
+    );
+    expect(feedSource).toContain("streaming={message.streaming}");
+    expect(feedSource).toContain("splitStreamingMarkdownWithCache");
   });
 });

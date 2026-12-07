@@ -6,6 +6,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
+import { cn } from "../../lib/cn";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -17,12 +18,38 @@ export function HomeGlimmerStatusBar(props: {
   readonly onOpenEnvironments?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
   const { environments } = useEnvironments();
   const online =
     resolveHomeGlimmerStatusEnvironment(environments, props.selectedEnvironmentId) !== null;
   const onPress = online ? props.onOpenSystemMetrics : props.onOpenEnvironments;
-  const label = online ? gt("Host online") : gt("Host offline");
+  const hasMultipleEnvironments = environments.length > 1;
+  const selectedEnvironment =
+    props.selectedEnvironmentId !== null
+      ? (environments.find((entry) => entry.environmentId === props.selectedEnvironmentId) ?? null)
+      : null;
+  const onlineCount = environments.filter((entry) => entry.connection.phase === "connected").length;
+  const selectedHostLabel = selectedEnvironment?.label?.trim() ?? "";
+
+  const label = !hasMultipleEnvironments
+    ? online
+      ? gt("Host online")
+      : gt("Host offline")
+    : selectedEnvironment !== null
+      ? selectedHostLabel.length > 0
+        ? online
+          ? gt("{host} online", { host: selectedHostLabel })
+          : gt("{host} offline", { host: selectedHostLabel })
+        : online
+          ? gt("Host online")
+          : gt("Host offline")
+      : onlineCount > 0
+        ? gt("{online}/{total} hosts online", {
+            online: onlineCount,
+            total: environments.length,
+          })
+        : gt("All {count} hosts offline", { count: environments.length });
 
   return (
     <Pressable
@@ -34,17 +61,25 @@ export function HomeGlimmerStatusBar(props: {
         void Haptics.selectionAsync();
         onPress?.();
       }}
-      className="min-h-[44px] shrink-0 flex-row items-center gap-1.5 active:opacity-70"
+      className="min-h-[44px] max-w-full shrink flex-row items-center gap-1.5 active:opacity-70"
     >
       {online ? (
-        <GlimmerLampDot appearance={themeAppearance} size="sm" tone="ok" />
+        isRainyWindow ? (
+          <GlimmerLampDot appearance={themeAppearance} size="sm" tone="ok" />
+        ) : (
+          <View className="size-1.5 shrink-0 rounded-full bg-adaptive-emerald-600-400" />
+        )
       ) : (
         <View
-          className="size-1.5 rounded-full"
-          style={{ backgroundColor: getGlimmerDepthTokens(themeAppearance).t3 }}
+          className={cn("size-1.5 shrink-0 rounded-full", !isRainyWindow && "bg-foreground-muted")}
+          style={
+            isRainyWindow
+              ? { backgroundColor: getGlimmerDepthTokens(themeAppearance).t3 }
+              : undefined
+          }
         />
       )}
-      <AppText textRole="micro" className="text-foreground-muted" numberOfLines={1}>
+      <AppText textRole="micro" className="min-w-0 shrink text-foreground-muted" numberOfLines={1}>
         {label}
       </AppText>
       {onPress !== undefined ? (

@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const harness = vi.hoisted(() => ({
   environments: [] as ReadonlyArray<{
     readonly environmentId: EnvironmentId;
+    readonly label?: string;
     readonly connection: { readonly phase: string };
   }>,
   symbols: [] as Array<{ name: string; size?: number; tintColorClassName?: string }>,
+  themeId: "t3-code" as string,
+  getGlimmerDepthTokens: vi.fn(() => ({ t3: "#888888" })),
 }));
 
 vi.mock("react-native", () => ({
@@ -43,13 +46,13 @@ vi.mock("../../components/ui/GlimmerLampDot", () => ({
   GlimmerLampDot: () => <span data-dot="online" />,
 }));
 vi.mock("../../lib/glimmerDepthSurface", () => ({
-  getGlimmerDepthTokens: () => ({ t3: "#888888" }),
+  getGlimmerDepthTokens: harness.getGlimmerDepthTokens,
 }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: harness.environments }),
 }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeAppearance: "light" }),
+  useAppearancePreferences: () => ({ themeId: harness.themeId, themeAppearance: "light" }),
 }));
 
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
@@ -61,6 +64,8 @@ describe("HomeGlimmerStatusBar", () => {
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     harness.symbols = [];
+    harness.themeId = "t3-code";
+    harness.getGlimmerDepthTokens.mockClear();
     container = document.createElement("div");
     root = createRoot(container);
   });
@@ -130,5 +135,31 @@ describe("HomeGlimmerStatusBar", () => {
     act(() => button!.click());
     expect(onOpenEnvironments).toHaveBeenCalledTimes(1);
     expect(onOpenSystemMetrics).not.toHaveBeenCalled();
+    expect(harness.getGlimmerDepthTokens).not.toHaveBeenCalled();
+  });
+
+  it("shows online host counts and selected host name in multi-host mode", async () => {
+    const macId = "env-mac" as EnvironmentId;
+    const winId = "env-win" as EnvironmentId;
+    harness.environments = [
+      { environmentId: macId, label: "Mac Studio", connection: { phase: "connected" } },
+      { environmentId: winId, label: "Win Desk", connection: { phase: "offline" } },
+    ];
+
+    await act(async () => root.render(<HomeGlimmerStatusBar selectedEnvironmentId={null} />));
+    expect(container.textContent).toContain("1/2 hosts online");
+
+    await act(async () => root.render(<HomeGlimmerStatusBar selectedEnvironmentId={macId} />));
+    expect(container.textContent).toContain("Mac Studio online");
+
+    await act(async () => root.render(<HomeGlimmerStatusBar selectedEnvironmentId={winId} />));
+    expect(container.textContent).toContain("Win Desk offline");
+
+    harness.environments = [
+      { environmentId: macId, label: "Mac Studio", connection: { phase: "offline" } },
+      { environmentId: winId, label: "Win Desk", connection: { phase: "offline" } },
+    ];
+    await act(async () => root.render(<HomeGlimmerStatusBar selectedEnvironmentId={null} />));
+    expect(container.textContent).toContain("All 2 hosts offline");
   });
 });

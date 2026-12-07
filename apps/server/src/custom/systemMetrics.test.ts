@@ -97,6 +97,28 @@ it("reads fresh OSH temperatures from the override and cached task path", async 
     await setSample(taskDir, "120");
     expect(await read(FIXED_START_MS)).toBe(120);
     expect(discoverTaskDirectories).toHaveBeenCalledTimes(1);
+
+    // Without GLIMMER_OSH_DIR or explicit overrideDir, never probes hardcoded personal paths or schtasks.
+    const defaultNoEnv = makeOshTemperatureReader({
+      overrideDir: undefined,
+      discoverTaskDirectories,
+    });
+    expect(await defaultNoEnv(FIXED_START_MS)).toBeNull();
+    expect(discoverTaskDirectories).toHaveBeenCalledTimes(1);
+
+    // Missing override directory + empty task discovery enters cooldown and stops repeating schtasks.
+    const missingDiscover = vi.fn(async () => []);
+    const missingReader = makeOshTemperatureReader({
+      overrideDir: NodePath.join(root, "does-not-exist"),
+      discoverTaskDirectories: missingDiscover,
+      missingCooldownMs: 60_000,
+    });
+    expect(await missingReader(FIXED_START_MS)).toBeNull();
+    expect(missingDiscover).toHaveBeenCalledTimes(1);
+    expect(await missingReader(FIXED_START_MS + 30_000)).toBeNull();
+    expect(missingDiscover).toHaveBeenCalledTimes(1);
+    expect(await missingReader(FIXED_START_MS + 60_000)).toBeNull();
+    expect(missingDiscover).toHaveBeenCalledTimes(2);
   } finally {
     await NodeFSP.rm(root, { recursive: true, force: true });
   }
@@ -564,65 +586,81 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
       }),
   );
 
-  it.effect("auto-expires the 12s poll lease and caps history at 30 points", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(FIXED_START_MS);
-      let osProbeCalls = 0;
+  it.effect(
+    "keeps warm poll lease past 15s summary ticks without background 2s loop, expires cleanly, and caps history at 30 points",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        let osProbeCalls = 0;
 
-      const service = yield* makeSystemMetricsService({
-        readHostBasicInfo: makeFakeHostReader(),
-        probeOsMetrics: async (): Promise<OsProbeSampleResult> => {
-          osProbeCalls += 1;
-          return {
-            totalRxBytes: osProbeCalls * 1_000,
-            totalTxBytes: osProbeCalls * 500,
-            glimmerBytes: 300 * 1024 * 1024,
-            glimmerProcessCount: 3,
-            processes: [],
-          };
-        },
-        probeGpuMetrics: async (): Promise<GpuProbeResult> => ({ status: "missing", gpu: null }),
-        readDisks: () => [],
-      });
+        const service = yield* makeSystemMetricsService({
+          readHostBasicInfo: makeFakeHostReader(),
+          probeOsMetrics: async (): Promise<OsProbeSampleResult> => {
+            osProbeCalls += 1;
+            return {
+              totalRxBytes: osProbeCalls * 15_000,
+              totalTxBytes: osProbeCalls * 7_500,
+              glimmerBytes: 300 * 1024 * 1024,
+              glimmerProcessCount: 3,
+              processes: [],
+            };
+          },
+          probeGpuMetrics: async (): Promise<GpuProbeResult> => ({ status: "missing", gpu: null }),
+          readDisks: () => [],
+        });
 
-      const first = yield* service.getMetrics();
-      expect(first.snapshot.gpu).toBeNull();
-      expect(first.snapshot.cpu.temperatureC).toBeNull();
-      expect(first.snapshot.cpu.temperatureSource).toBeNull();
-      expect(first.history).toHaveLength(1);
-      expect(first.history[0]?.cpuTempC).toBeNull();
-      expect(first.history[0]?.gpuTempC).toBeNull();
+        const first = yield* service.getMetrics();
+        expect(first.snapshot.gpu).toBeNull();
+        expect(first.snapshot.cpu.temperatureC).toBeNull();
+        expect(first.snapshot.cpu.temperatureSource).toBeNull();
+        expect(first.history).toHaveLength(1);
+        expect(first.history[0]?.cpuTempC).toBeNull();
+        expect(first.history[0]?.gpuTempC).toBeNull();
 
-      const duringLease = yield* service.getRuntimeState;
-      expect(duringLease.samplingActive).toBe(true);
-      expect(duringLease.pollLeaseActive).toBe(true);
-      expect(duringLease.pollLeaseExpiresAtMs).toBe(FIXED_START_MS + SYSTEM_METRICS_POLL_LEASE_MS);
+        // Without live subscribers, getMetrics holds a warm worker lease (> 15s) without running a 2s loop.
+        const duringLease = yield* service.getRuntimeState;
+        expect(duringLease.samplingActive).toBe(false);
+        expect(duringLease.pollLeaseActive).toBe(true);
+        expect(duringLease.pollLeaseExpiresAtMs).toBe(
+          FIXED_START_MS + SYSTEM_METRICS_POLL_LEASE_MS,
+        );
+        expect(SYSTEM_METRICS_POLL_LEASE_MS).toBeGreaterThan(15_000);
 
-      // Advance past the 12s poll lease.
-      for (let tick = 0; tick < 6; tick += 1) {
-        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
-      }
+        // Advancing 15s (one summary tick) must trigger zero wasted background samples.
+        yield* TestClock.adjust(Duration.seconds(15));
+        expect(osProbeCalls).toBe(1);
+        expect((yield* service.getRuntimeState).pollLeaseActive).toBe(true);
 
-      const expiredState = yield* service.getRuntimeState;
-      expect(expiredState.samplingActive).toBe(false);
-      expect(expiredState.pollLeaseActive).toBe(false);
-      const countAfterExpiry = osProbeCalls;
-      expect(countAfterExpiry).toBe(6);
+        // Next 15s summary-triggered poll samples once on demand and computes non-zero network deltas.
+        const second = yield* service.getMetrics();
+        expect(osProbeCalls).toBe(2);
+        expect(second.snapshot.network.rxBytesPerSec).toBe(1_000);
+        expect(second.snapshot.network.txBytesPerSec).toBe(500);
 
-      // Advancing another 30s does not collect any additional samples.
-      yield* TestClock.adjust(Duration.seconds(30));
-      expect(osProbeCalls).toBe(countAfterExpiry);
+        // Advancing past the poll lease cleanly expires it with zero extra samples.
+        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_POLL_LEASE_MS));
+        const expiredState = yield* service.getRuntimeState;
+        expect(expiredState.samplingActive).toBe(false);
+        expect(expiredState.pollLeaseActive).toBe(false);
+        expect(expiredState.pollLeaseExpiresAtMs).toBeNull();
+        expect(osProbeCalls).toBe(2);
 
-      // Verify history is capped at SYSTEM_METRICS_HISTORY_LIMIT (30).
-      const unsubscribe = yield* service.subscribe(() => {});
-      yield* TestClock.adjust(Duration.millis(0));
-      for (let tick = 0; tick < SYSTEM_METRICS_HISTORY_LIMIT + 5; tick += 1) {
-        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
-      }
-      const stateAfterLongRun = yield* service.getRuntimeState;
-      expect(stateAfterLongRun.historyLength).toBe(SYSTEM_METRICS_HISTORY_LIMIT);
-      yield* unsubscribe;
-    }),
+        // Advancing another 30s does not collect any additional samples.
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(osProbeCalls).toBe(2);
+
+        // Live subscription still provides smooth 2s sampling and caps history at SYSTEM_METRICS_HISTORY_LIMIT (30).
+        const unsubscribe = yield* service.subscribe(() => {});
+        yield* TestClock.adjust(Duration.millis(0));
+        for (let tick = 0; tick < SYSTEM_METRICS_HISTORY_LIMIT + 5; tick += 1) {
+          yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+        }
+        const stateAfterLongRun = yield* service.getRuntimeState;
+        expect(stateAfterLongRun.samplingActive).toBe(true);
+        expect(stateAfterLongRun.historyLength).toBe(SYSTEM_METRICS_HISTORY_LIMIT);
+        yield* unsubscribe;
+        expect((yield* service.getRuntimeState).samplingActive).toBe(false);
+      }),
   );
 
   it.effect("handles missing nvidia-smi gracefully with cooldown and never spams spawns", () =>
@@ -859,10 +897,14 @@ describe("Windows persistent PowerShell probe worker", () => {
     expect(script).toContain(WINDOWS_PROBE_LINE_PREFIX);
     expect(script).toContain("`${seq}`".replaceAll("`", ""));
     expect(script).toContain("tempSource");
+    expect(script).toContain("Find-HwMonitorNamespaces");
+    expect(script).toContain("SELECT Name FROM __Namespace");
+    expect(script).toContain("$script:tempSource = 'disabled'");
     expect(script).toContain("60000L");
     expect(script).toContain("Stopwatch]::StartNew()");
     expect(script).toContain("[System.Diagnostics.Process]::GetProcesses()");
     expect(script).toContain("$p.Dispose()");
+    expect(script).not.toContain("OmenSuperHub");
     // Guard against bogus Windows ACPI/Perf thermal zone stubs (e.g. static 27.85°C / 28°C readings).
     expect(script).not.toContain("MSAcpi_ThermalZoneTemperature");
     expect(script).not.toContain("Win32_PerfFormattedData_Counters_ThermalZoneInformation");
@@ -1061,13 +1103,21 @@ describe("Windows persistent PowerShell probe worker", () => {
         expect(spawned[0]?.writtenCommands.at(-1)).toBe("EXIT\n");
         expect(spawned[0]?.stdinEnded()).toBe(true);
 
-        // Poll lease starts a fresh worker and disposes it automatically when the 12s lease expires.
+        // Poll lease reuses one warm worker across 15s intervals without 2s loop churn, and disposes after lease expiry.
         yield* service.getMetrics({ forceRefresh: true });
         expect(spawned).toHaveLength(2);
-        for (let tick = 0; tick < 6; tick += 1) {
-          yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
-        }
+        expect(spawned[1]?.writtenCommands).toEqual(["SAMPLE 4 0\n"]);
+        yield* TestClock.adjust(Duration.seconds(15));
+        expect(spawned[1]?.writtenCommands).toEqual(["SAMPLE 4 0\n"]);
+        expect(spawned[1]?.stdinEnded()).toBe(false);
+
+        yield* service.getMetrics();
+        expect(spawned).toHaveLength(2);
+        expect(spawned[1]?.writtenCommands).toEqual(["SAMPLE 4 0\n", "SAMPLE 5 0\n"]);
+
+        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_POLL_LEASE_MS));
         expect((yield* service.getRuntimeState).samplingActive).toBe(false);
+        expect((yield* service.getRuntimeState).pollLeaseActive).toBe(false);
         expect(spawned[1]?.writtenCommands.at(-1)).toBe("EXIT\n");
         expect(spawned[1]?.stdinEnded()).toBe(true);
       }),

@@ -24,6 +24,8 @@ import {
   enqueueWebHostUploads,
   getWebFileTransferBadgeSnapshot,
   getWebFileTransferSnapshot,
+  retryWebDropboxUpload,
+  retryWebHostUpload,
   setWebFileTransferNotifier,
   startWebHostDownload,
   subscribeWebFileTransferBadge,
@@ -508,7 +510,7 @@ describe("webFileTransferManager", () => {
     unsub();
   });
 
-  it("ignores late non-abort resolution from an implicitly cancelled host download", async () => {
+  it("runs consecutive host downloads concurrently without cancelling previous ones and ignores late resolution after explicit cancel", async () => {
     const completions: WebFileTransferCompletionEvent[] = [];
     const notices: WebFileTransferNotice[] = [];
     const unsub = subscribeWebFileTransferCompletion((event) => completions.push(event));
@@ -531,30 +533,106 @@ describe("webFileTransferManager", () => {
       { path: "D:\\Docs\\a.zip", name: "a.zip", size: 500 },
       { downloadImpl },
     );
-    // Starting task 2 implicitly cancels task 1 once.
     const secondTaskId = startWebHostDownload(
       { path: "D:\\Docs\\b.zip", name: "b.zip", size: 600 },
       { downloadImpl },
     );
 
+    // Starting task 2 must NOT cancel task 1.
+    expect(cancelSpies[0]).not.toHaveBeenCalled();
+    expect(completions).toHaveLength(0);
+    expect(getWebFileTransferSnapshot().activeHostDownloads.map((item) => item.id)).toEqual([
+      firstTaskId,
+      secondTaskId,
+    ]);
+    expect(getWebFileTransferBadgeSnapshot().activeCount).toBe(2);
+
+    // Explicitly cancelling only task 1 leaves task 2 running untouched.
+    cancelWebHostDownload(firstTaskId);
     expect(cancelSpies[0]).toHaveBeenCalledTimes(1);
+    expect(cancelSpies[1]).not.toHaveBeenCalled();
     expect(completions).toHaveLength(1);
     expect(completions[0]).toMatchObject({ taskId: firstTaskId, status: "cancelled" });
 
-    // Even if task 1 later resolves with an error or success, it must be completely ignored.
+    // Even if task 1 later resolves with an error, it must be completely ignored.
     resolvers[0]!({ ok: false, error: "迟到的网络错误" });
     await flushMicrotasks();
 
     expect(completions).toHaveLength(1);
     expect(notices).toHaveLength(0);
     expect(getWebFileTransferSnapshot().hostDownloadErrors).toHaveLength(0);
-    expect(getWebFileTransferSnapshot().activeHostDownload?.id).toBe(secondTaskId);
+    expect(getWebFileTransferSnapshot().activeHostDownloads.map((item) => item.id)).toEqual([
+      secondTaskId,
+    ]);
 
     resolvers[1]!({ ok: true });
     await flushMicrotasks();
 
     expect(completions).toHaveLength(2);
     expect(completions[1]).toMatchObject({ taskId: secondTaskId, status: "completed" });
+    expect(getWebFileTransferSnapshot().activeHostDownloads).toEqual([]);
     unsub();
+  });
+
+  it("retries failed dropbox and host uploads in place and cleans up retained entries on dismiss", async () => {
+    const dropboxUpload = createControlledDropboxUpload();
+    const hostUpload = createControlledHostUpload();
+
+    const [dropboxTask] = enqueueWebDropboxUploads(
+      [new File(["x".repeat(120)], "notes.txt", { type: "text/plain" })],
+      { uploadImpl: dropboxUpload.uploadImpl },
+    );
+    const [hostTask] = enqueueWebHostUploads(
+      [new File(["y".repeat(240)], "report.pdf", { type: "application/pdf" })],
+      { targetDir: "D:\\Inbox", uploadImpl: hostUpload.uploadImpl },
+    );
+
+    dropboxUpload.handles[0]!.resolve({ ok: false, error: "临时网络故障" });
+    hostUpload.handles[0]!.resolve({ ok: false, error: "主机繁忙" });
+    await flushMicrotasks();
+
+    expect(getWebFileTransferSnapshot().dropboxUploads[0]?.status).toBe("error");
+    expect(getWebFileTransferSnapshot().hostUploads[0]?.status).toBe("error");
+
+    expect(retryWebDropboxUpload(dropboxTask!.id)).toBe(true);
+    expect(retryWebHostUpload(hostTask!.id)).toBe(true);
+    expect(dropboxUpload.uploadImpl).toHaveBeenCalledTimes(2);
+    expect(hostUpload.uploadImpl).toHaveBeenCalledTimes(2);
+    expect(getWebFileTransferSnapshot().dropboxUploads[0]?.status).toBe("uploading");
+    expect(getWebFileTransferSnapshot().hostUploads[0]?.status).toBe("uploading");
+
+    dropboxUpload.handles[1]!.resolve({
+      ok: true,
+      version: 2,
+      item: {
+        id: "item-notes",
+        kind: "file",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 120,
+        createdAt: "2026-12-07T00:00:00.000Z",
+        expiresAt: "2026-12-10T00:00:00.000Z",
+        isImage: false,
+        sourceClient: "web",
+        sourceLabel: "Web",
+      },
+    });
+    hostUpload.handles[1]!.resolve({
+      ok: true,
+      entry: {
+        name: "report.pdf",
+        path: "D:\\Inbox\\report.pdf",
+        kind: "file",
+        size: 240,
+        mtimeMs: 1_700_000_000_000,
+        isImage: false,
+      },
+    });
+    await flushMicrotasks();
+
+    expect(getWebFileTransferSnapshot().dropboxUploads).toHaveLength(0);
+    expect(getWebFileTransferSnapshot().hostUploads).toHaveLength(0);
+    expect(retryWebDropboxUpload(dropboxTask!.id)).toBe(false);
+    expect(retryWebHostUpload(hostTask!.id)).toBe(false);
   });
 });

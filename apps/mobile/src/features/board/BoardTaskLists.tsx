@@ -3,7 +3,7 @@ import { OfflineCachedBanner, BoardSearchHitBanner, BoardStateEmptyCard } from "
 import { BoardKpiGrid } from "./BoardKpiGrid";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, Text as RNText, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -19,10 +19,11 @@ import {
   BOARD_HORIZONTAL_INSET,
   DEFAULT_BOARD_TAB_FILTERS,
   MIN_TOUCH_TARGET_HEIGHT,
-  RANGE_OPTIONS,
   TABULAR_NUM_TEXT_STYLE,
   describeActiveBoardFilters,
+  resolveBoardRangeOption,
   resolveBoardScreenState,
+  resolveBoardTreeProjectHeaderLabel,
   type selectBoardKpiTiles,
   type BoardSegment,
   type BoardSurface,
@@ -125,6 +126,7 @@ export function BoardTaskLists({
   readonly treesHasFilter: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { tokens } = surface;
 
   return segment === "overview" ? (
@@ -270,12 +272,7 @@ export function BoardTaskLists({
                       includeFontPadding: false,
                     }}
                   >
-                    {
-                      (
-                        RANGE_OPTIONS.find((opt) => opt.value === overviewFilters.range) ??
-                        RANGE_OPTIONS[3]!
-                      ).label
-                    }
+                    {resolveBoardRangeOption(overviewFilters.range, m).label}
                   </AppText>
                   <SymbolView
                     name="chevron.down"
@@ -290,11 +287,14 @@ export function BoardTaskLists({
         ListEmptyComponent={
           <BoardStateEmptyCard
             state={overviewScreenState.state}
-            activeFilterLabels={describeActiveBoardFilters({
-              filters: overviewFilters,
-              environmentLabelById,
-              projectNameByKey: activeProjectNameByKey,
-            })}
+            activeFilterLabels={describeActiveBoardFilters(
+              {
+                filters: overviewFilters,
+                environmentLabelById,
+                projectNameByKey: activeProjectNameByKey,
+              },
+              m,
+            )}
             surface={surface}
             onPairHost={handlePairHost}
             onRetryConnect={handleTaskRefresh}
@@ -406,12 +406,16 @@ export function BoardTaskLists({
                     includeFontPadding: false,
                   }}
                 >
-                  {gt("Delegation filters")}
-                  {describeActiveBoardFilters({
-                    filters: treesFilters,
-                    environmentLabelById,
-                    projectNameByKey: activeProjectNameByKey,
-                  }).join(" · ")}
+                  {gt("Delegation filters: {summary}", {
+                    summary: describeActiveBoardFilters(
+                      {
+                        filters: treesFilters,
+                        environmentLabelById,
+                        projectNameByKey: activeProjectNameByKey,
+                      },
+                      m,
+                    ).join(" · "),
+                  })}
                 </AppText>
                 <Pressable
                   accessibilityRole="button"
@@ -482,11 +486,14 @@ export function BoardTaskLists({
         ListEmptyComponent={
           <BoardStateEmptyCard
             state={treesScreenState.state}
-            activeFilterLabels={describeActiveBoardFilters({
-              filters: treesFilters,
-              environmentLabelById,
-              projectNameByKey: activeProjectNameByKey,
-            })}
+            activeFilterLabels={describeActiveBoardFilters(
+              {
+                filters: treesFilters,
+                environmentLabelById,
+                projectNameByKey: activeProjectNameByKey,
+              },
+              m,
+            )}
             emptyTitle={gt("No delegation trees yet")}
             emptyDescription={gt("Delegated work appears here under its parent conversation.")}
             surface={surface}
@@ -499,7 +506,13 @@ export function BoardTaskLists({
           <View>
             {treesItems[index - 1]?.projectKey !== item.projectKey ? (
               <AppText className="mx-4 mb-1 mt-3 font-t3-semibold text-foreground">
-                {item.thread.projectId === null ? gt("No project") : item.projectName}
+                {resolveBoardTreeProjectHeaderLabel({
+                  item,
+                  allItems: treesItems,
+                  environmentLabelById,
+                  projectNameByKey: activeProjectNameByKey,
+                  resolve: m,
+                })}
               </AppText>
             ) : null}
             <BoardTaskCard

@@ -17,6 +17,7 @@ import {
 import { T, useGT, useLocale, Var } from "gt-react";
 import { QuotaTopbar } from "../usage/QuotaTopbar";
 import { PageTopBar } from "../shell/PageTopBar";
+import { useHasShellStatusBar } from "../shell/ShellStatusBar";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import {
   memo,
@@ -101,6 +102,7 @@ export const ChatHeader = memo(function ChatHeader({
   actions,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const hasShellStatusBar = useHasShellStatusBar();
   const localizedThreadTitle = stardustDisplayText(
     displayThreadTitle(activeThreadTitle, useLocale()),
   );
@@ -468,12 +470,14 @@ export const ChatHeader = memo(function ChatHeader({
         actions={
           <>
             {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-            <div
-              data-chat-header-quota=""
-              className="hidden shrink-0 items-center @min-[52rem]/quota-header:flex"
-            >
-              <QuotaTopbar />
-            </div>
+            {!hasShellStatusBar ? (
+              <div
+                data-chat-header-quota=""
+                className="hidden shrink-0 items-center @min-[52rem]/quota-header:flex [[data-glimmer-shell]_&]:hidden"
+              >
+                <QuotaTopbar />
+              </div>
+            ) : null}
             {swarmBoardControl}
             {actions}
           </>

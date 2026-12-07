@@ -24,6 +24,7 @@ import {
   buildContinuationChain,
   isContinuationSegment,
   continuationHandoffPath,
+  continuationMessageDisplayText,
   continuationMessages,
   continuationQuote,
 } from "./continuationHistory";
@@ -383,8 +384,12 @@ function OriginalThreadHistory({
             ) : messages.length === 0 ? (
               <p className="py-2 text-xs">{uiText("No matching messages")}</p>
             ) : null}
-            {messages.map(({ item }) =>
-              item.type === "user_message" || item.type === "assistant_message" ? (
+            {messages.map(({ item }) => {
+              if (item.type !== "user_message" && item.type !== "assistant_message") {
+                return null;
+              }
+              const displayText = continuationMessageDisplayText(item);
+              return (
                 <article
                   key={item.id}
                   className="group my-2 rounded-lg border p-2"
@@ -402,7 +407,7 @@ function OriginalThreadHistory({
                         onClick={() =>
                           setQuoteError(
                             !onQuote(
-                              continuationQuote(item.text, parent.title, {
+                              continuationQuote(displayText, parent.title, {
                                 threadId: parent.id,
                                 itemId: item.id,
                               }),
@@ -414,10 +419,12 @@ function OriginalThreadHistory({
                       </Button>
                     </div>
                   </div>
-                  <p className="whitespace-pre-wrap break-words text-xs select-text">{item.text}</p>
+                  <p className="whitespace-pre-wrap break-words text-xs select-text">
+                    {displayText}
+                  </p>
                 </article>
-              ) : null,
-            )}
+              );
+            })}
           </div>
         </>
       ) : null}

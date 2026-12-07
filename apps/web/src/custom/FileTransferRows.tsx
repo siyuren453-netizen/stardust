@@ -10,7 +10,7 @@ import {
   formatHostFsModifiedTime,
   formatFileTransferBytes,
 } from "./fileTransferClient";
-import { useActiveHostDownloadPath } from "./webFileTransferManager";
+import { useWebFileTransferSnapshot } from "./webFileTransferManager";
 import {
   renderHostFsEntryIcon,
   formatSegmentedProgressCopy,
@@ -281,7 +281,11 @@ export function HostFsEntriesTable({
   readonly onRenameEntry: (target: HostFsEntry) => void;
   readonly onDownloadFile: (target: HostFsEntry) => void;
 }) {
-  const activeDownloadPath = useActiveHostDownloadPath(environmentId);
+  const activeDownloadPaths = new Set(
+    useWebFileTransferSnapshot()
+      .activeHostDownloads.filter((download) => (download.environmentId ?? null) === environmentId)
+      .map((download) => download.path),
+  );
   const cols = formatTableHeaders(locale);
   return (
     <div className="@container/host-files -mx-2">
@@ -304,7 +308,7 @@ export function HostFsEntriesTable({
             sendToChatLabel={sendToChatLabel}
             renameLabel={renameLabel}
             downloadLabel={downloadLabel}
-            isDownloading={entry.kind === "file" && activeDownloadPath === entry.path}
+            isDownloading={entry.kind === "file" && activeDownloadPaths.has(entry.path)}
             onOpenDirectory={onOpenDirectory}
             onPreviewFile={onPreviewFile}
             onSendToComposer={onSendToComposer}

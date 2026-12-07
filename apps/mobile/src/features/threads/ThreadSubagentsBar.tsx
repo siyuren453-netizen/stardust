@@ -31,15 +31,16 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import { glimmerPalettes } from "../../lib/glimmerPalettes";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useServerConfigs, useThreadRelationshipShells } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
+import { isBoostThreadSubagent } from "./threadSubagentSummary";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
@@ -56,18 +57,18 @@ const STATUS_TEXT_CLASS: Readonly<Record<ThreadSubagentDisplayStatus, string>> =
 function statusDotColor(
   status: ThreadSubagentDisplayStatus,
   appearance: MobileThemeAppearance,
+  themeVariables: MobileThemeVariables,
 ): string {
-  const palette = glimmerPalettes.stardust[appearance];
   switch (status) {
     case "running":
-      return palette.done;
+      return appearance === "dark" ? "#4CC38A" : "#157A42";
     case "needs_user":
-      return palette.warning;
+      return themeVariables["--color-warning-foreground"];
     case "failed":
-      return palette.danger;
+      return themeVariables["--color-danger-foreground"];
     case "completed":
     case "stopped":
-      return appearance === "dark" ? "#6E727C" : "#9A9DA6";
+      return themeVariables["--color-foreground-muted"];
   }
 }
 
@@ -108,8 +109,9 @@ function ThreadSubagentStaticAvatar(props: {
   readonly appearance: MobileThemeAppearance;
 }) {
   const { row, appearance } = props;
-  const dotColor = statusDotColor(row.statusKind, appearance);
-  const surfaceColor = glimmerPalettes.stardust[appearance].surface;
+  const { themeVariables } = useAppearancePreferences();
+  const dotColor = statusDotColor(row.statusKind, appearance, themeVariables);
+  const surfaceColor = themeVariables["--color-card"];
   return (
     <View
       accessibilityElementsHidden
@@ -156,6 +158,8 @@ export function ThreadSubagentRowCard(props: {
   readonly onStop?: ((row: ThreadSubagentRowModel) => void) | undefined;
   readonly isStopping?: boolean | undefined;
   readonly variant?: "inline" | "sheet" | undefined;
+  readonly depth?: number | undefined;
+  readonly isBoost?: boolean | undefined;
 }) {
   const {
     row,
@@ -166,21 +170,44 @@ export function ThreadSubagentRowCard(props: {
     onStop,
     isStopping = false,
     variant = "inline",
+    depth = 1,
+    isBoost = false,
   } = props;
   const gt = useGT();
   const showStop = row.stopMode !== null && onStop !== undefined;
+  const normalizedDepth = Math.max(1, Math.trunc(depth));
+  const indentLeft = Math.min(3, normalizedDepth - 1) * 14;
+  const showBoostBadge = isBoost || isBoostThreadSubagent({ origin: row.origin, title: row.title });
 
   const rowBody = (
     <>
       <ThreadSubagentStaticAvatar row={row} appearance={appearance} />
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="min-w-0 flex-row items-center justify-between gap-2">
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 flex-1 font-t3-medium text-[13px] leading-[17px] text-foreground"
-          >
-            {row.title}
-          </AppText>
+          <View className="min-w-0 flex-1 flex-row items-center gap-1">
+            {normalizedDepth >= 2 ? (
+              <AppText
+                textRole="micro"
+                className="shrink-0 rounded bg-subtle px-1 py-0.5 font-t3-medium text-foreground-muted"
+              >
+                {`L${normalizedDepth}`}
+              </AppText>
+            ) : null}
+            {showBoostBadge ? (
+              <AppText
+                textRole="micro"
+                className="shrink-0 rounded bg-subtle px-1 py-0.5 font-t3-medium text-primary-text"
+              >
+                {"/boost"}
+              </AppText>
+            ) : null}
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 flex-1 font-t3-medium text-[13px] leading-[17px] text-foreground"
+            >
+              {row.title}
+            </AppText>
+          </View>
           <View className="shrink-0 flex-row items-center gap-1.5">
             <AppText
               textRole="micro"
@@ -253,7 +280,13 @@ export function ThreadSubagentRowCard(props: {
         "min-w-0 flex-row items-center",
         variant === "sheet" && "rounded-xl border border-border-subtle bg-card",
       )}
-      style={variant === "sheet" ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
+      style={
+        variant === "sheet"
+          ? { borderWidth: StyleSheet.hairlineWidth, marginLeft: indentLeft }
+          : indentLeft > 0
+            ? { marginLeft: indentLeft }
+            : undefined
+      }
     >
       {canOpen && onOpen ? (
         <Pressable
@@ -475,6 +508,8 @@ export interface ThreadSubagentsBarProps {
   readonly threadId: ThreadId;
   readonly appearance: MobileThemeAppearance;
   readonly rows: ReadonlyArray<ThreadSubagentRowModel>;
+  readonly depthBySubagentId?: ReadonlyMap<string, number> | undefined;
+  readonly boostSubagentIds?: ReadonlySet<string> | undefined;
   readonly resolveRowTarget: (row: ThreadSubagentRowModel) => SubagentThreadTarget | null;
   readonly onOpenRow: (row: ThreadSubagentRowModel) => void;
   readonly onStopRow: (row: ThreadSubagentRowModel) => void;
@@ -492,10 +527,24 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
   const expanded = expandedForKey === threadKey;
   const barSummary = formatThreadSubagentBarSummary(props.rows, resolveMessages);
   const previewRows = props.rows.slice(0, 3);
+  const hasBoost = props.rows.some((row) => {
+    const rowIdKey = row.subagentId !== null ? String(row.subagentId) : row.id;
+    return (
+      props.boostSubagentIds?.has(rowIdKey) === true ||
+      props.boostSubagentIds?.has(row.id) === true ||
+      isBoostThreadSubagent({ origin: row.origin, title: row.title })
+    );
+  });
 
   const listContent = expanded
     ? props.rows.map((row, index) => {
         const target = props.resolveRowTarget(row);
+        const rowIdKey = row.subagentId !== null ? String(row.subagentId) : row.id;
+        const depth =
+          props.depthBySubagentId?.get(rowIdKey) ?? props.depthBySubagentId?.get(row.id) ?? 1;
+        const isBoost =
+          props.boostSubagentIds?.has(rowIdKey) === true ||
+          props.boostSubagentIds?.has(row.id) === true;
         const openHint =
           target === null
             ? undefined
@@ -512,6 +561,8 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
             <ThreadSubagentRowCard
               row={row}
               appearance={props.appearance}
+              depth={depth}
+              isBoost={isBoost}
               canOpen={target !== null}
               openHint={openHint}
               onOpen={() => props.onOpenRow(row)}
@@ -547,6 +598,14 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
             </View>
           ))}
         </View>
+        {hasBoost ? (
+          <AppText
+            textRole="micro"
+            className="shrink-0 rounded bg-subtle px-1.5 py-0.5 font-t3-medium text-primary-text"
+          >
+            {"/boost"}
+          </AppText>
+        ) : null}
         <AppText
           numberOfLines={1}
           className="min-w-0 flex-1 font-t3-medium text-[13px] leading-[17px] text-foreground"

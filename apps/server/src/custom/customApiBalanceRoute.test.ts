@@ -20,6 +20,11 @@ import type { CustomApiDnsLookup } from "../provider/Drivers/CustomApiClient.ts"
 import * as ServerSettingsService from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
+  DEFAULT_BALANCE_CACHE_TTL_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  MAX_TOTAL_TIMEOUT_MS,
+} from "./customApiBalanceProbe.ts";
+import {
   CUSTOM_API_BALANCE_PATH,
   makeLayerCustomApiBalanceRoute,
 } from "./customApiBalanceRoute.ts";
@@ -721,5 +726,153 @@ describe("POST /api/custom/custom-api-balance", () => {
     expect(dnsRebindRes.status).toBe(400);
     expect(dnsRebindRes.json.code).toBe("ssrf_blocked");
     expect(spyFetch).not.toHaveBeenCalled();
+  });
+
+  it("remembers the winning probe endpoint per origin, isolates cache by API key, and expires short TTL cache", async () => {
+    expect(DEFAULT_BALANCE_CACHE_TTL_MS).toBeGreaterThanOrEqual(30_000);
+    expect(DEFAULT_BALANCE_CACHE_TTL_MS).toBeLessThanOrEqual(60_000);
+
+    let nowMs = 1_760_000_000_000;
+    let mode: "deepseek" | "moonshot" = "deepseek";
+    let keyABalance = 64.8;
+    const requestedUrls: string[] = [];
+
+    const spyFetch = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      if (mode === "deepseek" && target.endsWith("/user/balance")) {
+        const amount = auth === "Bearer sk-key-b" ? "12.34" : String(keyABalance);
+        return Response.json({
+          is_available: true,
+          balance_infos: [{ currency: "CNY", total_balance: amount }],
+        });
+      }
+      if (mode === "moonshot" && target.endsWith("/v1/users/me/balance")) {
+        return Response.json({ status: true, data: { available_balance: 99.5 } });
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const routeLayer = makeLayerCustomApiBalanceRoute({
+      fetchImpl: spyFetch,
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      cacheTtlMs: 45_000,
+      nowMs: () => nowMs,
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+
+    const { handler, dispose } = HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+    const query = async (apiKey: string) => {
+      const response = await handler(
+        new Request(`http://127.0.0.1:3773${CUSTOM_API_BALANCE_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ baseUrl: "https://relay.example.com/v1", apiKey }),
+        }),
+      );
+      return {
+        status: response.status,
+        json: (await response.json()) as Record<string, unknown>,
+      };
+    };
+
+    try {
+      // 1. First request discovers /user/balance after probing earlier strategies.
+      const first = await query("sk-key-a");
+      expect(first.status).toBe(200);
+      expect(first.json).toMatchObject({ providerType: "deepseek", remaining: 64.8 });
+      expect(requestedUrls.at(-1)).toBe("https://relay.example.com/user/balance");
+      expect(requestedUrls.length).toBe(5);
+
+      // 2. Repeat with same origin & API key inside TTL hits cache with zero upstream calls.
+      requestedUrls.length = 0;
+      nowMs += 10_000;
+      const cached = await query("sk-key-a");
+      expect(cached.status).toBe(200);
+      expect(cached.json.remaining).toBe(64.8);
+      expect(requestedUrls).toEqual([]);
+
+      // 3. Different API key on same origin does not read key-a's cached balance, and hits remembered endpoint first.
+      const otherKey = await query("sk-key-b");
+      expect(otherKey.status).toBe(200);
+      expect(otherKey.json).toMatchObject({ providerType: "deepseek", remaining: 12.34 });
+      expect(requestedUrls).toEqual(["https://relay.example.com/user/balance"]);
+
+      // 4. After TTL expires, key-a re-probes directly via remembered endpoint in 1 request.
+      requestedUrls.length = 0;
+      keyABalance = 50.25;
+      nowMs += 40_000;
+      const refreshed = await query("sk-key-a");
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.json.remaining).toBe(50.25);
+      expect(requestedUrls).toEqual(["https://relay.example.com/user/balance"]);
+
+      // 5. If the origin migrates endpoint, prober falls back and updates remembered endpoint.
+      requestedUrls.length = 0;
+      mode = "moonshot";
+      nowMs += 60_000;
+      const migrated = await query("sk-key-a");
+      expect(migrated.status).toBe(200);
+      expect(migrated.json).toMatchObject({ providerType: "moonshot", remaining: 99.5 });
+      expect(requestedUrls[0]).toBe("https://relay.example.com/user/balance");
+      expect(requestedUrls.at(-1)).toBe("https://relay.example.com/v1/users/me/balance");
+
+      requestedUrls.length = 0;
+      const afterMigration = await query("sk-key-c");
+      expect(afterMigration.status).toBe(200);
+      expect(requestedUrls).toEqual(["https://relay.example.com/v1/users/me/balance"]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("caps total probe timeout budget to <= 15s and aborts remaining endpoints immediately when budget expires", async () => {
+    expect(DEFAULT_TOTAL_TIMEOUT_MS).toBeLessThanOrEqual(15_000);
+    expect(MAX_TOTAL_TIMEOUT_MS).toBeLessThanOrEqual(15_000);
+
+    const attempted: string[] = [];
+    const hangingFetch = vi.fn<typeof fetch>(async (url, init) => {
+      attempted.push(String(url));
+      return await new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        signal?.addEventListener(
+          "abort",
+          () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+      });
+    });
+
+    const routeLayer = makeLayerCustomApiBalanceRoute({
+      fetchImpl: hangingFetch,
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      timeoutMs: 80,
+      totalTimeoutMs: 60,
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+
+    const { handler, dispose } = HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+    try {
+      const response = await handler(
+        new Request(`http://127.0.0.1:3773${CUSTOM_API_BALANCE_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            baseUrl: "https://slow-relay.example.com/v1",
+            apiKey: "sk-timeout",
+          }),
+        }),
+      );
+      expect(response.status).toBe(504);
+      const json = (await response.json()) as Record<string, unknown>;
+      expect(json.code).toBe("timeout");
+      // Overall abort stops immediately after the first hung probe instead of cycling all 9 endpoints.
+      expect(attempted).toHaveLength(1);
+    } finally {
+      await dispose();
+    }
   });
 });

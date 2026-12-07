@@ -4,6 +4,7 @@ import {
   ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftRightIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -12,6 +13,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { useUiText } from "../i18n/useUiText";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useMultiHostEnvironments, useScopedMultiHostTargets } from "./multiHostEnvironments";
 import {
@@ -48,6 +50,8 @@ function ActiveWaitRow({
   hostLabel,
   showHostBadge,
   canUnwatch,
+  sourceProjectTitle,
+  targetProjectTitle,
 }: {
   readonly wait: ActivePeerWait;
   readonly liveServerNowMs: number;
@@ -55,12 +59,24 @@ function ActiveWaitRow({
   readonly hostLabel: string;
   readonly showHostBadge: boolean;
   readonly canUnwatch: boolean;
+  readonly sourceProjectTitle?: string | null;
+  readonly targetProjectTitle?: string | null;
 }) {
   const text = useUiText();
   const navigate = useNavigate();
   const [cancelling, setCancelling] = useState(false);
   const sourceLabel = wait.sourceTitle.trim() || wait.sourceThreadId;
   const targetLabel = wait.targetTitle.trim() || wait.targetThreadId;
+  const projectContext =
+    sourceProjectTitle && targetProjectTitle
+      ? sourceProjectTitle === targetProjectTitle
+        ? sourceProjectTitle
+        : `${sourceProjectTitle} → ${targetProjectTitle}`
+      : sourceProjectTitle
+        ? sourceProjectTitle
+        : targetProjectTitle
+          ? `→ ${targetProjectTitle}`
+          : null;
   const summary = wait.summary.trim();
   const statusKey = statusLabels.get(wait.status);
   const statusLabel = statusKey ? text(statusKey) : wait.status;
@@ -115,6 +131,14 @@ function ActiveWaitRow({
               {targetLabel}
             </button>
           </p>
+          {projectContext ? (
+            <p
+              data-wait-projects=""
+              className="min-w-0 truncate text-2xs text-sidebar-muted-foreground"
+            >
+              {projectContext}
+            </p>
+          ) : null}
           {showHostBadge && hostLabel ? (
             <Badge size="sm" variant="outline" data-host-badge={environmentId}>
               {hostLabel}
@@ -168,6 +192,21 @@ function ActiveWaitsMultiHost({
   readonly showHostBadge: boolean;
 }) {
   const text = useUiText();
+  const threads = useQuietThreadShells();
+  const projects = useProjects();
+  const projectTitleByKey = new Map(
+    projects.map((project) => {
+      const display = stardustDisplayText(project.title).trim();
+      return [`${project.environmentId}:${project.id}`, display] as const;
+    }),
+  );
+  const projectTitleByThreadKey = new Map<string, string>();
+  for (const thread of threads) {
+    const projectTitle = projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`);
+    if (projectTitle) {
+      projectTitleByThreadKey.set(`${thread.environmentId}:${thread.id}`, projectTitle);
+    }
+  }
   const [snapshotsByEnv, setSnapshotsByEnv] = useState<
     Readonly<Record<string, HostPeerWaitsSnapshot>>
   >({});
@@ -253,6 +292,16 @@ function ActiveWaitsMultiHost({
               hostLabel={entry.hostLabel}
               showHostBadge={showHostBadge}
               canUnwatch={operableIds.has(entry.environmentId)}
+              sourceProjectTitle={
+                projectTitleByThreadKey.get(
+                  `${entry.environmentId}:${entry.wait.sourceThreadId}`,
+                ) ?? null
+              }
+              targetProjectTitle={
+                projectTitleByThreadKey.get(
+                  `${entry.environmentId}:${entry.wait.targetThreadId}`,
+                ) ?? null
+              }
             />
           );
         })}

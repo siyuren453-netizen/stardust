@@ -1,5 +1,6 @@
 import "../index.css";
 
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -10,6 +11,7 @@ import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { setSidebarGrouping } from "../sidebarProjectFirst";
+import { useThreadPlacementStore } from "../sidebarThreadPlacement";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
@@ -228,5 +230,122 @@ describe("LegacySidebar empty project row alignment", () => {
     } finally {
       style.remove();
     }
+  });
+
+  it("shows real project names in category grouping and for manually moved threads instead of literal 'Original folder'", async () => {
+    const previousUiState = useUiStateStore.getState();
+    const previousPlacements = useThreadPlacementStore.getState().placements;
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        setSidebarGrouping("project");
+        useUiStateStore.setState(previousUiState, true);
+        useThreadPlacementStore.setState({ placements: previousPlacements });
+      },
+    };
+
+    const envId = EnvironmentId.make("local");
+    const alphaProject = makeProject("alpha", "Project Alpha");
+    const betaProject = makeProject("beta", "Project Beta");
+    const movedThread = makeThreadFixture({
+      environmentId: envId,
+      id: ThreadId.make("moved-thread"),
+      projectId: alphaProject.id,
+      title: "Release migration plan",
+      createdAt: "2026-12-04T00:00:00.000Z",
+      updatedAt: "2026-12-04T00:00:00.000Z",
+    });
+    const betaThread = makeThreadFixture({
+      environmentId: envId,
+      id: ThreadId.make("beta-thread"),
+      projectId: betaProject.id,
+      title: "Fix styling bug",
+      createdAt: "2026-12-04T00:00:00.000Z",
+      updatedAt: "2026-12-04T00:00:00.000Z",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([movedThread, betaThread]);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(envId);
+    vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
+      networkStatus: "online",
+      environments: [],
+      presentationById: new Map(),
+    });
+    vi.mocked(useArchivedThreadSnapshots).mockReturnValue({
+      snapshots: [],
+      error: null,
+      isLoading: false,
+      refresh: vi.fn(),
+    });
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn().mockResolvedValue(null) as never);
+    vi.mocked(useThreadActions).mockReturnValue({
+      archiveThread: vi.fn().mockResolvedValue({ _tag: "Success" }),
+      unarchiveThread: vi.fn().mockResolvedValue({ _tag: "Success" }),
+      deleteThread: vi.fn().mockResolvedValue({ _tag: "Success" }),
+      markThreadUnread: vi.fn(),
+    } as never);
+
+    // 1. Project grouping with a manually moved thread displays the original project's real name.
+    const movedKey = scopedThreadKey(scopeThreadRef(envId, movedThread.id));
+    setSidebarGrouping("project");
+    useThreadPlacementStore.setState({
+      placements: { [movedKey]: `${envId}:/projects/beta` },
+    });
+    useUiStateStore.setState({ projectExpandedById: {} });
+
+    await using screen = await render(
+      <CommandDialog open={false}>
+        <SidebarProvider
+          data-glimmer-shell=""
+          style={{ "--sidebar-width": "260px" } as React.CSSProperties}
+        >
+          <Sidebar side="left" collapsible="none" data-app-sidebar="">
+            <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </Sidebar>
+        </SidebarProvider>
+      </CommandDialog>,
+    );
+
+    const betaButton = screen.getByRole("button", { name: /^Project Beta/ });
+    if (betaButton.element().getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(betaButton);
+    }
+    const movedRow = screen.getByTestId("thread-row-moved-thread");
+    await expect.element(movedRow).toBeVisible();
+    expect(movedRow.element().querySelector("[data-moved-origin-project]")?.textContent).toBe(
+      "Project Alpha",
+    );
+    expect(movedRow.element().textContent).not.toContain(uiText("Original folder"));
+    expect(movedRow.element().querySelector("[data-sidebar-project-name]")).toBeNull();
+
+    // 2. Category grouping shows each thread's real project name in the detail row.
+    useThreadPlacementStore.setState({ placements: {} });
+    setSidebarGrouping("category");
+    await screen.rerender(
+      <CommandDialog open={false}>
+        <SidebarProvider
+          data-glimmer-shell=""
+          style={{ "--sidebar-width": "260px" } as React.CSSProperties}
+        >
+          <Sidebar side="left" collapsible="none" data-app-sidebar="">
+            <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </Sidebar>
+        </SidebarProvider>
+      </CommandDialog>,
+    );
+
+    for (const name of [/^Development/, /^Unsorted/]) {
+      const categoryButton = screen.getByRole("button", { name });
+      await expect.element(categoryButton).toBeVisible();
+      if (categoryButton.element().getAttribute("aria-expanded") !== "true") {
+        await userEvent.click(categoryButton);
+      }
+    }
+    const categorizedRow = screen.getByTestId("thread-row-beta-thread");
+    await expect.element(categorizedRow).toBeVisible();
+    expect(categorizedRow.element().querySelector("[data-sidebar-project-name]")?.textContent).toBe(
+      "Project Beta",
+    );
   });
 });

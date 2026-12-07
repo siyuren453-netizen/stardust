@@ -27,6 +27,9 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+import { sharedWindowsTrayKeepAlive } from "../window/WindowsDesktopPolish.ts";
+
+export const GLIMMER_QUIT_ARG = "--glimmer-quit";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 
@@ -159,6 +162,11 @@ export const make = Effect.gen(function* () {
     return yield* Effect.never;
   }
   yield* removeProbe;
+  const earlyArgs = yield* Effect.serviceOption(HostProcess.Arguments);
+  if (Option.isSome(earlyArgs) && earlyArgs.value.includes(GLIMMER_QUIT_ARG)) {
+    yield* electronApp.exit(0);
+    return yield* Effect.never;
+  }
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -302,7 +310,15 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(value));
         return true;
       };
+      const requestGracefulQuit = () => {
+        sharedWindowsTrayKeepAlive.markQuitRequested();
+        void runPromise(electronApp.quit);
+      };
       const args = yield* HostProcess.Arguments;
+      if (args.includes(GLIMMER_QUIT_ARG)) {
+        requestGracefulQuit();
+        return;
+      }
       args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
@@ -321,6 +337,10 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
       handleSecondInstance = (argv) => {
+        if (argv?.includes(GLIMMER_QUIT_ARG)) {
+          requestGracefulQuit();
+          return;
+        }
         if (
           argv?.some(
             (value) =>

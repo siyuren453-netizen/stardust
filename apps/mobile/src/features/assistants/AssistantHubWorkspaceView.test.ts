@@ -19,7 +19,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@effect/atom-react", () => ({
@@ -153,6 +156,7 @@ vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {},
 }));
 vi.mock("../../state/entities", () => ({
+  useProjects: () => [],
   useServerConfigs: () => new Map(),
   useThreadShell: () => null,
   useThreadShells: () => [],
@@ -233,6 +237,7 @@ vi.mock("../threads/use-composer-command-menu", () => ({
 
 import {
   formatAssistantListTime,
+  formatDelegatedTaskPreview,
   resolveAssistantThreadRunStartedAtMs,
   resolveGlimmerAvatarVisual,
   SPECIALIST_AVATAR_SLOTS,
@@ -243,6 +248,7 @@ import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   buildAssistantConversationItems,
+  countCrossProjectBoardStatuses,
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
   isAssistantScrollNearBottom,
@@ -650,6 +656,10 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
 
     expect(formatted).toContain(`[Assistant quote](${href})`);
     expect(formatted).toContain("[wifi-report.md](t3-context://v1/file/wifi_report)");
+    expect(formatAssistantUserMessageMarkdown(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT)).toBe("");
+    expect(
+      formatAssistantUserMessageMarkdown(`Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`),
+    ).toBe("");
   });
 
   it("maps butler hero status tones to frameless glimmer depth tokens across dark and light themes", () => {
@@ -1306,5 +1316,78 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("<AssistantConversationSheet");
     expect(routeSource).toContain("onSwitchConversation={openNewConversationThread}");
     expect(routeSource).toContain("CommonActions.setParams(");
+  });
+
+  it("filters cross-project status counts by active environment and excludes deleted or archived threads", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const threads: ReadonlyArray<EnvironmentThreadShell> = [
+      makeShell({
+        environmentId: envA,
+        id: ThreadId.make("t-running"),
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-1"),
+          providerInstanceId: ProviderInstanceId.make("prov-1"),
+          providerName: "Claude",
+          lastError: null,
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        },
+      }),
+      makeShell({
+        environmentId: envA,
+        id: ThreadId.make("t-needs-you"),
+        hasPendingApprovals: true,
+      }),
+      makeShell({
+        environmentId: envA,
+        id: ThreadId.make("t-deleted"),
+        hasPendingApprovals: true,
+        deletedAt: "2026-12-01T00:05:00.000Z",
+      }),
+      makeShell({
+        environmentId: envA,
+        id: ThreadId.make("t-archived"),
+        archivedAt: "2026-12-01T00:05:00.000Z",
+      }),
+      makeShell({
+        environmentId: envB,
+        id: ThreadId.make("t-other-env"),
+        hasPendingApprovals: true,
+      }),
+    ];
+
+    expect(countCrossProjectBoardStatuses(threads, envA)).toEqual({
+      needs_you: 1,
+      running: 1,
+      error: 0,
+      done: 0,
+    });
+    expect(countCrossProjectBoardStatuses(threads, null)).toEqual({
+      needs_you: 2,
+      running: 1,
+      error: 0,
+      done: 0,
+    });
+  });
+
+  it("includes project title and multi-host label in delegated task previews", () => {
+    expect(
+      formatDelegatedTaskPreview({
+        statusLabel: "Running",
+        projectTitle: "stardust",
+        environmentLabel: "Mac mini",
+        replyText: "Checking narrow layout",
+      }),
+    ).toBe("Running · stardust · Mac mini · Checking narrow layout");
+
+    expect(
+      formatDelegatedTaskPreview({
+        statusLabel: "Done",
+        projectTitle: "stardust",
+        environmentLabel: null,
+        replyText: null,
+      }),
+    ).toBe("Done · stardust");
   });
 });

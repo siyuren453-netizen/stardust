@@ -314,7 +314,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   const refreshHostsRef = useRef<{
     scope: string;
     signal: AbortSignal;
-    refresh: (maxAgeMs: number) => Promise<void>;
+    refresh: (maxAgeMs: number, tab: PanoramicTab, force?: boolean) => Promise<void>;
   } | null>(null);
 
   const effectiveSelectedHostId =
@@ -346,7 +346,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
     const attempt = { scope: activeHostTargetsKey, signal: hostRefresh.signal };
     setManualRefresh(attempt);
     setNowMs(Date.now());
-    await hostRefresh.refresh(0);
+    await hostRefresh.refresh(0, activeTab, true);
     setManualRefresh((current) => (current === attempt ? null : current));
   };
 
@@ -360,9 +360,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
       (environmentId, signal) =>
         fetchSwarmBoards({ environmentId, limit: 20, boardTail: 60, signal }),
       (id, result, completedAt) => {
-        setBoardsByHost((previous) =>
-          updatePanoramicHostResults(previous, id, result, completedAt),
-        );
+        setBoardsByHost((prev) => updatePanoramicHostResults(prev, id, result, completedAt));
         setNowMs(completedAt);
       },
     );
@@ -373,17 +371,21 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         return result.ok ? { ok: true, data: result.data.subagents } : result;
       },
       (id, result, completedAt) => {
-        setSubagentsByHost((previous) =>
-          updatePanoramicHostResults(previous, id, result, completedAt),
-        );
+        setSubagentsByHost((prev) => updatePanoramicHostResults(prev, id, result, completedAt));
       },
     );
     refreshHostsRef.current = {
       scope: activeHostTargetsKey,
       signal: controller.signal,
-      refresh: async (maxAgeMs) => {
+      refresh: async (maxAgeMs, tab, force = false) => {
+        const opts = force ? { force: true } : undefined;
         await Promise.all(
-          ids.flatMap((id) => [loadBoards(id, maxAgeMs), loadSubagents(id, maxAgeMs)]),
+          tab === "swarm"
+            ? ids.map((id) => loadBoards(id, maxAgeMs, opts))
+            : ids.flatMap((id) => [
+                loadBoards(id, maxAgeMs, opts),
+                loadSubagents(id, maxAgeMs, opts),
+              ]),
         );
       },
     };
@@ -415,16 +417,16 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         if (frameId === null) {
           frameId = window.requestAnimationFrame(() => {
             frameId = null;
-            if (isDocumentVisible()) void refresh(Infinity);
+            if (isDocumentVisible()) void refresh(Infinity, activeTab);
           });
         }
         return;
       }
 
-      void refresh(SWARM_POLL_INTERVAL_MS);
+      void refresh(SWARM_POLL_INTERVAL_MS, "swarm");
       if (swarmAutoRefresh && timer === null) {
         timer = window.setInterval(() => {
-          if (isDocumentVisible()) void refresh(0);
+          if (isDocumentVisible()) void refresh(0, "swarm");
         }, SWARM_POLL_INTERVAL_MS);
       }
     };

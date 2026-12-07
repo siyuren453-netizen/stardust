@@ -8,6 +8,8 @@ import {
   cancelWebHostDownload,
   dismissWebHostDownloadError,
   cancelOrDismissWebDropboxUpload,
+  retryWebDropboxUpload,
+  retryWebHostUpload,
 } from "./webFileTransferManager";
 import { formatDownloadErrorTitle } from "./fileTransferPagePresentation";
 
@@ -19,6 +21,8 @@ function ActiveTransferBar({
   isError,
   actionLabel,
   onAction,
+  secondaryActionLabel,
+  onSecondaryAction,
 }: {
   readonly label?: string | undefined;
   readonly fileName: string;
@@ -27,6 +31,8 @@ function ActiveTransferBar({
   readonly isError: boolean;
   readonly actionLabel: string;
   readonly onAction: () => void;
+  readonly secondaryActionLabel?: string | undefined;
+  readonly onSecondaryAction?: (() => void) | undefined;
 }) {
   return (
     <div className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 py-1.5 text-stardust-body leading-4.5">
@@ -52,6 +58,15 @@ function ActiveTransferBar({
         >
           {detail}
         </span>
+        {secondaryActionLabel && onSecondaryAction ? (
+          <button
+            type="button"
+            onClick={onSecondaryAction}
+            className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-(--glimmer-seg)"
+          >
+            {secondaryActionLabel}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onAction}
@@ -83,14 +98,16 @@ export function HostTransferActivitySection({
   const matchesHost = (task: { environmentId?: EnvironmentId | null | undefined }) =>
     (task.environmentId ?? null) === environmentId;
   const hostUploads = snapshot.hostUploads.filter(matchesHost);
-  const activeHostDownload =
-    snapshot.activeHostDownload && matchesHost(snapshot.activeHostDownload)
-      ? snapshot.activeHostDownload
-      : null;
-  const hostDownloadError = snapshot.hostDownloadErrors.find(matchesHost);
-  const showDownloadProgress = activeHostDownload !== null && activeHostDownload.hasStreamProgress;
+  const activeHostDownloads = snapshot.activeHostDownloads.filter(
+    (download) => matchesHost(download) && download.hasStreamProgress,
+  );
+  const hostDownloadErrors = snapshot.hostDownloadErrors.filter(matchesHost);
 
-  if (hostUploads.length === 0 && !showDownloadProgress && !hostDownloadError) {
+  if (
+    hostUploads.length === 0 &&
+    activeHostDownloads.length === 0 &&
+    hostDownloadErrors.length === 0
+  ) {
     return null;
   }
 
@@ -111,38 +128,42 @@ export function HostTransferActivitySection({
             detail={detail}
             percent={isError ? null : task.percent}
             isError={isError}
+            secondaryActionLabel={isError ? t("Retry") : undefined}
+            onSecondaryAction={isError ? () => void retryWebHostUpload(task.id) : undefined}
             actionLabel={isError ? t("Dismiss upload") : t("Cancel upload")}
             onAction={() => cancelOrDismissWebHostUpload(task.id)}
           />
         );
       })}
 
-      {showDownloadProgress ? (
+      {activeHostDownloads.map((download) => (
         <ActiveTransferBar
+          key={download.id}
           label={t("Host downloading")}
-          fileName={activeHostDownload.name}
+          fileName={download.name}
           detail={
-            activeHostDownload.progress.percent !== null
-              ? `${activeHostDownload.progress.percent}%`
-              : formatFileTransferBytes(activeHostDownload.progress.loaded)
+            download.progress.percent !== null
+              ? `${download.progress.percent}%`
+              : formatFileTransferBytes(download.progress.loaded)
           }
-          percent={activeHostDownload.progress.percent ?? 25}
+          percent={download.progress.percent ?? 25}
           isError={false}
           actionLabel={t("Cancel download")}
-          onAction={cancelWebHostDownload}
+          onAction={() => cancelWebHostDownload(download.id)}
         />
-      ) : null}
+      ))}
 
-      {hostDownloadError ? (
+      {hostDownloadErrors.map((downloadError) => (
         <ActiveTransferBar
-          fileName={formatDownloadErrorTitle(locale, hostDownloadError.name)}
-          detail={hostDownloadError.error}
+          key={downloadError.id}
+          fileName={formatDownloadErrorTitle(locale, downloadError.name)}
+          detail={downloadError.error}
           percent={null}
           isError
           actionLabel={t("Dismiss upload")}
-          onAction={() => dismissWebHostDownloadError(hostDownloadError.id)}
+          onAction={() => dismissWebHostDownloadError(downloadError.id)}
         />
-      ) : null}
+      ))}
     </section>
   );
 }
@@ -178,6 +199,8 @@ export function DropboxUploadQueueSection({
             detail={detail}
             percent={isError ? null : task.percent}
             isError={isError}
+            secondaryActionLabel={isError ? t("Retry") : undefined}
+            onSecondaryAction={isError ? () => void retryWebDropboxUpload(task.id) : undefined}
             actionLabel={isError ? t("Dismiss upload") : t("Cancel upload")}
             onAction={() => cancelOrDismissWebDropboxUpload(task.id)}
           />

@@ -97,18 +97,14 @@ import {
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { keepMarked } from "../../i18n/messages";
-import { relativeTime } from "../../lib/time";
 import {
-  resolveThreadListV2RowStatus,
-  threadHasUnseenCompletion,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
+import { buildHomeDisplayListItems } from "./glimmerHomeHero";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
@@ -347,10 +343,11 @@ function HomeGlimmerThreadsSectionHeader(
     readonly selectedProjectLabel: string | null;
     readonly onResetFilters: () => void;
     readonly appearance: MobileThemeAppearance;
+    readonly isRainyWindow: boolean;
   },
 ) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = props.isRainyWindow ? getGlimmerDepthTokens(props.appearance) : null;
   const hasAnyFilter = props.selectedEnvironmentId !== null || props.selectedProjectKey !== null;
   const showFilterMenu =
     props.environments.length > 1 ||
@@ -401,11 +398,12 @@ function HomeGlimmerThreadsSectionHeader(
               style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
             >
               <RNText
+                className={tokens ? undefined : "text-primary-text"}
                 style={{
                   fontSize: 12,
                   lineHeight: 18,
                   fontWeight: "500",
-                  color: tokens.lampText,
+                  ...(tokens ? { color: tokens.lampText } : {}),
                   includeFontPadding: false,
                 }}
               >
@@ -444,11 +442,14 @@ function HomeGlimmerThreadsSectionHeader(
             >
               <RNText
                 numberOfLines={1}
+                className={
+                  tokens ? undefined : hasAnyFilter ? "text-foreground" : "text-foreground-muted"
+                }
                 style={{
                   fontSize: 13,
                   lineHeight: 18,
                   fontWeight: "500",
-                  color: hasAnyFilter ? tokens.t1 : tokens.t3,
+                  ...(tokens ? { color: hasAnyFilter ? tokens.t1 : tokens.t3 } : {}),
                   maxWidth: 168,
                   includeFontPadding: false,
                 }}
@@ -458,7 +459,14 @@ function HomeGlimmerThreadsSectionHeader(
               <SymbolView
                 name="chevron.down"
                 size={11}
-                tintColor={hasAnyFilter ? tokens.t2 : tokens.t3}
+                tintColor={tokens ? (hasAnyFilter ? tokens.t2 : tokens.t3) : undefined}
+                tintColorClassName={
+                  tokens
+                    ? undefined
+                    : hasAnyFilter
+                      ? "accent-foreground-secondary"
+                      : "accent-icon-muted"
+                }
                 type="monochrome"
                 weight="semibold"
               />
@@ -742,36 +750,6 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
-  const effectiveWorkingShelfEnabled = isRainyWindow ? false : workingShelfEnabled;
-  const effectiveProjectRefs =
-    v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs;
-  const {
-    layout: threadListV2Layout,
-    items: threadListV2Items,
-    contentOnlyThreadKeys,
-    olderSettledShelf,
-  } = useThreadListV2({
-    threads: sessionThreads,
-    pendingTasks: props.pendingTasks,
-    environmentId: props.selectedEnvironmentId,
-    projectRefs: effectiveProjectRefs,
-    searchQuery: props.searchQuery,
-    searchMatches: threadSearchMatchByKey,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
-    pinReorderEnvironmentIds,
-    activeReorderEnvironmentIds,
-    queuedThreadKeys,
-    settledLimit: settledVisibleCount,
-    now,
-    pendingOrder,
-    shelfPreferencesLoaded,
-    workingShelfEnabled: effectiveWorkingShelfEnabled,
-    workingShelfExpanded,
-    snoozedShelfExpanded,
-    settledShelfExpanded,
-    selectedThreadKey,
-  });
   const showGlimmerHero = !sidebarSurface && !hasSearchQuery;
   const heroPartition = useMemo(
     () =>
@@ -797,55 +775,57 @@ export function HomeScreen(props: HomeScreenProps) {
       v2ScopedProjectGroup,
     ],
   );
+  const listThreads = useMemo(
+    () =>
+      showGlimmerHero && heroPartition.heroThreadKeys.size > 0
+        ? sessionThreads.filter(
+            (thread) =>
+              !heroPartition.heroThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
+          )
+        : sessionThreads,
+    [heroPartition.heroThreadKeys, sessionThreads, showGlimmerHero],
+  );
+  const effectiveWorkingShelfEnabled =
+    showGlimmerHero || isRainyWindow ? false : workingShelfEnabled;
+  const {
+    layout: threadListV2Layout,
+    items: threadListV2Items,
+    contentOnlyThreadKeys,
+    olderSettledShelf,
+  } = useThreadListV2({
+    threads: listThreads,
+    pendingTasks: props.pendingTasks,
+    environmentId: props.selectedEnvironmentId,
+    projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
+    searchQuery: props.searchQuery,
+    searchMatches: threadSearchMatchByKey,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
+    pinReorderEnvironmentIds,
+    activeReorderEnvironmentIds,
+    queuedThreadKeys,
+    settledLimit: settledVisibleCount,
+    now,
+    pendingOrder,
+    shelfPreferencesLoaded,
+    workingShelfEnabled: effectiveWorkingShelfEnabled,
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    selectedThreadKey,
+  });
   const nowMs = Date.parse(now);
-  const displayListItems = useMemo(() => {
-    const filtered =
-      heroPartition.heroThreadKeys.size > 0
-        ? threadListV2Items.filter(
-            (entry) =>
-              entry.type !== "v2-thread" ||
-              !heroPartition.heroThreadKeys.has(
-                scopedThreadKey(entry.item.thread.environmentId, entry.item.thread.id),
-              ),
-          )
-        : threadListV2Items;
-    if (!isRainyWindow) return filtered;
-    return filtered.map((entry, index): ThreadListV2ListItem => {
-      if (entry.type === "v2-pending") {
-        const next = filtered[index + 1];
-        const showTrailingDivider =
-          (next?.type === "v2-pending" && !next.showPendingDivider) ||
-          (next?.type === "v2-thread" && next.item.variant === "card");
-        return showTrailingDivider === entry.showTrailingDivider
-          ? entry
-          : { ...entry, showTrailingDivider };
-      }
-      if (entry.type !== "v2-thread") return entry;
-      const next = filtered[index + 1];
-      const showTrailingDivider =
-        entry.item.variant === "card" &&
-        next?.type === "v2-thread" &&
-        next.item.variant === "card" &&
-        next.showActiveDivider !== true;
-      const needsUnreadTimeLabel =
-        entry.item.variant === "card" &&
-        entry.timeLabel === "" &&
-        entry.item.wokeAt === null &&
-        resolveThreadListV2RowStatus(entry.item.thread) === "ready" &&
-        threadHasUnseenCompletion(entry.item.thread);
-      const timeLabel = needsUnreadTimeLabel
-        ? relativeTime(
-            resolveThreadActivityTimestamp(entry.item.thread) ?? entry.item.thread.createdAt,
-            Number.isFinite(nowMs) ? nowMs : undefined,
-            keepMarked,
-          )
-        : entry.timeLabel;
-      if (showTrailingDivider === entry.showTrailingDivider && timeLabel === entry.timeLabel) {
-        return entry;
-      }
-      return { ...entry, showTrailingDivider, timeLabel };
-    });
-  }, [heroPartition.heroThreadKeys, isRainyWindow, nowMs, threadListV2Items]);
+  const displayListItems = useMemo(
+    () =>
+      buildHomeDisplayListItems({
+        items: threadListV2Items,
+        heroThreadKeys: heroPartition.heroThreadKeys,
+        showGlimmerHero,
+        isRainyWindow,
+        nowMs,
+      }),
+    [heroPartition.heroThreadKeys, isRainyWindow, nowMs, showGlimmerHero, threadListV2Items],
+  );
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -861,7 +841,7 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     onSelectThread(thread);
   };
-  useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
+  useThreadJumpShortcuts(displayListItems, selectThread, props.onSelectPendingTask);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(displayListItems);
@@ -1042,7 +1022,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId === null
       ? null
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
-        "this environment");
+        gt("this environment"));
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
   const localizedScopeTitle = (scope: {
     readonly title: string;
@@ -1119,6 +1099,20 @@ export function HomeScreen(props: HomeScreenProps) {
     )?.label ?? null;
   const selectedFilterProjectLabel =
     filterProjects.find((project) => project.key === props.selectedProjectKey)?.label ?? null;
+  const environmentLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const environment of props.environments) {
+      map.set(String(environment.environmentId), environment.label);
+    }
+    for (const [environmentId, saved] of Object.entries(props.savedConnectionsById)) {
+      if (!map.has(environmentId) && saved.environmentLabel) {
+        map.set(environmentId, saved.environmentLabel);
+      }
+    }
+    return map;
+  }, [props.environments, props.savedConnectionsById]);
+  const hasMultipleEnvironments =
+    props.environments.length > 1 || Object.keys(props.savedConnectionsById).length > 1;
   const resetAllFilters = () => {
     props.onEnvironmentChange(null);
     props.onProjectChange(null);
@@ -1128,7 +1122,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <>
       {listHeader}
       {!sidebarSurface && !hasSearchQuery ? (
-        <View className="mx-4 flex-row items-center gap-2">
+        <View className="mx-4 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-0">
           <HomeGlimmerStatusBar
             selectedEnvironmentId={props.selectedEnvironmentId}
             onOpenSystemMetrics={props.onOpenSystemMetrics}
@@ -1137,6 +1131,7 @@ export function HomeScreen(props: HomeScreenProps) {
           <HomeGlimmerQuotaSummary
             visible={props.visible}
             appearance={themeAppearance}
+            isRainyWindow={isRainyWindow}
             selectedEnvironmentId={props.selectedEnvironmentId}
             onOpenUsage={props.onOpenUsage}
           />
@@ -1145,8 +1140,12 @@ export function HomeScreen(props: HomeScreenProps) {
       {showGlimmerHero ? (
         <HomeGlimmerHeroSection
           appearance={themeAppearance}
+          isRainyWindow={isRainyWindow}
           attentionThreads={heroPartition.attentionThreads}
           runningThreads={heroPartition.runningThreads}
+          projects={props.projects}
+          environmentLabelById={environmentLabelById}
+          hasMultipleEnvironments={hasMultipleEnvironments}
           onSelectThread={selectThread}
         />
       ) : null}
@@ -1161,6 +1160,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onProjectChange={props.onProjectChange}
         onResetFilters={resetAllFilters}
         appearance={themeAppearance}
+        isRainyWindow={isRainyWindow}
       />
     </>
   );
@@ -1281,7 +1281,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     />
                   ) : null
                 }
-                ListEmptyComponent={v2ListEmpty}
+                ListEmptyComponent={heroPartition.heroThreadKeys.size > 0 ? null : v2ListEmpty}
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"

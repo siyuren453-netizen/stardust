@@ -1,16 +1,8 @@
-import { memo, useEffect } from "react";
-import { View } from "react-native";
-import Animated, {
-  Easing,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import { memo, useEffect, useState } from "react";
+import { Animated, Easing, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
@@ -34,7 +26,7 @@ function RunningStatusRingImpl(props: RunningStatusRingProps) {
   const strokeWidth = props.strokeWidth ?? 2;
   const active = props.active ?? true;
   const ringColor = props.color ?? resolveRunningStatusRingColor(props.appearance);
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReduceMotionEnabled();
   const screenActive = useTabScreenActive();
   const animate = shouldAnimateRunningStatusRing({
     active,
@@ -43,27 +35,35 @@ function RunningStatusRingImpl(props: RunningStatusRingProps) {
     focused: screenActive,
   });
 
-  const rotation = useSharedValue(0);
+  const [rotation] = useState(() => new Animated.Value(0));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated UI-thread rotation only while actively running and visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives native-driver rotation only while actively running and visible
   useEffect(() => {
-    if (animate) {
-      rotation.set(0);
-      rotation.set(
-        withRepeat(withTiming(360, { duration: 1000, easing: Easing.linear }), -1, false),
-      );
-      return () => {
-        cancelAnimation(rotation);
-      };
+    if (!animate) {
+      rotation.stopAnimation();
+      rotation.setValue(0);
+      return undefined;
     }
-    cancelAnimation(rotation);
-    rotation.set(0);
-    return undefined;
+    rotation.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(rotation, {
+        toValue: 1,
+        duration: 1000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      rotation.setValue(0);
+    };
   }, [animate, rotation]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
+  const spin = rotation.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
 
   const center = size / 2;
   const radius = Math.max(1, (size - strokeWidth) / 2);
@@ -83,7 +83,7 @@ function RunningStatusRingImpl(props: RunningStatusRingProps) {
         flexShrink: 0,
       }}
     >
-      <Animated.View style={[{ width: size, height: size }, animatedStyle]}>
+      <Animated.View style={{ width: size, height: size, transform: [{ rotate: spin }] }}>
         <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
           <Circle
             cx={center}

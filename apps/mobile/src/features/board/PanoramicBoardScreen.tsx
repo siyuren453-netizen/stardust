@@ -20,6 +20,7 @@ import { useContentBottomInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import {
+  EMPTY_PANORAMIC_BOARD,
   buildPanoramicBoard,
   fetchSwarmBoardsSnapshot,
   formatBoardRelativeTime,
@@ -323,9 +324,9 @@ export function PanoramicBoardScreen() {
     };
   }, [subagentController, swarmController]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches completed/idle subagent statuses omitted by the shell stream while visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches completed/idle subagent statuses omitted by the shell stream only while overview/trees tab is active
   useEffect(() => {
-    if (!screenVisible) {
+    if (!screenVisible || segment === "collaboration") {
       subagentController.load({
         targets: onlineSwarmTargets,
         knownEnvironmentIds,
@@ -338,7 +339,7 @@ export function PanoramicBoardScreen() {
       knownEnvironmentIds,
       mode: "initial",
     });
-  }, [knownEnvironmentIds, onlineSwarmTargets, screenVisible, subagentController]);
+  }, [knownEnvironmentIds, onlineSwarmTargets, screenVisible, segment, subagentController]);
 
   const lastSubagentRefreshThreadsRef = useRef(threads);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes subagent records when shell threads change so freshly finished subagents omitted by omitIdleSubagents stay visible
@@ -362,12 +363,14 @@ export function PanoramicBoardScreen() {
 
   const familyMountRoots = useMemo(
     () =>
-      selectBoardFamilyMountRoots({
-        threads,
-        subagentStatuses,
-        expandedThreadKeys: expandedTreeKeys,
-      }),
-    [expandedTreeKeys, subagentStatuses, threads],
+      !screenVisible || segment === "collaboration"
+        ? []
+        : selectBoardFamilyMountRoots({
+            threads,
+            subagentStatuses,
+            expandedThreadKeys: expandedTreeKeys,
+          }),
+    [expandedTreeKeys, screenVisible, segment, subagentStatuses, threads],
   );
   const familyMountRootsKey = useMemo(() => JSON.stringify(familyMountRoots), [familyMountRoots]);
 
@@ -384,18 +387,18 @@ export function PanoramicBoardScreen() {
     };
   }, [familyMountRootsKey, screenVisible, segment]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles connected hosts and schedules collaboration snapshot requests
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles connected hosts and schedules collaboration snapshot requests only while collaboration tab is active
   useEffect(() => {
-    if (!screenVisible) {
+    if (!screenVisible || segment !== "collaboration") {
       swarmController.load({ targets: onlineSwarmTargets, mode: "paused" });
       return;
     }
 
     swarmController.load({
       targets: onlineSwarmTargets,
-      mode: segment === "collaboration" ? "resume" : "initial",
+      mode: "resume",
     });
-    if (segment === "collaboration" && onlineSwarmTargets.length > 0) {
+    if (onlineSwarmTargets.length > 0) {
       const timer = setInterval(() => {
         swarmController.load({
           targets: onlineSwarmTargets,
@@ -413,25 +416,28 @@ export function PanoramicBoardScreen() {
   );
   const overviewBoard = useMemo(
     () =>
-      buildPanoramicBoard({
-        threads,
-        projects,
-        subagentStatuses,
-        providersByEnvironment,
-        range: overviewFilters.range,
-        bucket: overviewFilters.bucket,
-        environmentId: overviewFilters.environmentId,
-        environmentLabels: environmentLabelById,
-        projectKey: overviewFilters.projectKey,
-        query: overviewFilters.query,
-        now: effectiveNowMs,
-      }),
+      segment !== "overview"
+        ? EMPTY_PANORAMIC_BOARD
+        : buildPanoramicBoard({
+            threads,
+            projects,
+            subagentStatuses,
+            providersByEnvironment,
+            range: overviewFilters.range,
+            bucket: overviewFilters.bucket,
+            environmentId: overviewFilters.environmentId,
+            environmentLabels: environmentLabelById,
+            projectKey: overviewFilters.projectKey,
+            query: overviewFilters.query,
+            now: effectiveNowMs,
+          }),
     [
       effectiveNowMs,
       environmentLabelById,
       overviewFilters,
       projects,
       providersByEnvironment,
+      segment,
       subagentStatuses,
       threads,
     ],
@@ -439,24 +445,27 @@ export function PanoramicBoardScreen() {
 
   const treesBoard = useMemo(
     () =>
-      buildPanoramicBoard({
-        threads,
-        projects,
-        subagentStatuses,
-        providersByEnvironment,
-        range: treesFilters.range,
-        bucket: treesFilters.bucket,
-        environmentId: treesFilters.environmentId,
-        environmentLabels: environmentLabelById,
-        projectKey: treesFilters.projectKey,
-        query: treesFilters.query,
-        now: effectiveNowMs,
-      }),
+      segment !== "trees"
+        ? EMPTY_PANORAMIC_BOARD
+        : buildPanoramicBoard({
+            threads,
+            projects,
+            subagentStatuses,
+            providersByEnvironment,
+            range: treesFilters.range,
+            bucket: treesFilters.bucket,
+            environmentId: treesFilters.environmentId,
+            environmentLabels: environmentLabelById,
+            projectKey: treesFilters.projectKey,
+            query: treesFilters.query,
+            now: effectiveNowMs,
+          }),
     [
       effectiveNowMs,
       environmentLabelById,
       projects,
       providersByEnvironment,
+      segment,
       subagentStatuses,
       threads,
       treesFilters,
@@ -677,6 +686,7 @@ export function PanoramicBoardScreen() {
   };
 
   const handleTaskRefresh = () => {
+    if (taskRefreshing) return;
     if (taskRefreshControllerRef.current === null) {
       taskRefreshControllerRef.current = createScreenTaskRefreshController(
         setTaskRefreshing,
@@ -687,13 +697,15 @@ export function PanoramicBoardScreen() {
       environmentIds: selectTaskRefreshEnvironmentIds(environments),
       retryEnvironment,
     });
-    subagentController.load({
-      targets: onlineSwarmTargets,
-      knownEnvironmentIds,
-      mode: "manual",
-    });
-    for (const ref of familyMountRoots) {
-      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    if (segment !== "collaboration") {
+      subagentController.load({
+        targets: onlineSwarmTargets,
+        knownEnvironmentIds,
+        mode: "manual",
+      });
+      for (const ref of familyMountRoots) {
+        threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+      }
     }
   };
 

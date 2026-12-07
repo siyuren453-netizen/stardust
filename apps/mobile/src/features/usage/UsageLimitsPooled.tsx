@@ -997,63 +997,74 @@ function UnifiedQuotaCard(props: {
                   unusable && "opacity-65",
                 )}
               >
-                <View className="flex-row items-center gap-1.5">
-                  <View
-                    className={cn(
-                      "size-2 shrink-0 rounded-full",
-                      QUOTA_DOT_TONE_CLASS[account.dotTone],
-                    )}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    className="min-w-0 shrink text-xs font-t3-semibold text-foreground"
-                  >
-                    {account.name}
-                  </Text>
-                  {account.plan ? (
-                    <View className="rounded-full bg-subtle px-2 py-0.5">
-                      <Text className="text-3xs font-t3-medium text-foreground-muted">
-                        {formatProviderPlanName(account.plan)}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {account.resetCredits && !unusable ? (
-                    <View className="rounded-full bg-subtle-strong px-2 py-0.5">
-                      <Text className="text-3xs font-t3-medium tabular-nums text-foreground">
-                        {gt(
-                          "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
-                          { count: account.resetCredits },
-                        )}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <View className="flex-1" />
-                  {account.active ? (
-                    <View className="rounded-full bg-subtle-strong px-2 py-0.5">
-                      <Text className="text-3xs font-t3-semibold text-foreground">
-                        {t("Primary account")}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {account.inPool === false ? (
-                    <View className="rounded-full bg-subtle px-2 py-0.5">
-                      <Text className="text-3xs text-foreground-muted">{t("Outside pool")}</Text>
-                    </View>
-                  ) : null}
-                  <View className="rounded-full bg-subtle px-2 py-0.5">
-                    <Text
+                <View className="gap-1.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <View
                       className={cn(
-                        "text-2xs font-t3-medium",
-                        account.isErrorStatus
-                          ? "text-danger-foreground"
-                          : account.usable
-                            ? "text-emerald-500"
-                            : "text-foreground-muted",
+                        "size-2 shrink-0 rounded-full",
+                        QUOTA_DOT_TONE_CLASS[account.dotTone],
                       )}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground"
                     >
-                      {account.statusLabel}
+                      {account.name}
                     </Text>
+                    <View className="shrink-0 rounded-full bg-subtle px-2 py-0.5">
+                      <Text
+                        numberOfLines={1}
+                        className={cn(
+                          "text-2xs font-t3-medium",
+                          account.isErrorStatus
+                            ? "text-danger-foreground"
+                            : account.usable
+                              ? "text-emerald-500"
+                              : "text-foreground-muted",
+                        )}
+                      >
+                        {account.statusLabel}
+                      </Text>
+                    </View>
                   </View>
+                  {account.plan ||
+                  (account.resetCredits && !unusable) ||
+                  account.active ||
+                  account.inPool === false ? (
+                    <View className="flex-row flex-wrap items-center gap-1.5 pl-3.5">
+                      {account.plan ? (
+                        <View className="rounded-full bg-subtle px-2 py-0.5">
+                          <Text className="text-3xs font-t3-medium text-foreground-muted">
+                            {formatProviderPlanName(account.plan)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {account.resetCredits && !unusable ? (
+                        <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+                          <Text className="text-3xs font-t3-medium tabular-nums text-foreground">
+                            {gt(
+                              "{count, plural, one {{count} reset credit left} other {{count} reset credits left}}",
+                              { count: account.resetCredits },
+                            )}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {account.active ? (
+                        <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+                          <Text className="text-3xs font-t3-semibold text-foreground">
+                            {t("Primary account")}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {account.inPool === false ? (
+                        <View className="rounded-full bg-subtle px-2 py-0.5">
+                          <Text className="text-3xs text-foreground-muted">
+                            {t("Outside pool")}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
                 {!unusable && account.windows.length > 0 ? (
                   <View className="gap-1 pl-3.5">

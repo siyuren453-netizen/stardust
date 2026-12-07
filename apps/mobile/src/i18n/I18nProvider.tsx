@@ -16,19 +16,10 @@ export function useFormattingLocale(): string {
   return use(FormattingLocaleContext);
 }
 
-// Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
-// Required on demand: Metro runs every statically imported module at startup, and only one
-// locale's catalog is ever used.
+// Committed catalog, so forks and offline installs never reach GT's CDN. English is the source,
+// and mobile bundles only Simplified Chinese to avoid shipping unused locale JSON files.
 const CATALOGS: Readonly<Record<string, () => unknown>> = {
-  es: () => require("./translations/es.json"),
   zh: () => require("./translations/zh.json"),
-  "pt-BR": () => require("./translations/pt-BR.json"),
-  fr: () => require("./translations/fr.json"),
-  de: () => require("./translations/de.json"),
-  ja: () => require("./translations/ja.json"),
-  ko: () => require("./translations/ko.json"),
-  ru: () => require("./translations/ru.json"),
-  sv: () => require("./translations/sv.json"),
 };
 
 initializeGT({

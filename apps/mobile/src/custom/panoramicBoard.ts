@@ -5,36 +5,55 @@ import {
   type OrchestrationV2RunStatus,
   type ServerProvider,
 } from "@t3tools/contracts";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board logic intentionally uses concise Chinese status and relative-time labels */
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentProject,
-  type EnvironmentThreadShell,
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { msg } from "gt-react-native";
 
-import { m } from "../i18n/messages";
+import { m, type MessageResolver } from "../i18n/messages";
 import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
+import {
+  BOARD_NO_PROJECT_KEY,
+  boardShortTitle,
+  classifyBoardStatus,
+  classifySwarmMemberState,
+  isNoProjectLabel,
+  parseTimestampMs,
+  type BoardBucket,
+  type BoardRange,
+  type BoardRelationKind,
+  type BoardStatus,
+  type BoardStatusInfo,
+  type BoardSwarmMemberState,
+  type BoardSwarmStatus,
+} from "./panoramicBoardLabels";
 
-export type BoardStatus = "running" | "needs_you" | "done" | "error";
-export type BoardRange = "today" | "7d" | "30d" | "all";
-export type BoardBucket = "all" | "needs_you" | "running" | "done" | "error";
-export type BoardRelationKind =
-  | "subagent"
-  | "delegated"
-  | "side_chat"
-  | "workflow_step"
-  | "assistant_conversation";
+export {
+  BOARD_NO_PROJECT_KEY,
+  boardShortModelName,
+  boardShortTitle,
+  boardStatus,
+  classifyBoardStatus,
+  classifySwarmMemberState,
+  formatBoardRelativeTime,
+  formatSwarmMemberSummary,
+  isNoProjectLabel,
+  projectDisplayName,
+  summarizeBoardError,
+  type BoardBucket,
+  type BoardErrorSummary,
+  type BoardRange,
+  type BoardRelationKind,
+  type BoardStatus,
+  type BoardStatusInfo,
+  type BoardSwarmMemberState,
+  type BoardSwarmStatus,
+} from "./panoramicBoardLabels";
 
-export const BOARD_NO_PROJECT_KEY = "__no_project__";
 const DAY_MS = 86_400_000;
-
-export interface BoardStatusInfo {
-  readonly status: BoardStatus;
-  readonly label: string;
-}
 
 export interface BoardChildItem {
   readonly threadKey: string;
@@ -47,6 +66,7 @@ export interface BoardChildItem {
   readonly statusLabel: string;
   readonly projectKey: string;
   readonly projectName: string;
+  readonly isScratchProject: boolean;
   readonly modelLabel: string | null;
   readonly updatedAtMs: number;
 }
@@ -59,6 +79,7 @@ export interface BoardItem {
   readonly statusLabel: string;
   readonly projectKey: string;
   readonly projectName: string;
+  readonly isScratchProject: boolean;
   readonly modelLabel: string | null;
   readonly updatedAtMs: number;
   readonly effectiveUpdatedAtMs: number;
@@ -101,6 +122,14 @@ export interface PanoramicBoardResult {
   readonly totalActiveSubagents: number;
 }
 
+export const EMPTY_PANORAMIC_BOARD: PanoramicBoardResult = {
+  counts: { total: 0, needsYou: 0, running: 0, done: 0, error: 0 },
+  items: [],
+  delegationTrees: [],
+  projectOptions: [],
+  totalActiveSubagents: 0,
+};
+
 type BoardProviderCatalog = ReadonlyArray<{
   readonly instanceId: ServerProvider["instanceId"];
   readonly models: ReadonlyArray<
@@ -141,14 +170,7 @@ export interface BuildPanoramicBoardInput {
   readonly projectKey?: string | null | undefined;
   readonly query?: string | undefined;
   readonly now?: number | undefined;
-}
-
-export function boardShortTitle(raw: string | null | undefined, maxChars = 22): string {
-  const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
-  if (cleaned.length === 0) return "上级任务";
-  const chars = Array.from(cleaned);
-  if (chars.length <= maxChars) return cleaned;
-  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
+  readonly resolve?: MessageResolver | undefined;
 }
 
 export function boardThreadKey(environmentId: string, threadId: string): string {
@@ -157,14 +179,6 @@ export function boardThreadKey(environmentId: string, threadId: string): string 
 
 export function boardProjectKey(environmentId: string, projectId: string): string {
   return JSON.stringify([environmentId, projectId]);
-}
-
-export function boardShortModelName(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const segments = trimmed.split("/");
-  return segments.at(-1) ?? trimmed;
 }
 
 export function boardThreadModelName(
@@ -178,74 +192,6 @@ export function boardThreadModelName(
     ({ slug, aliases }) => slug === selection.model || aliases?.includes(selection.model),
   );
   return formatMobileModelDisplayName(selection.model, model);
-}
-
-export function projectDisplayName(name: string | null | undefined, isScratch?: boolean): string {
-  if (isScratch === true) return "无项目";
-  const trimmed = name?.trim() ?? "";
-  if (trimmed.length === 0 || trimmed.toLowerCase() === "no project") {
-    return "无项目";
-  }
-  return trimmed;
-}
-
-export function classifyBoardStatus(thread: EnvironmentThreadShell): BoardStatusInfo {
-  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
-    return { status: "needs_you", label: "待审批" };
-  }
-  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return { status: "needs_you", label: "待回复" };
-  }
-  if (thread.pendingSubagentRequest != null) {
-    return { status: "needs_you", label: "待确认" };
-  }
-  if (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) {
-    return { status: "needs_you", label: "方案待确认" };
-  }
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return { status: "needs_you", label: "待处理" };
-  }
-  if (threadRuntimeIsActive(thread.runtime)) {
-    const runtimeStatus = thread.runtime?.status;
-    if (runtimeStatus === "preparing" || runtimeStatus === "starting") {
-      return { status: "running", label: "启动中" };
-    }
-    if (runtimeStatus === "queued") {
-      return { status: "running", label: "排队中" };
-    }
-    if (runtimeStatus === "waiting" || thread.blockedOnThreadWait) {
-      return { status: "running", label: "等待中" };
-    }
-    return { status: "running", label: "运行中" };
-  }
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)) {
-    return { status: "running", label: "后台运行" };
-  }
-  if (thread.settledOverride === "settled") {
-    return { status: "done", label: "已完结" };
-  }
-  const latestRunStatus = thread.latestRun?.status;
-  if (latestRunStatus === "completed") {
-    return { status: "done", label: "已完成" };
-  }
-  if (
-    latestRunStatus === "interrupted" ||
-    latestRunStatus === "cancelled" ||
-    latestRunStatus === "rolled_back"
-  ) {
-    return { status: "done", label: "已停止" };
-  }
-  if (latestRunStatus === "failed" || thread.runtime?.status === "failed") {
-    return { status: "error", label: "运行失败" };
-  }
-  if (thread.runtime?.lastError != null) {
-    return { status: "error", label: "连接出错" };
-  }
-  return { status: "done", label: "空闲" };
-}
-
-export function boardStatus(thread: EnvironmentThreadShell): BoardStatus {
-  return classifyBoardStatus(thread).status;
 }
 
 export function boardParentKey(thread: EnvironmentThreadShell): string | null {
@@ -273,112 +219,6 @@ export function boardRelationKind(thread: EnvironmentThreadShell): BoardRelation
   if (thread.lineage.workflowStep === true) return "workflow_step";
   if (thread.lineage.relationshipToParent === "subagent") return "subagent";
   return "assistant_conversation";
-}
-
-export function formatBoardRelativeTime(
-  isoTimestamp: string | null | undefined,
-  nowMs: number,
-): string {
-  const targetMs = parseTimestampMs(isoTimestamp);
-  if (targetMs <= 0) return "";
-  const deltaSeconds = Math.max(0, Math.floor((nowMs - targetMs) / 1000));
-  if (deltaSeconds < 45) return "刚刚";
-  const minutes = Math.max(1, Math.floor(deltaSeconds / 60));
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
-  const target = new Date(targetMs);
-  const month = String(target.getMonth() + 1).padStart(2, "0");
-  const day = String(target.getDate()).padStart(2, "0");
-  return `${month}-${day}`;
-}
-
-export interface BoardErrorSummary {
-  readonly summary: string;
-  readonly detail: string;
-  readonly matched: boolean;
-}
-
-const BOARD_ERROR_SUMMARY_RULES: ReadonlyArray<{
-  readonly pattern: RegExp;
-  readonly summary: string;
-}> = [
-  {
-    pattern:
-      /rate[\s_-]*limit|too many requests|\b429\b|insufficient[\s_-]*quota|quota|exhausted|capacity|overloaded|billing|credit/i,
-    summary: "额度或请求频率受限，请稍后重试",
-  },
-  {
-    pattern:
-      /unauthoriz|forbidden|\b401\b|\b403\b|invalid[\s_-]*(api[\s_-]*)?key|auth(entication|orization)?(\s+(failed|error|required))?|token[\s_-]*(expired|invalid)|expired[\s_-]*token|login[\s_-]*required|not[\s_-]*logged[\s_-]*in|sign[\s_-]*in|credential/i,
-    summary: "登录或授权已失效，请重新验证",
-  },
-  {
-    pattern: /timed?\s*out|timeout|etimedout|deadline[\s_-]*exceeded|aborterror|took too long/i,
-    summary: "请求响应超时，请稍后重试",
-  },
-  {
-    pattern:
-      /context[\s_-]*(length|window)|maximum context|too many tokens|token limit|payload too large|\b413\b/i,
-    summary: "上下文过长，建议新开任务继续",
-  },
-  {
-    pattern:
-      /econnrefused|econnreset|enotfound|enetunreach|ehostunreach|fetch failed|network(\s+error)?|socket(\s+(hang\s+up|closed))?|connection[\s_-]*(refused|reset|closed|lost|failed)|websocket|disconnected|offline|unable to connect|cannot connect|\bdns\b/i,
-    summary: "网络连接异常，请检查主机或网络",
-  },
-  {
-    pattern:
-      /provider[\s_-]*session|(failed to|cannot|unable to)\s+(open|start|create)\b.*session|session[\s_-]*(failed|closed|ended|terminated|disconnected|error)|\bacp\b|\bspawn\b|\benoent\b|child process|exited with code|not installed|command not found|executable not found/i,
-    summary: "引擎会话启动失败，请重试或切换模型",
-  },
-  {
-    pattern: /\b50[0234]\b|internal server error|bad gateway|service unavailable|upstream/i,
-    summary: "服务端暂时不可用，请稍后重试",
-  },
-  {
-    pattern: /\beacces\b|\beperm\b|permission denied|access denied/i,
-    summary: "运行权限不足，请检查目录或权限设置",
-  },
-];
-
-export function summarizeBoardError(rawError: string | null | undefined): BoardErrorSummary | null {
-  const detail = rawError?.trim() ?? "";
-  if (detail.length === 0) return null;
-
-  for (const rule of BOARD_ERROR_SUMMARY_RULES) {
-    if (rule.pattern.test(detail)) {
-      return {
-        summary: rule.summary,
-        detail,
-        matched: true,
-      };
-    }
-  }
-
-  const firstLine =
-    detail
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? detail;
-  const cleaned = firstLine
-    .replace(/^(?:(?:Unhandled|Rpc|Provider|Runtime)?Error)\s*:\s*/i, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return {
-    summary: cleaned.length > 0 ? cleaned : detail,
-    detail,
-    matched: false,
-  };
-}
-
-function parseTimestampMs(raw: string | null | undefined): number {
-  if (!raw) return 0;
-  const parsed = Date.parse(raw);
-  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function rangeCutoffMs(range: BoardRange, now: number): number {
@@ -411,6 +251,7 @@ function isUnusedAssistantPlaceholder(thread: EnvironmentThreadShell): boolean {
 function deriveEffectiveStatus(
   own: BoardStatusInfo,
   children: readonly BoardChildItem[],
+  resolve: MessageResolver = m,
 ): BoardStatusInfo {
   if (own.status === "needs_you") return own;
   const childNeedsYou = children.find((child) => child.status === "needs_you");
@@ -418,9 +259,9 @@ function deriveEffectiveStatus(
   if (own.status === "running") return own;
   if (own.status === "error") return own;
   const childRunning = children.find((child) => child.status === "running");
-  if (childRunning) return { status: "running", label: "子任务运行中" };
+  if (childRunning) return { status: "running", label: resolve(msg("Subtasks running")) };
   const childError = children.find((child) => child.status === "error");
-  if (childError) return { status: "error", label: "子任务出错" };
+  if (childError) return { status: "error", label: resolve(msg("Subtask error")) };
   return own;
 }
 
@@ -429,11 +270,12 @@ function matchesQuery(
   projectName: string,
   environmentLabel: string | null,
   normalizedQuery: string,
+  resolve: MessageResolver = m,
 ): boolean {
   if (normalizedQuery.length === 0) return true;
   const haystacks = [
     thread.title,
-    displayThreadTitle(thread.title, m),
+    displayThreadTitle(thread.title, resolve),
     projectName,
     environmentLabel ?? "",
     thread.branch ?? "",
@@ -467,12 +309,12 @@ function matchesBucket(status: BoardStatus, bucket: BoardBucket): boolean {
 
 function matchesProjectFilter(
   itemProjectKey: string,
-  itemProjectName: string,
+  isScratchProject: boolean,
   filterKey: string | null | undefined,
 ): boolean {
   if (!filterKey) return true;
   if (filterKey === BOARD_NO_PROJECT_KEY) {
-    return itemProjectName === "无项目";
+    return isScratchProject;
   }
   return itemProjectKey === filterKey;
 }
@@ -483,6 +325,7 @@ interface IndexedEntry {
   readonly ownStatus: BoardStatusInfo;
   readonly projectKey: string;
   readonly projectName: string;
+  readonly isScratchProject: boolean;
   readonly parentKey: string | null;
   readonly updatedAtMs: number;
 }
@@ -513,6 +356,7 @@ function mapSubagentStatusToRunState(rawStatus: string): {
 function synthesizeSubagentThreadShell(
   record: BoardSubagentStatusRecord,
   anchor: EnvironmentThreadShell,
+  resolve: MessageResolver = m,
 ): EnvironmentThreadShell {
   const childId = ThreadId.make(record.childThreadId);
   const parentId = ThreadId.make(record.parentThreadId);
@@ -520,7 +364,7 @@ function synthesizeSubagentThreadShell(
     record.providerInstanceId && record.providerInstanceId.trim().length > 0
       ? ProviderInstanceId.make(record.providerInstanceId.trim())
       : anchor.providerInstanceId;
-  const title = record.title?.trim() || record.role?.trim() || "子任务";
+  const title = record.title?.trim() || record.role?.trim() || resolve(msg("Subtask"));
   const createdAt =
     record.startedAt && parseTimestampMs(record.startedAt) > 0
       ? record.startedAt
@@ -615,16 +459,19 @@ function synthesizeSubagentThreadShell(
 }
 
 export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicBoardResult {
+  const resolve = input.resolve ?? m;
+  const noProjectLabel = resolve(msg("No project"));
   const now = input.now ?? Date.now();
   const cutoff = rangeCutoffMs(input.range, now);
   const normalizedQuery = input.query?.trim().toLocaleLowerCase() ?? "";
 
-  const projectNames = new Map<string, string>();
+  const projectMeta = new Map<string, { readonly name: string; readonly isScratch: boolean }>();
   for (const project of input.projects) {
-    projectNames.set(
-      boardProjectKey(project.environmentId, project.id),
-      projectDisplayName(project.title, project.isScratch),
-    );
+    const isScratch = isNoProjectLabel(project.title, project.isScratch);
+    projectMeta.set(boardProjectKey(project.environmentId, project.id), {
+      name: isScratch ? noProjectLabel : project.title.trim(),
+      isScratch,
+    });
   }
 
   const excludedThreadKeys = new Set<string>();
@@ -640,12 +487,14 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
   for (const thread of activeThreads) {
     const threadKey = boardThreadKey(thread.environmentId, thread.id);
     const projectKey = boardProjectKey(thread.environmentId, thread.projectId);
+    const meta = projectMeta.get(projectKey);
     entriesByKey.set(threadKey, {
       threadKey,
       thread,
-      ownStatus: classifyBoardStatus(thread),
+      ownStatus: classifyBoardStatus(thread, resolve),
       projectKey,
-      projectName: projectNames.get(projectKey) ?? "无项目",
+      projectName: meta ? meta.name : noProjectLabel,
+      isScratchProject: meta ? meta.isScratch : true,
       parentKey: boardParentKey(thread),
       updatedAtMs: Math.max(parseTimestampMs(thread.updatedAt), parseTimestampMs(thread.createdAt)),
     });
@@ -698,14 +547,15 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     for (const [childKey, record] of missingByKey.entries()) {
       const anchor = resolveAnchor(childKey, new Set());
       if (!anchor) continue;
-      const syntheticThread = synthesizeSubagentThreadShell(record, anchor.thread);
+      const syntheticThread = synthesizeSubagentThreadShell(record, anchor.thread, resolve);
       const parentKey = boardThreadKey(record.environmentId, record.parentThreadId);
       entriesByKey.set(childKey, {
         threadKey: childKey,
         thread: syntheticThread,
-        ownStatus: classifyBoardStatus(syntheticThread),
+        ownStatus: classifyBoardStatus(syntheticThread, resolve),
         projectKey: anchor.projectKey,
         projectName: anchor.projectName,
+        isScratchProject: anchor.isScratchProject,
         parentKey,
         updatedAtMs: Math.max(
           parseTimestampMs(syntheticThread.updatedAt),
@@ -761,7 +611,9 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       if (!directChildren || directChildren.length === 0) return;
       const rawParentTitle = entriesByKey.get(parentKey)?.thread.title;
       const parentShortTitle = boardShortTitle(
-        rawParentTitle === undefined ? undefined : displayThreadTitle(rawParentTitle, m),
+        rawParentTitle === undefined ? undefined : displayThreadTitle(rawParentTitle, resolve),
+        22,
+        resolve,
       );
       const sortedSiblings = [...directChildren].sort(compareChildEntries);
       for (const entry of sortedSiblings) {
@@ -778,6 +630,7 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
           statusLabel: entry.ownStatus.label,
           projectKey: entry.projectKey,
           projectName: entry.projectName,
+          isScratchProject: entry.isScratchProject,
           modelLabel: boardThreadModelName(
             entry.thread,
             input.providersByEnvironment?.get(entry.thread.environmentId),
@@ -819,6 +672,7 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       entry.projectName,
       rootEnvLabel,
       normalizedQuery,
+      resolve,
     );
     const matchingChildren =
       normalizedQuery.length === 0 || rootMatchesQuery
@@ -829,13 +683,14 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
               child.projectName,
               readEnvironmentLabel(input.environmentLabels, child.thread.environmentId),
               normalizedQuery,
+              resolve,
             ),
           );
     if (normalizedQuery.length > 0 && !rootMatchesQuery && matchingChildren.length === 0) {
       continue;
     }
 
-    const effective = deriveEffectiveStatus(entry.ownStatus, matchingChildren);
+    const effective = deriveEffectiveStatus(entry.ownStatus, matchingChildren, resolve);
     rangeAndQueryMatched.push({
       threadKey: entry.threadKey,
       thread: entry.thread,
@@ -844,6 +699,7 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       statusLabel: effective.label,
       projectKey: entry.projectKey,
       projectName: entry.projectName,
+      isScratchProject: entry.isScratchProject,
       modelLabel: boardThreadModelName(
         entry.thread,
         input.providersByEnvironment?.get(entry.thread.environmentId),
@@ -863,7 +719,7 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     { readonly name: string; readonly environmentId: string; count: number }
   >();
   for (const item of rangeAndQueryMatched) {
-    const optionKey = item.projectName === "无项目" ? BOARD_NO_PROJECT_KEY : item.projectKey;
+    const optionKey = item.isScratchProject ? BOARD_NO_PROJECT_KEY : item.projectKey;
     const existing = projectCountMap.get(optionKey);
     if (existing) {
       existing.count += 1;
@@ -897,11 +753,11 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
       if (left.projectKey === BOARD_NO_PROJECT_KEY) return 1;
       if (right.projectKey === BOARD_NO_PROJECT_KEY) return -1;
       if (right.count !== left.count) return right.count - left.count;
-      return left.name.localeCompare(right.name, "zh-CN");
+      return left.name.localeCompare(right.name);
     });
 
   const projectFiltered = rangeAndQueryMatched.filter((item) =>
-    matchesProjectFilter(item.projectKey, item.projectName, input.projectKey),
+    matchesProjectFilter(item.projectKey, item.isScratchProject, input.projectKey),
   );
 
   let needsYou = 0;
@@ -978,9 +834,6 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
 
 export const SWARM_BOARDS_API_PATH = "/api/custom/swarm-boards";
 
-export type BoardSwarmStatus = "active" | "completed";
-export type BoardSwarmMemberState = "running" | "waiting" | "stopped" | "killed";
-
 const SWARM_IDLE_TIMEOUT_MS = 30 * 60_000;
 const SWARM_COORDINATOR_ONLY_TIMEOUT_MS = 15 * 60_000;
 
@@ -1049,23 +902,6 @@ export interface PartitionedSwarmBoards {
   readonly completed: readonly BoardSwarmSummary[];
 }
 
-export function classifySwarmMemberState(input: {
-  readonly phase: string;
-  readonly killed?: boolean | undefined;
-}): { readonly state: BoardSwarmMemberState; readonly label: string } {
-  const phase = input.phase.trim().toUpperCase();
-  if (input.killed === true || phase === "KILLED") {
-    return { state: "killed", label: "已结束" };
-  }
-  if (phase === "RUNNING" || phase === "WORKING" || phase === "ACTIVE") {
-    return { state: "running", label: "运行中" };
-  }
-  if (phase === "WAITING" || phase === "IDLE") {
-    return { state: "waiting", label: "待命中" };
-  }
-  return { state: "stopped", label: "已停止" };
-}
-
 export function deriveSwarmBoardStatus(input: {
   readonly rawStatus?: unknown;
   readonly members: readonly Pick<BoardSwarmMember, "role" | "state" | "killed">[];
@@ -1111,18 +947,6 @@ export function partitionSwarmBoards(boards: readonly BoardSwarmSummary[]): Part
   return { active, completed };
 }
 
-export function formatSwarmMemberSummary(swarm: BoardSwarmSummary): string {
-  const parts: string[] = [];
-  if (swarm.runningMembers > 0) parts.push(`运行中 ${swarm.runningMembers}`);
-  if (swarm.waitingMembers > 0) parts.push(`待命 ${swarm.waitingMembers}`);
-  const finishedCount = swarm.killedMembers + swarm.stoppedMembers;
-  if (finishedCount > 0) parts.push(`已结束 ${finishedCount}`);
-  if (parts.length === 0) {
-    return swarm.totalMembers > 0 ? `共 ${swarm.totalMembers} 人` : "暂无成员";
-  }
-  return parts.join(" · ");
-}
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1148,6 +972,7 @@ function optionalNonNegativeInt(value: unknown): number | null {
 export function parseSwarmBoardsResponse(
   payload: unknown,
   nowMs = Date.now(),
+  resolve: MessageResolver = m,
 ): readonly BoardSwarmSummary[] {
   if (!isPlainRecord(payload) || !Array.isArray(payload.boards)) {
     return [];
@@ -1168,7 +993,7 @@ export function parseSwarmBoardsResponse(
       if (!name) continue;
       const phase = nonEmptyString(rawMember.phase) ?? "WAITING";
       const killed = rawMember.killed === true;
-      const classified = classifySwarmMemberState({ phase, killed });
+      const classified = classifySwarmMemberState({ phase, killed }, resolve);
       members.push({
         name,
         conversationId: nonEmptyString(rawMember.conversationId),
@@ -1293,11 +1118,12 @@ export function parseSwarmBoardsResponse(
     // Legacy payloads leave the coordinator unkilled after all workers finish; normalize so completed boards never claim active members.
     const normalizeResidualCoordinator =
       status === "completed" && totalWorkers > 0 && activeWorkers === 0;
+    const endedLabel = resolve(msg("Ended", { $context: "swarm member state" }));
     const sortedMembers = normalizeResidualCoordinator
       ? sortMembers(
           initialSortedMembers.map((member) =>
             member.role === "coordinator" && !member.killed
-              ? { ...member, state: "killed" as const, stateLabel: "已结束", killed: true }
+              ? { ...member, state: "killed" as const, stateLabel: endedLabel, killed: true }
               : member,
           ),
         )
@@ -1315,7 +1141,7 @@ export function parseSwarmBoardsResponse(
     parsed.push({
       swarmId,
       conversationId,
-      title: nonEmptyString(rawBoard.title) ?? "协作团队",
+      title: nonEmptyString(rawBoard.title) ?? resolve(msg("Collaboration team")),
       status,
       updatedAt,
       updatedAtMs,
@@ -1408,13 +1234,13 @@ export async function fetchSwarmBoardsSnapshot(input: {
   readonly nowMs?: number | undefined;
 }): Promise<
   | { readonly ok: true; readonly boards: readonly BoardSwarmSummary[] }
-  | { readonly ok: false; readonly error: string }
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined }
 > {
   const limit = input.limit ?? 10;
   const boardTail = input.boardTail ?? 8;
   const pathname = `${SWARM_BOARDS_API_PATH}?limit=${limit}&boardTail=${boardTail}`;
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
-    return { ok: false, error: "当前未连接到主机环境" };
+    return { ok: false, error: m(msg("Not connected to a host environment")) };
   }
 
   try {
@@ -1426,17 +1252,25 @@ export async function fetchSwarmBoardsSnapshot(input: {
       signal: input.signal,
     });
     if (!response.ok) {
-      return { ok: false, error: `读取协作动态失败（HTTP ${response.status}）` };
+      return {
+        ok: false,
+        status: response.status,
+        error: m(
+          msg("Failed to load collaboration updates (HTTP {status})", {
+            status: response.status,
+          }),
+        ),
+      };
     }
     const payload = (await response.json().catch(() => null)) as unknown;
     if (!isPlainRecord(payload) || !Array.isArray(payload.boards)) {
-      return { ok: false, error: "协作服务返回的数据无法读取" };
+      return { ok: false, error: m(msg("Could not read collaboration response")) };
     }
     return { ok: true, boards: parseSwarmBoardsResponse(payload, input.nowMs ?? Date.now()) };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      return { ok: false, error: "请求已取消" };
+      return { ok: false, error: m(msg("Request cancelled")) };
     }
-    return { ok: false, error: "无法连接协作服务" };
+    return { ok: false, error: m(msg("Unable to reach collaboration service")) };
   }
 }

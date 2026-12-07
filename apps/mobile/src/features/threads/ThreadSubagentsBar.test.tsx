@@ -36,12 +36,18 @@ vi.mock("react-native", () => ({
     children,
     testID,
     accessibilityLabel,
+    style,
   }: {
     children?: ReactNode;
     testID?: string;
     accessibilityLabel?: string;
+    style?: { readonly borderColor?: string };
   }) => (
-    <div data-testid={testID} aria-label={accessibilityLabel}>
+    <div
+      data-testid={testID}
+      aria-label={accessibilityLabel}
+      data-border-color={style?.borderColor}
+    >
       {children}
     </div>
   ),
@@ -132,6 +138,19 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) =>
     command === "interruptTurn" ? mocks.interruptTurn : mocks.stopWorkflow,
+}));
+
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({
+    themeId: "default",
+    themeAppearance: "dark",
+    themeVariables: {
+      "--color-card": "#232731",
+      "--color-warning-foreground": "#F2B84B",
+      "--color-danger-foreground": "#F06464",
+      "--color-foreground-muted": "#9AA0AB",
+    },
+  }),
 }));
 
 vi.mock("./use-visible-second-clock", () => ({
@@ -293,6 +312,8 @@ function Harness(props: {
   readonly runs: ReadonlyArray<ReturnType<typeof makeRun>>;
   readonly childShells?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly canOperateThread?: boolean;
+  readonly depthBySubagentId?: ReadonlyMap<string, number>;
+  readonly boostSubagentIds?: ReadonlySet<string>;
 }) {
   const controller = useThreadSubagentsController({
     environmentId: ENV_ID,
@@ -309,6 +330,8 @@ function Harness(props: {
       threadId={THREAD_ID}
       appearance="dark"
       rows={controller.inlineRows}
+      depthBySubagentId={props.depthBySubagentId}
+      boostSubagentIds={props.boostSubagentIds}
       resolveRowTarget={controller.resolveRowTarget}
       onOpenRow={controller.openRow}
       onStopRow={(row) => {
@@ -391,6 +414,7 @@ describe("ThreadSubagentsBar (mobile)", () => {
 
       const rows = container.querySelectorAll('[data-testid^="thread-subagent-row-"]');
       expect(rows).toHaveLength(2);
+      expect(container.querySelectorAll('[data-border-color="#232731"]').length).toBeGreaterThan(0);
       expect(container.textContent).toContain("排查底部遮挡");
       expect(container.textContent).toContain("Gemini 4 Neon · Extra High");
       expect(container.textContent).toContain("正在读 ThreadDetailScreen.tsx");
@@ -538,6 +562,51 @@ describe("ThreadSubagentsBar (mobile)", () => {
         );
       });
       expect(container.querySelector('[data-testid="thread-subagents-bar"]')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders L2 nesting badge and /boost marker for nested Boost subagents", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const subL1 = makeSubagent({
+      id: "boost-l1",
+      title: "/boost Planner",
+      status: "running",
+    });
+    const subL2 = makeSubagent({
+      id: "boost-l2",
+      title: "Nested Verifier",
+      status: "running",
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(() => {
+        root.render(
+          <Harness
+            subagents={[subL1, subL2]}
+            runs={[makeRun("run-1", 1, "running")]}
+            depthBySubagentId={
+              new Map([
+                ["boost-l1", 1],
+                ["boost-l2", 2],
+              ])
+            }
+            boostSubagentIds={new Set(["boost-l1", "boost-l2"])}
+          />,
+        );
+      });
+      expect(container.textContent).toContain("/boost");
+      const toggle = container.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-subagents-toggle"]',
+      );
+      await act(() => {
+        toggle!.click();
+      });
+      expect(container.textContent).toContain("L2");
+      expect(container.textContent).toContain("Nested Verifier");
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

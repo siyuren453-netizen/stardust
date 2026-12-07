@@ -823,6 +823,63 @@ it("restores deduped bodies from the records it already holds, also in a partial
     event("subagent.updated", { ...subagent, prompt: "", promptOmitted: true, progress: "step 2" }),
   );
   expect(progressed?.subagents).toEqual([{ ...subagent, progress: "step 2" }]);
+
+  const appendedMessage = applyOrchestrationV2ProjectionEvent(
+    projection,
+    event("message.updated", {
+      ...projection.messages[0]!,
+      text: " with delta",
+      textAppend: true,
+      streaming: true,
+    }),
+  );
+  expect(appendedMessage?.messages[0]?.text).toBe("the full reply with delta");
+  expect(appendedMessage?.messages[0]?.textAppend).toBeUndefined();
+
+  const replyAfterDelta = applyOrchestrationV2ProjectionEvent(
+    appendedMessage,
+    event("turn-item.updated", { ...reply, text: "", textOmitted: true, streaming: true }),
+  );
+  expect(replyAfterDelta?.turnItems[0]).toEqual({
+    ...reply,
+    text: "the full reply with delta",
+    streaming: true,
+  });
+
+  const reasoningItem = {
+    id: TurnItemId.make("reasoning-delta"),
+    type: "reasoning" as const,
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    status: "running" as const,
+    text: "thinking",
+    streaming: true,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  };
+  const withReasoning = applyOrchestrationV2ProjectionEvent(
+    replyAfterDelta,
+    event("turn-item.updated", reasoningItem),
+  );
+  const withReasoningDelta = applyOrchestrationV2ProjectionEvent(
+    withReasoning,
+    event("turn-item.updated", {
+      ...reasoningItem,
+      text: " more",
+      textAppend: true,
+    }),
+  );
+  expect(withReasoningDelta?.turnItems.at(-1)).toEqual({
+    ...reasoningItem,
+    text: "thinking more",
+  });
 });
 
 describe("provider-thread.updated", () => {

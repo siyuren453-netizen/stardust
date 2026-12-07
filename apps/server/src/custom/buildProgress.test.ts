@@ -145,6 +145,56 @@ describe("buildProgressService & buildProgressRoute", () => {
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "ignores unrelated files in stateDir while watching legacy build-progress.json via directory watch",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const stateDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-build-progress-ignore-unrelated-",
+          });
+          const observed = yield* Deferred.make<void>();
+          const jobCounts: number[] = [];
+          const service = yield* BuildProgressService.make(stateDir, () => true);
+          const now = yield* Clock.currentTimeMillis;
+          yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              service.subscribe((snapshot) => {
+                jobCounts.push(snapshot.jobs.length);
+                if (snapshot.jobs.some((item) => item.jobId === "legacy-watch-job")) {
+                  Deferred.doneUnsafe(observed, Effect.void);
+                }
+              }, now),
+            ),
+            (unsubscribe) => Effect.sync(unsubscribe),
+          );
+          yield* fs.writeFileString(NodePath.join(stateDir, "unrelated-state.tmp"), "noise");
+          const temp = NodePath.join(stateDir, "new-legacy-progress.json");
+          yield* fs.writeFileString(
+            temp,
+            JSON.stringify({
+              jobId: "legacy-watch-job",
+              project: "微光",
+              platform: "windows",
+              version: "2.6.2",
+              stage: "building",
+              percent: 45,
+              status: "running",
+              startedAtMs: now,
+              updatedAtMs: now,
+            }),
+          );
+          yield* fs.rename(temp, NodePath.join(stateDir, "build-progress.json"));
+          yield* Deferred.await(observed);
+          const status = yield* service.getStatus;
+          assert.equal(status.jobs.length, 1);
+          assert.equal(status.jobs[0]?.jobId, "legacy-watch-job");
+          assert.deepEqual(jobCounts, [0, 1]);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("keeps same-millisecond progress and excludes sleep from the idle timeout", () =>
     Effect.scoped(
       Effect.gen(function* () {

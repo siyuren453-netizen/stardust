@@ -17,8 +17,10 @@ import {
 } from "./orchestrationV2BoundedSnapshot.ts";
 import {
   dedupeSnapshotBodies,
+  dedupeTextDelta,
   restoreSnapshotBodies,
   restoreSubagentBodies,
+  restoreTextDelta,
 } from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
@@ -192,5 +194,18 @@ describe("deduped snapshot bodies", () => {
       result: "done",
       promptOmitted: true,
     });
+  });
+
+  it("dedupes and restores monotonic text deltas while leaving non-prefix updates whole", () => {
+    const first = { id: "m-1", text: "hello" };
+    const appended = dedupeTextDelta({ id: "m-1", text: "hello world" }, first.text);
+    expect(appended).toEqual({ id: "m-1", text: " world", textAppend: true });
+    expect(restoreTextDelta(appended, first)).toEqual({ id: "m-1", text: "hello world" });
+
+    const rewritten = { id: "m-1", text: "goodbye" };
+    expect(dedupeTextDelta(rewritten, first.text)).toBe(rewritten);
+    expect(dedupeTextDelta(first, "")).toBe(first);
+    expect(restoreTextDelta(appended, undefined)).toBe(appended);
+    expect(restoreTextDelta(appended, appended)).toBe(appended);
   });
 });

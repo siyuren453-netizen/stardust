@@ -200,10 +200,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTitle = selectedModel
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
-      ? "Choose model"
-      : props.model || "Choose model";
+      ? uiText("Choose model")
+      : props.model || uiText("Choose model");
   const triggerLabel = selectedModel
-    ? `${getDisplayModelName(selectedModel)}${selectedModel.isUnavailable ? " (Unavailable)" : ""}`
+    ? selectedModel.isUnavailable
+      ? uiText("{model} (Unavailable)", { model: getDisplayModelName(selectedModel) })
+      : getDisplayModelName(selectedModel)
     : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
@@ -289,28 +291,39 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       model: selection.model,
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
-    const unavailable = model?.isUnavailable ? " (Unavailable)" : "";
+    const baseLabel = model
+      ? getTriggerDisplayModelName(model, entry?.driverKind)
+      : (humanizeModelSlug(selection.model) ?? selection.model);
+    const baseFullLabel = model
+      ? getDisplayModelName(model)
+      : (humanizeModelSlug(selection.model) ?? selection.model);
     return {
       ...selection,
       entry,
-      label: model
-        ? `${getTriggerDisplayModelName(model, entry?.driverKind)}${unavailable}`
-        : (humanizeModelSlug(selection.model) ?? selection.model),
-      fullLabel: model
-        ? `${getDisplayModelName(model)}${unavailable}`
-        : (humanizeModelSlug(selection.model) ?? selection.model),
+      label: model?.isUnavailable
+        ? uiText("{model} (Unavailable)", { model: baseLabel })
+        : baseLabel,
+      fullLabel: model?.isUnavailable
+        ? uiText("{model} (Unavailable)", { model: baseFullLabel })
+        : baseFullLabel,
     };
   });
+  const multipleBaseLabel = selectedEntries
+    ?.slice(0, 2)
+    .map((selection) => selection.label)
+    .join(", ");
   const multipleLabel = selectedEntries
     ? selectedEntries.length === 0
-      ? "Choose models"
-      : `${selectedEntries
-          .slice(0, 2)
-          .map((selection) => selection.label)
-          .join(", ")}${selectedEntries.length > 2 ? `, ${selectedEntries.length - 2} more` : ""}`
+      ? uiText("Choose models")
+      : selectedEntries.length > 2
+        ? uiText("{models}, {count} more", {
+            models: multipleBaseLabel ?? "",
+            count: selectedEntries.length - 2,
+          })
+        : multipleBaseLabel
     : undefined;
   const allModelNames = selectedEntries
-    ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || "Choose models"
+    ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || uiText("Choose models")
     : undefined;
   const triggerTooltipContent = [
     useChip ? activeEntry?.displayName : null,
@@ -358,7 +371,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
       getModelDisabledReason={(instanceId, model) =>
         props.disabled
-          ? "Model picker is disabled"
+          ? uiText("Model picker is disabled")
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
       onInstanceModelChange={handleInstanceModelChange}
@@ -420,7 +433,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             aria-description={useChip ? triggerTooltipContent : undefined}
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
-              props.triggerDetail,
+              props.triggerDetail ? uiText(props.triggerDetail) : null,
             ]
               .filter(Boolean)
               .join(", ")}

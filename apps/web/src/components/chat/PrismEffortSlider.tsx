@@ -28,7 +28,7 @@ export interface PrismEffortOption {
   readonly isDefault?: boolean | undefined;
 }
 
-export function resolvePrismEffortLabel(
+function resolvePrismEffortLabel(
   option: Pick<PrismEffortOption, "id" | "label"> | undefined,
   translate: (text: string) => string,
 ): string {

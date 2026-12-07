@@ -1,5 +1,4 @@
-import { useGT } from "gt-react-native";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
+import { msg, useGT, useMessages } from "gt-react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import type { ThreadSubagentRowModel } from "@t3tools/client-runtime/state/thread-subagent-rows";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
@@ -7,16 +6,18 @@ import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Sheet } from "../components/ui/Sheet";
 import { useSelectWorkspaceDetail } from "../features/layout/workspace/useSelectWorkspaceDetail";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { ThreadSubagentRowCard } from "../features/threads/ThreadSubagentsBar";
-import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import { m } from "../i18n/messages";
+import { themeColorWithAlpha, type MobileThemeAppearance } from "../lib/mobileTheme";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
-import { useThreadShell } from "../state/entities";
+import { useEnvironmentServerConfig, useThreadShell } from "../state/entities";
 import { usePreparedConnection } from "../state/session";
 import {
   resolveCustomServerConnectionFromPrepared,
@@ -27,10 +28,8 @@ import {
   fetchMobileSubagentStatuses,
   fetchMobileSwarmBoards,
   filterSubagentsForThread,
-  formatMobileSubagentOriginLabel,
-  formatMobileSubagentStatusLabel,
   formatSwarmMemberPhaseLabel,
-  isBoostSubagentOrigin,
+  isBoostSubagentEntry,
   isMobileSubagentRunning,
   isMobileSwarmBoardActive,
   selectRelevantSwarmBoard,
@@ -41,10 +40,17 @@ import {
   type MobileSwarmMember,
   type MobileSwarmMessage,
 } from "./threadSwarm";
+import {
+  SwarmHistoryBoardRow,
+  SwarmMemberCard,
+  SwarmMessageCard,
+  SwarmSubagentEntryCard,
+  ThreadSwarmSheetHeader,
+} from "./ThreadSwarmSheetParts";
+
+export { formatSwarmProviderInstanceLabel } from "./ThreadSwarmSheetParts";
 
 export const SWARM_OPEN_POLL_MS = 4_000;
-const SWARM_MESSAGE_COLLAPSED_LINES = 4;
-const SWARM_LONG_MESSAGE_CHAR_THRESHOLD = 96;
 const SWARM_COPIED_FEEDBACK_MS = 1_800;
 
 export function shouldPollThreadSwarm(input: {
@@ -105,6 +111,13 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
     activeController = null;
   };
 
+  const stop = () => {
+    running = false;
+    currentTarget = null;
+    clearTimer();
+    abortInFlight();
+  };
+
   const refresh = (): Promise<void> => {
     if (disposed || !running || currentTarget === null) {
       return Promise.resolve();
@@ -133,6 +146,8 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
           }
           if (result.ok) {
             deps.onBoards({ connectionKey: target.connectionKey, boards: result.boards });
+          } else if (result.status === 401 || result.status === 403) {
+            stop();
           }
         },
         () => {
@@ -141,13 +156,6 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
           }
         },
       );
-  };
-
-  const stop = () => {
-    running = false;
-    currentTarget = null;
-    clearTimer();
-    abortInFlight();
   };
 
   return {
@@ -176,19 +184,6 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
   };
 }
 
-function isLongSwarmMessage(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed.length > SWARM_LONG_MESSAGE_CHAR_THRESHOLD) return true;
-  let lineBreaks = 0;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed.charCodeAt(i) === 10) {
-      lineBreaks += 1;
-      if (lineBreaks >= SWARM_MESSAGE_COLLAPSED_LINES) return true;
-    }
-  }
-  return false;
-}
-
 export interface ThreadSwarmPillSummary {
   readonly visible: boolean;
   readonly live: boolean;
@@ -197,37 +192,61 @@ export interface ThreadSwarmPillSummary {
   readonly runningCount: number;
 }
 
-export function resolveThreadSwarmPillSummary(input: {
-  readonly relevantBoard: MobileSwarmBoardSummary | null;
-  readonly threadSubagents: ReadonlyArray<MobileSubagentStatusEntry>;
-  readonly subagentRows?: ReadonlyArray<Pick<ThreadSubagentRowModel, "isActive" | "origin">>;
-}): ThreadSwarmPillSummary {
+export function resolveThreadSwarmPillSummary(
+  input: {
+    readonly relevantBoard: MobileSwarmBoardSummary | null;
+    readonly threadSubagents: ReadonlyArray<MobileSubagentStatusEntry>;
+    readonly subagentRows?: ReadonlyArray<
+      Pick<ThreadSubagentRowModel, "isActive" | "origin"> & { readonly title?: string | undefined }
+    >;
+    readonly hasBoost?: boolean | undefined;
+  },
+  resolve: typeof m = m,
+): ThreadSwarmPillSummary {
   const { relevantBoard, threadSubagents, subagentRows = [] } = input;
   const boardIsLive = relevantBoard !== null && isMobileSwarmBoardActive(relevantBoard);
   const runningSubagents =
     subagentRows.filter((row) => row.isActive).length +
     threadSubagents.filter(isMobileSubagentRunning).length;
   const totalSubagents = subagentRows.length + threadSubagents.length;
-  const hasBoost = threadSubagents.some((entry) => isBoostSubagentOrigin(entry.origin));
+  const hasBoost =
+    input.hasBoost === true ||
+    threadSubagents.some((entry) => isBoostSubagentEntry(entry)) ||
+    subagentRows.some((row) => isBoostSubagentEntry({ origin: row.origin, title: row.title }));
 
   if (boardIsLive && relevantBoard) {
     const runningCount = relevantBoard.counts.runningMembers + runningSubagents;
     return {
       visible: true,
       live: true,
-      label: runningCount > 0 ? `Swarm · ${runningCount}` : "Swarm",
+      label:
+        runningCount > 0
+          ? resolve(msg("Swarm · {runningCount}", { runningCount }))
+          : resolve(msg("Swarm")),
       accessibilityLabel:
-        runningCount > 0 ? `打开 Swarm 看板，${runningCount} 位成员运行中` : "打开 Swarm 看板",
+        runningCount > 0
+          ? resolve(
+              msg(
+                "{count, plural, one {Open Swarm board, {count} member running} other {Open Swarm board, {count} members running}}",
+                { count: runningCount },
+              ),
+            )
+          : resolve(msg("Open Swarm board")),
       runningCount,
     };
   }
   if (runningSubagents > 0) {
-    const prefix = hasBoost ? "Boost" : "协作";
+    const prefix = hasBoost ? "Boost" : resolve(msg("Collaboration"));
     return {
       visible: true,
       live: true,
       label: `${prefix} · ${runningSubagents}`,
-      accessibilityLabel: `打开${prefix}监控，${runningSubagents} 个子任务运行中`,
+      accessibilityLabel: resolve(
+        msg(
+          "{count, plural, one {Open {prefix} monitor, {count} subtask running} other {Open {prefix} monitor, {count} subtasks running}}",
+          { prefix, count: runningSubagents },
+        ),
+      ),
       runningCount: runningSubagents,
     };
   }
@@ -235,18 +254,23 @@ export function resolveThreadSwarmPillSummary(input: {
     return {
       visible: true,
       live: false,
-      label: "Swarm · 已完成",
-      accessibilityLabel: "查看已完成的 Swarm 协作记录（只读）",
+      label: resolve(msg("Swarm · Completed")),
+      accessibilityLabel: resolve(msg("View completed Swarm collaboration log (read-only)")),
       runningCount: 0,
     };
   }
   if (totalSubagents > 0) {
-    const prefix = hasBoost ? "Boost" : "协作";
+    const prefix = hasBoost ? "Boost" : resolve(msg("Collaboration"));
     return {
       visible: true,
       live: false,
       label: `${prefix} · ${totalSubagents}`,
-      accessibilityLabel: `查看${prefix}子任务记录（共 ${totalSubagents} 项）`,
+      accessibilityLabel: resolve(
+        msg(
+          "{count, plural, one {View {prefix} subtask log ({count} item)} other {View {prefix} subtask log ({count} items)}}",
+          { prefix, count: totalSubagents },
+        ),
+      ),
       runningCount: 0,
     };
   }
@@ -276,7 +300,13 @@ type SwarmSheetListItem =
       readonly count: number;
       readonly runningCount: number;
     }
-  | { readonly key: string; readonly kind: "subagent-row"; readonly row: ThreadSubagentRowModel }
+  | {
+      readonly key: string;
+      readonly kind: "subagent-row";
+      readonly row: ThreadSubagentRowModel;
+      readonly depth: number;
+      readonly isBoost: boolean;
+    }
   | { readonly key: string; readonly kind: "subagent"; readonly entry: MobileSubagentStatusEntry }
   | { readonly key: string; readonly kind: "section-messages"; readonly count: number }
   | { readonly key: string; readonly kind: "empty-messages" }
@@ -306,6 +336,7 @@ export interface ThreadSwarmPillProps {
   readonly enabled: boolean;
   readonly active?: boolean | undefined;
   readonly subagentRows?: ReadonlyArray<ThreadSubagentRowModel> | undefined;
+  readonly depthBySubagentId?: ReadonlyMap<string, number> | undefined;
   readonly canOpenSubagentRow?: ((row: ThreadSubagentRowModel) => boolean) | undefined;
   readonly onOpenSubagentRow?: ((row: ThreadSubagentRowModel) => void) | undefined;
   readonly onStopSubagentRow?: ((row: ThreadSubagentRowModel) => void) | undefined;
@@ -315,6 +346,9 @@ export interface ThreadSwarmPillProps {
 
 export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const gt = useGT();
+  const resolveMessages = useMessages();
+  const { themeVariables } = useAppearancePreferences();
+  const serverConfig = useEnvironmentServerConfig(props.environmentId);
   const selectWorkspaceDetail = useSelectWorkspaceDetail();
   const preparedOption = usePreparedConnection(props.environmentId);
   const connection = useMemo(
@@ -343,6 +377,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   } | null>(null);
   const [subagentPayload, setSubagentPayload] = useState<{
     readonly connectionKey: string;
+    readonly rootThreadId: string;
     readonly subagents: ReadonlyArray<MobileSubagentStatusEntry>;
   } | null>(null);
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
@@ -450,17 +485,35 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     const controller = new AbortController();
     const reviewKey = `${connectionKey}\0${props.threadId}`;
     let inFlight = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let authStopped = false;
+
+    const stopPollingOnAuthFailure = () => {
+      authStopped = true;
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
 
     const fetchAuxiliary = (includeCompletedReview: boolean) => {
-      if (inFlight || controller.signal.aborted) return;
+      if (inFlight || authStopped || controller.signal.aborted) return;
       inFlight = true;
       const subagentPromise = fetchMobileSubagentStatuses({
         connection,
+        rootThreadId: props.threadId,
         limit: 120,
         signal: controller.signal,
       }).then((result) => {
-        if (!controller.signal.aborted && result.ok) {
-          setSubagentPayload({ connectionKey, subagents: result.subagents });
+        if (controller.signal.aborted) return;
+        if (result.ok) {
+          setSubagentPayload({
+            connectionKey,
+            rootThreadId: props.threadId,
+            subagents: result.subagents,
+          });
+        } else if (result.status === 401 || result.status === 403) {
+          stopPollingOnAuthFailure();
         }
       });
 
@@ -472,7 +525,13 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             activeOnly: false,
             signal: controller.signal,
           }).then((result) => {
-            if (controller.signal.aborted || !result.ok) return;
+            if (controller.signal.aborted) return;
+            if (!result.ok) {
+              if (result.status === 401 || result.status === 403) {
+                stopPollingOnAuthFailure();
+              }
+              return;
+            }
             const matched = selectRelevantSwarmBoardForReview(result.boards, props.threadId);
             if (matched && boardMatchesThread(matched, props.threadId)) {
               setReviewBoardByThread({ key: reviewKey, board: matched });
@@ -489,11 +548,11 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     if (!sheetOpen) {
       return () => controller.abort();
     }
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       fetchAuxiliary(false);
     }, SWARM_OPEN_POLL_MS);
     return () => {
-      clearInterval(timer);
+      if (timer !== null) clearInterval(timer);
       controller.abort();
     };
   }, [
@@ -523,17 +582,6 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     return [...rawBoards, retainedReviewBoard];
   }, [rawBoards, retainedReviewBoard]);
 
-  const threadSubagents = useMemo(() => {
-    if (
-      !subagentPayload ||
-      connectionKey === null ||
-      subagentPayload.connectionKey !== connectionKey
-    ) {
-      return [];
-    }
-    return filterSubagentsForThread(subagentPayload.subagents, props.threadId);
-  }, [connectionKey, props.threadId, subagentPayload]);
-
   const sharedSubagentRows = props.subagentRows ?? [];
   const sharedChildThreadIds = new Set(
     sharedSubagentRows
@@ -547,10 +595,43 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       .filter((id): id is NonNullable<typeof id> => id !== null)
       .map(String),
   );
+  const sharedBoostByThreadId = new Map<string, boolean>();
+  for (const row of sharedSubagentRows) {
+    if (row.childThreadId !== null) {
+      sharedBoostByThreadId.set(
+        String(row.childThreadId),
+        isBoostSubagentEntry({ origin: row.origin, title: row.title }),
+      );
+    }
+  }
+
+  const threadSubagents =
+    !subagentPayload ||
+    connectionKey === null ||
+    subagentPayload.connectionKey !== connectionKey ||
+    subagentPayload.rootThreadId !== props.threadId
+      ? []
+      : filterSubagentsForThread(subagentPayload.subagents, props.threadId, {
+          extraRootThreadIds: [...sharedChildThreadIds],
+          scopedToRoot: true,
+          parentBoostByThreadId: sharedBoostByThreadId,
+        });
+
   const extraHttpSubagents = threadSubagents.filter(
     (entry) =>
       !sharedChildThreadIds.has(entry.childThreadId) && !sharedSubagentIds.has(entry.subagentId),
   );
+  const httpBoostByChildThreadId = new Map<string, boolean>();
+  for (const entry of threadSubagents) {
+    if (isBoostSubagentEntry(entry)) {
+      httpBoostByChildThreadId.set(entry.childThreadId, true);
+    }
+  }
+  const hasBoostSubagents =
+    threadSubagents.some((entry) => isBoostSubagentEntry(entry)) ||
+    sharedSubagentRows.some((row) =>
+      isBoostSubagentEntry({ origin: row.origin, title: row.title }),
+    );
   const totalSubagentCount = sharedSubagentRows.length + extraHttpSubagents.length;
   const runningSubagentCount =
     sharedSubagentRows.filter((row) => row.isActive).length +
@@ -560,11 +641,15 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const completedBoards = boards.filter((board) => !isMobileSwarmBoardActive(board));
   const liveBoard = selectRelevantSwarmBoard(activeBoards, props.threadId);
   const relevantBoard = selectRelevantSwarmBoardForReview(boards, props.threadId);
-  const pillSummary = resolveThreadSwarmPillSummary({
-    relevantBoard,
-    threadSubagents: extraHttpSubagents,
-    subagentRows: sharedSubagentRows,
-  });
+  const pillSummary = resolveThreadSwarmPillSummary(
+    {
+      relevantBoard,
+      threadSubagents: extraHttpSubagents,
+      subagentRows: sharedSubagentRows,
+      hasBoost: hasBoostSubagents,
+    },
+    resolveMessages,
+  );
 
   const activeBoard =
     (selectedSwarmId !== null ? boards.find((board) => board.swarmId === selectedSwarmId) : null) ??
@@ -575,31 +660,23 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const activeBoardIsLive = activeBoard !== null && isMobileSwarmBoardActive(activeBoard);
   const runningCount = pillSummary.runningCount;
   const isDark = props.appearance === "dark";
+  const runningGreen = isDark ? "#4ADE80" : "#16A34A";
+  const runningGreenBg = themeColorWithAlpha(runningGreen, isDark ? 0.16 : 0.12);
   const pillBg =
     runningCount > 0
-      ? isDark
-        ? "rgba(50, 213, 131, 0.14)"
-        : "rgba(18, 148, 91, 0.085)"
+      ? runningGreenBg
       : !pillSummary.live
-        ? isDark
-          ? "rgba(148, 163, 184, 0.14)"
-          : "rgba(100, 116, 139, 0.1)"
+        ? themeVariables["--color-subtle"]
         : isDark
-          ? "#191C22"
-          : "rgba(0, 113, 227, 0.09)";
+          ? themeVariables["--color-card"]
+          : themeVariables["--color-inline-skill-background"];
   const dotColor =
     runningCount > 0
-      ? isDark
-        ? "#32D583"
-        : "#12945B"
+      ? runningGreen
       : !pillSummary.live
-        ? isDark
-          ? "#94A3B8"
-          : "#64748B"
-        : isDark
-          ? "#3B9EFF"
-          : "#0071E3";
-  const mutedDotColor = isDark ? "#6E7685" : "#838B99";
+        ? themeVariables["--color-foreground-muted"]
+        : themeVariables["--color-primary"];
+  const mutedDotColor = themeVariables["--color-foreground-muted"];
 
   const recentMessages = activeBoard ? [...activeBoard.messages].reverse() : [];
   const activeMembersList = activeBoard
@@ -631,9 +708,17 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     void Haptics.selectionAsync();
     void pollerRef.current?.refresh();
     if (connection && connectionKey) {
-      void fetchMobileSubagentStatuses({ connection, limit: 120 }).then((result) => {
+      void fetchMobileSubagentStatuses({
+        connection,
+        rootThreadId: props.threadId,
+        limit: 120,
+      }).then((result) => {
         if (result.ok) {
-          setSubagentPayload({ connectionKey, subagents: result.subagents });
+          setSubagentPayload({
+            connectionKey,
+            rootThreadId: props.threadId,
+            subagents: result.subagents,
+          });
         }
       });
     }
@@ -677,14 +762,56 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       count: totalSubagentCount,
       runningCount: runningSubagentCount,
     });
+    const emittedExtraIds = new Set<string>();
+    const emitExtraDescendants = (
+      parentThreadId: string | null,
+      parentSubagentId: string | null,
+      parentDepth: number,
+    ) => {
+      if (parentDepth >= 8) return;
+      for (const entry of extraHttpSubagents) {
+        if (emittedExtraIds.has(entry.subagentId)) continue;
+        const matchesThread = parentThreadId !== null && entry.parentThreadId === parentThreadId;
+        const matchesSubagent =
+          parentSubagentId !== null && entry.parentSubagentId === parentSubagentId;
+        if (!matchesThread && !matchesSubagent) continue;
+        emittedExtraIds.add(entry.subagentId);
+        const effectiveDepth = Math.max(parentDepth + 1, entry.depth);
+        sheetItems.push({
+          key: `subagent:${entry.subagentId}:${entry.childThreadId}`,
+          kind: "subagent",
+          entry: effectiveDepth === entry.depth ? entry : { ...entry, depth: effectiveDepth },
+        });
+        emitExtraDescendants(entry.childThreadId, entry.subagentId, effectiveDepth);
+      }
+    };
     for (const row of sharedSubagentRows) {
+      const rowDepth =
+        (row.subagentId !== null
+          ? props.depthBySubagentId?.get(String(row.subagentId))
+          : undefined) ??
+        props.depthBySubagentId?.get(row.id) ??
+        1;
+      const rowIsBoost =
+        isBoostSubagentEntry({ origin: row.origin, title: row.title }) ||
+        (row.childThreadId !== null &&
+          httpBoostByChildThreadId.get(String(row.childThreadId)) === true);
       sheetItems.push({
         key: `subagent-row:${row.id}`,
         kind: "subagent-row",
         row,
+        depth: rowDepth,
+        isBoost: rowIsBoost,
       });
+      emitExtraDescendants(
+        row.childThreadId !== null ? String(row.childThreadId) : null,
+        row.subagentId !== null ? String(row.subagentId) : null,
+        rowDepth,
+      );
     }
     for (const entry of extraHttpSubagents) {
+      if (emittedExtraIds.has(entry.subagentId)) continue;
+      emittedExtraIds.add(entry.subagentId);
       sheetItems.push({
         key: `subagent:${entry.subagentId}:${entry.childThreadId}`,
         kind: "subagent",
@@ -741,7 +868,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             style={{ borderWidth: StyleSheet.hairlineWidth }}
           >
             <AppText textRole="micro" className="font-t3-semibold text-foreground-muted">
-              协作目标
+              {gt("Goal")}
             </AppText>
             <AppText textRole="body" className="font-t3-semibold text-sm text-foreground">
               {item.board.goal.title}
@@ -758,7 +885,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         return (
           <View className="flex-row items-center justify-between gap-2 pt-1">
             <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-              成员状态（{item.count}）
+              {gt("Members ({count})", { count: item.count })}
             </AppText>
             {item.showToggle ? (
               <Pressable
@@ -767,87 +894,34 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
                 hitSlop={6}
               >
                 <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                  {item.showKilled ? "收起已结束" : `显示已结束 (${item.killedCount})`}
+                  {item.showKilled
+                    ? gt("Hide finished")
+                    : gt("Show finished ({count})", { count: item.killedCount })}
                 </AppText>
               </Pressable>
             ) : null}
           </View>
         );
 
-      case "member": {
-        const { member } = item;
-        const status = formatSwarmMemberPhaseLabel(member);
-        const badgeColor =
-          status.tone === "running"
-            ? isDark
-              ? "#4ADE80"
-              : "#16A34A"
-            : status.tone === "waiting"
-              ? isDark
-                ? "#60A5FA"
-                : "#2563EB"
-              : isDark
-                ? "#94A3B8"
-                : "#64748B";
-        const badgeBg =
-          status.tone === "running"
-            ? isDark
-              ? "rgba(74, 222, 128, 0.16)"
-              : "rgba(22, 163, 74, 0.12)"
-            : status.tone === "waiting"
-              ? isDark
-                ? "rgba(96, 165, 250, 0.15)"
-                : "rgba(37, 99, 235, 0.1)"
-              : isDark
-                ? "rgba(148, 163, 184, 0.14)"
-                : "rgba(100, 116, 139, 0.1)";
+      case "member":
         return (
-          <View
-            className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2"
-            style={{ borderWidth: StyleSheet.hairlineWidth }}
-          >
-            <View className="min-w-0 flex-1 gap-0.5">
-              <View className="flex-row items-center gap-1.5">
-                <View
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 999,
-                    backgroundColor: badgeColor,
-                  }}
-                />
-                <AppText
-                  textRole="body"
-                  numberOfLines={1}
-                  className="font-t3-semibold text-sm text-foreground"
-                >
-                  @{member.name}
-                </AppText>
-              </View>
-              {member.model ? (
-                <AppText textRole="micro" numberOfLines={1} className="text-foreground-secondary">
-                  {member.model}
-                </AppText>
-              ) : null}
-            </View>
-            <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: badgeBg }}>
-              <AppText textRole="micro" className="font-t3-medium" style={{ color: badgeColor }}>
-                {status.label}
-              </AppText>
-            </View>
-          </View>
+          <SwarmMemberCard
+            member={item.member}
+            runningGreen={runningGreen}
+            runningGreenBg={runningGreenBg}
+            themeVariables={themeVariables}
+          />
         );
-      }
 
       case "section-subagents":
         return (
           <View className="flex-row items-center justify-between gap-2 pt-1">
             <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-              /boost 与子代理（{item.count}）
+              {gt("/boost & subagents ({count})", { count: item.count })}
             </AppText>
             {item.runningCount > 0 ? (
               <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                {item.runningCount} 运行中
+                {gt("{count} running", { count: item.runningCount })}
               </AppText>
             ) : null}
           </View>
@@ -873,6 +947,8 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             row={row}
             appearance={props.appearance}
             variant="sheet"
+            depth={item.depth}
+            isBoost={item.isBoost}
             canOpen={canOpen}
             onOpen={canOpen ? handleOpenRow : undefined}
             onStop={props.onStopSubagentRow}
@@ -881,102 +957,22 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         );
       }
 
-      case "subagent": {
-        const { entry } = item;
-        const statusInfo = formatMobileSubagentStatusLabel(entry.status);
-        const originLabel = formatMobileSubagentOriginLabel(entry.origin);
-        const indentLeft = Math.min(2, Math.max(0, entry.depth - 1)) * 14;
-        const statusColor =
-          statusInfo.tone === "running"
-            ? isDark
-              ? "#4ADE80"
-              : "#16A34A"
-            : statusInfo.tone === "waiting"
-              ? isDark
-                ? "#FBBF24"
-                : "#D97706"
-              : statusInfo.tone === "error"
-                ? isDark
-                  ? "#F97066"
-                  : "#D9383A"
-                : isDark
-                  ? "#94A3B8"
-                  : "#64748B";
-        const statusBg =
-          statusInfo.tone === "running"
-            ? isDark
-              ? "rgba(74, 222, 128, 0.16)"
-              : "rgba(22, 163, 74, 0.12)"
-            : statusInfo.tone === "waiting"
-              ? isDark
-                ? "rgba(251, 191, 36, 0.16)"
-                : "rgba(217, 119, 6, 0.12)"
-              : statusInfo.tone === "error"
-                ? isDark
-                  ? "rgba(249, 112, 102, 0.16)"
-                  : "rgba(217, 56, 58, 0.1)"
-                : isDark
-                  ? "rgba(148, 163, 184, 0.14)"
-                  : "rgba(100, 116, 139, 0.1)";
-        const title = entry.title || entry.role || entry.subagentId;
+      case "subagent":
         return (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`打开子代理对话 ${title}`}
-            onPress={() => handleOpenSubagentThread(entry.childThreadId)}
-            className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-75"
-            style={{ borderWidth: StyleSheet.hairlineWidth, marginLeft: indentLeft }}
-          >
-            <View className="min-w-0 flex-1 gap-0.5">
-              <View className="flex-row items-center gap-1.5">
-                <View
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 999,
-                    backgroundColor: statusColor,
-                  }}
-                />
-                <AppText
-                  textRole="body"
-                  numberOfLines={1}
-                  className="min-w-0 flex-1 font-t3-semibold text-sm text-foreground"
-                >
-                  {title}
-                </AppText>
-              </View>
-              <AppText textRole="micro" numberOfLines={1} className="text-foreground-secondary">
-                {[
-                  entry.depth >= 2 ? `L${entry.depth}` : "",
-                  originLabel,
-                  entry.role && entry.role !== title ? entry.role : "",
-                  entry.providerInstanceId ?? "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </AppText>
-            </View>
-            <View className="shrink-0 flex-row items-center gap-1.5">
-              <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: statusBg }}>
-                <AppText textRole="micro" className="font-t3-medium" style={{ color: statusColor }}>
-                  {statusInfo.label}
-                </AppText>
-              </View>
-              <SymbolView
-                name="chevron.right"
-                size={11}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            </View>
-          </Pressable>
+          <SwarmSubagentEntryCard
+            entry={item.entry}
+            providers={serverConfig?.providers}
+            runningGreen={runningGreen}
+            runningGreenBg={runningGreenBg}
+            themeVariables={themeVariables}
+            onOpenThread={handleOpenSubagentThread}
+          />
         );
-      }
 
       case "section-messages":
         return (
           <AppText textRole="caption" className="pt-1 font-t3-semibold text-foreground-muted">
-            最新消息板动态（{item.count}）
+            {gt("Latest message board updates ({count})", { count: item.count })}
           </AppText>
         );
 
@@ -984,91 +980,22 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         return (
           <View className="rounded-xl border border-border-subtle bg-card px-3.5 py-4">
             <AppText textRole="caption" className="text-foreground-muted">
-              暂无消息动态
+              {gt("No messages yet")}
             </AppText>
           </View>
         );
 
       case "message": {
-        const { entry } = item;
-        const messageKey = `${item.swarmId}:${entry.seq}`;
-        const isLong = isLongSwarmMessage(entry.text);
-        const isExpanded = expandedMessageKeys[messageKey] === true;
-        const isCopied = copiedMessageKey === messageKey;
-        const collapsedLines = isExpanded ? undefined : SWARM_MESSAGE_COLLAPSED_LINES;
-        const toggleHintLabel = isExpanded ? "收起" : "展开全文";
-        const toggleIconName = isExpanded ? "chevron.up" : "chevron.down";
-        const copyIconName = isCopied ? "checkmark" : "doc.on.doc";
-        const copyIconTint = isCopied ? "accent-primary" : "accent-icon-muted";
-        const copyTextClass = isCopied
-          ? "font-t3-medium text-primary-text"
-          : "font-t3-medium text-foreground-muted";
+        const messageKey = `${item.swarmId}:${item.entry.seq}`;
         return (
-          <View
-            className="gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5"
-            style={{ borderWidth: StyleSheet.hairlineWidth }}
-          >
-            <View className="flex-row items-center justify-between gap-2">
-              <AppText
-                textRole="micro"
-                numberOfLines={1}
-                className="min-w-0 flex-1 font-t3-semibold text-foreground"
-              >
-                #{entry.seq} @{entry.agent}
-              </AppText>
-              <View className="shrink-0 flex-row items-center gap-2">
-                {entry.time.length > 0 ? (
-                  <AppText textRole="micro" className="tabular-nums text-foreground-secondary">
-                    {entry.time}
-                  </AppText>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={isCopied ? "已复制消息内容" : `复制 #${entry.seq} 消息`}
-                  onPress={() => void handleCopyMessage(messageKey, entry.text)}
-                  hitSlop={6}
-                  className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5 active:opacity-70"
-                >
-                  <SymbolView name={copyIconName} size={11} tintColorClassName={copyIconTint} />
-                  <AppText textRole="micro" className={copyTextClass}>
-                    {isCopied ? "已复制" : "复制"}
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-            {isLong ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={isExpanded ? "收起消息正文" : "展开消息全文"}
-                accessibilityState={{ expanded: isExpanded }}
-                onPress={() => handleToggleMessageExpanded(messageKey)}
-                className="gap-1 active:opacity-80"
-              >
-                <AppText
-                  textRole="caption"
-                  selectable={isExpanded}
-                  numberOfLines={collapsedLines}
-                  className="leading-5 text-foreground-secondary"
-                >
-                  {entry.text}
-                </AppText>
-                <View className="flex-row items-center gap-0.5 self-start pt-0.5">
-                  <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                    {toggleHintLabel}
-                  </AppText>
-                  <SymbolView name={toggleIconName} size={10} tintColorClassName="accent-primary" />
-                </View>
-              </Pressable>
-            ) : (
-              <AppText
-                textRole="caption"
-                selectable
-                className="leading-5 text-foreground-secondary"
-              >
-                {entry.text}
-              </AppText>
-            )}
-          </View>
+          <SwarmMessageCard
+            swarmId={item.swarmId}
+            entry={item.entry}
+            isExpanded={expandedMessageKeys[messageKey] === true}
+            isCopied={copiedMessageKey === messageKey}
+            onCopy={(key, text) => void handleCopyMessage(key, text)}
+            onToggleExpanded={handleToggleMessageExpanded}
+          />
         );
       }
 
@@ -1091,142 +1018,48 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
                 tintColorClassName="accent-icon-muted"
               />
               <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-                历史协作（{item.count}）
+                {gt("Past collaborations ({count})", { count: item.count })}
               </AppText>
             </View>
             <AppText textRole="micro" className="text-foreground-secondary">
-              {item.expanded ? "收起" : "展开查看"}
+              {item.expanded ? gt("Collapse") : gt("Expand")}
             </AppText>
           </Pressable>
         );
 
       case "history-board":
         return (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setSelectedSwarmId(item.board.swarmId);
+          <SwarmHistoryBoardRow
+            board={item.board}
+            selected={item.selected}
+            mutedDotColor={mutedDotColor}
+            selectedBgColor={themeVariables["--color-subtle-strong"]}
+            onSelect={(swarmId) => {
+              setSelectedSwarmId(swarmId);
               setShowKilledMembers(false);
             }}
-            className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
-            style={{
-              borderWidth: StyleSheet.hairlineWidth,
-              ...(item.selected
-                ? {
-                    backgroundColor: isDark
-                      ? "rgba(148, 163, 184, 0.14)"
-                      : "rgba(100, 116, 139, 0.1)",
-                  }
-                : null),
-            }}
-          >
-            <View className="min-w-0 flex-1 flex-row items-center gap-2">
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 999,
-                  backgroundColor: mutedDotColor,
-                }}
-              />
-              <AppText
-                textRole="caption"
-                numberOfLines={1}
-                className="min-w-0 flex-1 font-t3-medium text-foreground"
-              >
-                {item.board.title}
-              </AppText>
-            </View>
-            <AppText textRole="micro" className="shrink-0 tabular-nums text-foreground-secondary">
-              {item.board.counts.totalMembers} 人 · {item.board.counts.messageCount} 消息
-            </AppText>
-          </Pressable>
+          />
         );
     }
   };
 
   const sheetHeader = (
-    <View className="gap-3 pb-2">
-      <View className="flex-row items-center justify-between gap-2">
-        <AppText textRole="caption" className="min-w-0 flex-1 text-foreground-muted">
-          {activeBoard === null
-            ? totalSubagentCount > 0
-              ? `共 ${totalSubagentCount} 个子任务 · ${runningSubagentCount} 运行中`
-              : "当前没有运行中的协作团队"
-            : activeBoardIsLive
-              ? `${activeBoard.counts.runningMembers} 运行中 · ${activeBoard.counts.activeMembers} 活跃 · 共 ${activeBoard.counts.messageCount} 条消息`
-              : `只读复盘 · 已完成 · ${activeBoard.counts.totalMembers} 位成员 · 共 ${activeBoard.counts.messageCount} 条消息`}
-        </AppText>
-        <View className="flex-row items-center gap-1.5">
-          {!activeBoardIsLive && liveBoard ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="回到活跃协作"
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setSelectedSwarmId(liveBoard.swarmId);
-                setShowKilledMembers(false);
-              }}
-              hitSlop={6}
-              className="rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"
-            >
-              <AppText textRole="micro" className="font-t3-medium text-foreground">
-                回到活跃
-              </AppText>
-            </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="刷新 Swarm 看板"
-            onPress={handleManualRefresh}
-            hitSlop={6}
-            className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"
-          >
-            <SymbolView name="arrow.clockwise" size={12} tintColorClassName="accent-icon-muted" />
-            <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-              刷新
-            </AppText>
-          </Pressable>
-        </View>
-      </View>
-
-      {activeBoards.length > 1 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 6 }}
-        >
-          {activeBoards.map((board) => {
-            const selected = board.swarmId === activeBoard?.swarmId;
-            return (
-              <Pressable
-                key={board.swarmId}
-                accessibilityRole="button"
-                onPress={() => {
-                  setSelectedSwarmId(board.swarmId);
-                  setShowKilledMembers(false);
-                }}
-                className="rounded-full border px-2.5 py-1 active:opacity-75"
-                style={{
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: selected ? dotColor : "rgba(148, 163, 184, 0.3)",
-                  backgroundColor: selected ? pillBg : "transparent",
-                }}
-              >
-                <AppText
-                  textRole="micro"
-                  numberOfLines={1}
-                  className="font-t3-medium text-foreground"
-                >
-                  {board.title}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      ) : null}
-    </View>
+    <ThreadSwarmSheetHeader
+      activeBoard={activeBoard}
+      activeBoardIsLive={activeBoardIsLive}
+      liveBoard={liveBoard}
+      activeBoards={activeBoards}
+      totalSubagentCount={totalSubagentCount}
+      runningSubagentCount={runningSubagentCount}
+      dotColor={dotColor}
+      pillBg={pillBg}
+      borderSubtleColor={themeVariables["--color-border-subtle"]}
+      onSelectBoard={(swarmId) => {
+        setSelectedSwarmId(swarmId);
+        setShowKilledMembers(false);
+      }}
+      onRefresh={handleManualRefresh}
+    />
   );
 
   return (
@@ -1239,9 +1072,9 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         <Sheet
           title={
             activeBoard?.title ||
-            (threadSubagents.some((entry) => isBoostSubagentOrigin(entry.origin))
-              ? "Boost 协作监控"
-              : "Swarm 协作看板")
+            (hasBoostSubagents
+              ? gt("Boost collaboration monitor")
+              : gt("Swarm collaboration board"))
           }
           onClose={closeSheet}
         >

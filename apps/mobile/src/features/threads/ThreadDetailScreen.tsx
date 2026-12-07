@@ -101,9 +101,19 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   MessageId,
+  PROVIDER_DISPLAY_NAMES,
+  defaultInstanceIdForDriver,
+  isProviderDriverKind,
   isProviderNativeSubagentThread,
   type ModelSelection,
+  type ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
+  shouldShowInstanceBadge,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ThreadFailureActionKind } from "@t3tools/shared/failureDiagnostics";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -1575,6 +1585,13 @@ function ThreadDetailBody(
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const [topOverlayLayout, setTopOverlayLayout] = useState<{
+    readonly threadKey: string;
+    readonly height: number;
+  }>({ threadKey: selectedThreadKey, height: 0 });
+  const measuredTopOverlayHeight =
+    topOverlayLayout.threadKey === selectedThreadKey ? topOverlayLayout.height : 0;
+  const topOverlayInset = measuredTopOverlayHeight > 0 ? measuredTopOverlayHeight + 8 : 0;
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const backgroundWorkRunIsLive =
     (props.activeThreadBusy && props.selectedThread.runtime?.status !== "waiting") ||
@@ -1769,7 +1786,8 @@ function ThreadDetailBody(
       threadId: String(props.selectedThread.id),
     });
   };
-  const outlineItems = props.draftMode ? [] : extractConversationOutlineItems(selectedThreadFeed);
+  const outlineItems =
+    outlineOpen && !props.draftMode ? extractConversationOutlineItems(selectedThreadFeed) : [];
   const handleSelectQuickPrompt = (promptContent: string) => {
     const currentDraft =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
@@ -1830,33 +1848,16 @@ function ThreadDetailBody(
   );
   const historicalRuns = mobileProjection?.runs;
   const historicalProviders = props.serverConfig?.providers;
+  const historicalProviderInstances = props.serverConfig?.settings.providerInstances;
   const runLabels = useMemo(
     () =>
-      new Map(
-        (historicalRuns ?? []).map((run) => {
-          const selection = run.modelSelection;
-          const provider = historicalProviders?.find((p) => p.instanceId === selection.instanceId);
-          const model = provider?.models.find((m) => m.slug === selection.model);
-          const effort = localizeReasoningEffortLabel(
-            formatModelSelectionEffort(selection, provider?.models),
-            messages,
-          );
-          return [
-            run.id,
-            {
-              label: [
-                formatMobileModelDisplayName(selection.model, model) ?? selection.model,
-                effort,
-              ]
-                .filter(Boolean)
-                .join(" · "),
-              provider: provider?.driver ?? selection.instanceId,
-              account: provider?.displayName ?? undefined,
-            },
-          ] as const;
-        }),
-      ),
-    [historicalRuns, historicalProviders, messages],
+      buildThreadRunAttributionMap({
+        runs: historicalRuns,
+        providers: historicalProviders,
+        providerInstances: historicalProviderInstances,
+        messages,
+      }),
+    [historicalRuns, historicalProviders, historicalProviderInstances, messages],
   );
   const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find((d) =>
     isReasoningEffortDescriptor(d),
@@ -1986,6 +1987,7 @@ function ThreadDetailBody(
                   keyboardOffset={composerKeyboardOffset}
                   sendingWithKeyboard={sendingWithKeyboard}
                   fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                  topOverlayInset={topOverlayInset}
                   contentBottomInset={
                     questionInFlow
                       ? 0
@@ -2032,6 +2034,14 @@ function ThreadDetailBody(
       {showContent ? (
         <View
           pointerEvents="box-none"
+          onLayout={(event) => {
+            const height = Math.ceil(event.nativeEvent.layout.height);
+            setTopOverlayLayout((current) =>
+              current.threadKey === selectedThreadKey && current.height === height
+                ? current
+                : { threadKey: selectedThreadKey, height },
+            );
+          }}
           style={{
             position: "absolute",
             top: navigationHeaderHeight + 4,
@@ -2450,6 +2460,8 @@ function ThreadDetailBody(
                         threadId={props.selectedThread.id}
                         appearance={themeAppearance}
                         rows={subagentsController.inlineRows}
+                        depthBySubagentId={allSubagents.depthBySubagentId}
+                        boostSubagentIds={allSubagents.boostSubagentIds}
                         resolveRowTarget={subagentsController.resolveRowTarget}
                         onOpenRow={subagentsController.openRow}
                         onStopRow={(row) => {
@@ -2529,7 +2541,7 @@ function ThreadDetailBody(
                               disabled={!props.canOperateThread}
                               onPress={() => handleOpenQuickModelPicker()}
                               hitSlop={4}
-                              className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
+                              className="h-[30px] max-w-[168px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                               style={toolPillStyle}
                             >
                               <ProviderIcon
@@ -2540,7 +2552,7 @@ function ThreadDetailBody(
                               <AppText
                                 textRole="micro"
                                 numberOfLines={1}
-                                className="font-t3-semibold text-foreground"
+                                className="min-w-0 shrink font-t3-semibold text-foreground"
                               >
                                 {activeThreadModelLabel}
                               </AppText>
@@ -2553,6 +2565,15 @@ function ThreadDetailBody(
                             {effortTrait ? (
                               <Pressable
                                 accessibilityRole="button"
+                                accessibilityLabel={gt("{descriptor}: {value}", {
+                                  descriptor: localizeReasoningDescriptorLabel(
+                                    effortTrait.label,
+                                    messages,
+                                  ),
+                                  value:
+                                    activeThreadEffortLabel ??
+                                    localizeReasoningDescriptorLabel(effortTrait.label, messages),
+                                })}
                                 disabled={!props.canOperateThread}
                                 onPress={() =>
                                   handleOpenQuickModelPicker({
@@ -2563,12 +2584,14 @@ function ThreadDetailBody(
                                     ),
                                   })
                                 }
-                                hitSlop={5}
-                                className="shrink-0 flex-row items-center gap-1 border-l border-border pl-2"
+                                hitSlop={4}
+                                className="min-h-[34px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-75"
+                                style={toolPillStyle}
                               >
                                 <AppText
+                                  textRole="micro"
                                   numberOfLines={1}
-                                  className="text-xs text-foreground-secondary"
+                                  className="font-t3-medium text-foreground-secondary"
                                 >
                                   {activeThreadEffortLabel ??
                                     localizeReasoningDescriptorLabel(effortTrait.label, messages)}
@@ -2614,6 +2637,7 @@ function ThreadDetailBody(
                               enabled={showContent}
                               active={isScreenActive}
                               subagentRows={subagentsController.allRows}
+                              depthBySubagentId={allSubagents.depthBySubagentId}
                               canOpenSubagentRow={(row) =>
                                 subagentsController.resolveRowTarget(row) !== null
                               }
@@ -2830,5 +2854,112 @@ function ThreadDetailBody(
         />
       ) : null}
     </View>
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function stripLeadingQualifier(value: string, qualifier: string | null | undefined): string {
+  const trimmedQualifier = qualifier?.trim();
+  if (!trimmedQualifier) return value;
+  const pattern = new RegExp(`^${escapeRegExp(trimmedQualifier)}(?:\\s*[.:/-]\\s*|\\s+)`, "iu");
+  return value.replace(pattern, "").trim() || value;
+}
+
+function resolveRunProviderDriver(
+  provider: ServerProvider | undefined,
+  instanceId: string,
+  providerInstances: T3ServerConfig["settings"]["providerInstances"] | undefined,
+): string {
+  if (provider?.driver) return provider.driver;
+  const configuredDriver = providerInstances?.[instanceId as ProviderInstanceId]?.driver;
+  if (configuredDriver) return configuredDriver;
+  const prefix = instanceId.split(/[:_]/u)[0];
+  if (prefix && isProviderDriverKind(prefix)) return prefix;
+  return instanceId;
+}
+
+export interface ThreadRunAttribution {
+  readonly label: string;
+  readonly provider: string;
+  readonly iconUrl?: string | undefined;
+  readonly account: string | undefined;
+}
+
+export function buildThreadRunAttributionMap(input: {
+  readonly runs:
+    | ReadonlyArray<{ readonly id: RunId; readonly modelSelection: ModelSelection }>
+    | undefined;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly providerInstances: T3ServerConfig["settings"]["providerInstances"] | undefined;
+  readonly messages: ReturnType<typeof useMessages>;
+}): Map<RunId, ThreadRunAttribution> {
+  const providerEntries = (input.providers ?? []).map((candidate) => {
+    const rawConfig = input.providerInstances?.[candidate.instanceId]?.config;
+    const instanceConfig =
+      rawConfig !== null && typeof rawConfig === "object"
+        ? (rawConfig as Readonly<Record<string, unknown>>)
+        : null;
+    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+    return {
+      ...candidate,
+      driverKind: candidate.driver,
+      accentColor: normalizeProviderAccentColor(candidate.accentColor),
+      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+    };
+  });
+
+  return new Map(
+    (input.runs ?? []).map((run) => {
+      const selection = run.modelSelection;
+      const providerEntry = providerEntries.find((p) => p.instanceId === selection.instanceId);
+      const model = providerEntry?.models.find((candidate) => candidate.slug === selection.model);
+      const modelDisplayName =
+        formatMobileModelDisplayName(selection.model, model) ?? selection.model;
+      const effort = localizeReasoningEffortLabel(
+        formatModelSelectionEffort(selection, providerEntry?.models),
+        input.messages,
+      );
+      const resolvedDriver = resolveRunProviderDriver(
+        providerEntry,
+        selection.instanceId,
+        input.providerInstances,
+      );
+
+      let account: string | undefined;
+      if (providerEntry) {
+        const accountName = resolveProviderInstanceDisplayName(providerEntry);
+        const showMultiAccount = shouldShowInstanceBadge(providerEntry, providerEntries);
+        if (showMultiAccount) {
+          account = accountName;
+        } else {
+          const kindLabel = PROVIDER_DISPLAY_NAMES[providerEntry.driver];
+          const isDefaultInstanceName =
+            (kindLabel !== undefined && accountName.toLowerCase() === kindLabel.toLowerCase()) ||
+            accountName.toLowerCase() === providerEntry.driver.toLowerCase() ||
+            (providerEntry.instanceId === defaultInstanceIdForDriver(providerEntry.driver) &&
+              (!providerEntry.displayName?.trim() ||
+                providerEntry.displayName.trim().toLowerCase() === kindLabel?.toLowerCase()));
+          const duplicatesModelPrefix =
+            modelDisplayName.toLowerCase() === accountName.toLowerCase() ||
+            stripLeadingQualifier(modelDisplayName, accountName) !== modelDisplayName;
+          if (!isDefaultInstanceName && !duplicatesModelPrefix) {
+            account = accountName;
+          }
+        }
+      }
+
+      return [
+        run.id,
+        {
+          label: [modelDisplayName, effort].filter(Boolean).join(" · "),
+          provider: resolvedDriver,
+          iconUrl: providerEntry?.iconUrl,
+          account,
+        },
+      ] as const;
+    }),
   );
 }

@@ -1,11 +1,11 @@
 import { Atom } from "effect/reactivity";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board helpers intentionally use concise Chinese UI copy */
 import {
   resolveThreadWorkingStartedAt,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { msg } from "gt-react-native";
 import { Platform, StyleSheet, type TextStyle, type ViewStyle } from "react-native";
 
 import type { CustomServerConnection } from "../../custom/customHttp";
@@ -13,16 +13,12 @@ import {
   boardParentKey,
   boardThreadKey,
   mergeMultiHostSwarmBoards,
-  type BoardBucket,
-  type BoardChildItem,
-  type BoardCounts,
   type BoardItem,
-  type BoardRange,
-  type BoardRelationKind,
   type BoardSubagentStatusRecord,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
 import type { FetchMobileSubagentStatusesResult } from "../../custom/threadSwarm";
+import { m } from "../../i18n/messages";
 import {
   getGlimmerDepthTokens,
   getGlimmerLargeTitleStyle,
@@ -30,6 +26,27 @@ import {
   type GlimmerDepthTokens,
 } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
+import type { BoardKpiTile } from "./boardLabels";
+
+export {
+  DEFAULT_BOARD_TAB_FILTERS,
+  RANGE_OPTIONS,
+  RELATION_LABELS,
+  buildBoardSnoozePresets,
+  describeActiveBoardFilters,
+  formatBoardChildSourceLabel,
+  formatBoardMetaLine,
+  formatBoardSubtaskProgress,
+  hasBoardFiltersActive,
+  resolveBoardRangeOption,
+  resolveBoardTaskPreview,
+  resolveBoardTreeProjectHeaderLabel,
+  selectBoardKpiTiles,
+  shouldShowProjectFilterRow,
+  type BoardKpiTile,
+  type BoardTabFilters,
+  type BoardTileTone,
+} from "./boardLabels";
 
 export type BoardSegment = "overview" | "trees" | "collaboration";
 
@@ -44,41 +61,6 @@ export type BoardScreenState =
   | "searching"
   | "empty"
   | "ready";
-
-export interface BoardTabFilters {
-  readonly range: BoardRange;
-  readonly bucket: BoardBucket;
-  readonly environmentId: string | null;
-  readonly projectKey: string | null;
-  readonly query: string;
-}
-
-export const DEFAULT_BOARD_TAB_FILTERS: BoardTabFilters = {
-  range: "all",
-  bucket: "all",
-  environmentId: null,
-  projectKey: null,
-  query: "",
-};
-
-export const RANGE_OPTIONS: readonly {
-  readonly value: BoardRange;
-  readonly label: string;
-  readonly shortLabel: string;
-}[] = [
-  { value: "today", label: "今天", shortLabel: "今天" },
-  { value: "7d", label: "近 7 天", shortLabel: "7天" },
-  { value: "30d", label: "近 30 天", shortLabel: "30天" },
-  { value: "all", label: "全部时间", shortLabel: "全部" },
-];
-
-export const RELATION_LABELS: Readonly<Record<BoardRelationKind, string>> = {
-  subagent: "子代理",
-  delegated: "交办任务",
-  side_chat: "侧边对话",
-  workflow_step: "流程步骤",
-  assistant_conversation: "助手对话",
-};
 
 export const SWARM_POLL_INTERVAL_MS = 4_000;
 export const DEFAULT_VISIBLE_TREE_CHILDREN = 4;
@@ -269,63 +251,6 @@ export function resolveBoardSurface(
   };
 }
 
-export type BoardTileTone = "warn" | "live" | "error" | "done";
-
-export interface BoardKpiTile {
-  readonly bucket: Exclude<BoardBucket, "all">;
-  readonly label: string;
-  readonly count: number;
-  readonly totalCount?: number | undefined;
-  readonly tone: BoardTileTone;
-  readonly subtitle: string;
-  readonly badge?: string | undefined;
-}
-
-export function selectBoardKpiTiles(input: {
-  readonly counts: BoardCounts;
-  readonly totalActiveSubagents: number;
-  readonly rangeShortLabel: string;
-}): readonly [BoardKpiTile, BoardKpiTile, BoardKpiTile, BoardKpiTile] {
-  const { counts, totalActiveSubagents, rangeShortLabel } = input;
-  return [
-    {
-      bucket: "needs_you",
-      label: "待确认",
-      count: counts.needsYou,
-      tone: "warn",
-      subtitle: counts.needsYou > 0 ? "需要你处理" : "暂无待处理",
-    },
-    {
-      bucket: "running",
-      label: "运行中",
-      count: counts.running,
-      tone: "live",
-      subtitle:
-        totalActiveSubagents > 0
-          ? `含 ${totalActiveSubagents} 个活跃子任务`
-          : counts.running > 0
-            ? "实时推进中"
-            : "当前空闲",
-    },
-    {
-      bucket: "error",
-      label: "异常",
-      count: counts.error,
-      tone: "error",
-      subtitle: counts.error > 0 ? "需排查报错" : "运行健康",
-    },
-    {
-      bucket: "done",
-      label: "已完成",
-      count: counts.done,
-      totalCount: counts.total,
-      tone: "done",
-      badge: rangeShortLabel,
-      subtitle: `总计 ${counts.total} 项`,
-    },
-  ];
-}
-
 export function resolveBoardKpiTileColors(input: {
   readonly tile: Pick<BoardKpiTile, "tone" | "count">;
   readonly selected: boolean;
@@ -432,98 +357,6 @@ export function resolveBoardChildIndentMetrics(depth: number): BoardChildIndentM
   };
 }
 
-export function formatBoardMetaLine(input: {
-  readonly item: BoardItem;
-  readonly hostLabel?: string | null | undefined;
-  readonly showHost?: boolean | undefined;
-}): string {
-  const { item, hostLabel, showHost } = input;
-  const parts: string[] = [item.projectName];
-  if (item.modelLabel) parts.push(item.modelLabel);
-  const branch = item.thread.branch?.trim();
-  if (branch) parts.push(branch);
-  if (showHost && hostLabel?.trim()) {
-    parts.push(hostLabel.trim());
-  }
-  return parts.join(" · ");
-}
-
-export function formatBoardSubtaskProgress(item: BoardItem): {
-  readonly total: number;
-  readonly done: number;
-  readonly running: number;
-  readonly needsYou: number;
-  readonly error: number;
-  readonly summaryText: string;
-} | null {
-  const total = item.childItems.length;
-  if (total === 0) return null;
-  const running = item.activeChildren;
-  const needsYou = item.needsYouChildren;
-  const error = item.errorChildren;
-  const done = Math.max(0, total - running - needsYou - error);
-  const parts: string[] = [`子任务 ${done}/${total}`];
-  if (running > 0) parts.push(`${running} 运行中`);
-  if (needsYou > 0) {
-    const firstNeedsYou = item.childItems.find((child) => child.status === "needs_you");
-    const needsLabel = needsYou === 1 && firstNeedsYou ? firstNeedsYou.statusLabel : "待确认";
-    parts.push(`${needsYou} ${needsLabel}`);
-  }
-  if (error > 0) parts.push(`${error} 异常`);
-  if (running === 0 && needsYou === 0 && error === 0) {
-    parts.push("全部完成");
-  }
-  return {
-    total,
-    done,
-    running,
-    needsYou,
-    error,
-    summaryText: parts.join(" · "),
-  };
-}
-
-export function formatBoardChildSourceLabel(child: BoardChildItem): string {
-  const candidates = [
-    child.modelLabel,
-    child.thread.runtime?.providerName,
-    String(child.thread.providerInstanceId ?? ""),
-  ]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-
-  for (const candidate of candidates) {
-    const lower = candidate.toLowerCase();
-    if (lower.includes("claude")) return "Claude";
-    if (lower.includes("gemini") || lower.includes("antigravity")) return "Gemini";
-    if (lower.includes("codex") || lower.includes("gpt") || lower.includes("openai")) {
-      return "Codex";
-    }
-    if (lower.includes("devin")) return "Devin";
-    if (lower.includes("cursor")) return "Cursor";
-    if (lower.includes("grok")) return "Grok";
-    if (lower.includes("opencode")) return "OpenCode";
-    if (lower.includes("kiro")) return "Kiro";
-  }
-
-  const providerName = child.thread.runtime?.providerName?.trim();
-  if (providerName) return providerName;
-  if (child.modelLabel) return child.modelLabel;
-  return RELATION_LABELS[child.relation];
-}
-
-export function resolveBoardTaskPreview(item: BoardItem): string | null {
-  const goalObjective = item.thread.goal?.objective?.replace(/\s+/g, " ").trim() ?? "";
-  if (item.status === "running" && goalObjective.length > 0) {
-    return goalObjective;
-  }
-  const replyText = item.thread.assistantReply?.text?.replace(/\s+/g, " ").trim() ?? "";
-  if (replyText.length > 0) {
-    return replyText;
-  }
-  return goalObjective.length > 0 ? goalObjective : null;
-}
-
 export function resolveBoardBottomPadding(input: {
   readonly contentBottomInset: number;
   readonly safeAreaBottom: number;
@@ -612,88 +445,6 @@ export function splitSearchHighlightSegments(
     cursor = foundAt + trimmed.length;
   }
   return segments;
-}
-
-export function hasBoardFiltersActive(filters: BoardTabFilters): boolean {
-  return (
-    filters.bucket !== "all" ||
-    filters.range !== "all" ||
-    filters.environmentId !== null ||
-    filters.projectKey !== null ||
-    filters.query.trim().length > 0
-  );
-}
-
-export function describeActiveBoardFilters(input: {
-  readonly filters: BoardTabFilters;
-  readonly environmentLabelById: ReadonlyMap<string, string>;
-  readonly projectNameByKey: ReadonlyMap<string, string>;
-}): readonly string[] {
-  const { filters } = input;
-  const labels: string[] = [];
-  if (filters.bucket !== "all") {
-    const bucketText =
-      filters.bucket === "needs_you"
-        ? "待确认"
-        : filters.bucket === "running"
-          ? "运行中"
-          : filters.bucket === "error"
-            ? "异常"
-            : "已完成";
-    labels.push(`状态：${bucketText}`);
-  }
-  if (filters.range !== "all") {
-    const rangeLabel =
-      RANGE_OPTIONS.find((opt) => opt.value === filters.range)?.label ?? filters.range;
-    labels.push(`时间：${rangeLabel}`);
-  }
-  if (filters.environmentId !== null) {
-    const hostName = input.environmentLabelById.get(filters.environmentId) ?? filters.environmentId;
-    labels.push(`主机：${hostName}`);
-  }
-  if (filters.projectKey !== null) {
-    const projectName = input.projectNameByKey.get(filters.projectKey) ?? "已选项目";
-    labels.push(`项目：${projectName}`);
-  }
-  if (filters.query.trim().length > 0) {
-    labels.push(`关键词：“${filters.query.trim()}”`);
-  }
-  return labels;
-}
-
-export function shouldShowProjectFilterRow(
-  projectOptionCount: number,
-  selectedProjectKey: string | null,
-  hostCount = 1,
-): boolean {
-  return hostCount > 1 || projectOptionCount > 1 || selectedProjectKey !== null;
-}
-
-export function buildBoardSnoozePresets(nowMs: number): readonly {
-  readonly id: string;
-  readonly label: string;
-  readonly untilIso: string;
-}[] {
-  const tomorrowNine = new Date(nowMs);
-  tomorrowNine.setDate(tomorrowNine.getDate() + 1);
-  tomorrowNine.setHours(9, 0, 0, 0);
-  return [
-    {
-      id: "snooze:1h",
-      label: "1 小时后提醒",
-      untilIso: new Date(nowMs + 60 * 60_000).toISOString(),
-    },
-    {
-      id: "snooze:3h",
-      label: "3 小时后提醒",
-      untilIso: new Date(nowMs + 3 * 60 * 60_000).toISOString(),
-    },
-    {
-      id: "snooze:tomorrow",
-      label: "明天上午 9:00",
-      untilIso: tomorrowNine.toISOString(),
-    },
-  ];
 }
 
 function validTimestampIso(value: string | null | undefined): string | null {
@@ -911,9 +662,24 @@ export function createTaskBoardRefreshController(
   };
 }
 
+export const BOARD_HOST_FAILURE_BACKOFF_BASE_MS = 8_000;
+export const BOARD_HOST_FAILURE_BACKOFF_MAX_MS = 60_000;
+
+export function computeBoardFailureBackoffMs(consecutiveFailures: number): number {
+  const step = Math.max(0, Math.min(6, Math.trunc(consecutiveFailures) - 1));
+  return Math.min(
+    BOARD_HOST_FAILURE_BACKOFF_MAX_MS,
+    BOARD_HOST_FAILURE_BACKOFF_BASE_MS * 2 ** step,
+  );
+}
+
+function isBoardAuthFailureStatus(status: number | null | undefined): boolean {
+  return status === 401 || status === 403;
+}
+
 export type SwarmSnapshotFetchResult =
   | { readonly ok: true; readonly boards: readonly BoardSwarmSummary[] }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
 
 export interface BoardSwarmHostTarget {
   readonly environmentId: string;
@@ -958,6 +724,7 @@ export interface MultiHostSwarmControllerDeps {
     readonly signal: AbortSignal;
   }) => Promise<SwarmSnapshotFetchResult>;
   readonly onChange: (snapshots: ReadonlyMap<string, BoardSwarmHostSnapshot>) => void;
+  readonly now?: (() => number) | undefined;
 }
 
 export interface MultiHostSwarmController {
@@ -978,12 +745,16 @@ interface SwarmHostState {
   boards: readonly BoardSwarmSummary[];
   refreshedAt: number | null;
   failed: boolean;
+  consecutiveFailures: number;
+  retryAfterMs: number;
+  authFailed: boolean;
   request: SwarmHostRequest | null;
 }
 
 export function createMultiHostSwarmController(
   deps: MultiHostSwarmControllerDeps,
 ): MultiHostSwarmController {
+  const now = deps.now ?? Date.now;
   const hosts = new Map<string, SwarmHostState>();
 
   function publish() {
@@ -1029,14 +800,24 @@ export function createMultiHostSwarmController(
         signal: request.controller.signal,
       });
     } catch {
-      result = { ok: false, error: "无法连接协作服务" };
+      result = { ok: false, error: m(msg("Unable to reach collaboration service")) };
     }
     if (host.request !== request) return;
     host.request = null;
     host.failed = !result.ok;
+    const completedAt = now();
     if (result.ok) {
       host.boards = result.boards;
-      host.refreshedAt = Date.now();
+      host.refreshedAt = completedAt;
+      host.consecutiveFailures = 0;
+      host.retryAfterMs = 0;
+      host.authFailed = false;
+    } else if (isBoardAuthFailureStatus(result.status)) {
+      host.authFailed = true;
+      host.retryAfterMs = Number.POSITIVE_INFINITY;
+    } else {
+      host.consecutiveFailures += 1;
+      host.retryAfterMs = completedAt + computeBoardFailureBackoffMs(host.consecutiveFailures);
     }
     publish();
   }
@@ -1059,7 +840,7 @@ export function createMultiHostSwarmController(
         changed = pauseRequests() || changed;
       } else {
         const manual = mode === "manual";
-        const now = Date.now();
+        const currentNow = now();
         for (const target of targets) {
           let host = hosts.get(target.environmentId);
           if (!host) {
@@ -1068,6 +849,9 @@ export function createMultiHostSwarmController(
               boards: [],
               refreshedAt: null,
               failed: false,
+              consecutiveFailures: 0,
+              retryAfterMs: 0,
+              authFailed: false,
               request: null,
             };
             hosts.set(target.environmentId, host);
@@ -1079,13 +863,20 @@ export function createMultiHostSwarmController(
             }
             continue;
           }
-          if (
-            (mode === "initial" || mode === "resume") &&
-            !host.failed &&
-            host.refreshedAt !== null &&
-            now - host.refreshedAt < SWARM_POLL_INTERVAL_MS
-          ) {
-            continue;
+          if (manual) {
+            host.authFailed = false;
+            host.retryAfterMs = 0;
+          } else {
+            if (host.authFailed) continue;
+            if (host.failed && currentNow < host.retryAfterMs) continue;
+            if (
+              (mode === "initial" || mode === "resume") &&
+              !host.failed &&
+              host.refreshedAt !== null &&
+              currentNow - host.refreshedAt < SWARM_POLL_INTERVAL_MS
+            ) {
+              continue;
+            }
           }
           const request = { controller: new AbortController(), manual };
           host.request = request;
@@ -1103,7 +894,7 @@ export function createMultiHostSwarmController(
 
 export const BOARD_SUBAGENT_FETCH_LIMIT = 300;
 const BOARD_SUBAGENT_FRESHNESS_MS = 4_000;
-const BOARD_SUBAGENT_REFRESH_MIN_GAP_MS = 1_500;
+const BOARD_SUBAGENT_REFRESH_MIN_GAP_MS = 4_000;
 
 export interface MultiHostSubagentControllerDeps {
   readonly fetchSubagents: (input: {
@@ -1129,6 +920,9 @@ interface SubagentHostState {
   records: readonly BoardSubagentStatusRecord[];
   refreshedAt: number | null;
   failed: boolean;
+  consecutiveFailures: number;
+  retryAfterMs: number;
+  authFailed: boolean;
   request: AbortController | null;
 }
 
@@ -1173,11 +967,12 @@ export function createMultiHostSubagentController(
         signal: request.signal,
       });
     } catch {
-      result = { ok: false, error: "网络请求失败" };
+      result = { ok: false, error: m(msg("Network request failed")) };
     }
     if (host.request !== request) return;
     host.request = null;
     host.failed = !result.ok;
+    const completedAt = now();
     if (result.ok) {
       host.records = result.subagents.map((entry) => ({
         environmentId: target.environmentId,
@@ -1193,8 +988,17 @@ export function createMultiHostSubagentController(
         completedAt: entry.completedAt,
         updatedAt: entry.updatedAt,
       }));
-      host.refreshedAt = now();
+      host.refreshedAt = completedAt;
+      host.consecutiveFailures = 0;
+      host.retryAfterMs = 0;
+      host.authFailed = false;
       publish();
+    } else if (isBoardAuthFailureStatus("status" in result ? result.status : undefined)) {
+      host.authFailed = true;
+      host.retryAfterMs = Number.POSITIVE_INFINITY;
+    } else {
+      host.consecutiveFailures += 1;
+      host.retryAfterMs = completedAt + computeBoardFailureBackoffMs(host.consecutiveFailures);
     }
   }
 
@@ -1217,6 +1021,9 @@ export function createMultiHostSubagentController(
           host.connectionKey = nextTarget.connectionKey;
           host.refreshedAt = null;
           host.failed = false;
+          host.consecutiveFailures = 0;
+          host.retryAfterMs = 0;
+          host.authFailed = false;
         }
       }
 
@@ -1235,30 +1042,27 @@ export function createMultiHostSubagentController(
             records: [],
             refreshedAt: null,
             failed: false,
+            consecutiveFailures: 0,
+            retryAfterMs: 0,
+            authFailed: false,
             request: null,
           };
           hosts.set(target.environmentId, host);
         }
         if (host.request) {
-          if (mode === "manual") {
-            cancelRequest(host);
-          } else {
+          continue;
+        }
+        if (mode === "manual") {
+          host.authFailed = false;
+          host.retryAfterMs = 0;
+        } else {
+          if (host.authFailed) continue;
+          if (host.failed && currentNow < host.retryAfterMs) continue;
+          const minGap =
+            mode === "refresh" ? BOARD_SUBAGENT_REFRESH_MIN_GAP_MS : BOARD_SUBAGENT_FRESHNESS_MS;
+          if (!host.failed && host.refreshedAt !== null && currentNow - host.refreshedAt < minGap) {
             continue;
           }
-        }
-        const minGap =
-          mode === "manual"
-            ? 0
-            : mode === "refresh"
-              ? BOARD_SUBAGENT_REFRESH_MIN_GAP_MS
-              : BOARD_SUBAGENT_FRESHNESS_MS;
-        if (
-          mode !== "manual" &&
-          !host.failed &&
-          host.refreshedAt !== null &&
-          currentNow - host.refreshedAt < minGap
-        ) {
-          continue;
         }
         const controller = new AbortController();
         host.request = controller;

@@ -105,6 +105,7 @@ export class ElectronUpdater extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly checkActiveWork?: Effect.Effect<ActiveWorkSummary>;
+    readonly readLastInstallError?: (expectedVersion?: string) => Effect.Effect<string | null>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
       listener: (...args: Args) => void,

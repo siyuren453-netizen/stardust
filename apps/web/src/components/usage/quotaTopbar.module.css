@@ -15,7 +15,7 @@
   --q-ok: var(--success-foreground, var(--success));
   --q-healthy-bar: var(--q-ok);
   --q-warn: var(--warning-foreground, #9a4306);
-  --q-warn-text: #9a4306;
+  --q-warn-text: var(--warning-foreground);
   --q-bad: var(--destructive);
   --q-track: color-mix(in srgb, var(--foreground) 12%, transparent);
   --q-line: var(--border);
@@ -43,7 +43,7 @@
   --q-focused-bg: color-mix(in srgb, var(--foreground) 6%, transparent);
   --q-focused-ring: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent);
   --q-warn: var(--warning-foreground, #fbbf24);
-  --q-warn-text: #fbbf24;
+  --q-warn-text: var(--warning-foreground);
   --q-track: color-mix(in srgb, var(--foreground) 14%, transparent);
   --q-hair: color-mix(in srgb, var(--foreground) 9%, transparent);
   --q-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
@@ -661,19 +661,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  flex-wrap: nowrap;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   border-top: 1px solid var(--q-hair);
   padding-top: 8px;
   color: var(--q-ink-3);
   font-size: 11px;
-}
-
-@media (max-width: 340px) {
-  .quota-panel-footer {
-    flex-wrap: wrap;
-  }
 }
 
 .quota-empty {

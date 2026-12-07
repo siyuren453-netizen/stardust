@@ -27,15 +27,7 @@ import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import {
-  BackHandler,
-  Keyboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { BackHandler, Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -61,7 +53,6 @@ import {
   type AssistantConversationStatus,
 } from "../../custom/assistantProfiles";
 import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
-import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import {
   pushMobileAssistantReadWatermarks,
   recordMobileAssistantVisits,
@@ -69,17 +60,14 @@ import {
   useMobileAssistantVisits,
 } from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
-
 import { useNowMinuteMs } from "../../lib/clock";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
-
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-
 import { uuidv4 } from "../../lib/uuid";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useServerConfigs, useThreadShells } from "../../state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { projectEnvironment } from "../../state/projects";
 import {
   environmentSession,
@@ -103,7 +91,12 @@ import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { AssistantConversationView } from "./AssistantConversationView";
 import { AssistantActionsMenu, AssistantPresetPicker } from "./AssistantHubMenus";
 import {
+  buildAssistantHubLookupMaps,
+  countCrossProjectBoardStatuses,
+  formatPreparedConnectionKey,
+  resolveActiveAssistantEnvironment,
   resolveAssistantComposerClosedBottomPad,
+  resolveAssistantHubSheetAppearance,
   type ActiveMobileAssistantChat,
 } from "./assistantHubWorkspaceLogic";
 import {
@@ -114,6 +107,7 @@ import {
 
 export {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
+  countCrossProjectBoardStatuses,
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
   isAssistantScrollNearBottom,
@@ -267,40 +261,19 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const prevResumeActiveRef = useRef(screenActive);
 
   const isRainyWindow = themeId === "rainy-window";
-  const isDark = themeAppearance === "dark";
-  const depthTokens = getGlimmerDepthTokens(themeAppearance);
-  const activeAccentColor = isRainyWindow
-    ? depthTokens.lampText
-    : (themeVariables?.["--color-primary"] ?? depthTokens.lampText);
-  const presetSheetStyle: ViewStyle = {
-    backgroundColor: isRainyWindow
-      ? depthTokens.sheet
-      : (themeVariables?.["--color-card"] ?? depthTokens.sheet),
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-  };
-  const presetScrimColor = isDark ? "rgba(4, 9, 18, 0.58)" : "rgba(14, 26, 32, 0.28)";
+  const { depthTokens, activeAccentColor, presetSheetStyle, presetScrimColor } =
+    resolveAssistantHubSheetAppearance({
+      appearance: themeAppearance,
+      isRainyWindow,
+      themeVariables,
+    });
 
-  const activeEnvironment =
-    (selectedEnvironmentId !== null
-      ? environments.find((entry) => entry.environmentId === selectedEnvironmentId)
-      : undefined) ??
-    environments.find((entry) => entry.connection.phase === "connected") ??
-    environments[0] ??
-    null;
+  const activeEnvironment = resolveActiveAssistantEnvironment(environments, selectedEnvironmentId);
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
   const activePreparedOption = usePreparedConnection(activeEnvironmentId);
-  const activeCustomConnectionKey = Option.match(activePreparedOption, {
-    onNone: () => null,
-    onSome: (prepared) =>
-      `${prepared.httpBaseUrl}\0${
-        prepared.httpAuthorization?._tag === "Dpop"
-          ? prepared.httpAuthorization.accessToken
-          : prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : ""
-      }`,
-  });
+  const activeCustomConnectionKey = formatPreparedConnectionKey(
+    Option.getOrNull(activePreparedOption),
+  );
 
   const hubSnapshot = buildMobileAssistantCards({
     threads,
@@ -769,19 +742,21 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const selectWorkspaceTab = useSelectWorkspaceTab();
   const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
-  const boardCounts = { needs_you: 0, running: 0, error: 0, done: 0 };
-  for (const thread of threads) {
-    if (thread.archivedAt !== null && thread.archivedAt !== undefined) continue;
-    boardCounts[classifyBoardStatus(thread).status] += 1;
-  }
+  const projects = useProjects();
+  const { projectTitleByKey, environmentLabelById } = buildAssistantHubLookupMaps({
+    projects,
+    environments,
+  });
+  const boardCounts = countCrossProjectBoardStatuses(threads, activeEnvironmentId);
 
   const rooms = useDiscussionRooms(activeEnvironmentId);
   const hasTransfer = useUnreadFileTransferCount(screenActive);
   return (
     <View
-      className="flex-1 bg-screen"
+      className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
       style={{ paddingTop: props.mode === "workspace" ? insets.top : 0 }}
     >
+      {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <View className="flex-row items-center px-3 py-1">
         {props.mode === "route" && props.onBack ? (
           <PageAction label={gt("Back")} icon="chevron.left" onPress={props.onBack} />
@@ -818,6 +793,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           precomputedData={hubSnapshot}
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
+          projectTitleByKey={projectTitleByKey}
+          environmentLabelById={environmentLabelById}
           appearance={themeAppearance}
           isRainyWindow={isRainyWindow}
           accentColor={activeAccentColor}
@@ -856,8 +833,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             ) : undefined
           }
           header={
-            <View className="mx-4 mb-2 mt-1 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-2.5">
-              <View className="min-w-0 flex-1 gap-0.5">
+            <View className="mx-4 mb-2 mt-1 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-border bg-card px-3.5 py-2.5">
+              <View className="min-w-[180px] flex-1 gap-0.5">
                 <View className="flex-row items-center gap-1.5">
                   {boardCounts.running > 0 ? (
                     <RunningStatusRing appearance={themeAppearance} size={12} strokeWidth={1.8} />
@@ -884,7 +861,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     {gt("Cross-project status")}
                   </AppText>
                 </View>
-                <AppText className="text-sm text-foreground" numberOfLines={1}>
+                <AppText className="text-sm text-foreground">
                   {gt("{running} running · {waiting} needs you · {errors} errors", {
                     running: boardCounts.running,
                     waiting: boardCounts.needs_you,

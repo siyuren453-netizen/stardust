@@ -115,6 +115,47 @@
   }
 }
 
+/* Semantic defaults for Fable chat primitives across all themes; stardust.css layers its own calibration. */
+:root {
+  --fable-desk: var(--card);
+  --fable-raise: var(--muted);
+  --fable-raise2: var(--card);
+  --fable-composer: var(--card);
+  --fable-line: var(--border);
+  --fable-line2: var(--input);
+  --fable-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --fable-seg: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --fable-seg-on: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --fable-lamp: var(--primary);
+  --fable-lamp-ring: color-mix(in srgb, var(--primary) 22%, transparent);
+  --fable-lamp-glow: color-mix(in srgb, var(--primary) 34%, transparent);
+  --fable-lamp-text: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  --fable-inv: var(--foreground);
+  --fable-inv-ink: var(--card);
+  --fable-inv-ink2: color-mix(in srgb, var(--fable-inv-ink) 74%, var(--fable-inv));
+  --fable-inv-tint: color-mix(in srgb, var(--fable-inv-ink) 13%, transparent);
+  --fable-inv-tint-hover: color-mix(in srgb, var(--fable-inv-ink) 22%, transparent);
+  --fable-inv-alert: color-mix(in srgb, var(--destructive) 62%, var(--fable-inv-ink));
+  --fable-bad: var(--destructive-foreground);
+  --fable-composer-shadow:
+    0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+    0 12px 28px -16px color-mix(in srgb, var(--foreground) 24%, transparent);
+
+  @variant dark {
+    --fable-lamp-ring: color-mix(in srgb, var(--primary) 26%, transparent);
+    --fable-lamp-glow: color-mix(in srgb, var(--primary) 38%, transparent);
+    --fable-inv: var(--foreground);
+    --fable-inv-ink: var(--background);
+    --fable-inv-ink2: color-mix(in srgb, var(--fable-inv-ink) 70%, var(--fable-inv));
+    --fable-inv-tint: color-mix(in srgb, var(--fable-inv-ink) 8%, transparent);
+    --fable-inv-tint-hover: color-mix(in srgb, var(--fable-inv-ink) 15%, transparent);
+    --fable-inv-alert: color-mix(in srgb, var(--destructive) 68%, var(--fable-inv-ink));
+    --fable-composer-shadow:
+      0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent),
+      0 12px 28px -16px rgb(0 0 0 / 75%);
+  }
+}
+
 /* Fable 5.2 shared chat primitives: static lamp dot, elevated composer shadow, inverted focus cards. */
 .fable-lamp-dot {
   display: inline-block;
@@ -122,12 +163,10 @@
   width: 7px;
   height: 7px;
   border-radius: 9999px;
-  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  background: var(--fable-lamp);
   box-shadow:
-    0 0 0 2.5px
-      var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
-    0 0 7px 0.5px
-      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.4), rgba(255, 255, 255, 0.5)));
+    0 0 0 2.5px var(--fable-lamp-ring),
+    0 0 7px 0.5px var(--fable-lamp-glow);
 }
 
 .fable-lamp-dot-sm {
@@ -136,23 +175,20 @@
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  background: var(--fable-lamp);
   box-shadow:
-    0 0 0 2px var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
-    0 0 6px 0.5px
-      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.4), rgba(255, 255, 255, 0.5)));
+    0 0 0 2px var(--fable-lamp-ring),
+    0 0 6px 0.5px var(--fable-lamp-glow);
 }
 
 .fable-lamp-text {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+  color: var(--fable-lamp-text);
 }
 
 .fable-composer-elevation {
-  box-shadow:
-    0 0 0 1px light-dark(rgba(14, 26, 32, 0.1), rgba(255, 255, 255, 0.085)),
-    0 12px 28px -16px light-dark(rgba(20, 40, 54, 0.28), rgba(0, 0, 0, 0.75));
+  box-shadow: var(--fable-composer-shadow);
 }
 
 [data-slot="composer-host"]:has([data-composer-banner-surface="attached"]) {
@@ -161,39 +197,37 @@
 
 [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
   [data-chat-composer-main-surface] {
-  box-shadow:
-    0 0 0 1px light-dark(rgba(14, 26, 32, 0.1), rgba(255, 255, 255, 0.085)),
-    0 12px 28px -16px light-dark(rgba(20, 40, 54, 0.28), rgba(0, 0, 0, 0.75));
+  box-shadow: var(--fable-composer-shadow);
 }
 
 .fable-inverted-ask {
   border-radius: 14px;
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv);
+  color: var(--fable-inv-ink);
 }
 
 .fable-ask-muted {
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+  color: var(--fable-inv-ink2);
 }
 
 .fable-ask-code {
   border-radius: 8px;
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.12), rgba(11, 13, 16, 0.07)));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv-tint);
+  color: var(--fable-inv-ink);
   font-size: 12.5px;
   line-height: 18px;
 }
 
 .fable-ask-alert {
-  color: light-dark(#ff8a7d, #c4321f);
+  color: var(--fable-inv-alert);
 }
 
 .fable-ask-link {
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+  color: var(--fable-inv-ink2);
 }
 
 .fable-ask-link:hover {
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  color: var(--fable-inv-ink);
 }
 
 .fable-ask-btn-primary,
@@ -217,7 +251,7 @@
 .fable-ask-btn-primary:focus-visible,
 .fable-ask-btn-secondary:focus-visible,
 .fable-ask-btn-decline:focus-visible {
-  outline: 2px solid var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  outline: 2px solid var(--fable-inv-ink);
   outline-offset: -2px;
 }
 
@@ -231,8 +265,8 @@
 .fable-ask-btn-primary {
   padding: 0 16px;
   font-weight: 600;
-  background: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
-  color: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  background: var(--fable-inv-ink);
+  color: var(--fable-inv);
 }
 
 .fable-ask-btn-primary:hover {
@@ -242,34 +276,31 @@
 .fable-ask-btn-secondary {
   padding: 0 12px;
   font-weight: 500;
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.14), rgba(11, 13, 16, 0.08)));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv-tint);
+  color: var(--fable-inv-ink);
 }
 
 .fable-ask-btn-secondary:hover {
-  background: var(
-    --fable-inv-tint-hover,
-    light-dark(rgba(255, 255, 255, 0.22), rgba(11, 13, 16, 0.14))
-  );
+  background: var(--fable-inv-tint-hover);
 }
 
 .fable-ask-btn-decline {
   padding: 0 10px;
   font-weight: 500;
   background: transparent;
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+  color: var(--fable-inv-ink2);
 }
 
 .fable-ask-btn-decline:hover {
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.12), rgba(11, 13, 16, 0.08)));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv-tint);
+  color: var(--fable-inv-ink);
 }
 
 /* Inverted ComposerBanner & structured user-input question drawer */
 [data-composer-banner-surface][data-variant="inverted"] {
-  --chat-composer-attached-surface: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  --chat-composer-attached-surface: var(--fable-inv);
   --chat-composer-attached-outline: transparent;
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  color: var(--fable-inv-ink);
 }
 
 [data-composer-banner-surface="attached"][data-variant="inverted"]::before {
@@ -288,51 +319,51 @@
 }
 
 [data-variant="inverted"] [data-composer-banner-row]:is(button):hover {
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.1), rgba(11, 13, 16, 0.08)));
+  background: var(--fable-inv-tint);
 }
 
 [data-variant="inverted"] [data-composer-banner-separator] {
-  color: light-dark(rgba(255, 255, 255, 0.4), rgba(11, 13, 16, 0.35));
+  color: color-mix(in srgb, var(--fable-inv-ink) 40%, transparent);
 }
 
 [data-variant="inverted"] [data-fable-question-header],
 [data-variant="inverted"] [data-fable-question-desc],
 [data-variant="inverted"] [data-fable-banner-count] {
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+  color: var(--fable-inv-ink2);
 }
 
 [data-variant="inverted"] [data-fable-question-title] .chat-markdown,
 [data-variant="inverted"] [data-fable-question-collapsed] {
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  color: var(--fable-inv-ink);
   font-weight: 600;
 }
 
 [data-variant="inverted"] [data-fable-question-preview] .chat-markdown {
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.78), rgba(11, 13, 16, 0.7)));
+  color: var(--fable-inv-ink2);
 }
 
 [data-variant="inverted"] [data-fable-question-option] {
-  color: light-dark(rgba(255, 255, 255, 0.85), rgba(11, 13, 16, 0.82));
+  color: color-mix(in srgb, var(--fable-inv-ink) 86%, var(--fable-inv));
 }
 
 [data-variant="inverted"] [data-fable-question-option]:hover {
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.1), rgba(11, 13, 16, 0.07)));
+  background: var(--fable-inv-tint);
 }
 
 [data-variant="inverted"] [data-fable-question-option][aria-pressed="true"] {
-  background: var(--fable-inv-tint, light-dark(rgba(255, 255, 255, 0.14), rgba(11, 13, 16, 0.1)));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv-tint);
+  color: var(--fable-inv-ink);
 }
 
 [data-variant="inverted"] [data-fable-option-radio] {
-  border-color: light-dark(rgba(255, 255, 255, 0.55), rgba(11, 13, 16, 0.45));
+  border-color: color-mix(in srgb, var(--fable-inv-ink) 52%, transparent);
   background: transparent;
 }
 
 [data-variant="inverted"] [data-fable-option-radio-dot] {
-  background: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv-ink);
 }
 
 [data-variant="inverted"] [data-fable-option-radio-dot]::before {
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  background: var(--fable-inv);
 }

@@ -68,6 +68,32 @@ export function restoreSubagentBodies<T extends WithSubagentBodies>(
   } as T;
 }
 
+/** Sends only the appended suffix when the text grows monotonically from a delivered baseline. */
+export function dedupeTextDelta<T extends { readonly text: string; readonly textAppend?: true }>(
+  value: T,
+  previous: string | undefined,
+): T {
+  if (previous === undefined || previous.length === 0 || !value.text.startsWith(previous)) {
+    return value;
+  }
+  return {
+    ...value,
+    text: value.text.slice(previous.length),
+    textAppend: true as const,
+  };
+}
+
+export function restoreTextDelta<T extends { readonly text: string; readonly textAppend?: true }>(
+  value: T,
+  previous: { readonly text: string; readonly textAppend?: true } | undefined,
+): T {
+  if (value.textAppend !== true || previous === undefined || previous.textAppend === true) {
+    return value;
+  }
+  const { textAppend: _textAppend, ...rest } = value;
+  return { ...rest, text: `${previous.text}${value.text}` } as T;
+}
+
 export function dedupeTurnItemBodies(
   item: OrchestrationV2TurnItem,
   source: DedupedBodySource,

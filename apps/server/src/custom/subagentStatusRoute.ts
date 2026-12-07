@@ -24,6 +24,12 @@ export const SUBAGENT_STATUSES_PATH = "/api/custom/subagent-statuses";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
+const MAX_NESTING_DEPTH = 8;
+const DEFAULT_SWARM_RECONCILE_WINDOW_MS = 6 * 60 * 60 * 1_000;
+const DEFAULT_SWARM_CACHE_TTL_MS = 5_000;
+const PROFILE_DIR_CACHE_TTL_MS = 30_000;
+const MAX_SWARM_CACHE_ENTRIES = 128;
+const MAX_RECONCILE_PARENTS = 16;
 const validStatusQuery = Input.queryValidator({
   rootThreadId: Input.optionalString(256),
   limit: Input.queryInteger(1, MAX_LIMIT),
@@ -32,8 +38,21 @@ const MAX_ANTIGRAVITY_PROFILES = 64;
 const ACTIVE_SUBAGENT_STATUSES = new Set(["pending", "starting", "running", "waiting"]);
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
 
+type SwarmLiveMemberSummary = Pick<
+  AntigravitySwarmLiveMember,
+  "name" | "nativeTaskIds" | "running"
+>;
+
 export interface SubagentStatusRouteOptions {
   readonly antigravityProfileDirectories?: ReadonlyArray<string> | undefined;
+  readonly swarmReconcileWindowMs?: number | undefined;
+  readonly swarmCacheTtlMs?: number | undefined;
+  readonly readSwarmLiveMembers?:
+    | ((input: {
+        readonly profileDirectory: string;
+        readonly rootSessionId: string;
+      }) => Effect.Effect<ReadonlyArray<SwarmLiveMemberSummary>>)
+    | undefined;
 }
 
 export interface SubagentStatusEntry {
@@ -48,6 +67,8 @@ export interface SubagentStatusEntry {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly updatedAt: string;
+  readonly depth: number;
+  readonly parentSubagentId: string | null;
 }
 
 export interface SubagentStatusesResponse {
@@ -143,7 +164,7 @@ async function discoverAntigravityProfileDirs(
 
 function matchesSwarmLiveMember(
   entry: { readonly title: string | null; readonly nativeTaskId: string | null },
-  member: AntigravitySwarmLiveMember,
+  member: SwarmLiveMemberSummary,
 ): boolean {
   if (entry.nativeTaskId !== null && member.nativeTaskIds.includes(entry.nativeTaskId)) {
     return true;
@@ -165,11 +186,120 @@ function jsonError(status: number, error: string, code: string) {
   return HttpServerResponse.jsonUnsafe({ error, code }, { status, headers: JSON_HEADERS });
 }
 
+interface InternalSubagentEntry extends Omit<SubagentStatusEntry, "depth" | "parentSubagentId"> {
+  readonly driver: string | null;
+  readonly nativeTaskId: string | null;
+}
+
+function appendUniqueRows(
+  rows: ReadonlyArray<SubagentProjectionRow>,
+  seenChildThreadIds: Set<string>,
+  target: InternalSubagentEntry[],
+): void {
+  for (const row of rows) {
+    const childThreadId = readOptionalString(row.child_thread_id);
+    if (!childThreadId || seenChildThreadIds.has(childThreadId)) {
+      continue;
+    }
+    seenChildThreadIds.add(childThreadId);
+    const meta = parsePayloadMeta(row.payload_json);
+    target.push({
+      subagentId: row.subagent_id,
+      parentThreadId: row.thread_id,
+      childThreadId,
+      origin: row.origin,
+      status: row.status,
+      title: meta.title,
+      role: meta.role,
+      providerInstanceId: readOptionalString(row.provider_instance_id),
+      startedAt: readOptionalString(row.started_at),
+      completedAt: readOptionalString(row.completed_at),
+      updatedAt: row.updated_at,
+      driver: readOptionalString(row.driver),
+      nativeTaskId: meta.nativeTaskId,
+    });
+  }
+}
+
+function resolveHierarchyMeta(
+  entries: ReadonlyArray<InternalSubagentEntry>,
+): ReadonlyMap<string, { readonly depth: number; readonly parentSubagentId: string | null }> {
+  const byChildThreadId = new Map<string, InternalSubagentEntry>();
+  for (const entry of entries) {
+    byChildThreadId.set(entry.childThreadId, entry);
+  }
+  const metaByChild = new Map<
+    string,
+    { readonly depth: number; readonly parentSubagentId: string | null }
+  >();
+  for (const entry of entries) {
+    const directParent = byChildThreadId.get(entry.parentThreadId) ?? null;
+    let depth = 1;
+    let cursor = directParent;
+    const visited = new Set<string>([entry.childThreadId]);
+    while (cursor !== null && depth < MAX_NESTING_DEPTH) {
+      if (visited.has(cursor.childThreadId)) break;
+      visited.add(cursor.childThreadId);
+      depth += 1;
+      cursor = byChildThreadId.get(cursor.parentThreadId) ?? null;
+    }
+    metaByChild.set(entry.childThreadId, {
+      depth,
+      parentSubagentId: directParent?.subagentId ?? null,
+    });
+  }
+  return metaByChild;
+}
+
+function parseTimestampMs(
+  entry: Pick<InternalSubagentEntry, "updatedAt" | "completedAt" | "startedAt">,
+): number {
+  for (const raw of [entry.updatedAt, entry.completedAt, entry.startedAt]) {
+    if (raw === null) continue;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Number.NaN;
+}
+
 export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOptions) {
   return Layer.unwrap(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const serverConfig = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+      const swarmReconcileWindowMs = Math.max(
+        1_000,
+        Math.trunc(options?.swarmReconcileWindowMs ?? DEFAULT_SWARM_RECONCILE_WINDOW_MS),
+      );
+      const swarmCacheTtlMs = Math.max(
+        0,
+        Math.trunc(options?.swarmCacheTtlMs ?? DEFAULT_SWARM_CACHE_TTL_MS),
+      );
+      const readLiveMembers = options?.readSwarmLiveMembers ?? readAntigravitySwarmLiveMembers;
+      let cachedProfileDirs: {
+        readonly expiresAtMs: number;
+        readonly dirs: ReadonlyArray<string>;
+      } | null = null;
+      const liveSwarmCache = new Map<
+        string,
+        { readonly expiresAtMs: number; readonly members: ReadonlyArray<SwarmLiveMemberSummary> }
+      >();
+
+      const getProfileDirs = Effect.fn("SubagentStatusRoute.getProfileDirs")(function* (
+        nowMs: number,
+      ) {
+        if (cachedProfileDirs !== null && nowMs < cachedProfileDirs.expiresAtMs) {
+          return cachedProfileDirs.dirs;
+        }
+        const dirs = yield* Effect.promise(() =>
+          discoverAntigravityProfileDirs(
+            serverConfig?.stateDir,
+            options?.antigravityProfileDirectories,
+          ),
+        );
+        cachedProfileDirs = { expiresAtMs: nowMs + PROFILE_DIR_CACHE_TTL_MS, dirs };
+        return dirs;
+      });
 
       const handleGet = Effect.fn("SubagentStatusRoute.get")(function* () {
         yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
@@ -181,19 +311,52 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
         const nowMs = yield* Clock.currentTimeMillis;
 
         const rows = yield* sql<SubagentProjectionRow>`
-          ${
+          WITH RECURSIVE ${
             rootThreadId === null
               ? sql``
               : sql`
-            WITH RECURSIVE descendants(id) AS (
-              SELECT ${rootThreadId}
+            descendants(id, depth) AS (
+              SELECT ${rootThreadId}, 0
               UNION
-              SELECT s.child_thread_id FROM orchestration_v2_projection_subagents s
+              SELECT s.child_thread_id, d.depth + 1
+              FROM orchestration_v2_projection_subagents s
               JOIN descendants d ON s.thread_id = d.id
-              WHERE s.child_thread_id IS NOT NULL
-            )
+              WHERE s.child_thread_id IS NOT NULL AND d.depth < ${MAX_NESTING_DEPTH}
+              UNION
+              SELECT t.thread_id, d.depth + 1
+              FROM orchestration_v2_projection_threads t
+              JOIN descendants d ON json_extract(t.payload_json, '$.lineage.parentThreadId') = d.id
+              WHERE t.deleted_at IS NULL
+                AND json_valid(t.payload_json)
+                AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND d.depth < ${MAX_NESTING_DEPTH}
+            ),
           `
           }
+          ranked AS (
+            SELECT
+              subagent_id,
+              thread_id,
+              child_thread_id,
+              origin,
+              status,
+              started_at,
+              completed_at,
+              updated_at,
+              driver,
+              provider_instance_id,
+              payload_json,
+              ROW_NUMBER() OVER (
+                PARTITION BY child_thread_id
+                ORDER BY
+                  CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
+                  updated_at DESC,
+                  subagent_id DESC
+              ) AS rn
+            FROM orchestration_v2_projection_subagents
+            WHERE child_thread_id IS NOT NULL
+            ${rootThreadId === null ? sql`` : sql`AND thread_id IN (SELECT id FROM descendants)`}
+          )
           SELECT
             subagent_id,
             thread_id,
@@ -206,9 +369,8 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
             driver,
             provider_instance_id,
             payload_json
-          FROM orchestration_v2_projection_subagents
-          WHERE child_thread_id IS NOT NULL
-          ${rootThreadId === null ? sql`` : sql`AND thread_id IN (SELECT id FROM descendants)`}
+          FROM ranked
+          WHERE rn = 1
           ORDER BY
             CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
             updated_at DESC
@@ -219,73 +381,147 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
         );
 
         const seenChildThreadIds = new Set<string>();
-        const entries: Array<
-          SubagentStatusEntry & {
-            readonly driver: string | null;
-            readonly nativeTaskId: string | null;
+        const entries: InternalSubagentEntry[] = [];
+        appendUniqueRows(rows, seenChildThreadIds, entries);
+
+        // Preserve nested /boost ancestor & active-branch links when global LIMIT could otherwise orphan depth >= 2 children.
+        if (rootThreadId === null && entries.length > 0) {
+          const missingParents = [
+            ...new Set(
+              entries
+                .map((entry) => entry.parentThreadId)
+                .filter((parentId) => !seenChildThreadIds.has(parentId)),
+            ),
+          ];
+          const activeChildIds = entries
+            .filter((entry) => ACTIVE_SUBAGENT_STATUSES.has(entry.status))
+            .map((entry) => entry.childThreadId);
+          if (missingParents.length > 0 || activeChildIds.length > 0) {
+            const missingParentsJson = encodeStringArrayJson(missingParents);
+            const activeChildIdsJson = encodeStringArrayJson(activeChildIds);
+            const relatedRows = yield* sql<SubagentProjectionRow>`
+              WITH RECURSIVE
+              ancestors(id, depth) AS (
+                SELECT value, 0 FROM json_each(${missingParentsJson})
+                UNION
+                SELECT s.thread_id, a.depth + 1
+                FROM orchestration_v2_projection_subagents s
+                JOIN ancestors a ON s.child_thread_id = a.id
+                WHERE a.depth < ${MAX_NESTING_DEPTH}
+              ),
+              active_descendants(id, depth) AS (
+                SELECT value, 0 FROM json_each(${activeChildIdsJson})
+                UNION
+                SELECT s.child_thread_id, d.depth + 1
+                FROM orchestration_v2_projection_subagents s
+                JOIN active_descendants d ON s.thread_id = d.id
+                WHERE s.child_thread_id IS NOT NULL AND d.depth < ${MAX_NESTING_DEPTH}
+              ),
+              ranked_related AS (
+                SELECT
+                  subagent_id,
+                  thread_id,
+                  child_thread_id,
+                  origin,
+                  status,
+                  started_at,
+                  completed_at,
+                  updated_at,
+                  driver,
+                  provider_instance_id,
+                  payload_json,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY child_thread_id
+                    ORDER BY
+                      CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
+                      updated_at DESC,
+                      subagent_id DESC
+                  ) AS rn
+                FROM orchestration_v2_projection_subagents
+                WHERE child_thread_id IS NOT NULL
+                  AND (
+                    child_thread_id IN (SELECT id FROM ancestors)
+                    OR thread_id IN (SELECT id FROM active_descendants)
+                  )
+              )
+              SELECT
+                subagent_id,
+                thread_id,
+                child_thread_id,
+                origin,
+                status,
+                started_at,
+                completed_at,
+                updated_at,
+                driver,
+                provider_instance_id,
+                payload_json
+              FROM ranked_related
+              WHERE rn = 1
+              LIMIT ${MAX_LIMIT}
+            `.pipe(
+              NodeSqliteClient.readOnly,
+              Effect.orElseSucceed((): ReadonlyArray<SubagentProjectionRow> => []),
+            );
+            appendUniqueRows(relatedRows, seenChildThreadIds, entries);
           }
-        > = [];
-        for (const row of rows) {
-          const childThreadId = readOptionalString(row.child_thread_id);
-          if (!childThreadId || seenChildThreadIds.has(childThreadId)) {
-            continue;
-          }
-          seenChildThreadIds.add(childThreadId);
-          const meta = parsePayloadMeta(row.payload_json);
-          entries.push({
-            subagentId: row.subagent_id,
-            parentThreadId: row.thread_id,
-            childThreadId,
-            origin: row.origin,
-            status: row.status,
-            title: meta.title,
-            role: meta.role,
-            providerInstanceId: readOptionalString(row.provider_instance_id),
-            startedAt: readOptionalString(row.started_at),
-            completedAt: readOptionalString(row.completed_at),
-            updatedAt: row.updated_at,
-            driver: readOptionalString(row.driver),
-            nativeTaskId: meta.nativeTaskId,
-          });
         }
 
-        // Reconcile stale non-active Antigravity native Swarm subagents (e.g. marked `failed` on disconnect
+        // Reconcile recent stale non-active Antigravity native Swarm subagents (e.g. marked `failed` on disconnect
         // and later revived via `post_message`) against live `members.json` phase="RUNNING".
-        const staleAntigravityParents = new Set<string>();
+        const reconcileCutoffMs = nowMs - swarmReconcileWindowMs;
+        const reconcileCutoffIso = DateTime.formatIso(DateTime.makeUnsafe(reconcileCutoffMs));
+        const staleParentLatestMs = new Map<string, number>();
         for (const entry of entries) {
           const isAntigravity =
             entry.driver === "antigravity" ||
             entry.providerInstanceId?.toLowerCase().includes("antigravity") === true;
           if (
-            entry.origin === "provider_native" &&
-            isAntigravity &&
-            !ACTIVE_SUBAGENT_STATUSES.has(entry.status)
+            entry.origin !== "provider_native" ||
+            !isAntigravity ||
+            ACTIVE_SUBAGENT_STATUSES.has(entry.status)
           ) {
-            staleAntigravityParents.add(entry.parentThreadId);
+            continue;
+          }
+          const updatedMs = parseTimestampMs(entry);
+          if (!Number.isFinite(updatedMs) || updatedMs < reconcileCutoffMs) {
+            continue;
+          }
+          const existing = staleParentLatestMs.get(entry.parentThreadId) ?? -Infinity;
+          if (updatedMs > existing) {
+            staleParentLatestMs.set(entry.parentThreadId, updatedMs);
           }
         }
+        const staleAntigravityParents = [...staleParentLatestMs.entries()]
+          .toSorted((left, right) => right[1] - left[1])
+          .slice(0, MAX_RECONCILE_PARENTS)
+          .map(([parentId]) => parentId);
 
-        let liveSwarmByParent = new Map<string, ReadonlyArray<AntigravitySwarmLiveMember>>();
-        if (staleAntigravityParents.size > 0) {
-          const profileDirs = yield* Effect.promise(() =>
-            discoverAntigravityProfileDirs(
-              serverConfig?.stateDir,
-              options?.antigravityProfileDirectories,
-            ),
-          );
+        let liveSwarmByParent = new Map<string, ReadonlyArray<SwarmLiveMemberSummary>>();
+        if (staleAntigravityParents.length > 0) {
+          const profileDirs = yield* getProfileDirs(nowMs);
           if (profileDirs.length > 0) {
-            const parentIdsJson = encodeStringArrayJson([...staleAntigravityParents]);
+            const parentIdsJson = encodeStringArrayJson(staleAntigravityParents);
             const providerThreads = yield* sql<{
               readonly thread_id: string;
               readonly native_thread_id: string | null;
             }>`
               SELECT
-                thread_id,
-                json_extract(payload_json, '$.nativeThreadId') AS native_thread_id
-              FROM orchestration_v2_projection_provider_threads
-              WHERE thread_id IN (SELECT value FROM json_each(${parentIdsJson}))
-                AND (driver = 'antigravity' OR provider = 'antigravity')
-                AND json_valid(payload_json)
+                p.thread_id,
+                json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS native_thread_id
+              FROM orchestration_v2_projection_provider_threads p
+              LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+              WHERE p.thread_id IN (SELECT value FROM json_each(${parentIdsJson}))
+                AND (
+                  p.driver = 'antigravity'
+                  OR p.provider = 'antigravity'
+                  OR lower(COALESCE(p.provider_instance_id, '')) LIKE '%antigravity%'
+                )
+                AND p.status NOT IN ('archived', 'closed')
+                AND (t.thread_id IS NULL OR (t.deleted_at IS NULL AND t.archived_at IS NULL))
+                AND (p.status = 'active' OR p.updated_at >= ${reconcileCutoffIso})
+                AND json_valid(p.payload_json)
+                AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
             `.pipe(
               NodeSqliteClient.readOnly,
               Effect.orElseSucceed(() => []),
@@ -306,28 +542,73 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
                   parentId,
                   rootSessionId,
                   profileDirectory,
+                  cacheKey: `${profileDirectory}\0${rootSessionId}`,
                 })),
               ),
             );
-            const results = yield* Effect.forEach(
-              reads,
-              (read) => readAntigravitySwarmLiveMembers(read),
+            const uncachedReads = reads.filter((read) => {
+              if (swarmCacheTtlMs <= 0) return true;
+              const cached = liveSwarmCache.get(read.cacheKey);
+              return cached === undefined || nowMs >= cached.expiresAtMs;
+            });
+            const uniqueUncachedByKey = new Map<
+              string,
+              { readonly profileDirectory: string; readonly rootSessionId: string }
+            >();
+            for (const read of uncachedReads) {
+              if (!uniqueUncachedByKey.has(read.cacheKey)) {
+                uniqueUncachedByKey.set(read.cacheKey, {
+                  profileDirectory: read.profileDirectory,
+                  rootSessionId: read.rootSessionId,
+                });
+              }
+            }
+            const fetchedPairs = yield* Effect.forEach(
+              [...uniqueUncachedByKey.entries()],
+              ([cacheKey, target]) =>
+                readLiveMembers(target).pipe(Effect.map((members) => [cacheKey, members] as const)),
               { concurrency: 8 },
             );
-            const collected = new Map<string, AntigravitySwarmLiveMember[]>();
-            for (const [index, members] of results.entries()) {
+            const fetchedByKey = new Map<string, ReadonlyArray<SwarmLiveMemberSummary>>();
+            for (const [cacheKey, members] of fetchedPairs) {
+              fetchedByKey.set(cacheKey, members);
+              if (swarmCacheTtlMs > 0) {
+                if (liveSwarmCache.size >= MAX_SWARM_CACHE_ENTRIES) {
+                  for (const [key, value] of liveSwarmCache) {
+                    if (nowMs >= value.expiresAtMs) liveSwarmCache.delete(key);
+                  }
+                  if (liveSwarmCache.size >= MAX_SWARM_CACHE_ENTRIES) {
+                    const oldestKey = liveSwarmCache.keys().next().value;
+                    if (oldestKey !== undefined) liveSwarmCache.delete(oldestKey);
+                  }
+                }
+                liveSwarmCache.set(cacheKey, {
+                  expiresAtMs: nowMs + swarmCacheTtlMs,
+                  members,
+                });
+              }
+            }
+
+            const collected = new Map<string, SwarmLiveMemberSummary[]>();
+            for (const read of reads) {
+              const members =
+                fetchedByKey.get(read.cacheKey) ?? liveSwarmCache.get(read.cacheKey)?.members ?? [];
               if (members.length === 0) continue;
-              const parentId = reads[index]!.parentId;
-              const existing = collected.get(parentId);
-              if (existing === undefined) collected.set(parentId, [...members]);
+              const existing = collected.get(read.parentId);
+              if (existing === undefined) collected.set(read.parentId, [...members]);
               else existing.push(...members);
             }
             liveSwarmByParent = collected;
           }
         }
 
+        const hierarchyMeta = resolveHierarchyMeta(entries);
         const subagents: SubagentStatusEntry[] = entries
           .map(({ driver: _driver, nativeTaskId, ...entry }) => {
+            const hierarchy = hierarchyMeta.get(entry.childThreadId) ?? {
+              depth: 1,
+              parentSubagentId: null,
+            };
             if (!ACTIVE_SUBAGENT_STATUSES.has(entry.status)) {
               const liveMembers = liveSwarmByParent.get(entry.parentThreadId);
               const matched = liveMembers?.find((member) =>
@@ -336,12 +617,16 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
               if (matched?.running === true) {
                 return {
                   ...entry,
+                  ...hierarchy,
                   status: "running",
                   completedAt: null,
                 };
               }
             }
-            return entry;
+            return {
+              ...entry,
+              ...hierarchy,
+            };
           })
           .toSorted((left, right) => {
             const leftActive = ACTIVE_SUBAGENT_STATUSES.has(left.status) ? 0 : 1;

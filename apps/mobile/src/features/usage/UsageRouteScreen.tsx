@@ -53,6 +53,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import {
   GLIMMER_TABULAR_NUM_STYLE,
   getGlimmerDepthTokens,
@@ -575,8 +576,8 @@ function UsageUpdating({
           pointerEvents="none"
           className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
         >
-          <AppActivityIndicator size="small" colorClassName="accent-adaptive-sky-600-400" />
-          <Text className="shrink text-sm text-adaptive-sky-600-400" numberOfLines={1}>
+          <AppActivityIndicator size="small" colorClassName="accent-primary" />
+          <Text className="shrink text-sm text-primary-text" numberOfLines={1}>
             {label}
           </Text>
         </Animated.View>
@@ -1564,7 +1565,7 @@ function ModelsSection(props: {
                   : undefined
               }
             >
-              {model.model}
+              {formatMobileModelDisplayName(model.model) ?? model.model}
             </Text>
             <Text
               className="text-sm text-foreground-muted"

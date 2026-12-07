@@ -32,6 +32,7 @@ vi.mock("../env", () => ({ isElectron: true }));
 
 vi.mock("../state/entities", () => ({
   useThreadShells: () => mockState.threads,
+  useQuietThreadShells: () => mockState.threads,
   useProjects: () => mockState.projects,
   useServerConfigs: () => new Map(),
 }));
@@ -845,7 +846,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(swarmCalls).toHaveLength(2);
-      expect(subagentCalls).toHaveLength(2);
+      expect(subagentCalls).toHaveLength(1);
       const pollTimerIndex = setInterval.mock.calls.findIndex(([, delay]) => delay === 8_000);
       expect(pollTimerIndex).toBeGreaterThanOrEqual(0);
       const pollTimer = setInterval.mock.results[pollTimerIndex]?.value;
@@ -854,7 +855,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(8_100);
       });
       expect(swarmCalls).toHaveLength(3);
-      expect(subagentCalls).toHaveLength(3);
+      expect(subagentCalls).toHaveLength(1);
 
       visibility.mockReturnValue("hidden");
       await act(async () => {
@@ -862,7 +863,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(24_000);
       });
       expect(swarmCalls).toHaveLength(3);
-      expect(subagentCalls).toHaveLength(3);
+      expect(subagentCalls).toHaveLength(1);
       expect(clearInterval).toHaveBeenCalledWith(pollTimer);
 
       visibility.mockReturnValue("visible");
@@ -871,7 +872,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(swarmCalls).toHaveLength(4);
-      expect(subagentCalls).toHaveLength(4);
+      expect(subagentCalls).toHaveLength(1);
 
       // Returning to Sessions stops active polling immediately.
       const sessionsTab = screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0]!;
@@ -880,7 +881,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(24_000);
       });
       expect(swarmCalls).toHaveLength(4);
-      expect(subagentCalls).toHaveLength(4);
+      expect(subagentCalls).toHaveLength(1);
 
       // Keep-alive hidden pauses Swarm polling immediately and resumes when shown again.
       await act(async () => {
@@ -899,7 +900,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(24_000);
       });
       expect(swarmCalls).toHaveLength(5);
-      expect(subagentCalls).toHaveLength(5);
+      expect(subagentCalls).toHaveLength(1);
 
       await screen.rerender(
         <KeepAliveHiddenContext value={false}>
@@ -912,7 +913,7 @@ describe("PanoramicOverviewPage", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(swarmCalls).toHaveLength(6);
-      expect(subagentCalls).toHaveLength(6);
+      expect(subagentCalls).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];

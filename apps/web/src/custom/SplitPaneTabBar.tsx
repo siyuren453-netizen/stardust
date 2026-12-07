@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import {
   Maximize2Icon,
   Minimize2Icon,
@@ -206,9 +207,13 @@ export function SplitPaneTabBar({
                     tab.title?.trim() ||
                     (isDraft ? t("New thread") : t("Untitled thread")),
                 );
-                const projectTitle = shell
+                const rawProjectTitle = shell
                   ? (projectTitleByKey.get(`${shell.environmentId}:${shell.projectId}`) ?? null)
                   : null;
+                const projectTitle = rawProjectTitle?.trim()
+                  ? stardustDisplayText(rawProjectTitle.trim())
+                  : null;
+                const tabLabel = projectTitle ? `${title} · ${projectTitle}` : title;
                 const selected = index === activeTabIndex;
                 const showInsertBefore = tabInsertIndex === index;
                 const showInsertAfter =
@@ -217,37 +222,43 @@ export function SplitPaneTabBar({
                   tabInsertIndex >= tabs.length;
 
                 return (
-                  <div
+                  <SharedTooltipTrigger
                     key={`${tab.environmentId}:${tab.threadId}`}
-                    role="tab"
-                    aria-selected={selected}
-                    aria-label={projectTitle ? `${title} · ${projectTitle}` : title}
-                    tabIndex={selected ? 0 : -1}
-                    data-slot="split-pane-tab"
-                    data-pane-id={paneId}
-                    data-tab-index={index}
-                    data-tab-active={selected ? "true" : "false"}
-                    data-tab-draft={isDraft ? "true" : undefined}
-                    onAuxClick={(event) => handleTabAuxClick(event, index)}
-                    onContextMenu={(event) => handleTabContextMenu(event, index)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onActivateTab(index);
-                      }
-                    }}
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return;
-                      if ((event.target as HTMLElement).closest("[data-tab-close-btn]")) return;
-                      onActivateTab(index);
-                      onStartTabDrag(paneId, index, title, event);
-                    }}
-                    className={cn(
-                      "group/tab relative flex h-full max-w-52 min-w-20 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border/45 px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-                      selected
-                        ? "bg-background font-medium text-foreground"
-                        : "bg-transparent text-muted-foreground hover:bg-background/55 hover:text-foreground",
-                    )}
+                    label={tabLabel}
+                    side="bottom"
+                    render={
+                      <div
+                        role="tab"
+                        aria-selected={selected}
+                        aria-label={tabLabel}
+                        tabIndex={selected ? 0 : -1}
+                        data-slot="split-pane-tab"
+                        data-pane-id={paneId}
+                        data-tab-index={index}
+                        data-tab-active={selected ? "true" : "false"}
+                        data-tab-draft={isDraft ? "true" : undefined}
+                        onAuxClick={(event) => handleTabAuxClick(event, index)}
+                        onContextMenu={(event) => handleTabContextMenu(event, index)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onActivateTab(index);
+                          }
+                        }}
+                        onPointerDown={(event) => {
+                          if (event.button !== 0) return;
+                          if ((event.target as HTMLElement).closest("[data-tab-close-btn]")) return;
+                          onActivateTab(index);
+                          onStartTabDrag(paneId, index, title, event);
+                        }}
+                        className={cn(
+                          "group/tab relative flex h-full max-w-60 min-w-20 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border/45 px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                          selected
+                            ? "bg-background font-medium text-foreground"
+                            : "bg-transparent text-muted-foreground hover:bg-background/55 hover:text-foreground",
+                        )}
+                      />
+                    }
                   >
                     {showInsertBefore ? (
                       <span
@@ -273,6 +284,19 @@ export function SplitPaneTabBar({
                         isDraft ? "bg-primary/65" : statusDotClassName(statusKind),
                       )}
                     />
+                    {projectTitle ? (
+                      <>
+                        <span
+                          data-slot="split-pane-tab-project"
+                          className="max-w-[42%] shrink truncate text-2xs font-normal text-muted-foreground"
+                        >
+                          {projectTitle}
+                        </span>
+                        <span aria-hidden className="shrink-0 text-2xs text-muted-foreground/55">
+                          /
+                        </span>
+                      </>
+                    ) : null}
                     <span className="min-w-0 flex-1 truncate">{title}</span>
 
                     {canCloseSingleTab ? (
@@ -309,7 +333,7 @@ export function SplitPaneTabBar({
                         )}
                       />
                     ) : null}
-                  </div>
+                  </SharedTooltipTrigger>
                 );
               })}
             </div>

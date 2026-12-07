@@ -1012,21 +1012,21 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-head-badge {
   white-space: nowrap;
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-head-badge[data-tone="ok"] {
-  background: rgba(52, 199, 89, 0.13);
-  color: #1d8a3f;
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-head-badge[data-tone="info"] {
-  background: rgba(0, 122, 255, 0.12);
-  color: #007aff;
+  background: color-mix(in srgb, var(--info-foreground, var(--primary)) 12%, transparent);
+  color: var(--info-foreground, var(--primary));
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark .plan-head-badge[data-tone="ok"] {
-  background: rgba(48, 209, 88, 0.16);
-  color: #30d158;
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   .plan-head-badge[data-tone="info"] {
-  background: rgba(10, 132, 255, 0.18);
-  color: #0a84ff;
+  background: color-mix(in srgb, var(--info-foreground, var(--primary)) 18%, transparent);
+  color: var(--info-foreground, var(--primary));
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-collapse-btn {
   display: inline-flex;
@@ -1185,23 +1185,23 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-stage-badge[d
   color: var(--primary);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-stage-badge[data-tone="need"] {
-  background: rgba(255, 149, 0, 0.14);
-  color: #c25400;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"])
   .plan-stage-badge[data-tone="problem"] {
-  background: rgba(255, 59, 48, 0.12);
-  color: #d70015;
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   .plan-stage-badge[data-tone="need"] {
-  background: rgba(255, 159, 10, 0.18);
-  color: #ff9f0a;
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   .plan-stage-badge[data-tone="problem"] {
-  background: rgba(255, 69, 58, 0.16);
-  color: #ff453a;
+  background: color-mix(in srgb, var(--destructive) 16%, transparent);
+  color: var(--destructive-foreground);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-detail-body {
   padding: 0;
@@ -1310,13 +1310,13 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-count {
 /* ==================== Fable 5.2 Glimmer ("stardust") Calibration ==================== */
 html[data-theme-id="stardust"] .plan-capsule,
 html[data-theme-id="stardust"] .plan-summary {
-  --plan-accent: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
-  --plan-accent-text: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
-  --plan-err-text: var(--fable-bad, light-dark(#c4321f, #ff6f61));
+  --plan-accent: var(--fable-lamp);
+  --plan-accent-text: var(--fable-lamp-text);
+  --plan-err-text: var(--fable-bad);
 }
 html[data-theme-id="stardust"] .plan-panel-body {
-  background: var(--fable-raise2, light-dark(#ffffff, #21252c));
-  border: 1px solid var(--fable-line, light-dark(rgba(14, 26, 32, 0.1), rgba(255, 255, 255, 0.085)));
+  background: var(--fable-raise2);
+  border: 1px solid var(--fable-line);
   border-radius: 16px;
   box-shadow: var(--fable-composer-shadow);
   -webkit-backdrop-filter: none;
@@ -1326,7 +1326,7 @@ html[data-theme-id="stardust"] .plan-head-badge {
   display: none;
 }
 html[data-theme-id="stardust"] .plan-bar {
-  background: var(--fable-composer, light-dark(#ffffff, #181b20));
+  background: var(--fable-composer);
   border: 0;
   box-shadow: var(--fable-composer-shadow);
   -webkit-backdrop-filter: none;
@@ -1334,7 +1334,7 @@ html[data-theme-id="stardust"] .plan-bar {
   font-size: 13px;
 }
 html[data-theme-id="stardust"] .plan-bar:hover {
-  background: var(--fable-composer, light-dark(#ffffff, #181b20));
+  background: var(--fable-composer);
   transform: none;
 }
 html[data-theme-id="stardust"] .plan-stage-mark[data-status="run"],
@@ -1350,11 +1350,10 @@ html[data-theme-id="stardust"] .plan-bar-ico[data-mode="run"]::after {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  background: var(--fable-lamp);
   box-shadow:
-    0 0 0 3px var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
-    0 0 9px 1px
-      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.42), rgba(255, 255, 255, 0.58)));
+    0 0 0 3px var(--fable-lamp-ring),
+    0 0 9px 1px var(--fable-lamp-glow);
 }
 html[data-theme-id="stardust"] .plan-stage-mark[data-status="need"],
 html[data-theme-id="stardust"] .plan-bar-ico[data-mode="need"] {
@@ -1369,37 +1368,37 @@ html[data-theme-id="stardust"] .plan-bar-ico[data-mode="need"]::after {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  background: var(--fable-inv);
 }
 html[data-theme-id="stardust"] .plan-pill[data-tone="need"],
 html[data-theme-id="stardust"] .plan-stage-badge[data-tone="need"] {
   height: 20px;
   padding: 0 9px;
   border-radius: 10px;
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv);
+  color: var(--fable-inv-ink);
   font-size: 12px;
   font-weight: 600;
   line-height: 20px;
 }
 html[data-theme-id="stardust"] .plan-pill[data-tone="problem"],
 html[data-theme-id="stardust"] .plan-stage-badge[data-tone="problem"] {
-  background: color-mix(in srgb, var(--fable-bad, light-dark(#c4321f, #ff6f61)) 14%, transparent);
-  color: var(--fable-bad, light-dark(#c4321f, #ff6f61));
+  background: color-mix(in srgb, var(--fable-bad) 14%, transparent);
+  color: var(--fable-bad);
 }
 html[data-theme-id="stardust"] .plan-stage-badge[data-tone="run"] {
-  background: var(--fable-seg, light-dark(rgba(14, 26, 32, 0.06), rgba(255, 255, 255, 0.06)));
-  color: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+  background: var(--fable-seg);
+  color: var(--fable-lamp-text);
 }
 html[data-theme-id="stardust"] .plan-segments i[data-status="run"] {
-  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  background: var(--fable-lamp);
 }
 html[data-theme-id="stardust"] .plan-elapsed {
   flex: none;
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+  color: var(--fable-lamp-text);
   white-space: nowrap;
 }
 html[data-theme-id="stardust"] .combo-decision {
@@ -1407,8 +1406,8 @@ html[data-theme-id="stardust"] .combo-decision {
   padding: 12px 14px 12px 16px;
   border: 0;
   border-radius: 14px;
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--fable-inv);
+  color: var(--fable-inv-ink);
   box-shadow: none;
 }
 html[data-theme-id="stardust"] .plan-capsule .trail-approval p,
@@ -1417,13 +1416,13 @@ html[data-theme-id="stardust"] .plan-capsule .trail-approval-eyebrow,
 html[data-theme-id="stardust"] .plan-capsule .trail-approval-risk,
 html[data-theme-id="stardust"] .plan-capsule .trail-approval-heading > span,
 html[data-theme-id="stardust"] .plan-capsule .trail-approval-expand {
-  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+  color: var(--fable-inv-ink2);
 }
 html[data-theme-id="stardust"] .plan-capsule .trail-approval-heading {
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  color: var(--fable-inv-ink);
 }
 html[data-theme-id="stardust"] .plan-capsule .trail-approval [role="alert"] {
-  color: light-dark(#ff8a7d, #c4321f);
+  color: var(--fable-inv-alert);
 }
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"] .plan-bar,
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"] .plan-panel-body {

@@ -10,12 +10,16 @@ import * as Events from "./customEventsRoute.ts";
 import * as BodyLimit from "./customJsonBodyLimit.ts";
 import * as Build from "./buildProgressService.ts";
 import * as Files from "./fileTransferService.ts";
+import * as LoadQueue from "./heavyLoadQueueService.ts";
 import * as Peers from "./peerThreadDispatchService.ts";
 import * as Rooms from "./groupRoomsService.ts";
 import * as Metrics from "./systemMetricsService.ts";
 
 function setup() {
   const listeners = new Set<Parameters<Files.FileTransferService["Service"]["subscribe"]>[0]>();
+  const loadQueueListeners = new Set<
+    Parameters<LoadQueue.HeavyLoadQueueService["Service"]["subscribe"]>[0]
+  >();
   const closed = Promise.withResolvers<void>();
   let active = 0;
   const acquire = () => {
@@ -71,7 +75,27 @@ function setup() {
       Stream.concat(Stream.make({ version: 0, rooms: [], updatedAt: "" }), Stream.never),
     ),
   });
-  const deps = Layer.mergeAll(auth, files, peers, build, rooms, Metrics.layer).pipe(
+  const initialLoadQueueSnapshot: LoadQueue.HeavyLoadQueueSnapshot = {
+    version: 1,
+    enabled: true,
+    maxConcurrent: 3,
+    active: [],
+    queued: [],
+    updatedAt: "2026-12-07T00:00:00.000Z",
+  };
+  const loadQueue = Layer.mock(LoadQueue.HeavyLoadQueueService)({
+    getStatus: Effect.succeed(initialLoadQueueSnapshot),
+    getStatusSync: () => initialLoadQueueSnapshot,
+    subscribe: (listener) => {
+      const off = acquire();
+      loadQueueListeners.add(listener);
+      return () => {
+        loadQueueListeners.delete(listener);
+        off();
+      };
+    },
+  });
+  const deps = Layer.mergeAll(auth, files, peers, build, rooms, loadQueue, Metrics.layer).pipe(
     Layer.provideMerge(NodeServices.layer),
   );
   const app = HttpRouter.toWebHandler(
@@ -84,10 +108,10 @@ function setup() {
         headers: role ? { authorization: role } : {},
       }),
     );
-  return { send, dispose: app.dispose, listeners, closed: closed.promise };
+  return { send, dispose: app.dispose, listeners, loadQueueListeners, closed: closed.promise };
 }
 
-it("streams an initial snapshot of every topic, then file updates, and releases subscriptions on disconnect", async () => {
+it("streams an initial snapshot of every topic, then file and load-queue updates, and releases subscriptions on disconnect", async () => {
   const app = setup();
   try {
     const response = await app.send("", "read");
@@ -111,16 +135,18 @@ it("streams an initial snapshot of every topic, then file updates, and releases 
       return event;
     };
     try {
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 6; i++) {
         const event = await read();
         expect(event.kind).toBe("snapshot");
         if (event.topic === "system-metrics") expect(event.payload.history).toEqual([]);
+        if (event.topic === "load-queue") expect(event.payload.version).toBe(1);
         seen.add(event.topic);
       }
       expect([...seen].toSorted()).toEqual([
         "build-progress",
         "file-transfer",
         "group-rooms",
+        "load-queue",
         "peer-dispatch",
         "system-metrics",
       ]);
@@ -130,11 +156,36 @@ it("streams an initial snapshot of every topic, then file updates, and releases 
         kind: "update",
         payload: { version: 3 },
       });
+      // Stale or duplicate load-queue version <= snapshot.version (1) is filtered out; version 2 is broadcast.
+      for (const listener of app.loadQueueListeners) {
+        listener({
+          version: 1,
+          enabled: true,
+          maxConcurrent: 3,
+          active: [],
+          queued: [],
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        });
+        listener({
+          version: 2,
+          enabled: true,
+          maxConcurrent: 4,
+          active: [],
+          queued: [],
+          updatedAt: "2026-12-07T00:00:05.000Z",
+        });
+      }
+      expect(await read()).toMatchObject({
+        topic: "load-queue",
+        kind: "update",
+        payload: { version: 2, maxConcurrent: 4 },
+      });
     } finally {
       await reader.cancel();
     }
     await app.closed;
     expect(app.listeners.size).toBe(0);
+    expect(app.loadQueueListeners.size).toBe(0);
   } finally {
     await app.dispose();
   }

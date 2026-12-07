@@ -4,13 +4,13 @@
 @import "./liquidGlass.css";
 @import "./skins.css";
 @import "./components/chat/taskPlanCapsule.css";
-@import "./components/chat/cosmicEffortSlider.css";
 @import "./components/chat/taskCommandActivities.css";
 @import "./themes/apple.css";
 @import "./themes/stardust.css";
 @import "./windowsProfile.css";
 @import "./themes/glimmerShell.css";
-@import "./components/usage/usagePresentation.css";
+@import "./components/usage/quotaShared.css";
+@import "./components/usage/usageLazyClassRegistry.css";
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
@@ -3925,11 +3925,17 @@ html[data-stardust-perf="quiet"]
 html[data-stardust-perf="quiet"] *,
 html[data-stardust-perf="quiet"] *::before,
 html[data-stardust-perf="quiet"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   animation-duration: 0.01ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+html[data-stardust-perf="quiet"] [data-slot="stardust-custom-wallpaper"] img {
+  filter: none !important;
+  transform: none !important;
 }
 html[data-stardust-perf="quiet"]
   :is(

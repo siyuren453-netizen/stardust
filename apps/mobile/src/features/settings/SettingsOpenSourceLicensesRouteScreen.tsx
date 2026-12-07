@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
@@ -10,27 +11,48 @@ import {
   formatLicenseBundles,
   thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
+  type ThirdPartyLicenseManifest,
 } from "@t3tools/shared/thirdPartyLicenses";
-import { useMemo, useState } from "react";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
-import { getMobileThirdPartyLicenses } from "./mobileThirdPartyLicenses";
+import {
+  getCachedMobileThirdPartyLicenses,
+  loadMobileThirdPartyLicenses,
+} from "./mobileThirdPartyLicenses";
 
-function useMobileThirdPartyLicenses() {
-  return useMemo(() => {
-    try {
-      return getMobileThirdPartyLicenses();
-    } catch {
-      return null;
-    }
-  }, []);
+type LicenseLoadState =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly manifest: ThirdPartyLicenseManifest }
+  | { readonly status: "unavailable" };
+
+const mobileThirdPartyLicensesAtom = Atom.make(
+  Effect.tryPromise({
+    try: () => loadMobileThirdPartyLicenses(),
+    catch: () => "unavailable" as const,
+  }).pipe(
+    Effect.map((manifest): LicenseLoadState => ({ status: "ready", manifest })),
+    Effect.orElseSucceed((): LicenseLoadState => ({ status: "unavailable" })),
+  ),
+).pipe(Atom.withLabel("mobile:third-party-licenses"));
+
+function useMobileThirdPartyLicenses(): LicenseLoadState {
+  const cached = getCachedMobileThirdPartyLicenses();
+  const result = useAtomValue(mobileThirdPartyLicensesAtom);
+  if (cached) return { status: "ready", manifest: cached };
+  if (AsyncResult.isSuccess(result)) return result.value;
+  if (AsyncResult.isFailure(result)) return { status: "unavailable" };
+  return { status: "loading" };
 }
 
 function LicenseRow(props: {
@@ -61,7 +83,8 @@ export function SettingsOpenSourceLicensesRouteScreen() {
     clearAccessibilityLabel: gt("Clear package search"),
   };
   const searchInset = useSearchToolbarInset(search);
-  const manifest = useMobileThirdPartyLicenses();
+  const licenseState = useMobileThirdPartyLicenses();
+  const manifest = licenseState.status === "ready" ? licenseState.manifest : null;
   const entries = manifest?.entries ?? [];
   const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
   const renderItem = ({ item }: { readonly item: ThirdPartyLicenseEntry }) => (
@@ -74,6 +97,16 @@ export function SettingsOpenSourceLicensesRouteScreen() {
       }
     />
   );
+
+  if (licenseState.status === "loading") {
+    return (
+      <SettingsScreen title={gt("Open source licenses")}>
+        <View className="flex-1 items-center justify-center px-6">
+          <AppActivityIndicator />
+        </View>
+      </SettingsScreen>
+    );
+  }
 
   if (!manifest) {
     return (
@@ -122,11 +155,22 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
   const gt = useGT();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
-  const manifest = useMobileThirdPartyLicenses();
+  const licenseState = useMobileThirdPartyLicenses();
+  const manifest = licenseState.status === "ready" ? licenseState.manifest : null;
   const entry = manifest
     ? findThirdPartyLicenseEntry(manifest.entries, route.params.entryKey)
     : undefined;
   const sourceUrl = entry?.sourceUrl?.match(/^https?:\/\//) ? entry.sourceUrl : null;
+
+  if (licenseState.status === "loading") {
+    return (
+      <SettingsScreen title={gt("License notice")}>
+        <View className="flex-1 items-center justify-center px-6">
+          <AppActivityIndicator />
+        </View>
+      </SettingsScreen>
+    );
+  }
 
   if (!entry) {
     return (
