@@ -33,7 +33,7 @@ jobs:
   build-ios-ipa:
     name: Build unsigned iOS IPA
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       APP_VARIANT: production
       T3CODE_IOS_PERSONAL_TEAM: "1"
