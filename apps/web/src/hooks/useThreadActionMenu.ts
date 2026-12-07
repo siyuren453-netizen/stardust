@@ -36,6 +36,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentThreadRefs,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -341,7 +342,8 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "delete": {
-          if (confirmThreadDelete) {
+          const isAssistantRoot = thread.assistantProfile !== undefined;
+          if (confirmThreadDelete || isAssistantRoot) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 [
@@ -353,6 +355,20 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
+          if (isAssistantRoot) {
+            const childRefs = readEnvironmentThreadRefs(threadRef.environmentId).filter((ref) => {
+              const shell = readThreadShell(ref);
+              return (
+                shell !== null &&
+                shell.deletedAt === null &&
+                shell.assistantConversationOf === threadRef.threadId &&
+                shell.id !== threadRef.threadId
+              );
+            });
+            for (const childRef of childRefs) {
+              await deleteThread(childRef);
+            }
+          }
           const deleted = await deleteThread(threadRef);
           if (
             deleted._tag === "Failure" &&
@@ -361,6 +377,16 @@ export function useThreadActionMenu(input: {
             readThreadShell(threadRef) !== null
           ) {
             failureToast(m(msg("Failed to delete thread")), squashAtomCommandFailure(deleted));
+          } else if (deleted._tag === "Success" && isAssistantRoot) {
+            void import("../custom/botHomeClient")
+              .then(({ botHomeClient }) =>
+                botHomeClient(threadRef.environmentId)
+                  .byThread(threadRef.threadId)
+                  .then((botHome) =>
+                    botHome ? botHomeClient(threadRef.environmentId).remove(botHome.id) : undefined,
+                  ),
+              )
+              .catch(() => undefined);
           }
           return;
         }

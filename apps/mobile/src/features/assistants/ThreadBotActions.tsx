@@ -1,3 +1,8 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -9,8 +14,11 @@ import { MobileBotAvatar } from "../../custom/AssistantHubPanel";
 import {
   assistantAvatarPreset,
   buildAssistantConversationItems,
+  resolveFallbackConversationId,
+  type AssistantConversationItem,
 } from "../../custom/assistantProfiles";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
+import { m } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -49,8 +57,10 @@ export function ThreadBotActions(props: {
   const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const create = useAtomCommand(threadEnvironment.create);
+  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const creatingRef = useRef(false);
   const [creating, setCreating] = useState(false);
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"home" | "history" | null>(null);
   const [historyOpened, setHistoryOpened] = useState(0);
   const close = () => setSheet(null);
@@ -89,6 +99,60 @@ export function ThreadBotActions(props: {
       });
   };
   if (!root) return null;
+  const conversations =
+    sheet === "history"
+      ? buildAssistantConversationItems({
+          threads,
+          environmentId,
+          assistantThreadId: root.id,
+          assistantName: root.title,
+          nowMs: historyOpened,
+        })
+      : [];
+  const handleDeleteConversation = (item: AssistantConversationItem) => {
+    if (!permitted || item.isRoot || item.id === root.id || deletingConversationId !== null) {
+      return;
+    }
+    Dialog.confirm({
+      title: gt("Delete conversation {title}?", { title: item.title || gt("Conversation") }),
+      message: gt(
+        "This permanently deletes this conversation. Other conversations and the assistant are kept.",
+      ),
+      confirmText: gt("Delete conversation"),
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingConversationId(item.id);
+          const result = await deleteThread({
+            environmentId,
+            input: { threadId: ThreadId.make(item.id) },
+          });
+          setDeletingConversationId((current) => (current === item.id ? null : current));
+          if (result._tag === "Failure") {
+            if (!isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                gt("Could not delete the conversation"),
+                errorDisplayMessage(error, m) ?? gt("Try again in a moment."),
+              );
+            }
+            return;
+          }
+          if (item.id === thread.id) {
+            const fallbackConversationId = resolveFallbackConversationId({
+              conversations,
+              currentConversationId: thread.id,
+              deletedConversationId: item.id,
+              assistantThreadId: root.id,
+            });
+            if (fallbackConversationId !== null && fallbackConversationId !== thread.id) {
+              open(fallbackConversationId);
+            }
+          }
+        })();
+      },
+    });
+  };
   return (
     <>
       <View className="flex-row flex-wrap items-center gap-2">
@@ -155,25 +219,17 @@ export function ThreadBotActions(props: {
       <AssistantConversationSheet
         open={sheet === "history"}
         assistantName={root.title}
-        conversations={
-          sheet === "history"
-            ? buildAssistantConversationItems({
-                threads,
-                environmentId,
-                assistantThreadId: root.id,
-                assistantName: root.title,
-                nowMs: historyOpened,
-              })
-            : []
-        }
+        conversations={conversations}
         currentConversationId={thread.id}
         appearance={themeAppearance}
         isRainyWindow={themeId === "rainy-window"}
         themeVariables={themeVariables}
         canOperate={permitted}
         startingConversation={creating}
+        deletingConversationId={deletingConversationId}
         onSelectConversation={open}
         onStartNewConversation={() => void start()}
+        onDeleteConversation={handleDeleteConversation}
         onClose={close}
       />
     </>

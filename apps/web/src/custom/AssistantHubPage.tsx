@@ -1,4 +1,4 @@
-import { botThreadParams, useCreateBotThread } from "./botConversations";
+import { useCreateBotThread } from "./botConversations";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
 import { displayThreadTitle } from "../i18n";
@@ -20,15 +20,7 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import {
-  ArrowLeftIcon,
-  CheckIcon,
-  ExternalLinkIcon,
-  PanelRightIcon,
-  PlusIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
@@ -69,6 +61,7 @@ import {
   AssistantHubBotLibrary,
   AssistantHubCreateDialog,
   AssistantHubPresetPopover,
+  AssistantRowActions,
   QuickAddPresetRow,
 } from "./AssistantHubBotActions";
 import { BotHubWelcomeGallery } from "./BotHubWelcomeGallery";
@@ -313,52 +306,21 @@ function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
   return mood === "working" ? "running" : mood;
 }
 
-function AssistantRowActions({ thread }: { thread: EnvironmentThreadShell }) {
-  const t = useAssistantText();
-  const params = botThreadParams(thread);
-  return (
-    <div className="flex shrink-0 items-center">
-      <SharedTooltipTrigger
-        label={t("Full conversation")}
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={t("Full conversation")}
-            render={<Link to="/$environmentId/$threadId" params={params} />}
-          />
-        }
-      >
-        <ExternalLinkIcon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        label={t("Bot Home")}
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={t("Bot Home")}
-            render={<Link to="/$environmentId/$threadId" params={params} hash="bot-home" />}
-          />
-        }
-      >
-        <PanelRightIcon />
-      </SharedTooltipTrigger>
-    </div>
-  );
-}
-
 function PinnedButlerRow({
   group,
   statusSummary,
   selected,
+  canOperate,
   onOpen,
+  onDeleted,
   bot,
 }: {
   group: AssistantGroup;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
+  canOperate: boolean;
   onOpen: () => void;
+  onDeleted?: (() => void) | undefined;
   bot?: BotHomeSummary | undefined;
 }) {
   const rowRef = useRef<HTMLButtonElement | null>(null);
@@ -416,7 +378,14 @@ function PinnedButlerRow({
           ) : null}
         </span>
       </button>
-      <AssistantRowActions thread={history[0] ?? assistant} />
+      <AssistantRowActions
+        assistant={assistant}
+        history={history}
+        thread={history[0] ?? assistant}
+        botHomeId={bot?.id}
+        canOperate={canOperate}
+        onDeleted={onDeleted}
+      />
     </div>
   );
 }
@@ -425,13 +394,17 @@ function AssistantRow({
   group,
   statusSummary,
   selected,
+  canOperate,
   onOpen,
+  onDeleted,
   bot,
 }: {
   group: AssistantGroup;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
+  canOperate: boolean;
   onOpen: () => void;
+  onDeleted?: (() => void) | undefined;
   bot?: BotHomeSummary | undefined;
 }) {
   const t = useAssistantText();
@@ -497,7 +470,14 @@ function AssistantRow({
           </span>
         </span>
       </button>
-      <AssistantRowActions thread={history[0] ?? assistant} />
+      <AssistantRowActions
+        assistant={assistant}
+        history={history}
+        thread={history[0] ?? assistant}
+        botHomeId={bot?.id}
+        canOperate={canOperate}
+        onDeleted={onDeleted}
+      />
     </div>
   );
 }
@@ -1073,12 +1053,19 @@ const AssistantHubContent = memo(function AssistantHubContent({
           {pinned && !assistantOnly ? (
             <PinnedButlerRow
               group={pinned}
+              bot={botHomesByThread.get(pinned.assistant.id)}
               statusSummary={
                 hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
                 EMPTY_GROUP_STATUS
               }
               selected={!showDesktopDelegatedMain && pinned.assistant.id === selectedAssistant?.id}
+              canOperate={canEdit}
               onOpen={() => openGroup(pinned)}
+              onDeleted={() => {
+                if (pinned.assistant.id === selectedAssistant?.id) {
+                  void navigate({ to: "/bots", search: { host: environmentId ?? undefined } });
+                }
+              }}
             />
           ) : null}
 
@@ -1127,7 +1114,16 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     selected={
                       !showDesktopDelegatedMain && group.assistant.id === selectedAssistant?.id
                     }
+                    canOperate={canEdit}
                     onOpen={() => openGroup(group)}
+                    onDeleted={() => {
+                      if (group.assistant.id === selectedAssistant?.id) {
+                        void navigate({
+                          to: "/bots",
+                          search: { host: environmentId ?? undefined },
+                        });
+                      }
+                    }}
                   />
                 ))}
               </div>

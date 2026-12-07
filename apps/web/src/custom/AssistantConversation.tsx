@@ -1,4 +1,4 @@
-import { useNewBotConversation } from "./botConversations";
+import { useDeleteBot, useDeleteBotConversation, useNewBotConversation } from "./botConversations";
 import { useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -22,6 +22,7 @@ import {
   HistoryIcon,
   PencilIcon,
   PlusIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { use, useState } from "react";
 
@@ -389,6 +390,8 @@ export function AssistantConversation({
     setMenuOpen(false);
     onSelect(id);
   });
+  const { deletingId: deletingConversationId, deleteConversation } = useDeleteBotConversation();
+  const { deletingId: deletingBotId, deleteBot } = useDeleteBot();
   const profile = assistant.assistantProfile;
   const preset = profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
   const showMenu = menuOpen && !keepAliveHidden;
@@ -522,6 +525,49 @@ export function AssistantConversation({
                     <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                     <span>{t("New conversation")}</span>
                   </button>
+                  {canOperate && active.id !== assistant.id ? (
+                    <button
+                      type="button"
+                      disabled={deletingConversationId === active.id}
+                      onClick={() =>
+                        void deleteConversation(active, {
+                          assistant,
+                          history,
+                          onDeleted: (fallback) => {
+                            setMenuOpen(false);
+                            if (fallback) onSelect(fallback.id);
+                          },
+                        })
+                      }
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
+                      <span>{t("Delete current conversation")}</span>
+                    </button>
+                  ) : null}
+                  {canOperate ? (
+                    <button
+                      type="button"
+                      disabled={deletingBotId === assistant.id}
+                      onClick={() =>
+                        void deleteBot(assistant, {
+                          history,
+                          botHomeId: bot?.id,
+                          onDeleted: () => {
+                            setMenuOpen(false);
+                            void navigate({
+                              to: "/bots",
+                              search: { host: assistant.environmentId },
+                            });
+                          },
+                        })
+                      }
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
+                      <span>{t("Delete assistant")}</span>
+                    </button>
+                  ) : null}
                 </div>
 
                 <ThreadSwarmBoardDrawer
@@ -610,10 +656,29 @@ export function AssistantConversation({
                                   onClick={() => setMenuOpen(false)}
                                   title={t("Open full thread view")}
                                   aria-label={`${t("Open full thread view")} · ${title}`}
-                                  className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                 >
                                   <ExternalLinkIcon className="size-3" aria-hidden />
                                 </Link>
+                                {canOperate && item.id !== assistant.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={deletingConversationId === item.id}
+                                    onClick={() =>
+                                      void deleteConversation(item, {
+                                        assistant,
+                                        history,
+                                        onDeleted: (fallback) => {
+                                          if (isCurrent && fallback) onSelect(fallback.id);
+                                        },
+                                      })
+                                    }
+                                    aria-label={t("Delete conversation")}
+                                    className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                                  >
+                                    <Trash2Icon className="size-3" aria-hidden />
+                                  </button>
+                                ) : null}
                               </div>
                             );
                           })

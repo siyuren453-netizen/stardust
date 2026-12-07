@@ -5,9 +5,13 @@ import { render } from "../../test/render";
 import { SidebarBotsSection } from "./SidebarBotsSection";
 import { createAssistantPreset } from "./assistantHub.logic";
 import { useVisibleThreadShells } from "../state/entities";
+import { useEnvironmentScope } from "../state/session";
+
+const deleteConversationMock = vi.fn();
+const deleteBotMock = vi.fn();
 
 vi.mock("../state/entities", () => ({ useVisibleThreadShells: vi.fn() }));
-vi.mock("../state/session", () => ({ useEnvironmentScope: () => false }));
+vi.mock("../state/session", () => ({ useEnvironmentScope: vi.fn(() => false) }));
 vi.mock("../state/environments", () => ({ useEnvironment: () => null }));
 vi.mock("../components/ThreadRouteView", () => ({ useOpenThreadFamily: () => undefined }));
 vi.mock("./botHomeClient", () => ({
@@ -22,6 +26,14 @@ vi.mock("./botConversations", () => ({
     threadId: thread.id,
   }),
   useNewBotConversation: () => ({ creating: false, openNew: () => undefined }),
+  useDeleteBotConversation: () => ({
+    deletingId: null,
+    deleteConversation: deleteConversationMock,
+  }),
+  useDeleteBot: () => ({
+    deletingId: null,
+    deleteBot: deleteBotMock,
+  }),
 }));
 
 const local = EnvironmentId.make("local");
@@ -47,6 +59,9 @@ function thread(id: string, date: string, properties: Partial<EnvironmentThreadS
 }
 
 it("opens a Bot's latest full conversation in one click and exposes earlier discussions and workers", async () => {
+  deleteConversationMock.mockReset();
+  deleteBotMock.mockReset();
+  vi.mocked(useEnvironmentScope).mockReturnValue(false);
   const bot = thread("Writer", "2026-12-01T10:00:00.000Z", {
     assistantProfile: createAssistantPreset("writing", "en").profile,
   });
@@ -67,4 +82,27 @@ it("opens a Bot's latest full conversation in one click and exposes earlier disc
     .toHaveAttribute("href", "/local/Writer");
   await mainRow.nth(0).click();
   expect(screen.router?.state.location.pathname).toBe("/local/newest");
+});
+
+it("deletes a Bot's child conversation or the Bot itself from the sidebar when permitted", async () => {
+  deleteConversationMock.mockReset();
+  deleteBotMock.mockReset();
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  const bot = thread("Writer", "2026-12-01T10:00:00.000Z", {
+    assistantProfile: createAssistantPreset("writing", "en").profile,
+  });
+  const recent = thread("newest", "2026-12-02T10:00:00.000Z", { assistantConversationOf: bot.id });
+  vi.mocked(useVisibleThreadShells).mockReturnValue([bot, recent]);
+  await using screen = await render(<SidebarBotsSection environmentId={local} />);
+  await screen.getByRole("button", { name: "Conversations for Writer" }).click();
+
+  await screen.getByRole("button", { name: "Delete conversation · newest" }).click();
+  expect(deleteConversationMock).toHaveBeenCalledTimes(1);
+  expect(deleteConversationMock.mock.calls[0]?.[0]?.id).toBe(recent.id);
+  expect(screen.getByRole("button", { name: "Delete conversation · Writer" }).query()).toBeNull();
+
+  await screen.getByRole("button", { name: "More actions · Writer" }).click();
+  await screen.getByRole("menuitem", { name: "Delete assistant" }).click();
+  expect(deleteBotMock).toHaveBeenCalledTimes(1);
+  expect(deleteBotMock.mock.calls[0]?.[0]?.id).toBe(bot.id);
 });

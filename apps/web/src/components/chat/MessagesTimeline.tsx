@@ -1,5 +1,6 @@
 import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { getTriggerDisplayModelName, stripLeadingQualifier } from "./providerIconUtils";
 import { AgentStatusMark } from "../shell/AgentStatusMark";
 import type { ModelSelection } from "@t3tools/contracts";
@@ -2283,6 +2284,14 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           )}
         </button>
       </div>
+      {!row.expanded && row.preview && !mentionsInternalBrand(row.preview) ? (
+        <div
+          data-turn-fold-preview=""
+          className="border-t border-border/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+        >
+          <p className="line-clamp-2 break-words">{row.preview}</p>
+        </div>
+      ) : null}
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );

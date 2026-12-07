@@ -2076,6 +2076,11 @@ function RunFoldButton({
           tintColor={iconColor}
         />
       </Pressable>
+      {!entry.expanded && entry.preview ? (
+        <Text numberOfLines={2} className="pb-2.5 text-xs leading-5 text-foreground-muted">
+          {entry.preview}
+        </Text>
+      ) : null}
       {loading ? (
         <View
           accessible={false}

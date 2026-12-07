@@ -355,7 +355,12 @@ it("folds live commentary and work while keeping the final reply visible", async
   const entries = [
     user,
     work("thought", { runId, itemType: "reasoning", label: "Thought", detail: "Private trace" }),
-    assistant("progress", "I will inspect the files", "commentary"),
+    assistant("early", "Earlier status update before reading files.", "commentary"),
+    assistant(
+      "progress",
+      "I will inspect the files.\n\nNext I will verify the configuration.",
+      "commentary",
+    ),
     assistant("plan", "Plan\n\n- Check the files\n- Run the tests", "commentary"),
     work("command", { runId, label: "Project command", tone: "tool" }),
     work("approval", {
@@ -393,18 +398,66 @@ it("folds live commentary and work while keeping the final reply visible", async
   await expect.element(screen.getByText("The project is ready")).toBeVisible();
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
   await expect.element(screen.getByText("Which workspace should I use?")).toBeVisible();
-  expect(screen.text()).not.toContain("I will inspect the files");
+  expect(screen.text()).not.toContain("Earlier status update before reading files.");
+  expect(screen.text()).not.toContain("Next I will verify the configuration.");
   expect(screen.text()).not.toContain("Private trace");
   expect(screen.text()).not.toContain("Project command");
+  await expect.element(screen.getByText("I will inspect the files.")).toBeVisible();
   const fold = screen.getByRole("button", { name: /^Working/ });
   await expect.element(fold).toHaveAttribute("aria-expanded", "false");
   await fold.click();
-  await expect.element(screen.getByText("I will inspect the files")).toBeVisible();
+  await expect
+    .element(screen.getByText("Earlier status update before reading files."))
+    .toBeVisible();
+  await expect.element(screen.getByText("Next I will verify the configuration.")).toBeVisible();
   await expect.element(screen.getByText("Private trace")).toBeVisible();
   await expect.element(screen.getByText("Project command")).toBeVisible();
   await fold.click();
   await expect.element(fold).toHaveAttribute("aria-expanded", "false");
   await expect.element(screen.getByText("Run the tests")).toBeVisible();
+  await expect.element(screen.getByText("I will inspect the files.")).toBeVisible();
+});
+
+it("keeps only the single latest folded progress preview on completed multi-paragraph turns", async () => {
+  const runId = RunId.make("run-completed-multi");
+  const entries = [
+    message("Compare subscriptions", { runId }),
+    message(
+      "Captured 41 posts in round two.\n\nReading the remaining pricing pages next.",
+      { role: "assistant", runId },
+      "note-1",
+    ),
+    message(
+      "Finished reading all 5 deep-dive posts and architecture breakdowns.\n\nClosing browser and preparing comparison chart.",
+      { role: "assistant", runId },
+      "note-2",
+    ),
+    work("tool-1", { runId, label: "Render chart", tone: "tool" }),
+    message(
+      "### Final report\n\nHere is the full comparison.",
+      { role: "assistant", runId },
+      "ans",
+    ),
+  ];
+  await using screen = await renderTimeline(entries, {
+    assistantConversationMode: true,
+    isWorking: false,
+  });
+  const fold = screen.getByRole("button", { name: /^Worked/ });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(
+      screen.getByText("Finished reading all 5 deep-dive posts and architecture breakdowns."),
+    )
+    .toBeVisible();
+  expect(screen.text()).not.toContain("Captured 41 posts in round two.");
+  expect(screen.text()).not.toContain("Closing browser and preparing comparison chart.");
+  await expect.element(screen.getByText("Here is the full comparison.")).toBeVisible();
+  await fold.click();
+  await expect.element(screen.getByText("Captured 41 posts in round two.")).toBeVisible();
+  await expect
+    .element(screen.getByText("Closing browser and preparing comparison chart."))
+    .toBeVisible();
 });
 
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {

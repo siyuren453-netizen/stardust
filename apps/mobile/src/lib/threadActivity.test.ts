@@ -969,7 +969,7 @@ describe("buildThreadFeed", () => {
       ...middle,
       id: TurnItemId.make("summary"),
       messageId: MessageId.make("message-summary"),
-      text: "The current configuration passes the documented checks. ".repeat(3),
+      text: "The current configuration passes the documented checks. ".repeat(8),
       phase: "commentary" as const,
     };
     const answer = { ...assistantMessage(), phase: "final_answer" as const };
@@ -1065,6 +1065,45 @@ describe("buildThreadFeed", () => {
       "run-fold:run-1",
       "message-assistant",
     ]);
+    const fold = presented.find((entry) => entry.type === "run-fold");
+    expect(fold?.type === "run-fold" ? fold.preview : undefined).toBe("The result is ready.");
+  });
+
+  it("folds multi-paragraph progress notes before html renders and previews only the latest one", () => {
+    const first = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-progress-1"),
+      messageId: MessageId.make("message-progress-1"),
+      text: "First progress paragraph.\n\nSecond paragraph of first progress update.",
+    };
+    const latest = {
+      ...assistantMessage("2026-06-20T00:00:03.000Z"),
+      id: TurnItemId.make("item-progress-2"),
+      messageId: MessageId.make("message-progress-2"),
+      text: "Latest progress summary ready.\n\nClosing browser and preparing chart next.",
+    };
+    const final = {
+      ...assistantMessage("2026-06-20T00:00:05.000Z"),
+      id: TurnItemId.make("item-final"),
+      messageId: MessageId.make("message-final"),
+      text: "### Final briefing\n\nAll numbers verified.",
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(first, 1),
+      projected(latest, 2),
+      projected(final, 3),
+    ]);
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-final",
+    ]);
+    const fold = presented.find((entry) => entry.type === "run-fold");
+    expect(fold?.type === "run-fold" ? fold.preview : undefined).toBe(
+      "Latest progress summary ready.",
+    );
   });
 
   it("splits a settled turn's work fold at a steer", () => {

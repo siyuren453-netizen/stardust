@@ -621,14 +621,33 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
-      deletedThreadId: threadRef.threadId,
-      deletedThreadIds,
-      sortOrder: sidebarThreadSortOrder,
-      now: new Date().toISOString(),
-      delegatedUnderParent: readDelegatedUnderParent(),
-    });
+    const fallbackAssistantThreadId =
+      thread.assistantConversationOf !== undefined
+        ? (threads
+            .filter(
+              (entry) =>
+                entry.deletedAt === null &&
+                entry.archivedAt === null &&
+                entry.id !== threadRef.threadId &&
+                !deletedThreadIds.has(entry.id) &&
+                (entry.assistantConversationOf === thread.assistantConversationOf ||
+                  entry.id === thread.assistantConversationOf),
+            )
+            .toSorted(
+              (left, right) =>
+                right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
+            )[0]?.id ?? null)
+        : null;
+    const fallbackThreadId =
+      fallbackAssistantThreadId ??
+      getFallbackThreadIdAfterDelete({
+        threads,
+        deletedThreadId: threadRef.threadId,
+        deletedThreadIds,
+        sortOrder: sidebarThreadSortOrder,
+        now: new Date().toISOString(),
+        delegatedUnderParent: readDelegatedUnderParent(),
+      });
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.

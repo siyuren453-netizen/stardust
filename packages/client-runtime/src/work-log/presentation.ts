@@ -437,14 +437,30 @@ const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemT
 
 export function isCollapsibleIntermediateCommentary(text: string): boolean {
   const trimmed = text.trim();
+  if (trimmed.length === 0 || [...trimmed].length > 400) return false;
+  const paragraphs = trimmed.split(/\r?\n[^\S\r\n]*\r?\n/).filter((part) => part.trim().length > 0);
+  if (paragraphs.length > 3) return false;
   return (
-    trimmed.length > 0 &&
-    [...trimmed].length <= 160 &&
-    !/\r?\n[^\S\r\n]*\r?\n/.test(trimmed) &&
     !/^[ \t]*(?:#{1,6}\s|[-*+•]\s|\d+[.)]\s|\d+、|>\s)/m.test(trimmed) &&
     !/```|~~~|\|[^\r\n]*\|/.test(trimmed) &&
     !/\[[^\]\r\n]*\]\s*(?:\(|\[)|<img\b|(?:https?|file|attachment|sandbox):/i.test(trimmed)
   );
+}
+
+export function latestFoldedProcessPreview(text: string): string {
+  const firstParagraph = text
+    .trim()
+    .split(/\r?\n[^\S\r\n]*\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  if (!firstParagraph) return "";
+  return firstParagraph
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]*(?:#{1,6}|[-*+•]|\d+[.)]|\d+、|>)[ \t]+/gm, "")
+    .replace(/`+|\*\*|~~/g, "")
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function workEntryHiddenByToolCallVisibility(

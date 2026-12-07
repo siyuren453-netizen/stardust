@@ -1,18 +1,33 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { ChevronDownIcon, PanelRightIcon, PlusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Button } from "../components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { cn } from "../lib/utils";
 import { useThreadShell, useThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { displayThreadTitle } from "../i18n";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { assistantThreadKey, summarizeAssistantHubStatus } from "./assistantHub.logic";
-import { botThreadParams, useNewBotConversation } from "./botConversations";
+import {
+  botThreadParams,
+  useDeleteBot,
+  useDeleteBotConversation,
+  useNewBotConversation,
+} from "./botConversations";
 import { useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
 import { BotThreadHeaderContext } from "./botThreadHeaderContext";
 import { useAssistantText } from "./i18n/assistantText";
@@ -58,6 +73,8 @@ export function BotThreadWorkspace({
   const bot = query?.data;
   const avatarUrl = useBotAvatarUrl(environmentId, hidden ? null : bot);
   const { openNew, creating } = useNewBotConversation(assistant, canOperate);
+  const { deletingId: deletingConversationId, deleteConversation } = useDeleteBotConversation();
+  const { deletingId: deletingBotId, deleteBot } = useDeleteBot();
   const loadFamily = !hidden && (showPanel || (key !== null && historyOpen === key));
   const familyRoot =
     loadFamily && assistant
@@ -90,11 +107,11 @@ export function BotThreadWorkspace({
                 {assistant.title}
               </span>
               {history.length > 1 || active.id !== assistant.id ? (
-                <Menu
+                <Popover
                   open={historyOpen === key}
                   onOpenChange={(open) => setHistoryOpen(open ? key : null)}
                 >
-                  <MenuTrigger
+                  <PopoverTrigger
                     render={
                       <Button
                         size="icon-xs"
@@ -104,22 +121,59 @@ export function BotThreadWorkspace({
                     }
                   >
                     <ChevronDownIcon />
-                  </MenuTrigger>
-                  <MenuPopup align="start">
-                    {history.map((thread) => (
-                      <MenuItem
-                        key={thread.id}
-                        render={
-                          <Link to="/$environmentId/$threadId" params={botThreadParams(thread)} />
-                        }
-                        nativeButton={false}
-                        aria-current={thread.id === active.id ? "page" : undefined}
-                      >
-                        {displayThreadTitle(thread.title)}
-                      </MenuItem>
-                    ))}
-                  </MenuPopup>
-                </Menu>
+                  </PopoverTrigger>
+                  <PopoverPopup align="start" width="sm" padding="compact">
+                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                      {history.map((thread) => {
+                        const isCurrent = thread.id === active.id;
+                        const isRoot = thread.id === assistant.id;
+                        const label = isRoot
+                          ? t("First conversation")
+                          : displayThreadTitle(thread.title);
+                        return (
+                          <div
+                            key={thread.id}
+                            className={cn(
+                              "flex items-center gap-1 rounded-md transition-colors",
+                              isCurrent ? "bg-accent text-foreground" : "hover:bg-accent/70",
+                            )}
+                          >
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={botThreadParams(thread)}
+                              aria-current={isCurrent ? "page" : undefined}
+                              onClick={() => setHistoryOpen(null)}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs"
+                            >
+                              <span className="min-w-0 flex-1 truncate">{label}</span>
+                              {isCurrent ? (
+                                <CheckIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                              ) : null}
+                            </Link>
+                            {canOperate && !isRoot ? (
+                              <Button
+                                type="button"
+                                size="icon-micro"
+                                variant="ghost-muted"
+                                aria-label={`${t("Delete conversation")} · ${label}`}
+                                disabled={deletingConversationId === thread.id}
+                                onClick={() =>
+                                  void deleteConversation(thread, {
+                                    assistant,
+                                    history,
+                                    onDeleted: () => setHistoryOpen(null),
+                                  })
+                                }
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </PopoverPopup>
+                </Popover>
               ) : null}
             </div>
           ),
@@ -148,6 +202,65 @@ export function BotThreadWorkspace({
                 <PanelRightIcon />
                 <span>{t("Bot Home")}</span>
               </Button>
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={t("More actions")}
+                    />
+                  }
+                >
+                  <MoreHorizontalIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem
+                    onClick={() =>
+                      void navigate({
+                        to: "/bots/$assistantId/settings",
+                        params: { assistantId: assistant.id },
+                        search: { host: assistant.environmentId },
+                      })
+                    }
+                  >
+                    <PencilIcon />
+                    {t("Edit settings")}
+                  </MenuItem>
+                  {canOperate && active.id !== assistant.id ? (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem
+                        variant="destructive"
+                        disabled={deletingConversationId === active.id}
+                        onClick={() => void deleteConversation(active, { assistant, history })}
+                      >
+                        <Trash2Icon />
+                        {t("Delete current conversation")}
+                      </MenuItem>
+                    </>
+                  ) : null}
+                  {canOperate ? (
+                    <>
+                      {active.id === assistant.id ? <MenuSeparator /> : null}
+                      <MenuItem
+                        variant="destructive"
+                        disabled={deletingBotId === assistant.id}
+                        onClick={() =>
+                          void deleteBot(assistant, {
+                            history,
+                            botHomeId: bot?.id,
+                          })
+                        }
+                      >
+                        <Trash2Icon />
+                        {t("Delete assistant")}
+                      </MenuItem>
+                    </>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
               <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/70" />
             </div>
           ),

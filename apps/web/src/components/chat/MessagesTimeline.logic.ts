@@ -33,6 +33,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  latestFoldedProcessPreview,
   workEntryHiddenByToolCallVisibility,
   isCollapsibleIntermediateCommentary,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -604,6 +605,8 @@ type MessagesTimelineRowContent =
       label: string;
       steps?: number;
       active?: true;
+      preview?: string;
+      previewEntryId?: string;
       expanded: boolean;
     }
   | {
@@ -786,6 +789,43 @@ interface TurnFold {
   entryIds: ReadonlySet<string>;
   label: string;
   active?: true;
+  preview?: string;
+  previewEntryId?: string;
+}
+
+function deriveTurnFoldPreview(
+  entries: ReadonlyArray<TimelineEntry>,
+  hiddenIds: ReadonlySet<string>,
+  active: boolean,
+  workspaceRoot: string | undefined,
+  resolve: MessageResolver,
+): { readonly text: string; readonly entryId: string } | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (!hiddenIds.has(entry.id)) continue;
+    if (entry.kind === "message" && entry.message.text.trim()) {
+      const preview = latestFoldedProcessPreview(entry.message.text);
+      if (preview) return { text: preview, entryId: entry.id };
+    }
+    if (
+      entry.kind === "work" &&
+      entry.entry.itemType === "reasoning" &&
+      entry.entry.detail?.trim()
+    ) {
+      const preview = liveThoughtLine(entry.entry.detail);
+      if (preview) return { text: preview, entryId: entry.id };
+    }
+  }
+  if (!active) return undefined;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (!hiddenIds.has(entry.id)) continue;
+    if (entry.kind === "work" && !timelineEntryIsCompaction(entry)) {
+      const preview = liveWorkEntryLabel(entry.entry, workspaceRoot, true, resolve).trim();
+      if (preview) return { text: preview, entryId: entry.id };
+    }
+  }
+  return undefined;
 }
 
 function workEntryHasPendingRequest(entry: WorkLogEntry): boolean {
@@ -1112,6 +1152,7 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  workspaceRoot?: string | undefined;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1230,9 +1271,11 @@ function deriveTurnFolds(input: {
         .slice(group.entries.indexOf(group.terminalEntry) + 1)
         .some(
           (entry) =>
-            entry.kind === "work" &&
-            !timelineEntryIsCompaction(entry) &&
-            !workEntryStaysVisible(entry.entry),
+            (entry.kind === "work" &&
+              !timelineEntryIsCompaction(entry) &&
+              !workEntryStaysVisible(entry.entry)) ||
+            entry.kind === "html-render" ||
+            entry.kind === "mcp-app",
         )
     ) {
       group.terminalEntry = null;
@@ -1256,7 +1299,11 @@ function deriveTurnFolds(input: {
           intermediateEntryIds.add(entry.id);
         }
         laterProcess = true;
-      } else if (entry.kind === "work" && !workEntryStaysVisible(entry.entry)) {
+      } else if (
+        (entry.kind === "work" && !workEntryStaysVisible(entry.entry)) ||
+        entry.kind === "html-render" ||
+        entry.kind === "mcp-app"
+      ) {
         laterProcess = true;
       }
     }
@@ -1364,15 +1411,31 @@ function deriveTurnFolds(input: {
     // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
+    const terminalIsLiveCommentary =
+      active &&
+      group.terminalEntry !== null &&
+      !(
+        group.terminalEntry.projectedItem?.item.type === "assistant_message" &&
+        group.terminalEntry.projectedItem.item.phase === "final_answer"
+      ) &&
+      (group.terminalEntry.message.streaming ||
+        isCollapsibleIntermediateCommentary(group.terminalEntry.message.text));
+    const segmentHasLiveReply = (entries: ReadonlyArray<TimelineEntry>) =>
+      terminalIsLiveCommentary && entries.some((entry) => entry.id === group.terminalEntry?.id);
     const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const firstHiddenIds = segmentHiddenIds(firstSegment);
+    const firstPreview = segmentHasLiveReply(firstSegment)
+      ? undefined
+      : deriveTurnFoldPreview(firstSegment, firstHiddenIds, active, input.workspaceRoot, resolve);
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
       createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
+      hiddenEntryIds: firstHiddenIds,
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
       ...(active ? { active: true } : {}),
+      ...(firstPreview ? { preview: firstPreview.text, previewEntryId: firstPreview.entryId } : {}),
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1385,11 +1448,15 @@ function deriveTurnFolds(input: {
           .map(timelineEntryEnd)
           .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
       );
+      const steerHiddenIds = segmentHiddenIds(entries);
+      const steerPreview = segmentHasLiveReply(entries)
+        ? undefined
+        : deriveTurnFoldPreview(entries, steerHiddenIds, active, input.workspaceRoot, resolve);
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
-        hiddenEntryIds: segmentHiddenIds(entries),
+        hiddenEntryIds: steerHiddenIds,
         entryIds: new Set(entries.map((entry) => entry.id)),
         label: active
           ? label
@@ -1399,6 +1466,9 @@ function deriveTurnFolds(input: {
               )
             : resolve(msg("Continued")),
         ...(active ? { active: true } : {}),
+        ...(steerPreview
+          ? { preview: steerPreview.text, previewEntryId: steerPreview.entryId }
+          : {}),
       });
     }
   }
@@ -2109,6 +2179,12 @@ export function deriveMessagesTimelineRows(
         label: turnFold.label,
         steps: turnFold.hiddenEntryIds.size,
         ...(turnFold.active ? { active: true } : {}),
+        ...(turnFold.preview
+          ? {
+              preview: turnFold.preview,
+              ...(turnFold.previewEntryId ? { previewEntryId: turnFold.previewEntryId } : {}),
+            }
+          : {}),
         expanded: isFoldExpanded(turnFold.runId),
       });
     }
@@ -2859,6 +2935,16 @@ function replaceStreamingMessageRows(
         ...(row.thought ? { thought: patchThought(row.thought) } : {}),
       };
     }
+    if (row.kind === "turn-fold") {
+      const thought = row.previewEntryId ? thoughts.get(row.previewEntryId) : undefined;
+      if (thought) {
+        patchedLiveThoughtIds.add(thought.id);
+        const preview = thought.detail?.trim() ? liveThoughtLine(thought.detail) : "";
+        if (!preview) return row;
+        return preview === row.preview ? row : { ...row, preview };
+      }
+      return row;
+    }
     if (row.kind === "work") {
       const groupedEntries = patchGroup(row.groupedEntries);
       return groupedEntries === row.groupedEntries ? row : { ...row, groupedEntries };
@@ -2990,7 +3076,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.label === bf.label &&
         a.expanded === bf.expanded &&
         (a.kind !== "turn-fold" ||
-          (bf.kind === "turn-fold" && a.steps === bf.steps && a.active === bf.active)) &&
+          (bf.kind === "turn-fold" &&
+            a.steps === bf.steps &&
+            a.active === bf.active &&
+            a.preview === bf.preview &&
+            a.previewEntryId === bf.previewEntryId)) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );

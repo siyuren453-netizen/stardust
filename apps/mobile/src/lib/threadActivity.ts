@@ -36,6 +36,7 @@ import {
   type ViewedImage,
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
+  latestFoldedProcessPreview,
   workEntryHiddenByToolCallVisibility,
   isCollapsibleIntermediateCommentary,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -255,6 +256,7 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       readonly workingSince?: string;
       readonly livePlaceholder?: true;
+      readonly preview?: string;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -1126,11 +1128,47 @@ function threadFeedActivityIsVisible(
 
 interface ThreadFeedRunFold {
   readonly workingSince?: string;
+  readonly preview?: string;
   readonly deferredWorkItemIds?: ReadonlyArray<string>;
   readonly runId: RunId;
   readonly createdAt: string;
   readonly hiddenEntryIds: ReadonlySet<string>;
   readonly label: string;
+}
+
+function deriveMobileRunFoldPreview(
+  entries: ReadonlyArray<ThreadFeedEntry>,
+  hiddenIds: ReadonlySet<string>,
+  active: boolean,
+): string | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (!hiddenIds.has(entry.id)) continue;
+    if (entry.type === "message" && entry.message.text.trim()) {
+      const preview = latestFoldedProcessPreview(entry.message.text);
+      if (preview) return preview;
+    }
+    if (entry.type === "activity-group") {
+      for (let i = entry.activities.length - 1; i >= 0; i -= 1) {
+        const activity = entry.activities[i]!;
+        if (activity.projectedItem.item.type === "reasoning" && activity.detail?.trim()) {
+          const preview = liveThoughtLine(activity.detail);
+          if (preview) return preview;
+        }
+      }
+    }
+  }
+  if (!active) return undefined;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (!hiddenIds.has(entry.id)) continue;
+    if (entry.type === "activity-group" && !isContextCompactionActivityGroup(entry)) {
+      const latest = entry.activities.at(-1);
+      const label = latest?.summary?.trim();
+      if (label) return label;
+    }
+  }
+  return undefined;
 }
 
 export function failedFeedRunIds(
@@ -1339,7 +1377,12 @@ function deriveThreadFeedRunFolds(
       (terminalItem?.type !== "assistant_message" || terminalItem.phase === undefined) &&
       group.entries
         .slice(terminalIndex + 1)
-        .some((entry) => entry.type === "activity-group" && !staysOutOfFold(entry))
+        .some(
+          (entry) =>
+            (entry.type === "activity-group" && !staysOutOfFold(entry)) ||
+            entry.type === "html-render" ||
+            entry.type === "mcp-app",
+        )
         ? undefined
         : terminalCandidate?.id;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
@@ -1364,6 +1407,8 @@ function deriveThreadFeedRunFolds(
       } else if (!staysOutOfFold(entry)) {
         if (entry.id !== visibleCompactionId) hiddenEntryIds.add(entry.id);
         if (entry.type === "activity-group") laterProcess = true;
+      } else if (entry.type === "html-render" || entry.type === "mcp-app") {
+        laterProcess = true;
       }
     }
     const firstEntry = group.entries[0];
@@ -1442,15 +1487,32 @@ function deriveThreadFeedRunFolds(
             )
           : [],
       );
+      const segmentHiddenIds = new Set(
+        segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
+      );
+      const terminalIsLiveCommentary =
+        active &&
+        terminalEntry?.type === "message" &&
+        !(
+          terminalEntry.message.projectedItem?.item.type === "assistant_message" &&
+          terminalEntry.message.projectedItem.item.phase === "final_answer"
+        ) &&
+        (terminalEntry.message.streaming ||
+          isCollapsibleIntermediateCommentary(terminalEntry.message.text));
+      const segmentHasLiveReply =
+        terminalIsLiveCommentary &&
+        segment.entries.some((entry) => entry.id === terminalAssistantId);
+      const preview = segmentHasLiveReply
+        ? undefined
+        : deriveMobileRunFoldPreview(segment.entries, segmentHiddenIds, active);
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         runId: segment.runId,
         createdAt: firstHiddenEntry.createdAt,
-        hiddenEntryIds: new Set(
-          segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
-        ),
+        hiddenEntryIds: segmentHiddenIds,
         label: active ? resolve(msg("Working")) : segment.label,
         ...(active ? { workingSince: activeWorkStartedAt } : {}),
+        ...(preview ? { preview } : {}),
       });
     }
   }
@@ -1957,6 +2019,7 @@ export function deriveThreadFeedPresentation(
         row.createdAt !== fold.createdAt ||
         row.label !== fold.label ||
         row.workingSince !== fold.workingSince ||
+        row.preview !== fold.preview ||
         row.expanded !== expanded ||
         row.deferredWorkItemIds?.join("|") !== fold.deferredWorkItemIds?.join("|")
       ) {
@@ -1969,6 +2032,7 @@ export function deriveThreadFeedPresentation(
           label: fold.label,
           expanded,
           ...(fold.workingSince ? { workingSince: fold.workingSince } : {}),
+          ...(fold.preview ? { preview: fold.preview } : {}),
         };
         runFoldRowsCache.set(entry, row);
       }

@@ -1,19 +1,33 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
   AssistantPreset,
   EnvironmentId,
   RuntimeMode,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { CheckIcon, DownloadIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  CheckIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  LayoutGridIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantProfileForm } from "./AssistantSettingsDialog";
-import type { useCreateBotThread } from "./botConversations";
+import { botThreadParams, useDeleteBot, type useCreateBotThread } from "./botConversations";
 import { botHomeClient } from "./botHomeClient";
 import { useAssistantText } from "./i18n/assistantText";
 
@@ -28,6 +42,103 @@ const BotTemplatesDialog = lazy(() =>
 const BotImportDialog = lazy(() =>
   import("./BotImportDialog").then(({ BotImportDialog }) => ({ default: BotImportDialog })),
 );
+
+export function AssistantRowActions({
+  assistant,
+  history,
+  thread,
+  botHomeId,
+  canOperate,
+  onDeleted,
+}: {
+  assistant: EnvironmentThreadShell;
+  history: readonly EnvironmentThreadShell[];
+  thread: EnvironmentThreadShell;
+  botHomeId?: string | undefined;
+  canOperate: boolean;
+  onDeleted?: (() => void) | undefined;
+}) {
+  const t = useAssistantText();
+  const navigate = useNavigate();
+  const { deletingId, deleteBot } = useDeleteBot();
+  const params = botThreadParams(thread);
+  return (
+    <div className="flex shrink-0 items-center">
+      <SharedTooltipTrigger
+        label={t("Full conversation")}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={t("Full conversation")}
+            render={<Link to="/$environmentId/$threadId" params={params} />}
+          />
+        }
+      >
+        <ExternalLinkIcon />
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        label={t("Bot Home")}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={t("Bot Home")}
+            render={<Link to="/$environmentId/$threadId" params={params} hash="bot-home" />}
+          />
+        }
+      >
+        <PanelRightIcon />
+      </SharedTooltipTrigger>
+      {canOperate ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={`${t("More actions")} · ${assistant.title}`}
+                disabled={deletingId === assistant.id}
+              />
+            }
+          >
+            <MoreHorizontalIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem
+              onClick={() =>
+                void navigate({
+                  to: "/bots/$assistantId/settings",
+                  params: { assistantId: assistant.id },
+                  search: { host: assistant.environmentId },
+                })
+              }
+            >
+              <PencilIcon />
+              {t("Edit settings")}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              disabled={deletingId === assistant.id}
+              onClick={() =>
+                void deleteBot(assistant, {
+                  history,
+                  botHomeId,
+                  onDeleted,
+                })
+              }
+            >
+              <Trash2Icon />
+              {t("Delete assistant")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : null}
+    </div>
+  );
+}
 
 export function QuickAddPresetRow({
   preset,

@@ -4046,6 +4046,7 @@ describe("streaming v2 row projection", () => {
         for (const [index, row] of previous.rows.entries()) {
           const holdsItem =
             row.id === source.streamingItemId ||
+            (row.kind === "turn-fold" && row.previewEntryId === source.streamingItemId) ||
             ((row.kind === "work" || row.kind === "work-live") &&
               row.groupedEntries.some((entry) => entry.id === source.streamingItemId));
           if (!holdsItem) expect(projection.rows[index]).toBe(row);
@@ -4202,8 +4203,9 @@ describe("streaming v2 row projection", () => {
       if (!running) continue;
       for (const [index, row] of previous.rows.entries()) {
         const holdsItem =
-          (row.kind === "work" || row.kind === "work-live") &&
-          row.groupedEntries.some((entry) => entry.id === source.streamingItemId);
+          (row.kind === "turn-fold" && row.previewEntryId === source.streamingItemId) ||
+          ((row.kind === "work" || row.kind === "work-live") &&
+            row.groupedEntries.some((entry) => entry.id === source.streamingItemId));
         if (!holdsItem) expect(projection.rows[index]).toBe(row);
       }
     }

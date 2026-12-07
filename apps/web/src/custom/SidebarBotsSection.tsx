@@ -1,15 +1,25 @@
 import * as Schema from "effect/Schema";
-import { lazy, Suspense, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, MessagesSquareIcon, PlusIcon } from "lucide-react";
+import { lazy, Suspense, useState, type MouseEvent } from "react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MessagesSquareIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import { Button } from "../components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { contextMenuSourceOf } from "../contextMenuSource";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { readLocalApi } from "../localApi";
 import { useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useEnvironment } from "../state/environments";
@@ -20,7 +30,12 @@ import {
   summarizeAssistantHubStatus,
   type AssistantGroupStatusSummary,
 } from "./assistantHub.logic";
-import { botThreadParams, useNewBotConversation } from "./botConversations";
+import {
+  botThreadParams,
+  useDeleteBot,
+  useDeleteBotConversation,
+  useNewBotConversation,
+} from "./botConversations";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
 import { BotRunHistory } from "./BotRunHistory";
 import { useAssistantText } from "./i18n/assistantText";
@@ -51,9 +66,12 @@ function SidebarBot({
   onExpand: () => void;
 }) {
   const t = useAssistantText();
+  const navigate = useNavigate();
   const { assistant, history } = group;
   const operate = useEnvironmentScope(assistant.environmentId, AuthOrchestrationOperateScope);
   const { openNew, creating } = useNewBotConversation(assistant, operate);
+  const { deletingId: deletingConversationId, deleteConversation } = useDeleteBotConversation();
+  const { deletingId: deletingBotId, deleteBot } = useDeleteBot();
   const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
   useOpenThreadFamily(
     expanded ? scopeThreadRef(assistant.environmentId, assistant.id) : null,
@@ -61,9 +79,50 @@ function SidebarBot({
   );
   const needsYou = (summary?.waitingCount ?? 0) + (bot?.needsYouCount ?? 0);
   const mood = summary?.mood ?? "idle";
+  const openSettings = () =>
+    void navigate({
+      to: "/bots/$assistantId/settings",
+      params: { assistantId: assistant.id },
+      search: { host: assistant.environmentId },
+    });
+  const handleDeleteBot = () =>
+    void deleteBot(assistant, {
+      history,
+      botHomeId: bot?.id,
+    });
+  const handleBotContextMenu = (event: MouseEvent) => {
+    if (!operate) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    void api.contextMenu
+      .show(
+        [
+          { id: "new-chat", label: t("New chat"), icon: "plus" },
+          { id: "settings", label: t("Edit settings"), icon: "pencil" },
+          {
+            id: "delete-bot",
+            label: t("Delete assistant"),
+            icon: "trash",
+            destructive: true,
+            separatorBefore: true,
+          },
+        ],
+        { x: event.clientX, y: event.clientY },
+        contextMenuSourceOf(event),
+      )
+      .then((action) => {
+        if (action === "new-chat") void openNew();
+        else if (action === "settings") openSettings();
+        else if (action === "delete-bot") handleDeleteBot();
+      });
+  };
   return (
     <li className="min-w-0">
-      <div className="group/bot-row flex min-w-0 items-center gap-0.5">
+      <div
+        className="group/bot-row flex min-w-0 items-center gap-0.5"
+        onContextMenu={handleBotContextMenu}
+      >
         <Button
           type="button"
           size="icon-xs"
@@ -106,12 +165,63 @@ function SidebarBot({
             </span>
           )}
         </Link>
+        {operate && (
+          <span className="shrink-0 opacity-0 transition-opacity group-hover/bot-row:opacity-100 group-focus-within/bot-row:opacity-100 has-[[data-popup-open]]:opacity-100 max-sm:opacity-75">
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={`${t("More actions")} · ${assistant.title}`}
+                    disabled={deletingBotId === assistant.id}
+                  />
+                }
+              >
+                <MoreHorizontalIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem disabled={creating} onClick={() => void openNew()}>
+                  <PlusIcon />
+                  {t("New chat")}
+                </MenuItem>
+                <MenuItem onClick={openSettings}>
+                  <PencilIcon />
+                  {t("Edit settings")}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  disabled={deletingBotId === assistant.id}
+                  onClick={handleDeleteBot}
+                >
+                  <Trash2Icon />
+                  {t("Delete assistant")}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </span>
+        )}
       </div>
       {expanded && (
         <div className="ml-4 mt-0.5 grid gap-0.5 border-l border-border/80 pl-2">
-          {history.map((thread) => (
-            <SidebarBotThread key={thread.id} thread={thread} />
-          ))}
+          {history.map((thread) => {
+            const isRoot = thread.id === assistant.id;
+            return (
+              <SidebarBotThread
+                key={thread.id}
+                thread={thread}
+                isRoot={isRoot}
+                canOperate={operate}
+                deleting={deletingConversationId === thread.id || deletingBotId === assistant.id}
+                onDelete={
+                  isRoot ? undefined : () => void deleteConversation(thread, { assistant, history })
+                }
+                onDeleteBot={handleDeleteBot}
+              />
+            );
+          })}
           <BotRunHistory
             environmentId={assistant.environmentId}
             botId={bot?.id}
@@ -121,7 +231,13 @@ function SidebarBot({
           {tasks
             .filter((thread) => thread.environmentId !== assistant.environmentId)
             .map((thread) => (
-              <SidebarBotThread key={assistantThreadKey(thread)} thread={thread} />
+              <SidebarBotThread
+                key={assistantThreadKey(thread)}
+                thread={thread}
+                canOperate={operate}
+                deleting={deletingConversationId === thread.id}
+                onDelete={() => void deleteConversation(thread)}
+              />
             ))}
           {operate && (
             <div className="pt-0.5">
@@ -142,17 +258,81 @@ function SidebarBot({
   );
 }
 
-function SidebarBotThread({ thread }: { thread: EnvironmentThreadShell }) {
+function SidebarBotThread({
+  thread,
+  isRoot = false,
+  canOperate = false,
+  deleting = false,
+  onDelete,
+  onDeleteBot,
+}: {
+  thread: EnvironmentThreadShell;
+  isRoot?: boolean | undefined;
+  canOperate?: boolean | undefined;
+  deleting?: boolean | undefined;
+  onDelete?: (() => void) | undefined;
+  onDeleteBot?: (() => void) | undefined;
+}) {
+  const t = useAssistantText();
+  const title = displayThreadTitle(thread.title);
+  const canDeleteThread = canOperate && !isRoot && onDelete !== undefined;
+  const handleContextMenu = (event: MouseEvent) => {
+    if (!canOperate) return;
+    const api = readLocalApi();
+    if (!api) return;
+    if (canDeleteThread) {
+      event.preventDefault();
+      void api.contextMenu
+        .show(
+          [{ id: "delete", label: t("Delete conversation"), icon: "trash", destructive: true }],
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        )
+        .then((action) => {
+          if (action === "delete") onDelete();
+        });
+    } else if (isRoot && onDeleteBot) {
+      event.preventDefault();
+      void api.contextMenu
+        .show(
+          [{ id: "delete-bot", label: t("Delete assistant"), icon: "trash", destructive: true }],
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        )
+        .then((action) => {
+          if (action === "delete-bot") onDeleteBot();
+        });
+    }
+  };
   return (
-    <Link
-      to="/$environmentId/$threadId"
-      draggable={false}
-      params={botThreadParams(thread)}
-      activeProps={{ className: "bg-accent text-foreground font-medium" }}
-      className="truncate rounded-md px-2 py-1 text-xs text-sidebar-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+    <div
+      className="group/bot-thread flex min-w-0 items-center gap-0.5"
+      onContextMenu={handleContextMenu}
     >
-      {displayThreadTitle(thread.title)}
-    </Link>
+      <Link
+        to="/$environmentId/$threadId"
+        draggable={false}
+        params={botThreadParams(thread)}
+        activeProps={{ className: "bg-accent text-foreground font-medium" }}
+        className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-xs text-sidebar-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        {title}
+      </Link>
+      {canDeleteThread && (
+        <span className="shrink-0 opacity-0 transition-opacity group-hover/bot-thread:opacity-100 group-focus-within/bot-thread:opacity-100 max-sm:opacity-75">
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={`${t("Delete conversation")} · ${title}`}
+            disabled={deleting}
+            onClick={onDelete}
+          >
+            <Trash2Icon />
+          </Button>
+        </span>
+      )}
+    </div>
   );
 }
 

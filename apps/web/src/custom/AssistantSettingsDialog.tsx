@@ -2,7 +2,7 @@ import type { BotAvatar, BotHomeSnapshot } from "@t3tools/shared/custom/orca-bot
 import { BotMascotPicker, validBotAvatarFile } from "./BotMascotPicker";
 import { botHomeClient, useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
 import { useNavigate } from "@tanstack/react-router";
-import { BookOpenIcon, PlusIcon } from "lucide-react";
+import { BookOpenIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { PageTopBar } from "../components/shell/PageTopBar";
 import { cn } from "../lib/utils";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -52,6 +52,7 @@ import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { createAssistantPreset } from "./assistantHub.logic";
+import { useDeleteBot } from "./botConversations";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 
 export type AssistantDraft = {
@@ -124,6 +125,8 @@ export function AssistantProfileForm({
   pickMascot = false,
   page,
   canSave,
+  deleting = false,
+  onDelete,
   onClose,
   onSave,
 }: {
@@ -134,6 +137,8 @@ export function AssistantProfileForm({
   pickMascot?: boolean;
   page?: { assistant: EnvironmentThreadShell; runtimeMode: RuntimeMode } | undefined;
   canSave: boolean;
+  deleting?: boolean | undefined;
+  onDelete?: (() => void) | undefined;
   onClose: () => void;
   onSave: (draft: AssistantDraft & { runtimeMode?: RuntimeMode }) => Promise<void>;
 }) {
@@ -277,16 +282,28 @@ export function AssistantProfileForm({
           }
           actions={
             <>
+              {onDelete ? (
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  type="button"
+                  disabled={!canSave || saving || deleting}
+                  onClick={onDelete}
+                >
+                  <Trash2Icon />
+                  {t("Delete assistant")}
+                </Button>
+              ) : null}
               <Button
                 size="xs"
                 variant="ghost-muted"
                 type="button"
-                disabled={!canSave || saving}
+                disabled={!canSave || saving || deleting}
                 onClick={reset}
               >
                 {t("Reset defaults")}
               </Button>
-              <Button size="xs" type="submit" disabled={!valid || saving}>
+              <Button size="xs" type="submit" disabled={!valid || saving || deleting}>
                 {t("Save changes")}
               </Button>
             </>
@@ -856,6 +873,7 @@ function AssistantSettingsContent({
     return false;
   };
   const navigate = useNavigate();
+  const { deletingId, deleteBot } = useDeleteBot();
   const setRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
@@ -923,6 +941,17 @@ function AssistantSettingsContent({
         initial={{ name: thread.title, profile, model: thread.modelSelection }}
         page={{ assistant, runtimeMode: thread.runtimeMode }}
         canSave={canSave}
+        deleting={deletingId === assistant.id}
+        onDelete={() =>
+          void deleteBot(assistant, {
+            botHomeId: bot?.id,
+            onDeleted: () =>
+              void navigate({
+                to: "/bots",
+                search: { host: assistant.environmentId },
+              }),
+          })
+        }
         onClose={close}
         onSave={saveProfile}
       />

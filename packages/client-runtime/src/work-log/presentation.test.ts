@@ -7,6 +7,7 @@ import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
   isCollapsibleIntermediateCommentary,
+  latestFoldedProcessPreview,
   notificationSummaryLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
@@ -24,15 +25,17 @@ describe("isCollapsibleIntermediateCommentary", () => {
     "I’ll check the files.",
     "  正在检查配置。  ",
     "Checking the **current** configuration.",
-    "字".repeat(160),
-  ])("accepts a short unstructured paragraph: %s", (text) => {
+    "字".repeat(400),
+    "5 条高赞长文已经全部读完。\n\n我现在先把 ego-lite 空间彻底关闭，同时做一张对比图表。",
+    "第一段进度。\n\n第二段补充。\n\n第三段准备下一步。",
+  ])("accepts short unstructured progress updates: %s", (text) => {
     expect(isCollapsibleIntermediateCommentary(text)).toBe(true);
   });
 
   it.each([
     "",
-    "字".repeat(161),
-    "First paragraph.\r\n \r\nSecond paragraph.",
+    "字".repeat(401),
+    "First.\n\nSecond.\n\nThird.\n\nFourth.",
     "### 验证结果",
     "Plan\n  - Run the checks",
     "方案定好了：\n1、先搭网关\n2、再补界面",
@@ -51,6 +54,14 @@ describe("isCollapsibleIntermediateCommentary", () => {
     "file:///project/config.json",
   ])("keeps substantive content visible: %s", (text) => {
     expect(isCollapsibleIntermediateCommentary(text)).toBe(false);
+  });
+
+  it("extracts only the leading paragraph for live folded process previews", () => {
+    expect(
+      latestFoldedProcessPreview(
+        "5 条高赞长文已经全部读完，把 **暗坑** 都理清楚了。\n\n我现在先把空间彻底关闭。",
+      ),
+    ).toBe("5 条高赞长文已经全部读完，把 暗坑 都理清楚了。");
   });
 });
 
