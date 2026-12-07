@@ -594,3 +594,49 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await expect.element(page.getByRole("option", { name: /Claude model/ })).toBeVisible();
   await expect.element(search).not.toHaveFocus();
 });
+
+it("shortens the option summary before the model name in the split composer trigger", async () => {
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: ProviderInstanceId.make("devin"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Devin",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  await using screen = await render(
+    <div style={{ display: "flex", width: 300 }}>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={entries[0]!.instanceId}
+        model="opus"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={
+          new Map([[entries[0]!.instanceId, [{ slug: "opus", name: "Claude Opus 5.5" }]]])
+        }
+        triggerAriaLabel="Choose model"
+        triggerDetail="Bypass Permissions · High · Standard"
+        isComposerOwned
+        splitComposerTrigger
+        onInstanceModelChange={() => {}}
+      />
+    </div>,
+  );
+  const trigger = screen.getByRole("button", { name: /Choose model/ }).element();
+  const label = trigger.querySelector<HTMLElement>("[data-chat-provider-model-picker-label]")!;
+  const detail = [...trigger.querySelectorAll<HTMLElement>("span")].find((span) =>
+    span.textContent?.startsWith("· Bypass"),
+  )!;
+  expect(label.textContent).toBe("Claude Opus 5.5");
+  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+  expect(detail.scrollWidth).toBeGreaterThan(detail.clientWidth);
+});

@@ -6,6 +6,7 @@ import {
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
+  isReasoningControl,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
 import {
@@ -412,7 +413,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                 <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
                   {uiText(descriptor.label)}
                 </div>
-                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{uiText(value)}</div>
+                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+                  {isReasoningControl(descriptor) ? uiText(value) : value}
+                </div>
               </MenuGroup>
             </div>
           );
@@ -449,7 +452,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                 >
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{uiText(option.label)}</span>
+                      <span className="min-w-0 truncate">
+                        {isReasoningSelect(descriptor) ? uiText(option.label) : option.label}
+                      </span>
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
@@ -514,7 +519,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         ? { instanceId: props.instanceId, model: props.model, options: props.modelOptions ?? [] }
         : null,
     reportedModelSelection: props.reportedModelSelection,
-    translateLabel: (label) => uiText(label),
+    translateEffortLabel: (label) => uiText(label),
   });
   const isCodexStyle = props.provider === "codex";
 

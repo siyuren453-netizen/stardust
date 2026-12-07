@@ -166,7 +166,7 @@ export function describeComposerEffort(
     ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
     modelSelection,
     reportedModelSelection: traits.reportedModelSelection,
-    translateLabel: (label) => translateUiText(label),
+    translateEffortLabel: (label) => translateUiText(label),
   });
   // The same reasoning control the column lists, wherever the agent put it among its options.
   const reasoning =
@@ -272,7 +272,7 @@ export function describeComposerEffort(
             data-composer-secondary-trait
             className="max-w-24 truncate text-xs"
           >
-            {translateUiText(contextWindow)}
+            {contextWindow}
           </span>
         ) : null}
       </span>
@@ -417,7 +417,9 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
           return value ? (
             <div key={descriptor.id}>
               <div className={COLUMN_LABEL}>{uiText(descriptor.label)}</div>
-              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{uiText(value)}</div>
+              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+                {isReasoningControl(descriptor) ? uiText(value) : value}
+              </div>
             </div>
           ) : null;
         })}
@@ -579,8 +581,7 @@ function OptionMenuRow(props: {
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
   const value = traits.selectValue(descriptor);
-  const rawCurrent = choices.find((choice) => choice.id === value)?.label ?? "";
-  const current = rawCurrent ? uiText(rawCurrent) : "";
+  const current = choices.find((choice) => choice.id === value)?.label ?? "";
   const descriptorLabel = uiText(descriptor.label);
   return (
     <Menu
@@ -649,7 +650,7 @@ function OptionMenuRow(props: {
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{uiText(choice.label)}</span>
+                  <span className="truncate">{choice.label}</span>
                   {choice.description ? (
                     <span className="line-clamp-2 text-muted-foreground text-xs">
                       {uiText(choice.description)}
@@ -768,7 +769,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
             <SpeedSegment
               key={option.id}
               checked={option.id === traits.selectValue(speedSelect)}
-              label={uiText(option.label)}
+              label={option.label}
               bolt={
                 option.label === "Ultrafast"
                   ? "ultrafast"
@@ -785,7 +786,8 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               <SpeedSegment
                 key={String(value)}
                 checked={(fastToggle.currentValue === true) === value}
-                label={value ? uiText("Fast") : uiText("Standard")}
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- Claude's own speed names, kept in English like the agent's other options
+                label={value ? "Fast" : "Standard"}
                 bolt={value ? "fast" : undefined}
                 onPick={() => traits.changeBoolean(fastToggle.id, value)}
               />
@@ -796,7 +798,6 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
 }
 
 function UltracodeControl(props: { traits: TraitsSelectionInput }) {
-  const uiText = useUiText();
   const traits = useTraitsSelection(props.traits);
   const { ultracodeToggle } = splitSpeed(traits.selectDescriptors, traits.booleanDescriptors);
   if (traits.modelIsUnavailable || !ultracodeToggle) return null;
@@ -811,7 +812,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
         onClick={() => traits.changeBoolean(ultracodeToggle.id, !on)}
       >
         <WorkflowIcon aria-hidden="true" className="size-3" />
-        {uiText(ultracodeToggle.label)}
+        {ultracodeToggle.label}
       </button>
     </div>
   );

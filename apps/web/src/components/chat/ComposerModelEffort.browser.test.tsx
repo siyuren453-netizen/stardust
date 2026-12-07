@@ -10,6 +10,7 @@ import { expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { testUiLocale } from "../../../test/uiLocale";
 import {
   ComposerEffortColumn,
   ComposerPickerFooter,
@@ -133,6 +134,19 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+it("keeps an agent's mode and speed names in English inside the Chinese interface", async () => {
+  using _locale = testUiLocale("zh-CN");
+  const traits = traitsInput([], () => {});
+  expect(describeComposerEffort(traits, "label", "sm").detail).toMatch(
+    /^Bypass Permissions · 中 · Standard/,
+  );
+  await using screen = await render(<Column />, { router: false });
+  await expect
+    .element(screen.getByRole("button", { name: "会话模式: Bypass Permissions" }))
+    .toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "速度: Standard" })).toBeInTheDocument();
 });
 
 it("selects reasoning levels with keyboard arrows and Home and End", async () => {

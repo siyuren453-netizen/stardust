@@ -65,16 +65,54 @@ describe("buildTraitsTriggerDisplay labels", () => {
       currentValue: "standard",
     },
   ];
-  const zh: Record<string, string> = { Medium: "中", Fast: "快速", Standard: "标准" };
+  const zh: Record<string, string> = {
+    Medium: "中",
+    Fast: "快速",
+    Standard: "标准",
+    "Bypass Permissions": "跳过权限确认",
+  };
+  const translateEffortLabel = (label: string) => zh[label] ?? label;
 
-  it("localizes every part and drops options that offer a single choice", () => {
+  it("localizes only the reasoning level and drops options that offer a single choice", () => {
     const display = buildTraitsTriggerDisplay({
       descriptors,
       primarySelectDescriptorId: "reasoningEffort",
       ultrathinkPromptControlled: false,
-      translateLabel: (label) => zh[label] ?? label,
+      translateEffortLabel,
     });
-    expect(display.label).toBe("中 快速");
+    expect(display.label).toBe("中 · Fast");
     expect(display.speedLabel).toBe("Fast");
+  });
+
+  it("keeps agent modes and speed tiers under the agent's own names", () => {
+    const display = buildTraitsTriggerDisplay({
+      descriptors: [
+        {
+          id: "mode",
+          label: "Session Mode",
+          type: "select",
+          options: [
+            { id: "default", label: "Default" },
+            { id: "bypass", label: "Bypass Permissions" },
+          ],
+          currentValue: "bypass",
+        },
+        descriptors[0]!,
+        {
+          id: "serviceTier",
+          label: "Service tier",
+          type: "select",
+          options: [
+            { id: "standard", label: "Standard" },
+            { id: "priority", label: "Priority" },
+          ],
+          currentValue: "standard",
+        },
+      ],
+      primarySelectDescriptorId: "mode",
+      ultrathinkPromptControlled: false,
+      translateEffortLabel,
+    });
+    expect(display.label).toBe("Bypass Permissions · 中 · Standard");
   });
 });

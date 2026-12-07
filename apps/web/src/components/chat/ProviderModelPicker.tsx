@@ -329,7 +329,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     useChip ? activeEntry?.displayName : null,
     accountNumber > 0 ? uiText("Account {number}", { number: accountNumber }) : null,
     props.triggerLabel ?? allModelNames ?? (useChip ? selectedModel?.name : null) ?? triggerLabel,
-    props.triggerDetail ? uiText(props.triggerDetail) : null,
+    props.triggerDetail ?? null,
     shortcutLabel,
   ]
     .filter(Boolean)
@@ -338,7 +338,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
-      "min-w-0 flex-1 overflow-hidden truncate",
+      "min-w-0 overflow-hidden truncate",
+      // The split trigger gives up its option summary before the model name.
+      !props.splitComposerTrigger && "flex-1",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
       props.isComposerOwned && "max-w-56",
     ),
@@ -433,7 +435,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             aria-description={useChip ? triggerTooltipContent : undefined}
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
-              props.triggerDetail ? uiText(props.triggerDetail) : null,
+              props.triggerDetail ?? null,
             ]
               .filter(Boolean)
               .join(", ")}
@@ -567,7 +569,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.splitComposerTrigger && props.triggerDetail ? (
-            <span className="min-w-0 truncate">· {uiText(props.triggerDetail)}</span>
+            <span className="min-w-0 shrink-[100] truncate">· {props.triggerDetail}</span>
           ) : (
             props.triggerSuffix
           )}

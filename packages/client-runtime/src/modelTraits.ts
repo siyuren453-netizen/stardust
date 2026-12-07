@@ -114,8 +114,8 @@ export function buildTraitsTriggerDisplay(
     ultrathinkPromptControlled: boolean;
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
-    /** Localizes agent-reported option labels such as "Medium" or "Fast" before they are joined. */
-    translateLabel?: (label: string) => string;
+    /** Localizes reasoning levels such as "Medium"; modes and speed tiers keep the agent's names. */
+    translateEffortLabel?: (label: string) => string;
   },
   resolve: MFunctionType = mFallback,
 ): {
@@ -124,7 +124,7 @@ export function buildTraitsTriggerDisplay(
   speedLabel: string | null;
   ultracode: boolean;
 } {
-  const translate = input.translateLabel ?? ((label: string) => label);
+  const translate = input.translateEffortLabel ?? ((label: string) => label);
   let fastModeFallbackLabel: string | null = null;
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
@@ -140,7 +140,7 @@ export function buildTraitsTriggerDisplay(
     if (descriptor.id === "ultracode" && descriptor.type === "boolean") {
       if (descriptor.currentValue === true) {
         ultracodeLabelIndex = labels.length;
-        labels.push(translate(descriptor.label));
+        labels.push(descriptor.label);
       }
       continue;
     }
@@ -167,35 +167,36 @@ export function buildTraitsTriggerDisplay(
     }
     // A select with a single choice (such as Codex's "Standard" access program) tells the user nothing.
     if (descriptor.type === "select" && descriptor.options.length < 2) continue;
-    const label =
-      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
-        ? "Ultrathink"
-        : descriptor.type === "boolean"
-          ? descriptor.currentValue === true
-            ? resolve(msg("{label} On", { label: descriptor.label }))
-            : resolve(msg("{label} Off", { label: descriptor.label }))
-          : (getProviderOptionCurrentLabel(
-              descriptor,
-              input.modelSelection,
-              input.reportedModelSelection,
-            ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
+    const ultrathink =
+      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId;
+    const label = ultrathink
+      ? "Ultrathink"
+      : descriptor.type === "boolean"
+        ? descriptor.currentValue === true
+          ? resolve(msg("{label} On", { label: descriptor.label }))
+          : resolve(msg("{label} Off", { label: descriptor.label }))
+        : (getProviderOptionCurrentLabel(
+            descriptor,
+            input.modelSelection,
+            input.reportedModelSelection,
+          ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
     if (typeof label === "string" && label.length > 0) {
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;
       }
-      labels.push(translate(label));
+      labels.push(ultrathink || isReasoningControl(descriptor) ? translate(label) : label);
     }
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
   if (labels.length === 0 && fastModeFallbackLabel !== null) {
-    return { label: translate(fastModeFallbackLabel), speedLabel, ultracode };
+    return { label: fastModeFallbackLabel, speedLabel, ultracode };
   }
   if (speedLabel) {
     if (reasoningLabelIndex >= 0) {
-      labels[reasoningLabelIndex] = `${labels[reasoningLabelIndex]} ${translate(speedLabel)}`;
+      labels.splice(reasoningLabelIndex + 1, 0, speedLabel);
     } else {
-      labels.push(translate(speedLabel));
+      labels.push(speedLabel);
     }
   }
   return { label: labels.join(" · "), speedLabel, ultracode };

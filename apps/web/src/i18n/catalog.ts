@@ -7026,9 +7026,6 @@ export const zhCN: Record<string, string> = {
   "Show {name} in {fileManager}": "在 {fileManager} 中显示 {name}",
   "Couldn’t show the file in {fileManager}": "无法在 {fileManager} 中显示此文件",
   "Session Mode": "会话模式",
-  "Bypass Permissions": "跳过权限确认",
   "Service tier": "服务档位",
   Max: "最高",
-  Ultrathink: "深度思考",
-  Ultracode: "深度编码",
 };
