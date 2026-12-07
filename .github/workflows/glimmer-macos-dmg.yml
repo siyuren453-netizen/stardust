@@ -12,6 +12,14 @@ on:
         required: false
         default: ""
         type: string
+      runner:
+        description: GitHub-hosted macOS runner label
+        required: false
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -19,7 +27,7 @@ permissions:
 jobs:
   build-macos-dmg:
     name: Build unsigned macOS arm64 DMG
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     env:
       COPYFILE_DISABLE: "1"
