@@ -689,6 +689,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "@opencode-ai/sdk": "^1.3.15",
           "@pierre/diffs": "1.3.0",
           "node-pty": "1.1.0",
+          "transcribe-cpp": "0.4.1",
+          koffi: "3.3.6",
         },
         desktopDependencies: {
           "@napi-rs/keyring": "1.3.0",
@@ -2297,7 +2299,7 @@ it.effect(
 );
 
 it.effect(
-  "slims Windows server.asar while preserving offline speech, Office preview, and Windows runtime binaries",
+  "slims Windows server.asar while excluding offline speech and preserving Office preview and Windows runtime binaries",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -2331,25 +2333,23 @@ it.effect(
         ["node_modules/zod/src/v4/index.ts", "ts source"],
         ["node_modules/undici/docs/api.md", "docs"],
         ["node_modules/undici/types/index.d.ts", "types"],
-        ["node_modules/koffi/lib/native/base/base.cc", "cpp"],
-        ["node_modules/koffi/vendor/node-addon-api/napi.h", "header"],
-        ["node_modules/koffi/src/koffi/src/ffi.cc", "cpp"],
+        ["node_modules/transcribe-cpp/dist/index.js", "module.exports = {};"],
+        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll", "MZ vulkan"],
+        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll", "MZ transcribe"],
+        ["node_modules/koffi/index.js", "module.exports = require('./src/koffi/index.js');"],
+        ["node_modules/koffi/src/koffi/index.js", "module.exports = {};"],
+        ["node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node", "MZ koffi"],
         ["node_modules/node-addon-api/napi.h", "header"],
         // Must be preserved
         ["apps/server/dist/bin.mjs", "console.log('ok');"],
         ["apps/server/dist/client/assets/office_bg.wasm", "\0asm"],
         ["apps/server/dist/client/assets/NotoSansSC-Regular.otf", "OTTO"],
         ["apps/server/dist/client/third-party-licenses.json", "[]"],
-        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll", "MZ vulkan"],
-        ["node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll", "MZ transcribe"],
         ["node_modules/node-pty/prebuilds/win32-x64/conpty.node", "MZ conpty"],
         ["node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll", "MZ conpty-dll"],
         ["node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe", "MZ openconsole"],
         ["node_modules/playwright-core/lib/coreBundle.js", "module.exports = {};"],
         ["node_modules/@cursor/sdk/dist/cjs/index.js", "module.exports = {};"],
-        ["node_modules/koffi/index.js", "module.exports = require('./src/koffi/index.js');"],
-        ["node_modules/koffi/src/koffi/index.js", "module.exports = {};"],
-        ["node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node", "MZ koffi"],
         ["node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node", "MZ ffi64"],
       ];
 
@@ -2390,9 +2390,12 @@ it.effect(
         "/node_modules/zod/src/v4/index.ts",
         "/node_modules/undici/docs/api.md",
         "/node_modules/undici/types/index.d.ts",
-        "/node_modules/koffi/lib/native/base/base.cc",
-        "/node_modules/koffi/vendor/node-addon-api/napi.h",
-        "/node_modules/koffi/src/koffi/src/ffi.cc",
+        "/node_modules/transcribe-cpp/dist/index.js",
+        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll",
+        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+        "/node_modules/koffi/index.js",
+        "/node_modules/koffi/src/koffi/index.js",
+        "/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
         "/node_modules/node-addon-api/napi.h",
       ]) {
         assert.isFalse(packed.has(excluded), `expected excluded from server.asar: ${excluded}`);
@@ -2403,28 +2406,30 @@ it.effect(
         "/apps/server/dist/client/assets/office_bg.wasm",
         "/apps/server/dist/client/assets/NotoSansSC-Regular.otf",
         "/apps/server/dist/client/third-party-licenses.json",
-        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll",
-        "/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
         "/node_modules/node-pty/prebuilds/win32-x64/conpty.node",
         "/node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll",
         "/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
         "/node_modules/playwright-core/lib/coreBundle.js",
         "/node_modules/@cursor/sdk/dist/cjs/index.js",
-        "/node_modules/koffi/index.js",
-        "/node_modules/koffi/src/koffi/index.js",
-        "/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
         "/node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node",
       ]) {
         assert.isTrue(packed.has(preserved), `expected preserved in server.asar: ${preserved}`);
       }
 
       const unpackedRoot = `${asarPath}.unpacked`;
-      for (const unpackedBinary of [
+      for (const excludedUnpacked of [
         "node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/ggml-vulkan.dll",
         "node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+        "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
+      ]) {
+        assert.isFalse(
+          yield* fs.exists(path.join(unpackedRoot, excludedUnpacked)),
+          `expected omitted from unpacked binaries: ${excludedUnpacked}`,
+        );
+      }
+      for (const unpackedBinary of [
         "node_modules/node-pty/prebuilds/win32-x64/conpty.node",
         "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
-        "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
         "node_modules/@yuuang/ffi-rs-win32-x64-msvc/ffi-rs.win32-x64-msvc.node",
       ]) {
         assert.isTrue(

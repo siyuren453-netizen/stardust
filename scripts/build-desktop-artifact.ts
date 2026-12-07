@@ -1046,6 +1046,15 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
+  // Offline local speech runtime (transcribe-cpp + koffi) is omitted from desktop bundles.
+  "!**/node_modules/transcribe-cpp",
+  "!**/node_modules/transcribe-cpp/**/*",
+  "!**/node_modules/@transcribe-cpp",
+  "!**/node_modules/@transcribe-cpp/**/*",
+  "!**/node_modules/koffi",
+  "!**/node_modules/koffi/**/*",
+  "!**/node_modules/@koromix/koffi-*",
+  "!**/node_modules/@koromix/koffi-*/**/*",
 ] as const;
 // Windows desktop main uses DPAPI, Windows Hello, and staged passkey binaries beside index.js.
 export const WINDOWS_FILE_EXCLUSIONS = [
@@ -1158,14 +1167,15 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/undici/docs/**",
   "**/node_modules/undici/types",
   "**/node_modules/undici/types/**",
-  "**/node_modules/koffi/lib",
-  "**/node_modules/koffi/lib/**",
-  "**/node_modules/koffi/vendor",
-  "**/node_modules/koffi/vendor/**",
-  "**/node_modules/koffi/doc",
-  "**/node_modules/koffi/doc/**",
-  "**/node_modules/koffi/src/koffi/src",
-  "**/node_modules/koffi/src/koffi/src/**",
+  // Offline local speech runtime (transcribe-cpp + its exclusive koffi dependency) is omitted from desktop bundles.
+  "**/node_modules/transcribe-cpp",
+  "**/node_modules/transcribe-cpp/**",
+  "**/node_modules/@transcribe-cpp",
+  "**/node_modules/@transcribe-cpp/**",
+  "**/node_modules/koffi",
+  "**/node_modules/koffi/**",
+  "**/node_modules/@koromix/koffi-*",
+  "**/node_modules/@koromix/koffi-*/**",
   "**/node_modules/node-addon-api",
   "**/node_modules/node-addon-api/**",
   "**/node_modules/@statsig/js-client/src",
@@ -1584,6 +1594,23 @@ export function resolveFffNativeDependencies(
   );
 }
 
+const DESKTOP_OMITTED_SPEECH_PREFIXES = [
+  "transcribe-cpp",
+  "@transcribe-cpp/",
+  "koffi",
+  "@koromix/",
+] as const;
+
+function omitDesktopOfflineSpeechDependencies(
+  dependencies: Readonly<Record<string, string>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(dependencies).filter(
+      ([name]) => !DESKTOP_OMITTED_SPEECH_PREFIXES.some((prefix) => name.startsWith(prefix)),
+    ),
+  );
+}
+
 // macOS and Linux share one app.asar; stage the union of both bundles' external dependencies.
 export function resolveMergedStageDependencies(input: {
   readonly platform: "mac" | "linux";
@@ -1593,7 +1620,9 @@ export function resolveMergedStageDependencies(input: {
   readonly fffNodeVersion: string;
 }) {
   return {
-    ...selectCliRuntimeExternalDependencies(input.serverDependencies),
+    ...omitDesktopOfflineSpeechDependencies(
+      selectCliRuntimeExternalDependencies(input.serverDependencies),
+    ),
     ...input.desktopDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, input.fffNodeVersion),
   };
@@ -3081,10 +3110,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
       : {
-          asarUnpack: [
-            "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
-            "apps/server/dist/client/assets/heic-to-*.js",
-          ],
+          asarUnpack: ["apps/server/dist/client/assets/heic-to-*.js"],
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
@@ -4065,8 +4091,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         cause,
       }),
   });
-  const resolvedServerRuntimeExternalDependencies = selectCliRuntimeExternalDependencies(
-    resolvedServerDependencies,
+  const resolvedServerRuntimeExternalDependencies = omitDesktopOfflineSpeechDependencies(
+    selectCliRuntimeExternalDependencies(resolvedServerDependencies),
   );
   const resolvedDesktopRuntimeDependencies = yield* Effect.try({
     try: () =>

@@ -82,7 +82,9 @@ const modelDefinitions = vi.hoisted(() => [
     supportsTranslation: true,
   },
 ]);
+const runtimeAvailable = vi.hoisted(() => vi.fn(() => true));
 vi.mock("./native.ts", () => ({
+  isNativeSpeechRuntimeAvailable: runtimeAvailable,
   loadNativeSpeechModel: loadNative,
   listNativeSpeechGpuDevices: vi.fn(async () => [{ id: '["vulkan","gpu-1"]', name: "Test GPU" }]),
 }));
@@ -120,6 +122,8 @@ const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  runtimeAvailable.mockReset();
+  runtimeAvailable.mockReturnValue(true);
   loadNative.mockReset();
   native.finish.mockReset();
   native.backend = "Vulkan0";
@@ -996,3 +1000,15 @@ it.effect("does not restart a stream cancelled while native finalization is pend
     expect(native.reset).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("reports unsupported cleanly when offline speech runtime is not bundled", () => {
+  runtimeAvailable.mockReturnValue(false);
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.status).toEqual({
+      supported: false,
+      reason: "offline speech runtime is not bundled in this build",
+    });
+    expect(listNativeSpeechGpuDevices).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(layer));
+});

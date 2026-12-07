@@ -36,7 +36,11 @@ import {
   SPEECH_MODELS,
   type SpeechModel,
 } from "./model.ts";
-import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
+import {
+  isNativeSpeechRuntimeAvailable,
+  listNativeSpeechGpuDevices,
+  loadNativeSpeechModel,
+} from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
@@ -182,9 +186,11 @@ const make = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
   const libc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
-  const unsupportedReason = isSpeechPlatformSupported(platform, architecture, libc)
-    ? null
-    : `voice transcription is not available on ${platform}-${architecture}`;
+  const unsupportedReason = !isSpeechPlatformSupported(platform, architecture, libc)
+    ? `voice transcription is not available on ${platform}-${architecture}`
+    : isNativeSpeechRuntimeAvailable()
+      ? null
+      : "offline speech runtime is not bundled in this build";
 
   let model: LoadedModel | undefined;
   let loadedModelId: string | undefined;

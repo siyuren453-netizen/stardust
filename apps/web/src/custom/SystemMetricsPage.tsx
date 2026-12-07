@@ -1226,7 +1226,6 @@ export function SystemMetricsPage() {
                         })}
                       </span>
                     </div>
-
                     {snapshot.topProcesses.length === 0 ? (
                       <p className="mt-3 text-xs text-muted-foreground">{t("Processes empty")}</p>
                     ) : (
@@ -1250,8 +1249,6 @@ export function SystemMetricsPage() {
                     )}
                   </section>
                 </div>
-
-                {/* Heavy-load concurrency guard entry preserved */}
                 <div className="border-t border-(--glimmer-line) pt-4 pb-2">
                   <HeavyLoadQueueMetricsCard
                     environmentId={effectiveEnvironmentId}

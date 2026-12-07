@@ -1,8 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - native inference and IPC cleanup need killable Promise boundaries outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { createSpeechAudio } from "./audio.ts";
+
+export function isNativeSpeechRuntimeAvailable(): boolean {
+  try {
+    return Boolean(NodeModule.findPackageJSON("transcribe-cpp", import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
 // Inline the small child entry so the packaged CLI does not need a separate worker artifact.
 const entry = `

@@ -370,7 +370,7 @@ function ModelPickerList({
   if (itemKeys.length <= VIRTUALIZE_THRESHOLD) {
     return (
       <div data-v9-mp-list-wrap data-v9-undocked={docked ? undefined : "true"}>
-        <ComboboxListVirtualized>
+        <ComboboxListVirtualized className="h-auto">
           {itemKeys.map((item, index) => renderItem({ item, index }))}
         </ComboboxListVirtualized>
       </div>
@@ -380,10 +380,11 @@ function ModelPickerList({
   return (
     <div
       data-v9-mp-list-wrap
+      data-v9-virtualized="true"
       data-v9-undocked={docked ? undefined : "true"}
       className="relative min-h-0 overflow-hidden"
     >
-      <ComboboxListVirtualized>
+      <ComboboxListVirtualized className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <LegendList<string>
           ref={scrollRef}
           data={itemKeys}
@@ -397,8 +398,9 @@ function ModelPickerList({
           onLayout={updateScrollFades}
           onScroll={updateScrollFades}
           onReady={updateScrollFades}
+          style={{ height: "100%" }}
           className={cn(
-            "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain",
+            "scrollbar-gutter-stable h-full min-h-0 flex-1 overflow-x-hidden overscroll-y-contain",
             getVirtualizedScrollFadeClassName({
               top: showTopScrollFade,
               bottom: showBottomScrollFade,
@@ -1144,7 +1146,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
       <div
         ref={pickerContentRef}
-        className="relative flex w-full min-w-0 flex-col overflow-hidden"
+        className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden"
         data-model-picker-content="true"
       >
         <Combobox<string, boolean>
@@ -1291,7 +1293,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <div className="flex min-h-0 flex-1 items-stretch gap-2 overflow-hidden">
-                  <div className="min-w-0 flex-1">
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <ModelPickerList
                       listRef={modelListRef}
                       itemKeys={filteredItemKeys}

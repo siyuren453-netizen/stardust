@@ -370,9 +370,8 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         const result = await fetchSubagentStatuses({ environmentId, limit: 200, signal });
         return result.ok ? { ok: true, data: result.data.subagents } : result;
       },
-      (id, result, completedAt) => {
-        setSubagentsByHost((prev) => updatePanoramicHostResults(prev, id, result, completedAt));
-      },
+      (id, result, completedAt) =>
+        setSubagentsByHost((prev) => updatePanoramicHostResults(prev, id, result, completedAt)),
     );
     refreshHostsRef.current = {
       scope: activeHostTargetsKey,
@@ -380,12 +379,11 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
       refresh: async (maxAgeMs, tab, force = false) => {
         const opts = force ? { force: true } : undefined;
         await Promise.all(
-          tab === "swarm"
-            ? ids.map((id) => loadBoards(id, maxAgeMs, opts))
-            : ids.flatMap((id) => [
-                loadBoards(id, maxAgeMs, opts),
-                loadSubagents(id, maxAgeMs, opts),
-              ]),
+          ids.flatMap((id) =>
+            tab === "swarm"
+              ? [loadBoards(id, maxAgeMs, opts)]
+              : [loadBoards(id, maxAgeMs, opts), loadSubagents(id, maxAgeMs, opts)],
+          ),
         );
       },
     };

@@ -355,3 +355,86 @@ it("keeps undocked popups at 416px without a cascading effort column and formats
     vi.mocked(useUsage).mockReset();
   }
 });
+
+it("keeps a single vertically scrollable container for both short and virtualized (>48) model lists", async () => {
+  const envId = EnvironmentId.make("env-local");
+  vi.mocked(useUsage).mockReturnValue({
+    merged: mergeUsage([], USAGE_CONTRACT_VERSION),
+    environments: [],
+    selectedEnvironments: [],
+    isPending: false,
+    isPartial: false,
+    shown: null,
+    refresh: vi.fn(async () => {}),
+  });
+
+  const makeModels = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      makeReasoningModel(`devin-model-${index + 1}`, `Devin Model ${index + 1}`, 3),
+    );
+
+  const countScrollableNodes = (root: HTMLElement): HTMLElement[] =>
+    [root, ...Array.from(root.querySelectorAll<HTMLElement>("*"))].filter((node) => {
+      const overflowY = getComputedStyle(node).overflowY;
+      return (
+        (overflowY === "auto" || overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight + 2
+      );
+    });
+
+  try {
+    for (const [count, expectVirtualized] of [
+      [15, false],
+      [60, true],
+    ] as const) {
+      const models = makeModels(count);
+      const entry = makeInstanceEntry({
+        id: `devin-${count}`,
+        driver: "acpRegistry",
+        displayName: "Devin",
+        models,
+        usedPercent: 10,
+      });
+
+      await using screen = await render(
+        <div data-v9-model-picker-popup="" style={{ width: "416px" }}>
+          <ModelPickerContent
+            environmentId={envId}
+            activeInstanceId={entry.instanceId}
+            model={models[0]!.slug}
+            lockedProvider={null}
+            instanceEntries={[entry]}
+            modelOptionsByInstance={new Map([[entry.instanceId, models]])}
+            terminalOpen={false}
+            docked
+            onInstanceModelChange={() => {}}
+            searchInputRef={createRef<HTMLInputElement>()}
+          />
+        </div>,
+        { router: false },
+      );
+
+      await vi.waitFor(() => {
+        const wrap = screen.container.querySelector<HTMLElement>("[data-v9-mp-list-wrap]")!;
+        expect(wrap).not.toBeNull();
+        expect(wrap.getAttribute("data-v9-virtualized") === "true").toBe(expectVirtualized);
+        const scrollables = countScrollableNodes(wrap);
+        expect(scrollables).toHaveLength(1);
+        const scroller = scrollables[0]!;
+        if (expectVirtualized) {
+          expect(getComputedStyle(wrap).overflowY).toBe("hidden");
+          expect(scroller).not.toBe(wrap);
+        } else {
+          expect(scroller).toBe(wrap);
+        }
+        expect(scroller.clientHeight).toBeGreaterThan(150);
+        expect(scroller.clientHeight).toBeLessThanOrEqual(216);
+        expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight + 100);
+        scroller.scrollTop = 120;
+        expect(scroller.scrollTop).toBeGreaterThan(0);
+      });
+    }
+  } finally {
+    vi.mocked(useUsage).mockReset();
+  }
+});
