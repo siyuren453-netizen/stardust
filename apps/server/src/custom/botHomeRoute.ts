@@ -1,10 +1,18 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
+  MessageId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isBotMascotAvatar, type BotMascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
-import { BOT_ITEM_STATUSES, type BotHomeSnapshot } from "@t3tools/shared/custom/orca-bot-types";
+import {
+  BOT_ITEM_KINDS,
+  BOT_ITEM_STATUSES,
+  BOT_RUN_OUTCOMES,
+  BOT_RUN_TRIGGERS,
+  type BotHomeSnapshot,
+} from "@t3tools/shared/custom/orca-bot-types";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -12,7 +20,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as Home from "./botHomeService.ts";
+import { BOT_RUN_ACTIONS, BOT_RUN_LIMIT, botActionId } from "./botHomeRuns.ts";
 import * as Import from "./botImportService.ts";
 import { boundedString, optionalString } from "./customInput.ts";
 
@@ -38,6 +48,10 @@ const forget = Schema.Union([
 ]);
 const itemFields = {
   details: optionalString(60_000),
+  kind: Schema.optionalKey(Schema.Literals(BOT_ITEM_KINDS)),
+  options: Schema.optionalKey(Schema.Array(boundedString(1_000)).check(Schema.isMaxLength(8))),
+  dueAt: optionalString(100),
+  sourceUrl: optionalString(4_096),
   status: Schema.optionalKey(Schema.Literals(BOT_ITEM_STATUSES)),
   threadId: Schema.optionalKey(threadId),
   assignee: optionalString(128),
@@ -50,6 +64,34 @@ const itemFields = {
 };
 const newItem = Schema.Struct({ ...itemFields, title: boundedString(300) });
 const itemPatch = Schema.Struct({ ...itemFields, title: optionalString(300) });
+const runId = boundedString(256).check(Schema.isPattern(/\S/u));
+const runDate = Schema.String.check(
+  Schema.makeFilter((value) => Number.isFinite(Date.parse(value))),
+);
+const runWrite = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("trigger"),
+    trigger: Schema.Literals(["tidy", "look_around"]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    trigger: Schema.Literals(BOT_RUN_TRIGGERS),
+    title: boundedString(300),
+    id: Schema.optionalKey(runId),
+    startedAt: Schema.optionalKey(runDate),
+    threadId: Schema.optionalKey(threadId),
+    parentThreadId: Schema.optionalKey(threadId),
+    scheduleId: Schema.optionalKey(threadId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("finish"),
+    id: runId,
+    status: Schema.Literals(BOT_RUN_OUTCOMES),
+    finishedAt: Schema.optionalKey(runDate),
+    summary: Schema.optionalKey(Schema.NullOr(boundedString(2_000))),
+    error: Schema.optionalKey(Schema.NullOr(boundedString(1_000))),
+  }),
+]);
 const source = { sourcePath: boundedString(4096) };
 const previewInput = Schema.Struct(source);
 const executeInput = Schema.Struct({
@@ -152,6 +194,104 @@ export const layer = Layer.mergeAll(
     Effect.gen(function* () {
       const homes = yield* Home.BotHomeService;
       return yield* saved(homes.get(botId ?? ""));
+    }),
+  ),
+  readRoute(bot + "/runs", ({ botId }) =>
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const query = new URLSearchParams(request.url.split("?")[1]);
+      const offset = Number(query.get("offset") ?? 0);
+      const limit = Number(query.get("limit") ?? BOT_RUN_LIMIT);
+      if (
+        !Number.isInteger(offset) ||
+        offset < 0 ||
+        offset > BOT_RUN_LIMIT ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > BOT_RUN_LIMIT
+      )
+        return yield* invalid();
+      const homes = yield* Home.BotHomeService;
+      return json({ ok: true, ...(yield* homes.listRuns(botId ?? "", offset, limit)) });
+    }),
+  ),
+  route("POST", bot + "/runs", AuthOrchestrationOperateScope, ({ botId }) =>
+    Effect.gen(function* () {
+      const input = yield* body(runWrite);
+      const homes = yield* Home.BotHomeService;
+      const id = botId ?? "";
+      if (input.action === "start")
+        return json({ ok: true, run: yield* homes.recordRunStart(id, input) }, 201);
+      if (input.action === "finish") {
+        const run = yield* homes.recordRunFinish(id, input.id, input);
+        return run ? json({ ok: true, run }) : yield* fail(404, "missing", "找不到这次运行。");
+      }
+
+      const home = yield* homes.get(id);
+      if (!home.threadId) return yield* invalid();
+      const threads = yield* ThreadManagementService;
+      const unavailable = (cause?: unknown) =>
+        new Home.BotHomeError({
+          code: "conflict",
+          message: "无法启动助手运行。",
+          cause,
+        });
+      const source = yield* threads
+        .getThreadShell(ThreadId.make(home.threadId))
+        .pipe(Effect.mapError(unavailable));
+      if (!source || source.deletedAt || source.archivedAt) return yield* unavailable();
+      const key = botActionId(input.trigger);
+      const thread = ThreadId.make(key);
+      const { title, prompt } = BOT_RUN_ACTIONS[input.trigger];
+      yield* threads
+        .dispatch({
+          type: "thread.create",
+          threadId: thread,
+          commandId: CommandId.make(key + ":create"),
+          projectId: source.projectId,
+          title,
+          titleRenamed: true,
+          assistantConversationOf: source.id,
+          modelSelection: source.modelSelection,
+          runtimeMode: source.runtimeMode,
+          interactionMode: source.interactionMode,
+          branch: source.branch,
+          worktreePath: source.worktreePath,
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(unavailable));
+      const run = yield* homes.recordRunStart(id, {
+        id: key,
+        trigger: input.trigger,
+        title,
+        threadId: thread,
+      });
+      yield* threads
+        .sendToThread({
+          projectId: source.projectId,
+          threadId: thread,
+          commandId: CommandId.make(key),
+          messageId: MessageId.make(key),
+          text: prompt,
+          modelSelection: source.modelSelection,
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.tapError((cause) =>
+            homes
+              .recordRunFinish(id, key, {
+                status: "failed",
+                error: cause.message,
+              })
+              .pipe(Effect.ignore),
+          ),
+          Effect.mapError(unavailable),
+        );
+      return json({ ok: true, run }, 201);
     }),
   ),
   route("PUT", bot, AuthOrchestrationOperateScope, ({ botId }) =>

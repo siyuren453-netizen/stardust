@@ -24,6 +24,24 @@ it("includes the bot home and skill names while capping the injected soul and me
   expect(text.length).toBeLessThan(12_000);
 });
 
+it("guides a Bot to ask for decisions, track progress, and keep long-term memory", () => {
+  const text = buildBotHomeContext({
+    homeDir: "/state/bots/research",
+    soul: "",
+    memory: "",
+    skills: [],
+  });
+  expect(text).toContain('bot_item_upsert with kind="question", status="needs_you", and options');
+  expect(text).toContain("bot_item_comment to record progress");
+  expect(text).toContain("bot_memory_write to keep durable facts");
+  expect(text).toContain("tool_search");
+  const profile = buildAssistantContext(
+    { name: "Assistant", profile: { kind: "assistant", role: "Research", instructions: "" } },
+    [],
+  );
+  expect(profile).not.toContain("bot_item_upsert");
+});
+
 it.effect(
   "sends complete specialists on first prompt, registry changes and session recreation",
   () =>

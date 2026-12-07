@@ -956,7 +956,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
-    Custom.customRoutes,
+    Custom.customRoutes.pipe(HttpRouter.provideRequest(Custom.botGroupRuntimeLayer)),
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

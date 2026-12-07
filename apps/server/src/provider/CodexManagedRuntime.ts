@@ -12,7 +12,10 @@ import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeR
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import { COMMAND_TIMEOUT_MS } from "./CodexManagedTokenProtocol.ts";
-import { appendCodexHomeSqliteArgs, materializeCodexShadowHome } from "./Drivers/CodexHomeLayout.ts";
+import {
+  appendCodexHomeSqliteArgs,
+  materializeCodexShadowHome,
+} from "./Drivers/CodexHomeLayout.ts";
 
 export const CODEX_SHARING_CONFIG_REVISION = "sharing-v2";
 

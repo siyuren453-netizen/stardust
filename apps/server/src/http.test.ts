@@ -160,6 +160,7 @@ describe("browser API CORS", () => {
             "access-control-request-headers": [
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
+              "cache-control",
               "dpop",
               "x-sidecar-background-poll",
               "x-sidecar-token",
@@ -177,6 +178,7 @@ describe("browser API CORS", () => {
       );
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
+      expect(allowedHeaders.has("cache-control")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
       expect(allowedHeaders.has("x-sidecar-background-poll")).toBe(true);
       expect(allowedHeaders.has("x-sidecar-token")).toBe(true);

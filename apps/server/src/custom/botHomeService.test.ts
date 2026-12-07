@@ -28,6 +28,58 @@ function run<A, E>(
   );
 }
 
+it.effect("appends soul and topic edits without dropping prior text", () =>
+  run((homes) =>
+    Effect.gen(function* () {
+      const bot = yield* homes.upsert("writer", { name: "Writer" });
+      yield* homes.writeSoul(bot.id, "Original soul\n");
+      yield* homes.writeTopic(bot.id, "notes", "Original note");
+      yield* homes.writeSoul(bot.id, "First soul addition", "append");
+      yield* homes.writeTopic(bot.id, "notes", "First note addition", "append");
+      yield* homes.writeSoul(bot.id, "Second soul addition", "append");
+      const updated = yield* homes.writeTopic(bot.id, "notes", "Second note addition", "append");
+      expect(updated.soul).toBe("Original soul\nFirst soul addition\nSecond soul addition");
+      expect(updated.memoryTopics).toEqual([
+        { topic: "notes", content: "Original note\nFirst note addition\nSecond note addition" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("sanitizes work item choices and records trusted comment authors", () =>
+  run((homes) =>
+    Effect.gen(function* () {
+      const bot = yield* homes.upsert("writer", { name: "Writer" });
+      const created = yield* homes.createItem(bot.id, {
+        title: "Choose",
+        kind: "question",
+        status: "open",
+        options: [" Yes ", "", "No", "Yes"],
+        sourceUrl: " https://example.test/source ",
+      });
+      const [item] = created.items;
+      expect(item).toMatchObject({
+        kind: "question",
+        options: ["Yes", "No"],
+        sourceUrl: "https://example.test/source",
+      });
+      const updated = yield* homes.patchItem(bot.id, item!.id, {
+        status: "done",
+        comment: { text: "Yes", author: "Reviewer" },
+      });
+      expect(updated.items[0]).toMatchObject({
+        status: "done",
+        comments: [{ text: "Yes", author: "Reviewer" }],
+      });
+      expect(
+        yield* homes
+          .createItem(bot.id, { title: "Broken", sourceUrl: "javascript:alert(1)" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid" });
+    }),
+  ),
+);
+
 it.effect(
   "seeds a template, keeps folders unique, syncs skill copies and persists memory and guides",
   () =>

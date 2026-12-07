@@ -4,6 +4,7 @@ export const browserApiCorsAllowedMethods = ["GET", "POST", "PUT", "DELETE", "OP
 export const browserApiCorsAllowedHeaders = [
   "authorization",
   "b3",
+  "cache-control",
   "traceparent",
   "content-type",
   "dpop",

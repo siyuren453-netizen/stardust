@@ -11,12 +11,20 @@ const PROFILE_PREFIX = "Use this user-configured assistant profile for this requ
 const SPECIALISTS_PREFIX = "Specialists available in this environment: ";
 const SPECIALISTS_INSTRUCTIONS =
   "When the user asks you to hand off work, use delegate_task with the requested specialist's target. Include that specialist's name, role, instructions, references and rules in the task and use their name in its title. Report actual results from the resulting task.";
+const BOT_HOME_INSTRUCTIONS =
+  "Use bot_home_read for your Bot Home summary and bot_items_list to find work items. " +
+  'When a decision needs the user, use bot_item_upsert with kind="question", status="needs_you", and options containing the choices. ' +
+  "Use bot_item_comment to record progress and bot_item_upsert to create or update work. " +
+  "Use bot_memory_write to keep durable facts and bot_skills_list to find your skills. " +
+  "If these tools are deferred, find them with tool_search.";
 
 export function buildBotHomeContext(bot: BotHomeContext): string {
   const memory = loadedBotMemoryLines(bot.memory).lines.join("\n");
   const bounded = (content: string) =>
     content.length <= 8_000 ? content : content.slice(0, 8_000) + "…";
   return (
+    BOT_HOME_INSTRUCTIONS +
+    "\n" +
     "Use this local bot home for this request. Read further notes and skill instructions from its files as needed. " +
     JSON.stringify({
       homeDir: bot.homeDir,

@@ -7,7 +7,12 @@ import {
   MessageId,
   RunId,
   ScheduledTaskUpsertInput,
+  ThreadId,
 } from "@t3tools/contracts";
+import type {
+  BotBackgroundRunRecord,
+  BotHomeSnapshot,
+} from "@t3tools/shared/custom/orca-bot-types";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -16,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Stream from "effect/Stream";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -24,8 +30,101 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { BotHomeService } from "../custom/botHomeService.ts";
+import type { BotRunFinish, BotRunStart } from "../custom/botHomeRuns.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
+
+it.effect("records a scheduled Bot conversation through its terminal run", () =>
+  Effect.gen(function* () {
+    const root = ThreadId.make("bot-root");
+    const child = ThreadId.make("bot-conversation");
+    const started = yield* Ref.make<readonly BotRunStart[]>([]);
+    const finished = yield* Deferred.make<{ id: string; outcome: BotRunFinish }>();
+    const dispatched = yield* Deferred.make<OrchestrationV2Run>();
+    const completedAt = yield* DateTime.now;
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+      ManagedPolicy.layerTest(),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.mock(BotHomeService)({
+        list: () => Effect.succeed([]),
+        byThread: (id) => Effect.succeed(id === root ? ({ id: "bot" } as BotHomeSnapshot) : null),
+        recordRunStart: (_id, input) =>
+          Ref.update(started, (runs) => [...runs, input]).pipe(
+            Effect.as(input as BotBackgroundRunRecord),
+          ),
+        recordRunFinish: (_botId, id, outcome) =>
+          Deferred.succeed(finished, { id, outcome }).pipe(Effect.as(null)),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        streamDomainEvents: Stream.empty,
+        getThreadShell: (id) =>
+          Effect.succeed({
+            id,
+            projectId: "project-bot",
+            deletedAt: null,
+            archivedAt: null,
+            lineage: { relationshipToParent: null },
+            ...(id === child ? { assistantConversationOf: root } : {}),
+          } as never),
+        sendToThread: (input) =>
+          Effect.gen(function* () {
+            const run = {
+              id: RunId.make("run-bot"),
+              threadId: input.threadId,
+              userMessageId: input.messageId,
+              status: "completed",
+              completedAt,
+            } as OrchestrationV2Run;
+            yield* Deferred.succeed(dispatched, run);
+            return {
+              delivery: "started",
+              run,
+            } as ThreadManagementService.ThreadManagementSendResult;
+          }),
+        getProjectThreadRecords: () =>
+          Deferred.await(dispatched).pipe(Effect.map((run) => ({ runs: [run] }) as never)),
+        waitForThread: () =>
+          Deferred.await(dispatched).pipe(
+            Effect.map((run) => ({ threadId: child, timedOut: false, run })),
+          ),
+        getThreadRecords: () =>
+          Effect.succeed({ messages: [{ text: "Checked the queue", streaming: false }] } as never),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeUpsertInput({
+          id: "scheduled-task:bot",
+          title: "Check queue",
+          prompt: "Check queue",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: "project-bot",
+          threadId: child,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      yield* service.runNow({ id: task.id });
+      const { id, outcome } = yield* Deferred.await(finished);
+      expect(yield* Ref.get(started)).toMatchObject([
+        { id, trigger: "schedule", scheduleId: task.id, threadId: child },
+      ]);
+      expect(outcome).toMatchObject({ status: "completed", summary: "Checked the queue" });
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 it.effect("rejects a stale form save after deletion while preserving explicit-id creates", () =>
   Effect.gen(function* () {

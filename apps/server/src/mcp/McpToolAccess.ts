@@ -166,6 +166,22 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
     undefined,
   );
 
+/** The caller's active run can own the action even when its provider differs from the thread's. */
+export const actsAsCallerWithRun = <P, A, E, R, C, R2>(
+  check: (caller: Caller) => Effect.Effect<C, OrchestratorMcpFailure, R2>,
+  handle: (params: P, caller: C) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      requireThreadCaller.pipe(
+        Effect.andThen(refuseReadOnlyClient),
+        Effect.andThen(readCaller()),
+        Effect.flatMap(check),
+        Effect.flatMap((caller) => handle(params, caller)),
+      ),
+    undefined,
+  );
+
 /**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it

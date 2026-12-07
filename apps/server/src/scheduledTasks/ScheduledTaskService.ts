@@ -81,6 +81,13 @@ import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookF
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
+import { BotHomeService } from "../custom/botHomeService.ts";
+import {
+  finishTrackedBotRun,
+  recoverBotRuns,
+  resolveRunBot,
+  watchBotRuns,
+} from "./botRunTracking.ts";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 
@@ -503,6 +510,27 @@ export const layer = Layer.effect(
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const serviceScope = yield* Effect.scope;
+    const botHomes = Option.getOrUndefined(yield* Effect.serviceOption(BotHomeService));
+    const getRunBot = (threadId: ThreadId) =>
+      botHomes === undefined
+        ? Effect.succeed(null)
+        : threadManagement.getThreadShell(threadId).pipe(
+            Effect.flatMap((shell) =>
+              shell
+                ? resolveRunBot(botHomes, threadManagement, shell)
+                : botHomes.byThread(threadId),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not identify Bot for scheduled run", { cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
+    const recordBotRun = <E>(effect: Effect.Effect<unknown, E>) =>
+      effect.pipe(
+        Effect.asVoid,
+        Effect.catch((cause) => Effect.logWarning("Could not record scheduled Bot run", { cause })),
+      );
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
@@ -943,10 +971,16 @@ export const layer = Layer.effect(
       taskId: ScheduledTaskId,
       threadId: ThreadId,
       messageId: MessageId,
+      knownBotId: string | null | undefined,
     ) {
       const shell = yield* threadManagement.getThreadShell(threadId);
       if (shell === null || shell.deletedAt != null) {
-        yield* settleRun(taskId, messageId, "The original thread is no longer available.");
+        const error = "The original thread is no longer available.";
+        if (botHomes && knownBotId)
+          yield* recordBotRun(
+            botHomes.recordRunFinish(knownBotId, messageId, { status: "cancelled", error }),
+          );
+        yield* settleRun(taskId, messageId, error);
         return;
       }
       const thread = { projectId: shell.projectId, threadId };
@@ -978,7 +1012,12 @@ export const layer = Layer.effect(
             return;
         }
       }
+      const botId = knownBotId === undefined ? (yield* getRunBot(threadId))?.id : knownBotId;
       if (run.status === "completed") {
+        if (botHomes && botId)
+          yield* recordBotRun(
+            finishTrackedBotRun(botHomes, threadManagement, botId, messageId, run),
+          );
         yield* settleRun(taskId, messageId, null);
         return;
       }
@@ -989,17 +1028,25 @@ export const layer = Layer.effect(
         turnItemTypes: ["error"],
         turnItemStatuses: ["failed"],
       });
-      yield* settleRun(
-        taskId,
-        messageId,
-        latestRootProviderFailure(run, turnItems)?.message ?? UNSUCCESSFUL_RUN_ERRORS[run.status],
-      );
+      const error =
+        latestRootProviderFailure(run, turnItems)?.message ?? UNSUCCESSFUL_RUN_ERRORS[run.status];
+      if (botHomes && botId) {
+        yield* recordBotRun(
+          botHomes.recordRunFinish(botId, messageId, {
+            status: run.status === "failed" ? "failed" : "cancelled",
+            error,
+            ...(run.completedAt ? { finishedAt: iso(run.completedAt) } : {}),
+          }),
+        );
+      }
+      yield* settleRun(taskId, messageId, error);
     });
 
     const watchRunOutcome = Effect.fn("ScheduledTaskService.watchRunOutcome")(function* (
       taskId: ScheduledTaskId,
       threadId: ThreadId,
       messageId: MessageId,
+      knownBotId?: string | null,
     ) {
       yield* Effect.acquireUseRelease(
         Ref.modify(watchedMessages, (watched) =>
@@ -1007,7 +1054,8 @@ export const layer = Layer.effect(
             ? ([false, watched] as const)
             : ([true, new Set(watched).add(messageId)] as const),
         ),
-        (reserved) => (reserved ? recordRunOutcome(taskId, threadId, messageId) : Effect.void),
+        (reserved) =>
+          reserved ? recordRunOutcome(taskId, threadId, messageId, knownBotId) : Effect.void,
         (reserved) =>
           reserved
             ? Ref.update(watchedMessages, (watched) => {
@@ -1096,6 +1144,16 @@ export const layer = Layer.effect(
             yield* notifyChanged;
             if (row.last_run_webhook_delivery_id !== null) yield* pendingWebhooks.invalidate;
             threadId = recovered.threadId;
+            if (botHomes && threadId === null && recovered.task?.threadId) {
+              const bot = yield* getRunBot(ThreadId.make(recovered.task.threadId));
+              if (bot)
+                yield* recordBotRun(
+                  botHomes.recordRunFinish(bot.id, messageId, {
+                    status: "cancelled",
+                    error: RESTARTED_RUN_ERROR,
+                  }),
+                );
+            }
             if (
               threadId !== null &&
               recovered.task !== null &&
@@ -1234,6 +1292,20 @@ export const layer = Layer.effect(
 
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
+        const boundBot =
+          botHomes && active.threadId ? yield* getRunBot(ThreadId.make(active.threadId)) : null;
+        if (botHomes && boundBot) {
+          yield* recordBotRun(
+            botHomes.recordRunStart(boundBot.id, {
+              id: messageId,
+              trigger: "schedule",
+              title: active.title,
+              startedAt: startedAtIso,
+              threadId: active.threadId,
+              scheduleId: active.id,
+            }),
+          );
+        }
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1334,6 +1406,14 @@ export const layer = Layer.effect(
           threadId === null && result._tag === "Failure"
             ? dispatchErrorMessage(result.cause)
             : null;
+        if (botHomes && boundBot && !runSucceeded) {
+          yield* recordBotRun(
+            botHomes.recordRunFinish(boundBot.id, messageId, {
+              status: "failed",
+              error: lastRunError,
+            }),
+          );
+        }
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1384,8 +1464,8 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
-        if (written && threadId !== null) {
-          yield* watchRunOutcome(active.id, threadId, messageId);
+        if ((written || boundBot) && threadId !== null) {
+          yield* watchRunOutcome(active.id, threadId, messageId, boundBot?.id ?? null);
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -2881,6 +2961,10 @@ export const layer = Layer.effect(
     });
     yield* scheduler.register("scheduled-tasks", runScheduledTasks);
     yield* scheduler.register("webhook-coalescing", dispatchPending());
+    if (botHomes) {
+      yield* watchBotRuns(botHomes, threadManagement).pipe(Effect.forkIn(serviceScope));
+      yield* recoverBotRuns(botHomes, threadManagement);
+    }
 
     return ScheduledTaskService.of({
       list,

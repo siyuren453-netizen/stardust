@@ -435,6 +435,18 @@ const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemT
   "dynamic_tool",
 ]);
 
+export function isCollapsibleIntermediateCommentary(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    trimmed.length > 0 &&
+    [...trimmed].length <= 160 &&
+    !/\r?\n[^\S\r\n]*\r?\n/.test(trimmed) &&
+    !/^[ \t]*(?:#{1,6}\s|[-*+•]\s|\d+[.)]\s|\d+、|>\s)/m.test(trimmed) &&
+    !/```|~~~|\|[^\r\n]*\|/.test(trimmed) &&
+    !/\[[^\]\r\n]*\]\s*(?:\(|\[)|<img\b|(?:https?|file|attachment|sandbox):/i.test(trimmed)
+  );
+}
+
 export function workEntryHiddenByToolCallVisibility(
   entry: WorkLogPresentationEntry,
   visibility: ToolCallVisibility,

@@ -128,8 +128,16 @@ it.live.each(
             assert.equal(runtime.homeLayout.mode, "authOverlay");
             const sessionsLink = path.join(effective.config.homePath, "sessions");
             assert.equal(
-              normalizeLinkTargetForComparison(path, sessionsLink, yield* fs.readLink(sessionsLink)),
-              normalizeLinkTargetForComparison(path, sessionsLink, path.join(sharedHome, "sessions")),
+              normalizeLinkTargetForComparison(
+                path,
+                sessionsLink,
+                yield* fs.readLink(sessionsLink),
+              ),
+              normalizeLinkTargetForComparison(
+                path,
+                sessionsLink,
+                path.join(sharedHome, "sessions"),
+              ),
             );
             assert.equal(
               yield* fs.readFileString(path.join(effective.config.homePath, "config.toml")),

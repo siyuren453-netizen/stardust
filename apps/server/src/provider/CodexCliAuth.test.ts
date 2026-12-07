@@ -93,7 +93,9 @@ describe("makeCodexCliAuth", () => {
               }
               spawned.push({
                 command: command.command,
-                args: command.args.map((arg) => (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg)),
+                args: command.args.map((arg) =>
+                  Redacted.isRedacted(arg) ? Redacted.value(arg) : arg,
+                ),
                 env: command.options.env
                   ? Object.fromEntries(
                       Object.entries(command.options.env).map(([key, value]) => [

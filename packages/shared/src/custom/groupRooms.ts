@@ -1,21 +1,60 @@
+import { maskMarkdownCodeAndQuotes } from "../markdownPlainText.ts";
 import { isBotMascotAvatar } from "./orcaBotMascots.ts";
 import type { BotAvatar } from "./orcaBotTypes.ts";
 import * as DateTime from "effect/DateTime";
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type ProviderOptionSelection,
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+const Delivery = Schema.Struct({
+  id: Schema.String,
+  memberId: Schema.String,
+  round: Schema.Int,
+  kind: Schema.Literals(["turn", "handoff", "question", "answer", "summary"]),
+  visited: Schema.Array(Schema.String),
+  requestId: Schema.optionalKey(Schema.String),
+  sourceMessageId: Schema.optionalKey(Schema.String),
+  threadRef: Schema.optionalKey(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  ),
+  sourceRunId: Schema.optionalKey(Schema.String),
+});
+const PeerRequest = Schema.Struct({
+  id: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  question: Schema.String,
+  status: Schema.Literals(["pending", "answered", "cancelled"]),
+  answer: Schema.optionalKey(Schema.String),
+});
+export const BotGroupRuntime = Schema.Struct({
+  runId: Schema.String,
+  status: Schema.Literals(["running", "completed", "interrupted"]),
+  round: Schema.Int,
+  hops: Schema.Int,
+  active: Schema.Array(Delivery),
+  queue: Schema.Array(Delivery),
+  peerRequests: Schema.Array(PeerRequest),
+});
+export type BotGroupRuntime = typeof BotGroupRuntime.Type;
+export type GroupDelivery = typeof Delivery.Type;
+export type GroupPeerRequest = typeof PeerRequest.Type;
+const isRuntime = Schema.is(BotGroupRuntime);
+
 const Member = Schema.Struct({
   assistantId: ThreadId,
+  environmentId: Schema.optionalKey(EnvironmentId),
+  participantId: Schema.optionalKey(Schema.String),
   threadId: ThreadId,
   name: Schema.String,
   muted: Schema.optionalKey(Schema.Boolean),
 });
 const Reply = Schema.Struct({
+  environmentId: Schema.optionalKey(EnvironmentId),
   memberId: ThreadId,
   threadId: Schema.optionalKey(ThreadId),
   memberName: Schema.optionalKey(Schema.String),
@@ -38,6 +77,7 @@ const Room = Schema.Struct({
   title: Schema.String,
   members: Schema.Array(Member),
   rounds: Schema.Array(Round),
+  runtime: Schema.optionalKey(BotGroupRuntime),
   topicId: Schema.optionalKey(Schema.String),
   createdAt: Schema.optionalKey(Schema.String),
   updatedAt: Schema.optionalKey(Schema.String),
@@ -121,6 +161,10 @@ function mapNativeMembers(raw: unknown): DiscussionRoomMember[] | null {
     if (!assistantId || !threadId || !name) continue;
     members.push({
       assistantId: ThreadId.make(assistantId),
+      ...(typeof item.environmentId === "string"
+        ? { environmentId: EnvironmentId.make(item.environmentId) }
+        : {}),
+      ...(typeof item.participantId === "string" ? { participantId: item.participantId } : {}),
       threadId: ThreadId.make(threadId),
       name,
       ...(typeof item.muted === "boolean" ? { muted: item.muted } : {}),
@@ -129,7 +173,11 @@ function mapNativeMembers(raw: unknown): DiscussionRoomMember[] | null {
   return members;
 }
 
-function mapWebParticipantsToMembers(raw: unknown): {
+function mapWebParticipantsToMembers(
+  raw: unknown,
+  projectKey: unknown,
+  hasRuntime: boolean,
+): {
   readonly members: DiscussionRoomMember[];
   readonly assistantIdByParticipantId: ReadonlyMap<string, ThreadId>;
 } {
@@ -150,7 +198,14 @@ function mapWebParticipantsToMembers(raw: unknown): {
     if (!resolvedAssistantId || !resolvedThreadId || !name) continue;
     const assistantId = ThreadId.make(resolvedAssistantId);
     const threadId = ThreadId.make(resolvedThreadId);
+    const ref = item.assistantRef ?? item.threadRef;
+    const owner =
+      typeof projectKey === "string" ? parseRoomProjectKey(projectKey)?.environmentId : undefined;
+    const linked = isRecord(ref) ? ref.environmentId : undefined;
+    const env = item.environmentId ?? (owner && linked !== owner ? linked : undefined);
     members.push({
+      ...(typeof env === "string" ? { environmentId: EnvironmentId.make(env) } : {}),
+      ...(hasRuntime && participantId && participantId !== assistantId ? { participantId } : {}),
       assistantId,
       threadId,
       name,
@@ -185,6 +240,9 @@ function mapNativeRounds(raw: unknown): DiscussionRoomRound[] | null {
         const text = nonEmptyString(reply.text);
         replies.push({
           memberId: ThreadId.make(memberId),
+          ...(typeof reply.environmentId === "string"
+            ? { environmentId: EnvironmentId.make(reply.environmentId) }
+            : {}),
           ...(threadId ? { threadId: ThreadId.make(threadId) } : {}),
           ...(memberName ? { memberName } : {}),
           messageId: MessageId.make(messageId),
@@ -295,6 +353,11 @@ function mapWebMessagesToRounds(
     const replyText = text.trim().length > 0 ? text : undefined;
     currentRound.replies.push({
       memberId: matchedMemberId,
+      ...(isRecord(raw.threadRef) &&
+      typeof raw.threadRef.environmentId === "string" &&
+      members.find((m) => m.assistantId === matchedMemberId)?.environmentId
+        ? { environmentId: EnvironmentId.make(raw.threadRef.environmentId) }
+        : {}),
       messageId: MessageId.make(id),
       ...(threadRefId ? { threadId: ThreadId.make(threadRefId) } : {}),
       ...(authorName ? { memberName: authorName } : {}),
@@ -324,7 +387,11 @@ export function mapRemoteRecordToDiscussionRoom(
   if (!title) return null;
 
   const nativeMembers = mapNativeMembers(raw.members);
-  const webParticipants = mapWebParticipantsToMembers(raw.participants);
+  const webParticipants = mapWebParticipantsToMembers(
+    raw.participants,
+    raw.projectKey,
+    isRuntime(raw.runtime),
+  );
   const members =
     nativeMembers && nativeMembers.length > 0
       ? nativeMembers
@@ -352,6 +419,7 @@ export function mapRemoteRecordToDiscussionRoom(
   return {
     id,
     title,
+    ...(isRuntime(raw.runtime) ? { runtime: raw.runtime } : {}),
     members,
     rounds,
     ...(topicId ? { topicId } : {}),
@@ -390,11 +458,18 @@ export function serializeDiscussionRoomToRemoteRecord(
     const fields = isRecord(old) ? old : {};
     return {
       ...fields,
-      id: nonEmptyString(fields.id) ?? member.assistantId,
+      id: member.participantId ?? nonEmptyString(fields.id) ?? member.assistantId,
+      ...(member.environmentId ? { environmentId: member.environmentId } : {}),
       name: member.name,
       handle: nonEmptyString(fields.handle) ?? member.name,
-      threadRef: { environmentId, threadId: member.threadId },
-      assistantRef: { environmentId, threadId: member.assistantId },
+      threadRef: {
+        environmentId: member.environmentId ?? environmentId,
+        threadId: member.threadId,
+      },
+      assistantRef: {
+        environmentId: member.environmentId ?? environmentId,
+        threadId: member.assistantId,
+      },
       ...(member.muted !== undefined ? { muted: member.muted } : {}),
     };
   });
@@ -437,7 +512,15 @@ export function serializeDiscussionRoomToRemoteRecord(
       append(reply.messageId, "assistant", {
         participantId: participant?.id ?? reply.memberId,
         ...(reply.memberName ? { authorName: reply.memberName } : {}),
-        ...(reply.threadId ? { threadRef: { environmentId, threadId: reply.threadId } } : {}),
+        ...(reply.threadId
+          ? {
+              threadRef: {
+                environmentId:
+                  reply.environmentId ?? participant?.threadRef.environmentId ?? environmentId,
+                threadId: reply.threadId,
+              },
+            }
+          : {}),
         ...(reply.text !== undefined ? { text: reply.text } : {}),
         ...(reply.error !== undefined ? { error: reply.error, status: "error" } : {}),
       });
@@ -460,6 +543,7 @@ export function serializeDiscussionRoomToRemoteRecord(
   }
   return {
     ...base,
+    ...(room.runtime ? { runtime: room.runtime } : {}),
     participants,
     messages,
     id: room.id,
@@ -624,6 +708,7 @@ export interface GroupRoomMessageAttachment {
 }
 
 export interface GroupRoomParticipant {
+  readonly environmentId?: string | undefined;
   readonly id: string;
   readonly name: string;
   readonly handle: string;
@@ -663,6 +748,7 @@ export interface GroupRoomMessage {
 }
 
 export interface GroupChatRoom {
+  readonly runtime?: BotGroupRuntime | undefined;
   readonly id: string;
   readonly name: string;
   readonly projectKey: string;
@@ -846,7 +932,8 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     !name ||
     ((!providerInstanceId || !model) &&
       !sanitizeRoomThreadRef(record.threadRef) &&
-      !sanitizeRoomThreadRef(record.assistantRef))
+      !sanitizeRoomThreadRef(record.assistantRef) &&
+      !nonEmptyString(record.botId))
   ) {
     return null;
   }
@@ -879,6 +966,7 @@ function sanitizeParticipant(raw: unknown, index: number): GroupRoomParticipant 
     model,
     ...(modelOptions !== undefined ? { modelOptions } : {}),
     rolePrompt,
+    ...(typeof record.environmentId === "string" ? { environmentId: record.environmentId } : {}),
     ...(assistantRef !== undefined ? { assistantRef } : {}),
     ...(assistantThreadId ? { assistantThreadId } : {}),
     ...(botId ? { botId } : {}),
@@ -975,7 +1063,11 @@ function sanitizeMessage(raw: unknown, index: number): GroupRoomMessage | null {
   });
 }
 
-export function normalizeWebGroupRoom(raw: unknown, index = 0): GroupChatRoom | null {
+export function normalizeWebGroupRoom(
+  raw: unknown,
+  index = 0,
+  keepHistory = false,
+): GroupChatRoom | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
@@ -1016,7 +1108,8 @@ export function normalizeWebGroupRoom(raw: unknown, index = 0): GroupChatRoom | 
     if (
       parsedProject !== null &&
       member.threadRef !== undefined &&
-      member.threadRef.environmentId !== parsedProject.environmentId
+      member.threadRef.environmentId !==
+        (member.environmentId ?? member.assistantRef?.environmentId ?? parsedProject.environmentId)
     ) {
       const { threadRef: _stale, lastSeenMessageId: _staleCursor, ...rest } = member;
       participants.push(Object.freeze(rest));
@@ -1035,7 +1128,9 @@ export function normalizeWebGroupRoom(raw: unknown, index = 0): GroupChatRoom | 
     messages.push(message);
   }
   const trimmedMessages =
-    messages.length > MAX_ROOM_MESSAGES ? messages.slice(-MAX_ROOM_MESSAGES) : messages;
+    !keepHistory && messages.length > MAX_ROOM_MESSAGES
+      ? messages.slice(-MAX_ROOM_MESSAGES)
+      : messages;
 
   const createdAt =
     typeof record.createdAt === "string" && record.createdAt.trim().length > 0
@@ -1050,6 +1145,7 @@ export function normalizeWebGroupRoom(raw: unknown, index = 0): GroupChatRoom | 
     id,
     name,
     projectKey,
+    ...(isRuntime(record.runtime) ? { runtime: record.runtime } : {}),
     mode,
     executionMode,
     ...(scoutFirst !== undefined ? { scoutFirst } : {}),
@@ -1065,4 +1161,228 @@ export function serializeWebGroupRoom(room: GroupChatRoom): Record<string, unkno
   const record = { ...room, title: room.name };
   const native = mapRemoteRecordToDiscussionRoom(record);
   return { ...record, members: native?.members ?? [], rounds: native?.rounds ?? [] };
+}
+
+const boundaryBefore = /[\s,，。:：;；!?！？(（[【>]/u;
+const boundaryAfter = /[\s,，.。:：;；!?！？)）\]】、]/u;
+
+type MentionMember = { readonly id: string; readonly name: string; readonly handle: string };
+
+const MAX_GROUP_HANDOFF_DEPTH = 4;
+
+export function groupMentionMatches<T extends MentionMember>(
+  text: string,
+  members: readonly T[],
+): { readonly member: T; readonly index: number }[] {
+  const matches: { member: T; index: number }[] = [];
+  if (!text.includes("@")) return matches;
+  const masked = maskMarkdownCodeAndQuotes(text).replace(/^(?: {4}|\t)[^\r\n]*/gmu, (line) =>
+    " ".repeat(line.length),
+  );
+  for (const match of masked.matchAll(/@/gu)) {
+    const index = match.index;
+    if (index > 0 && !boundaryBefore.test(masked[index - 1]!)) continue;
+    const candidates = members.flatMap((member) =>
+      [member.handle, member.name.trim()].flatMap((alias) => {
+        const token = alias.toLowerCase();
+        const end = index + 1 + token.length;
+        return token &&
+          masked.slice(index + 1, end).toLowerCase() === token &&
+          (end === masked.length || boundaryAfter.test(masked[end]!))
+          ? [{ member, length: token.length }]
+          : [];
+      }),
+    );
+    const longest = Math.max(0, ...candidates.map(({ length }) => length));
+    const matchingMembers = new Set(
+      candidates.filter(({ length }) => length === longest).map(({ member }) => member),
+    );
+    for (const member of matchingMembers) matches.push({ member, index });
+  }
+  return matches;
+}
+
+export function resolveGroupHandoffTargets<
+  T extends MentionMember & { readonly muted?: boolean | undefined },
+>(
+  text: string,
+  members: readonly T[],
+  visited: ReadonlySet<string>,
+  unavailable: ReadonlySet<string>,
+  depth: number,
+): readonly T[] {
+  if (depth >= MAX_GROUP_HANDOFF_DEPTH) return [];
+  const seen = new Set(visited);
+  return groupMentionMatches(text, members).flatMap(({ member }) => {
+    if (seen.has(member.id) || unavailable.has(member.id) || member.muted) return [];
+    seen.add(member.id);
+    return [member];
+  });
+}
+
+export const GROUP_ROOM_ALL_MENTION_TOKENS: readonly string[] = Object.freeze([
+  "all",
+  "everyone",
+  "所有人",
+  "全员",
+]);
+
+/** Send the transcript only when the host has not received this room revision yet. */
+export async function requestBotGroupRuntime(input: {
+  action: string;
+  body?: Readonly<Record<string, unknown>> | undefined;
+  room?: (() => Record<string, unknown>) | undefined;
+  send: (body: Readonly<Record<string, unknown>> | undefined) => Promise<Response>;
+}): Promise<boolean> {
+  let response = await input.send(input.body);
+  if (response.status === 409) {
+    const result = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    if (isRecord(result) && result.errorCode === "room_missing") {
+      if (input.action === "runtime") return true;
+      if (input.action === "dispatch" && input.room)
+        response = await input.send({ ...input.body, room: input.room() });
+    }
+  }
+  if (response.status === 404) return false;
+  if (!response.ok) {
+    const result = await response.json().catch(() => null);
+    throw new Error(
+      isRecord(result) && typeof result.error === "string" ? result.error : String(response.status),
+    );
+  }
+  return true;
+}
+
+export function interruptGroupRuntime(state: BotGroupRuntime): BotGroupRuntime {
+  return {
+    ...state,
+    status: "interrupted",
+    active: [],
+    queue: [],
+    peerRequests: state.peerRequests.filter((r) => r.status !== "pending"),
+  };
+}
+export function buildGroupDeliveryPrompt(
+  room: GroupChatRoom,
+  member: GroupRoomParticipant,
+  job: GroupDelivery,
+) {
+  const history = room.messages
+    .slice(room.messages.findLastIndex((m) => m.topicReset) + 1)
+    .filter((m) => m.status === "done");
+  const req = room.runtime?.peerRequests.find((r) => r.id === job.requestId);
+  const source = history.find((m) => m.id === job.sourceMessageId);
+  const topic = history.findLast((m) => m.role === "user")?.text;
+  return [
+    "Group chat: " + room.name + ". You are @" + member.handle + ". Round " + job.round + ".",
+    member.rolePrompt,
+    room.executionMode === "readonly" ? "Discuss only. Do not modify files or run commands." : "",
+    "Members: " +
+      room.participants
+        .filter((m) => !m.muted)
+        .map((m) => "@" + m.handle)
+        .join(", "),
+    "Address a member with @name to hand off. Use [ASK @name] for a question. When you have nothing to add, reply [PASS]. Reply in the user's language.",
+    "Recent conversation:\n" +
+      history
+        .slice(-20)
+        .map((m) => m.authorName + ": " + m.text.slice(-4000))
+        .join("\n"),
+    job.kind === "summary"
+      ? "Summarize the agreements, open questions, and next steps."
+      : job.kind === "answer"
+        ? req?.question + "\nAnswer: " + req?.answer
+        : (req?.question ?? source?.text ?? topic),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function createGroupDeliveries(newId: () => string) {
+  const delivery = (
+    memberId: string,
+    round: number,
+    kind: GroupDelivery["kind"],
+    visited: readonly string[] = [memberId],
+  ): GroupDelivery => ({ id: newId(), memberId, round, kind, visited });
+  function answerRequest(
+    runtime: BotGroupRuntime,
+    request: GroupPeerRequest,
+    text: string,
+  ): BotGroupRuntime {
+    const queue = runtime.queue.filter(
+      (job) => job.kind !== "question" || job.requestId !== request.id,
+    );
+    const canReturn = runtime.hops < MAX_GROUP_HANDOFF_DEPTH;
+    if (canReturn)
+      queue.unshift({
+        ...delivery(request.from, runtime.round, "answer", [request.to, request.from]),
+        requestId: request.id,
+      });
+    return {
+      ...runtime,
+      queue,
+      hops: runtime.hops + Number(canReturn),
+      peerRequests: runtime.peerRequests.map((r) =>
+        r.id === request.id ? { ...r, status: "answered", answer: text } : r,
+      ),
+    };
+  }
+
+  function enqueueMentions(
+    state: BotGroupRuntime,
+    job: GroupDelivery,
+    members: readonly GroupRoomParticipant[],
+    text: string,
+    failed: ReadonlySet<string>,
+    asked: ReadonlySet<string>,
+  ): BotGroupRuntime {
+    const handoffs: GroupDelivery[] = [];
+    const requests: GroupPeerRequest[] = [];
+    const called = new Set<string>();
+    const prose = maskMarkdownCodeAndQuotes(text);
+    for (const { member: target, index } of groupMentionMatches(text, members)) {
+      if (state.hops + handoffs.length >= MAX_GROUP_HANDOFF_DEPTH) break;
+      if (target.muted || failed.has(target.id) || job.visited.includes(target.id)) continue;
+      const edge = job.memberId + "\n" + target.id;
+      if (asked.has(edge) || called.has(target.id)) continue;
+      const question =
+        /\[ASK\s*$/iu.test(prose.slice(0, index)) ||
+        /[?？]/u.test(prose.slice(index).split(/[\n。！!]/u, 1)[0] ?? "");
+      const request: GroupPeerRequest | undefined = question
+        ? {
+            id: newId(),
+            from: job.memberId,
+            to: target.id,
+            question: text,
+            status: "pending",
+          }
+        : undefined;
+      const handoff: GroupDelivery = {
+        ...delivery(target.id, job.round, question ? "question" : "handoff", [
+          ...job.visited,
+          target.id,
+        ]),
+        sourceMessageId: job.id,
+        ...(request ? { requestId: request.id } : {}),
+      };
+      called.add(target.id);
+      handoffs.push(handoff);
+      if (request) requests.push(request);
+    }
+    if (!handoffs.length) return state;
+    return {
+      ...state,
+      hops: state.hops + handoffs.length,
+      queue: [
+        ...state.queue.filter((j) => j.kind !== "turn" || !called.has(j.memberId)),
+        ...handoffs,
+      ],
+      peerRequests: [...state.peerRequests, ...requests],
+    };
+  }
+  return { delivery, answerRequest, enqueueMentions };
 }

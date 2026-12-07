@@ -104,7 +104,10 @@ it.effect("sessions share a single release tag lookup and clone from the fork", 
     yield* triage.prepare({ client: {} });
     yield* Queue.take(fetches);
 
-    assert.deepEqual(commands.map(([command]) => command), ["ls-remote", "init", "remote", "fetch"]);
+    assert.deepEqual(
+      commands.map(([command]) => command),
+      ["ls-remote", "init", "remote", "fetch"],
+    );
     const repository = "https://github.com/siyuren453-netizen/stardust";
     assert.equal(commands[0]?.[1], repository);
     assert.deepEqual(commands[2], ["remote", "add", "origin", repository]);
@@ -122,7 +125,10 @@ it.effect("reuses a finished clone without fetching", () =>
 
     yield* triage.prepare({ client: {} });
 
-    assert.deepEqual(commands.map(([command]) => command), ["ls-remote", "rev-parse"]);
+    assert.deepEqual(
+      commands.map(([command]) => command),
+      ["ls-remote", "rev-parse"],
+    );
     assert.include(yield* readContext, "The server cloned the source for its own version");
   }).pipe(Effect.provide(TestLayer)),
 );
@@ -157,7 +163,10 @@ it.effect("does not trust a folder without its own .git, even inside a repo at t
 
     yield* triage.prepare({ client: {} });
 
-    assert.notInclude(commands.map(([command]) => command), "rev-parse");
+    assert.notInclude(
+      commands.map(([command]) => command),
+      "rev-parse",
+    );
     assert.include(yield* readContext, "is not a complete checkout");
   }).pipe(Effect.provide(TestLayer)),
 );

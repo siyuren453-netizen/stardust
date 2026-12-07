@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
+  isCollapsibleIntermediateCommentary,
   notificationSummaryLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
@@ -17,6 +18,41 @@ import {
   workEntriesViewedImages,
   workEntryViewedImagePath,
 } from "./presentation.js";
+
+describe("isCollapsibleIntermediateCommentary", () => {
+  it.each([
+    "I’ll check the files.",
+    "  正在检查配置。  ",
+    "Checking the **current** configuration.",
+    "字".repeat(160),
+  ])("accepts a short unstructured paragraph: %s", (text) => {
+    expect(isCollapsibleIntermediateCommentary(text)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "字".repeat(161),
+    "First paragraph.\r\n \r\nSecond paragraph.",
+    "### 验证结果",
+    "Plan\n  - Run the checks",
+    "方案定好了：\n1、先搭网关\n2、再补界面",
+    "要点：\n• 底层网关\n• 桌面界面",
+    "Plan\n* Run the checks",
+    "Plan\n+ Run the checks",
+    "Plan\n1. Run the checks",
+    "Plan\n1) Run the checks",
+    "```ts\nconsole.log(1)\n```",
+    "~~~\ncode\n~~~",
+    "| Check | Result |",
+    "[source](./file.ts)",
+    "[source][reference]",
+    "![screenshot](attachment:result.png)",
+    "<img src='result.png'>",
+    "file:///project/config.json",
+  ])("keeps substantive content visible: %s", (text) => {
+    expect(isCollapsibleIntermediateCommentary(text)).toBe(false);
+  });
+});
 
 function commandItem(
   fields: Partial<Extract<OrchestrationV2TurnItem, { type: "command_execution" }>> = {},

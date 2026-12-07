@@ -7,11 +7,14 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  ProjectId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import type { BotHomeSnapshot, BotImportSource } from "@t3tools/shared/custom/orca-bot-types";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import { expect, it, vi } from "vite-plus/test";
@@ -19,6 +22,10 @@ import { expect, it, vi } from "vite-plus/test";
 import * as Auth from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  ThreadManagementService,
+  type ThreadManagementSendResult,
+} from "../orchestration-v2/ThreadManagementService.ts";
 import * as Routes from "./botHomeRoute.ts";
 import * as Homes from "./botHomeService.ts";
 import * as Imports from "./botImportService.ts";
@@ -39,6 +46,12 @@ async function withApp(use: (app: ReturnType<typeof browser>, temp: string) => P
 }
 
 function browser(stateDir: string) {
+  const dispatch = vi.fn<ThreadManagementService["Service"]["dispatch"]>(() =>
+    Effect.succeed({ sequence: 1, storedEvents: [] }),
+  );
+  const sendToThread = vi.fn<ThreadManagementService["Service"]["sendToThread"]>(() =>
+    Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
+  );
   const auth = Layer.mock(Auth.EnvironmentAuth)({
     authenticateHttpRequest: (request) => {
       const access = request.headers["authorization"];
@@ -80,7 +93,31 @@ function browser(stateDir: string) {
   const app = HttpRouter.toWebHandler(
     Routes.layer.pipe(
       Layer.provide(BodyLimit.layer),
-      HttpRouter.provideRequest(Layer.mergeAll(auth, services, projections, NodeServices.layer)),
+      HttpRouter.provideRequest(
+        Layer.mergeAll(
+          auth,
+          services,
+          projections,
+          NodeServices.layer,
+          Layer.mock(ThreadManagementService)({
+            dispatch,
+            sendToThread,
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === "manual-root"
+                  ? ({
+                      id,
+                      projectId: ProjectId.make("manual-project"),
+                      runtimeMode: "auto-accept-edits",
+                      interactionMode: "default",
+                      branch: null,
+                      worktreePath: null,
+                    } as OrchestrationV2ThreadShell)
+                  : null,
+              ),
+          }),
+        ),
+      ),
     ),
     { disableLogger: true },
   );
@@ -99,8 +136,9 @@ function browser(stateDir: string) {
           ? { body: value instanceof Uint8Array ? Buffer.from(value) : JSON.stringify(value) }
           : {}),
       }),
+      Context.empty(),
     );
-  return { send, dispose: app.dispose };
+  return { send, dispatch, sendToThread, dispose: app.dispose };
 }
 
 it("serves the bot, memory, skill, avatar and item routes with scoped access and bounded bodies", () =>
@@ -192,6 +230,64 @@ it("serves the bot, memory, skill, avatar and item routes with scoped access and
     expect((await send("/bot-a")).status).toBe(200);
     expect((await send("/bot-a", "DELETE")).status).toBe(200);
     expect((await send("/bot-a")).status).toBe(404);
+  }));
+
+it("paginates Bot runs and restricts recording to operators", () =>
+  withApp(async ({ send }) => {
+    await send("/history", "PUT", { name: "Review" });
+    const path = "/history/runs";
+    const start = { action: "start", trigger: "manual", title: "First", id: "first" };
+    expect((await send(path, "POST", start, "read")).status).toBe(403);
+    expect((await send(path, "POST", start)).status).toBe(201);
+    expect((await send(path, "POST", { ...start, id: "second", title: "Second" })).status).toBe(
+      201,
+    );
+    expect(await (await send(path + "?limit=1", "GET", undefined, "read")).json()).toMatchObject({
+      runs: [{ id: "second", status: "running" }],
+      nextOffset: 1,
+    });
+    await send(path, "POST", {
+      action: "finish",
+      id: "first",
+      status: "completed",
+      summary: "Ready",
+    });
+    expect(await (await send(path + "?offset=1&limit=1")).json()).toMatchObject({
+      runs: [{ id: "first", status: "completed", summary: "Ready" }],
+      nextOffset: null,
+    });
+    expect((await send(path + "?limit=101")).status).toBe(400);
+  }));
+
+it("starts a separate Bot conversation for each explicit memory action", () =>
+  withApp(async ({ send, dispatch, sendToThread }) => {
+    await send("/work", "PUT", { name: "Reviewer", threadId: "manual-root" });
+    const start = async (trigger: string) => {
+      const response = await send("/work/runs", "POST", { action: "trigger", trigger });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { run: { id: string; threadId: string } }).run;
+    };
+    const tidy = await start("tidy");
+    const survey = await start("look_around");
+    expect(tidy.threadId).not.toBe(survey.threadId);
+    expect(dispatch).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ threadId: tidy.threadId, assistantConversationOf: "manual-root" }),
+    );
+    expect(sendToThread).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        threadId: survey.threadId,
+        messageId: survey.id,
+        text: expect.stringContaining("Look around"),
+      }),
+    );
+    expect(await (await send("/work/runs")).json()).toMatchObject({
+      runs: [
+        { id: survey.id, trigger: "look_around", status: "running" },
+        { id: tidy.id, trigger: "tidy", status: "running" },
+      ],
+    });
   }));
 
 it("discovers local bot formats and imports only selected content after filtering credentials", () =>

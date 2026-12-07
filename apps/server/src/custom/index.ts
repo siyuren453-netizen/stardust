@@ -1,3 +1,5 @@
+import * as RuntimeRoute from "./botGroupRuntimeRoute.ts";
+import * as Runtime from "./botGroupRuntimeService.ts";
 import * as Events from "./customEventsRoute.ts";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
@@ -53,7 +55,8 @@ export const customRoutes = Layer.mergeAll(
   BotHomeRoute.layer.pipe(HttpRouter.provideRequest(ProjectionStore.layer)),
   BuildProgressRoute.layer,
   FileTransferRoute.layerFileTransferRoute,
-  GroupRoomsRoute.layer,
+  GroupRoomsRoute.layer.pipe(HttpRouter.provideRequest(Runtime.clientEditsLayer)),
+  RuntimeRoute.layer,
   HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
   PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
   PersonalSyncRoute.layerPersonalSyncRoute,
@@ -71,6 +74,7 @@ export const customServicesLayer = Layer.mergeAll(
   SystemMetricsService.layer,
   BotImportService.layer.pipe(Layer.provideMerge(BotHomeService.layer)),
 ).pipe(Layer.provideMerge(BarkPushService.layer));
+export const botGroupRuntimeLayer = Runtime.layer.pipe(Layer.provide(Runtime.driverLayer));
 export const dispatchLayer = PeerThreadDispatchService.layer;
 export const botHomeLayer = BotHomeService.layer;
 export const retentionLayer = RetentionMaintenance.layer;

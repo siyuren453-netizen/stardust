@@ -25,6 +25,7 @@ import {
 } from "@t3tools/shared/custom/orca-bot-templates";
 import type {
   BotAvatar,
+  BotBackgroundRunRecord,
   BotHomeChange,
   BotHomeContext,
   BotHomeMeta,
@@ -33,6 +34,7 @@ import type {
   BotItem,
   BotItemStatus,
   BotMemoryTopic,
+  BotRunPage,
   BotScheduleDraft,
   BotSkillEntry,
 } from "@t3tools/shared/custom/orca-bot-types";
@@ -61,6 +63,16 @@ import {
   validBotSegment,
   writeBotFile,
 } from "./botHomeFiles.ts";
+import {
+  BOT_RUN_LIMIT,
+  botRunPage,
+  finishBotRun,
+  readBotRuns,
+  startBotRun,
+  writeBotRuns,
+  type BotRunFinish,
+  type BotRunStart,
+} from "./botHomeRuns.ts";
 
 export class BotHomeError extends Schema.TaggedError<BotHomeError>()("BotHomeError", {
   code: Schema.Literals(["invalid", "missing", "conflict", "storage"]),
@@ -95,8 +107,14 @@ export type BotItemPatch = {
   readonly status?: BotItemStatus;
   readonly threadId?: string | null;
   readonly assignee?: string;
-  readonly comment?: { readonly text: string; readonly kind?: "comment" | "decision" };
-};
+  readonly comment?: {
+    readonly text: string;
+    readonly kind?: "comment" | "decision";
+    readonly author?: string;
+  };
+} & Pick<BotItem, "kind" | "options" | "dueAt" | "sourceUrl">;
+
+type BotDocumentWriteMode = "replace" | "append";
 
 type AssistantSeed = { readonly name: string; readonly profile: AssistantProfile };
 
@@ -116,7 +134,11 @@ export class BotHomeService extends Context.Service<
     readonly create: (input: HomeUpdate, seed?: BotHomeSeed) => HomeResult<BotHomeSnapshot>;
     readonly upsert: (id: string, input: HomeUpdate) => HomeResult<BotHomeSnapshot>;
     readonly remove: (id: string) => HomeResult<void>;
-    readonly writeSoul: (id: string, content: string) => HomeResult<BotHomeSnapshot>;
+    readonly writeSoul: (
+      id: string,
+      content: string,
+      mode?: BotDocumentWriteMode,
+    ) => HomeResult<BotHomeSnapshot>;
     readonly writeMemory: (
       id: string,
       input: { readonly content: string } | { readonly fact: string },
@@ -129,6 +151,7 @@ export class BotHomeService extends Context.Service<
       id: string,
       topic: string,
       content: string | null,
+      mode?: BotDocumentWriteMode,
     ) => HomeResult<BotHomeSnapshot>;
     readonly writeSkill: (
       id: string,
@@ -148,6 +171,14 @@ export class BotHomeService extends Context.Service<
     ) => HomeResult<BotHomeSnapshot>;
     readonly removeItem: (id: string, itemId: string) => HomeResult<BotHomeSnapshot>;
     readonly subscribe: Effect.Effect<Stream.Stream<BotHomeChange>, never, Scope.Scope>;
+    readonly listRuns: (id: string, offset?: number, limit?: number) => HomeResult<BotRunPage>;
+    readonly recordRunStart: (id: string, input: BotRunStart) => HomeResult<BotBackgroundRunRecord>;
+    readonly recordRunFinish: (
+      id: string,
+      runId: string,
+      input: BotRunFinish,
+    ) => HomeResult<BotBackgroundRunRecord | null>;
+    readonly clearOldRuns: (id: string, before: string) => HomeResult<number>;
   }
 >()("t3/custom/botHomeService") {}
 
@@ -300,7 +331,10 @@ async function summary({ home, meta }: HomeRecord) {
     in_progress: 0,
     waiting: 0,
     planned: 0,
+    open: 0,
     closed: 0,
+    done: 0,
+    dismissed: 0,
   };
   for (const { status } of items) itemCounts[status]++;
   return {
@@ -423,15 +457,37 @@ function itemFields(
     if (!text) throw invalid("请填写回复内容。");
     comments.push({
       id: NodeCrypto.randomUUID(),
-      author: "owner",
+      author: patch.comment.author?.trim() || "owner",
       kind: patch.comment.kind ?? "comment",
       text,
       createdAt: now,
     });
   }
+  const kind = patch.kind ?? previous?.kind;
+  const options =
+    patch.options === undefined
+      ? previous?.options
+      : [...new Set(patch.options.map((option) => option.trim()).filter(Boolean))].slice(0, 8);
+  const dueAt = patch.dueAt?.trim() ?? previous?.dueAt;
+  if (dueAt && !Number.isFinite(Date.parse(dueAt))) throw invalid("截止时间无效。");
+  const sourceUrl = patch.sourceUrl?.trim() ?? previous?.sourceUrl;
+  if (sourceUrl) {
+    let url: URL;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      throw invalid("来源链接无效。");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      throw invalid("来源链接仅支持 HTTP 或 HTTPS。");
+  }
   return {
     id: previous?.id ?? NodeCrypto.randomUUID(),
     title,
+    ...(kind === undefined ? {} : { kind }),
+    ...(options?.length ? { options } : {}),
+    ...(dueAt ? { dueAt } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
     details: patch.details ?? previous?.details ?? "",
     threadId: patch.threadId === undefined ? (previous?.threadId ?? null) : patch.threadId,
     status: patch.status ?? previous?.status ?? "planned",
@@ -440,6 +496,15 @@ function itemFields(
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
   };
+}
+
+async function appendDocument(home: string, edit: FileEdit, mode: BotDocumentWriteMode) {
+  if (mode !== "append" || typeof edit.content !== "string") return edit;
+  const path = await ownPath(home, ...edit.parts);
+  const existing = await readBotText(path);
+  if (existing === null && (await fileInfo(path))) throw invalid("无法追加到现有文档。");
+  if (!existing || !edit.content) return { ...edit, content: existing || edit.content };
+  return { ...edit, content: existing + (existing.endsWith("\n") ? "" : "\n") + edit.content };
 }
 
 const make = Effect.gen(function* () {
@@ -681,8 +746,10 @@ const make = Effect.gen(function* () {
         await NodeFSP.rm(removed, { recursive: true, force: true });
       }),
     ),
-    writeSoul: Effect.fn("BotHomeService.writeSoul")((id, content) =>
-      edit(id, "soul", () => [file("SOUL.md", content)]),
+    writeSoul: Effect.fn("BotHomeService.writeSoul")((id, content, mode = "replace") =>
+      edit(id, "soul", async ({ home }) => [
+        await appendDocument(home, file("SOUL.md", content), mode),
+      ]),
     ),
     writeMemory: Effect.fn("BotHomeService.writeMemory")((id, input) =>
       edit(id, "memory", async ({ home }, _known, now) => {
@@ -721,8 +788,10 @@ const make = Effect.gen(function* () {
         return old === next ? [] : [file("MEMORY.md", next)];
       }),
     ),
-    writeTopic: Effect.fn("BotHomeService.writeTopic")((id, topic, content) =>
-      edit(id, "memory", () => [topicEdit(topic, content)]),
+    writeTopic: Effect.fn("BotHomeService.writeTopic")((id, topic, content, mode = "replace") =>
+      edit(id, "memory", async ({ home }) => [
+        await appendDocument(home, topicEdit(topic, content), mode),
+      ]),
     ),
     writeSkill: Effect.fn("BotHomeService.writeSkill")((id, name, content) =>
       edit(id, "skills", () => skillEdits(name, content)),
@@ -756,6 +825,58 @@ const make = Effect.gen(function* () {
       }),
     ),
     subscribe: Effect.map(PubSub.subscribe(changes), Stream.fromSubscription),
+    listRuns: Effect.fn("BotHomeService.listRuns")((id, offset = 0, limit = BOT_RUN_LIMIT) =>
+      run(async (root) => {
+        const { home, meta } = find(await records(root), id);
+        return botRunPage(await readBotRuns(home), meta.threadId, offset, limit);
+      }),
+    ),
+    recordRunStart: Effect.fn("BotHomeService.recordRunStart")((id, input) =>
+      run(async (root, now) => {
+        if (!input.title.trim()) throw invalid("请填写运行标题。");
+        const { home } = find(await records(root), id);
+        const existing = await readBotRuns(home);
+        const previous = existing.find((entry) => entry.id === input.id);
+        if (previous) return previous;
+        const entry = startBotRun(id, input, now);
+        const next = [entry, ...existing]
+          .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+          .slice(0, BOT_RUN_LIMIT);
+        await writeBotRuns(home, next);
+        publish(id, "runs");
+        return entry;
+      }),
+    ),
+    recordRunFinish: Effect.fn("BotHomeService.recordRunFinish")((id, runId, input) =>
+      run(async (root, now) => {
+        const { home } = find(await records(root), id);
+        const existing = await readBotRuns(home);
+        const previous = existing.find((entry) => entry.id === runId);
+        if (!previous || previous.status !== "running") return previous ?? null;
+        const entry = finishBotRun(previous, input, now);
+        await writeBotRuns(
+          home,
+          existing.map((record) => (record.id === runId ? entry : record)),
+        );
+        publish(id, "runs");
+        return entry;
+      }),
+    ),
+    clearOldRuns: Effect.fn("BotHomeService.clearOldRuns")((id, before) =>
+      run(async (root) => {
+        const { home } = find(await records(root), id);
+        const existing = await readBotRuns(home);
+        const kept = existing.filter(
+          (entry) =>
+            entry.finishedAt === null || !(Date.parse(entry.finishedAt) < Date.parse(before)),
+        );
+        if (kept.length !== existing.length) {
+          await writeBotRuns(home, kept);
+          publish(id, "runs");
+        }
+        return existing.length - kept.length;
+      }),
+    ),
   });
 });
 
