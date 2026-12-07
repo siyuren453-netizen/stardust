@@ -802,6 +802,7 @@ export function FileTransferHostView({
                     sendToChatLabel={t("Insert into composer")}
                     renameLabel={t("Rename")}
                     downloadLabel={t("Download")}
+                    scrollElementRef={hostScrollRef}
                     onOpenDirectory={navigateHostDirectory}
                     onPreviewFile={setHostPreviewEntry}
                     onSendToComposer={handleSendHostEntryToComposer}

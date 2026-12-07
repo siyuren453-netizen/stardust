@@ -63,7 +63,7 @@ function resolveResponseHttpBaseUrl(
 }
 
 export function createXhrUploadFetchImpl(
-  file: File,
+  file: Blob,
   onProgress?: (progress: FileTransferUploadProgress) => void,
 ): typeof fetch {
   return (input, init) => {

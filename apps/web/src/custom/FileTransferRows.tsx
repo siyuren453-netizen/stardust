@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { SendIcon, PencilIcon, ChevronRightIcon, EyeIcon, DownloadIcon } from "lucide-react";
-import { memo, useRef, useEffect } from "react";
+import { LegendList } from "@legendapp/list/react";
+import { memo, useRef, useEffect, useState } from "react";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { toastManager } from "../components/ui/toast";
@@ -260,6 +261,7 @@ export function HostFsEntriesTable({
   sendToChatLabel,
   renameLabel,
   downloadLabel,
+  scrollElementRef,
   onOpenDirectory,
   onPreviewFile,
   onSendToComposer,
@@ -268,6 +270,7 @@ export function HostFsEntriesTable({
 }: {
   readonly entries: readonly HostFsEntry[];
   readonly environmentId: EnvironmentId | null;
+  readonly scrollElementRef: { readonly current: HTMLDivElement | null };
   readonly nowMs: number;
   readonly locale: "zh-CN" | "en";
   readonly folderLabel: string;
@@ -286,9 +289,23 @@ export function HostFsEntriesTable({
       .activeHostDownloads.filter((download) => (download.environmentId ?? null) === environmentId)
       .map((download) => download.path),
   );
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+
+  function attachTable(node: HTMLDivElement | null) {
+    if (!node) return;
+    let attached = true;
+    // If both mount in the same commit, the pane's ref attaches after the table's.
+    queueMicrotask(() => {
+      if (attached) setScrollElement(scrollElementRef.current);
+    });
+    return () => {
+      attached = false;
+    };
+  }
+
   const cols = formatTableHeaders(locale);
   return (
-    <div className="@container/host-files -mx-2">
+    <div ref={attachTable} className="@container/host-files -mx-2">
       <div className="grid h-7 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
         <span />
         <span>{cols.name}</span>
@@ -297,25 +314,31 @@ export function HostFsEntriesTable({
         <span />
       </div>
       <div className="pt-0.5">
-        {entries.map((entry) => (
-          <HostFsEntryRow
-            key={entry.path}
-            entry={entry}
-            nowMs={nowMs}
-            locale={locale}
-            folderLabel={folderLabel}
-            previewLabel={previewLabel}
-            sendToChatLabel={sendToChatLabel}
-            renameLabel={renameLabel}
-            downloadLabel={downloadLabel}
-            isDownloading={entry.kind === "file" && activeDownloadPaths.has(entry.path)}
-            onOpenDirectory={onOpenDirectory}
-            onPreviewFile={onPreviewFile}
-            onSendToComposer={onSendToComposer}
-            onRenameEntry={onRenameEntry}
-            onDownloadFile={onDownloadFile}
-          />
-        ))}
+        <LegendList<HostFsEntry>
+          data={entries}
+          keyExtractor={(entry) => entry.path}
+          extraData={activeDownloadPaths}
+          scrollElement={scrollElement}
+          estimatedItemSize={34}
+          renderItem={({ item }) => (
+            <HostFsEntryRow
+              entry={item}
+              nowMs={nowMs}
+              locale={locale}
+              folderLabel={folderLabel}
+              previewLabel={previewLabel}
+              sendToChatLabel={sendToChatLabel}
+              renameLabel={renameLabel}
+              downloadLabel={downloadLabel}
+              isDownloading={item.kind === "file" && activeDownloadPaths.has(item.path)}
+              onOpenDirectory={onOpenDirectory}
+              onPreviewFile={onPreviewFile}
+              onSendToComposer={onSendToComposer}
+              onRenameEntry={onRenameEntry}
+              onDownloadFile={onDownloadFile}
+            />
+          )}
+        />
       </div>
     </div>
   );

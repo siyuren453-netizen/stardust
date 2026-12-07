@@ -28,6 +28,7 @@ import {
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { displayThreadTitle } from "../i18n";
 import { useUiText } from "../i18n/useUiText";
 import { cn, newMessageId } from "../lib/utils";
 import { derivePendingApprovals } from "../session-logic";
@@ -122,7 +123,7 @@ function OverviewTaskRow({
       }
       title={
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="line-clamp-1">{thread.title}</span>
+          <span className="line-clamp-1">{displayThreadTitle(thread.title)}</span>
           {project ? <WorkspaceTag>{project}</WorkspaceTag> : null}
         </div>
       }

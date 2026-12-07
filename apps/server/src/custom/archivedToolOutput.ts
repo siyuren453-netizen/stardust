@@ -10,12 +10,19 @@ const MIN_PAYLOAD_BYTES = 32 * 1024;
 const KEEP_BYTES = 8 * 1024;
 const SCAN_BATCH = 256;
 const WRITE_BATCH = 4;
+const UNTRIMMABLE_LIMIT = 16_384;
 const NOTICE = "会话归档后自动精简";
 const noticeEnding = ` 字：${NOTICE}）…\n`;
 const existingNoticePattern = / 字：会话归档(?:超过 \d+ 天)?后自动精简）…\n/;
 const decodeItem = Schema.decodeUnknownOption(OrchestrationV2TurnItemJson);
 const protectedOutputKeys = new Set(["htmlRender", "t3McpApp", "blob"]);
 const binaryContentTypes = new Set(["image", "inputImage", "audio", "resource_link"]);
+type PayloadRevision = {
+  readonly updated_at: string;
+  readonly bytes: number;
+  readonly type: string;
+};
+const untrimmableByStore = new WeakMap<SqlClient.SqlClient, Map<string, PayloadRevision>>();
 
 function trimText(value: string): string {
   if (
@@ -77,12 +84,18 @@ function trimmedPayload(payload: string, type: string): string | undefined {
 export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchivedToolOutput")(
   function* (now: number, reclaim: Effect.Effect<void>, retentionDays = DAYS) {
     const sql = yield* SqlClient.SqlClient;
+    let untrimmable = untrimmableByStore.get(sql);
+    if (untrimmable === undefined) {
+      untrimmable = new Map<string, PayloadRevision>();
+      untrimmableByStore.set(sql, untrimmable);
+    }
+    const revisions = untrimmable;
     const cutoff = DateTime.formatIso(
       DateTime.makeUnsafe(now - Math.max(0, retentionDays) * 86_400_000),
     );
     const threads = yield* sql<{ thread_id: string }>`
       SELECT thread_id FROM orchestration_v2_projection_threads
-      WHERE COALESCE(archived_at, deleted_at) < ${cutoff}
+      WHERE archived_at < ${cutoff} OR (archived_at IS NULL AND deleted_at < ${cutoff})
     `.pipe(NodeSqliteClient.readOnly);
     const terminalTool = sql`item.type IN ('command_execution', 'dynamic_tool')
       AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')`;
@@ -93,8 +106,11 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
         const after = cursor
           ? sql`AND (item.ordinal, item.turn_item_id) > (${cursor.ordinal}, ${cursor.turn_item_id})`
           : sql``;
-        const rows = yield* sql<{ rowid: number; ordinal: number; turn_item_id: string }>`
-          SELECT item.rowid, item.ordinal, item.turn_item_id
+        const rows = yield* sql<
+          PayloadRevision & { rowid: number; ordinal: number; turn_item_id: string }
+        >`
+          SELECT item.rowid, item.ordinal, item.turn_item_id, item.updated_at, item.type,
+            length(CAST(item.payload_json AS BLOB)) AS bytes
           FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = ${threadId} ${after}
             AND ${terminalTool} AND length(CAST(item.payload_json AS BLOB)) > ${MIN_PAYLOAD_BYTES}
@@ -102,15 +118,41 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
         `.pipe(NodeSqliteClient.readOnly);
         if (rows.length === 0) break;
         cursor = rows[rows.length - 1];
-        for (let offset = 0; offset < rows.length; offset += WRITE_BATCH) {
-          const ids = rows.slice(offset, offset + WRITE_BATCH).map((row) => row.rowid);
-          const payloads = yield* sql<{ rowid: number; type: string; payload_json: string }>`
-            SELECT rowid, type, payload_json FROM orchestration_v2_projection_turn_items
+        const candidates = rows.filter((row) => {
+          const previous = revisions.get(row.turn_item_id);
+          return (
+            previous?.updated_at !== row.updated_at ||
+            previous.bytes !== row.bytes ||
+            previous.type !== row.type
+          );
+        });
+        for (let offset = 0; offset < candidates.length; offset += WRITE_BATCH) {
+          const ids = candidates.slice(offset, offset + WRITE_BATCH).map((row) => row.rowid);
+          const payloads = yield* sql<{
+            rowid: number;
+            turn_item_id: string;
+            updated_at: string;
+            type: string;
+            payload_json: string;
+          }>`
+            SELECT rowid, turn_item_id, updated_at, type, payload_json
+            FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId} AND rowid IN ${sql.in(ids)}
           `.pipe(NodeSqliteClient.readOnly);
           const patches = payloads.flatMap((row) => {
             const payload = trimmedPayload(row.payload_json, row.type);
-            return payload === undefined ? [] : [{ row, payload }];
+            if (payload !== undefined) {
+              revisions.delete(row.turn_item_id);
+              return [{ row, payload }];
+            }
+            if (revisions.size < UNTRIMMABLE_LIMIT || revisions.has(row.turn_item_id)) {
+              revisions.set(row.turn_item_id, {
+                updated_at: row.updated_at,
+                bytes: Buffer.byteLength(row.payload_json),
+                type: row.type,
+              });
+            }
+            return [];
           });
           if (patches.length > 0) {
             const updates = yield* sql.withTransaction(
@@ -123,7 +165,8 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
                   AND EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_threads AS thread
                     WHERE thread.thread_id = ${threadId}
-                      AND COALESCE(thread.archived_at, thread.deleted_at) < ${cutoff}
+                      AND (thread.archived_at < ${cutoff}
+                        OR (thread.archived_at IS NULL AND thread.deleted_at < ${cutoff}))
                   )
                 RETURNING rowid
               `,
@@ -134,6 +177,7 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
           yield* Effect.yieldNow;
         }
         if (rows.length < SCAN_BATCH) break;
+        if (candidates.length === 0) yield* Effect.yieldNow;
       }
     }
     if (changed > 0) yield* reclaim;

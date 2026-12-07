@@ -70,7 +70,7 @@ async function withDirectoryLock<T>(dirKey: string, task: () => Promise<T>): Pro
   }
 }
 
-function formatByteLimitLabel(maxBytes: number): string {
+export function formatByteLimitLabel(maxBytes: number): string {
   const gb = maxBytes / (1024 * 1024 * 1024);
   if (gb >= 1 && Number.isInteger(gb)) {
     return `${gb} GB`;
@@ -375,7 +375,7 @@ function closeWriteStreamSafely(writeStream: NodeFS.WriteStream): Promise<void> 
   });
 }
 
-async function promotePartFileWithoutOverwrite(input: {
+export async function promotePartFileWithoutOverwrite(input: {
   readonly dirPath: string;
   readonly partPath: string;
   readonly sanitizedName: string;

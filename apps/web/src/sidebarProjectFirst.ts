@@ -1,5 +1,4 @@
 import { secondaryCollectionRank } from "./workspaceCollections";
-import { uiText } from "./i18n";
 import { useSyncExternalStore } from "react";
 import type { SidebarProjectSnapshot } from "./sidebarProjectGrouping";
 
@@ -11,8 +10,8 @@ export interface PinnedProject {
 
 const SIDEBAR_GROUPING_STORAGE_KEY = "t3code:sidebar-grouping:v2";
 const SIDEBAR_PINNED_STORAGE_KEY = "t3code:sidebar-pinned-projects:v1";
-/** Marks a merged project row: threads from every model, instead of one model's slice. */
-export const PROJECT_FIRST_LABEL = uiText("Project", undefined, "zh-CN");
+/** Internal provider marker for merged project and category rows. */
+export const PROJECT_FIRST_LABEL = "project-first";
 const RECENT_PROJECT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 export function isProjectFirst(project: Pick<SidebarProjectSnapshot, "providerLabel">): boolean {

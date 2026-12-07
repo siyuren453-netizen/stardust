@@ -45,6 +45,7 @@ export {
   previewHostFsTextFile,
 } from "./fileTransferHostFsPreview.ts";
 export {
+  HOST_FS_MAX_UPLOAD_BYTES,
   type HostFsUploadResult,
   type HostFsEntryMutationResult,
   buildNonCollidingFileNameCandidate,
@@ -53,6 +54,10 @@ export {
   renameHostFsEntry,
   uploadToHostFsDirectory,
 } from "./fileTransferHostFsTransfer.ts";
+export {
+  type HostFsUploadProgress,
+  type HostFsUploadCompleteResult,
+} from "./fileTransferHostFsUploadSessions.ts";
 export {
   HOST_FS_BASE_PATH,
   hostFsErrorToResponse,

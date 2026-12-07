@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,6 +50,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const lock = yield* Semaphore.make(1);
     const changes = yield* PubSub.bounded<Snapshot>(16);
+    let cachedSnapshot: Snapshot | undefined;
     const decodeRow = Schema.decodeUnknownEffect(
       Schema.Struct({
         version: Version,
@@ -57,10 +59,29 @@ export const layer = Layer.effect(
       }),
     );
     const read = Effect.fn("GroupRoomsService.read")(
-      function* () {
-        const rows =
-          yield* sql`SELECT version, updated_at AS updatedAt, rooms FROM group_rooms WHERE id = 1`;
-        return yield* decodeRow(rows[0]);
+      function* (refresh: boolean) {
+        const before = cachedSnapshot;
+        const cached = refresh ? undefined : before;
+        // Other instances can write the row. Only transfer its JSON when the revision changes.
+        const [row] = yield* sql<{ version: number; updatedAt: string; rooms: string | null }>`
+          SELECT version, updated_at AS updatedAt,
+            CASE WHEN version = ${cached?.version ?? null} AND updated_at = ${cached?.updatedAt ?? null}
+              THEN NULL ELSE rooms END AS rooms
+          FROM group_rooms WHERE id = 1
+        `.pipe(NodeSqliteClient.readOnly);
+        if (row?.rooms === null && cached !== undefined) return cached;
+        const current = cachedSnapshot;
+        if (
+          !refresh &&
+          current !== undefined &&
+          current.version === row?.version &&
+          current.updatedAt === row.updatedAt
+        )
+          return current;
+        const snapshot = yield* decodeRow(row);
+        // A read started before a write must not replace the newly published snapshot.
+        if (cachedSnapshot === before) cachedSnapshot = snapshot;
+        return snapshot;
       },
       Effect.mapError((cause) => new GroupRoomsStorageError({ cause })),
     );
@@ -75,8 +96,9 @@ export const layer = Layer.effect(
           WHERE id = 1 AND (${input.expectedVersion ?? null} IS NULL OR version = ${input.expectedVersion ?? null})
           RETURNING version
         `.pipe(Effect.mapError((cause) => new GroupRoomsStorageError({ cause })));
-        if (!rows[0]) return yield* new GroupRoomsConflict({ snapshot: yield* read() });
+        if (!rows[0]) return yield* new GroupRoomsConflict({ snapshot: yield* read(true) });
         const next = { ...snapshot, version: rows[0].version };
+        cachedSnapshot = next;
         yield* PubSub.publish(changes, next);
         return next;
       },
@@ -84,10 +106,10 @@ export const layer = Layer.effect(
       lock.withPermit,
     );
     const subscribe = Effect.fn("GroupRoomsService.subscribe")(function* () {
-      const initial = yield* read();
+      const initial = yield* read(false);
       const subscription = yield* PubSub.subscribe(changes);
       return Stream.concat(Stream.make(initial), Stream.fromSubscription(subscription));
     }, lock.withPermit);
-    return GroupRoomsService.of({ read: read(), update, subscribe: subscribe() });
+    return GroupRoomsService.of({ read: read(false), update, subscribe: subscribe() });
   }),
 );

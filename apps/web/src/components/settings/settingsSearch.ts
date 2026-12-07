@@ -1068,6 +1068,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("about check for updates download install upgrade release")],
   },
   {
+    id: "release-notes",
+    title: msg("What's new"),
+    to: "/settings/about",
+    searchTerms: [msg("changelog release notes updates announcement")],
+  },
+  {
     id: "cli-command",
     title: msg("Command-line tool"),
     to: "/settings/about",

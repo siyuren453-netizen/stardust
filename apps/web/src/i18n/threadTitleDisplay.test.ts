@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
 const sourceDirectory = NodePath.join(import.meta.dirname, "..");
-const rawTitleRender = /(?:>|(?<!\$)\{|title=\{)\s*(?:thread|shell)\??\.title\s*\}/;
+const rawTitleRender = /(?:>\s*|^\s*|\btitle=)\{\s*(?:thread|shell)\??\.title\s*\}/;
 
 // The server names new threads "New thread"; rendering the raw title shows that English in every
 // language. Wrap it: `displayThreadTitle(thread.title)` from `~/i18n`.

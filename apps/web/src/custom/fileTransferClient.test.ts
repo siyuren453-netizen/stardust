@@ -1231,4 +1231,285 @@ describe("fileTransferClient pure logic", () => {
       }
     });
   });
+
+  describe("host-fs resumable chunked uploads", () => {
+    const HOST_FS_BASE = "/api/custom/file-transfer/host-fs";
+    const CHUNK_BYTES = 4 * 1024 * 1024;
+    const RESUMABLE_SIZE = 9 * 1024 * 1024;
+
+    const progressBody = (
+      uploadId: string,
+      sizeBytes: number,
+      uploadedBytes: number,
+      chunkSize = CHUNK_BYTES,
+    ) => ({
+      uploadId,
+      chunkSize,
+      sizeBytes,
+      uploadedBytes,
+      expiresAt: "2026-12-31T00:00:00.000Z",
+      complete: uploadedBytes === sizeBytes,
+    });
+
+    const entryBody = (name: string, path: string, size: number) => ({
+      ok: true,
+      entry: { name, path, kind: "file", size, mtimeMs: 1_700_000_000_000, isImage: false },
+    });
+
+    type XhrRequest = {
+      readonly method: string;
+      readonly url: string;
+      readonly headers: Record<string, string>;
+      readonly bodySize: number;
+    };
+
+    const xhrState = {
+      requests: [] as XhrRequest[],
+      responder: (_request: XhrRequest, _xhr: MockXMLHttpRequest) => {},
+    };
+
+    class MockXMLHttpRequest {
+      state = xhrState;
+      status = 0;
+      responseText = "";
+      withCredentials = false;
+      upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      private method = "";
+      private url = "";
+      private reqHeaders: Record<string, string> = {};
+
+      open(method: string, url: string) {
+        this.method = method;
+        this.url = url;
+      }
+      setRequestHeader(name: string, value: string) {
+        this.reqHeaders[name] = value;
+      }
+      getResponseHeader(name: string) {
+        return name.toLowerCase() === "content-type" ? "application/json" : null;
+      }
+      abort() {
+        this.onabort?.();
+      }
+      send(body?: unknown) {
+        const request: XhrRequest = {
+          method: this.method,
+          url: this.url,
+          headers: { ...this.reqHeaders },
+          bodySize: body instanceof Blob ? body.size : 0,
+        };
+        this.state.requests.push(request);
+        this.state.responder(request, this);
+      }
+    }
+
+    function installPrimaryTarget(fetchSpy: typeof fetch) {
+      customApiHarness.overrides = {
+        fetchImpl: fetchSpy,
+        readPrimaryEnvId: () => EnvironmentId.make("env-primary"),
+        readConnection: () => null,
+      };
+      vi.stubGlobal("window", { location: { href: "http://127.0.0.1:3773/" } });
+      xhrState.requests = [];
+      vi.stubGlobal("XMLHttpRequest", MockXMLHttpRequest);
+    }
+
+    function respondChunk(request: XhrRequest, xhr: MockXMLHttpRequest, sizeBytes: number) {
+      const offset = Number(new URL(request.url, "http://127.0.0.1").searchParams.get("offset"));
+      xhr.upload.onprogress?.({
+        lengthComputable: true,
+        loaded: request.bodySize,
+        total: request.bodySize,
+      } as ProgressEvent);
+      xhr.status = 200;
+      xhr.responseText = JSON.stringify(
+        progressBody("upload-1", sizeBytes, offset + request.bodySize),
+      );
+      xhr.onload?.();
+    }
+
+    afterEach(() => {
+      customApiHarness.overrides = null;
+      customApiHarness.calls.length = 0;
+      vi.unstubAllGlobals();
+    });
+
+    it("uploads large files through init, per-offset chunks, and complete", async () => {
+      const file = new File([new Uint8Array(RESUMABLE_SIZE)], "big.bin");
+      const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input), "http://127.0.0.1");
+        if (url.pathname === `${HOST_FS_BASE}/upload/init`) {
+          return Response.json(progressBody("upload-1", file.size, 0), { status: 201 });
+        }
+        if (url.pathname === `${HOST_FS_BASE}/upload/upload-1/complete`) {
+          return Response.json(entryBody("big.bin", "D:\\repo\\big.bin", file.size));
+        }
+        return new Response(null, { status: 404 });
+      });
+      xhrState.responder = (request, xhr) => respondChunk(request, xhr, file.size);
+      installPrimaryTarget(fetchSpy);
+
+      const seenPercents: number[] = [];
+      const handle = uploadHostFsFile(file, {
+        dir: "D:\\repo",
+        onProgress: (progress) => seenPercents.push(progress.percent),
+      });
+      const result = await handle.promise;
+
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.entry.name).toBe("big.bin");
+      }
+      expect(
+        customApiHarness.calls.map((call) => `${call.options?.method ?? "GET"} ${call.path}`),
+      ).toEqual([
+        `POST ${HOST_FS_BASE}/upload/init`,
+        `PUT ${HOST_FS_BASE}/upload/upload-1/chunk?offset=0`,
+        `PUT ${HOST_FS_BASE}/upload/upload-1/chunk?offset=${CHUNK_BYTES}`,
+        `PUT ${HOST_FS_BASE}/upload/upload-1/chunk?offset=${2 * CHUNK_BYTES}`,
+        `POST ${HOST_FS_BASE}/upload/upload-1/complete`,
+      ]);
+      const initBody = JSON.parse(String(customApiHarness.calls[0]?.options?.body));
+      expect(initBody).toEqual({
+        dir: "D:\\repo",
+        name: "big.bin",
+        sizeBytes: file.size,
+        chunkSize: CHUNK_BYTES,
+      });
+      expect(
+        xhrState.requests.map((request) => [
+          request.url.split("offset=")[1],
+          request.headers["x-upload-offset"],
+        ]),
+      ).toEqual([
+        ["0", "0"],
+        [String(CHUNK_BYTES), String(CHUNK_BYTES)],
+        [String(2 * CHUNK_BYTES), String(2 * CHUNK_BYTES)],
+      ]);
+      expect(xhrState.requests.map((request) => request.bodySize)).toEqual([
+        CHUNK_BYTES,
+        CHUNK_BYTES,
+        RESUMABLE_SIZE - 2 * CHUNK_BYTES,
+      ]);
+      expect(seenPercents[seenPercents.length - 1]).toBe(100);
+    });
+
+    it("falls back to the single-shot upload when the server lacks resumable routes", async () => {
+      const file = new File([new Uint8Array(RESUMABLE_SIZE)], "legacy.bin");
+      const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input), "http://127.0.0.1");
+        if (url.pathname === `${HOST_FS_BASE}/upload/init`) {
+          return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+        }
+        return new Response(null, { status: 404 });
+      });
+      xhrState.responder = (_request, xhr) => {
+        xhr.status = 200;
+        xhr.responseText = JSON.stringify(
+          entryBody("legacy.bin", "D:\\repo\\legacy.bin", file.size),
+        );
+        xhr.onload?.();
+      };
+      installPrimaryTarget(fetchSpy);
+
+      const result = await uploadHostFsFile(file, { dir: "D:\\repo" }).promise;
+      expect(result.ok).toBe(true);
+      expect(
+        customApiHarness.calls.map((call) => `${call.options?.method ?? "GET"} ${call.path}`),
+      ).toEqual([
+        `POST ${HOST_FS_BASE}/upload/init`,
+        expect.stringMatching(/^POST \/api\/custom\/file-transfer\/host-fs\/upload\?dir=/),
+      ]);
+      expect(xhrState.requests).toHaveLength(1);
+      expect(new URL(xhrState.requests[0]!.url, "http://127.0.0.1").searchParams.get("name")).toBe(
+        "legacy.bin",
+      );
+    });
+
+    it("re-queries the server offset after a chunk failure and finishes", async () => {
+      const file = new File([new Uint8Array(RESUMABLE_SIZE + 7)], "flaky.bin");
+      let chunksAccepted = 0;
+      const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input), "http://127.0.0.1");
+        if (url.pathname === `${HOST_FS_BASE}/upload/init`) {
+          return Response.json(progressBody("upload-1", file.size, 0), { status: 201 });
+        }
+        if (url.pathname === `${HOST_FS_BASE}/upload/upload-1`) {
+          return Response.json(progressBody("upload-1", file.size, chunksAccepted * CHUNK_BYTES));
+        }
+        if (url.pathname === `${HOST_FS_BASE}/upload/upload-1/complete`) {
+          return Response.json(entryBody("flaky.bin", "D:\\repo\\flaky.bin", file.size));
+        }
+        return new Response(null, { status: 404 });
+      });
+      xhrState.responder = (request, xhr) => {
+        if (xhrState.requests.length === 1) {
+          xhr.onerror?.();
+          return;
+        }
+        chunksAccepted += 1;
+        respondChunk(request, xhr, file.size);
+      };
+      installPrimaryTarget(fetchSpy);
+
+      const result = await uploadHostFsFile(file, { dir: "D:\\repo" }).promise;
+      expect(result.ok).toBe(true);
+      const statusCalls = customApiHarness.calls.filter(
+        (call) =>
+          call.path === `${HOST_FS_BASE}/upload/upload-1` &&
+          (call.options?.method ?? "GET") === "GET",
+      );
+      expect(statusCalls).toHaveLength(1);
+      expect(xhrState.requests[0]?.url).toContain("offset=0");
+      expect(xhrState.requests[1]?.url).toContain("offset=0");
+    });
+
+    it("keeps the session id after a failure so a retry call resumes mid-file", async () => {
+      const file = new File([new Uint8Array(RESUMABLE_SIZE + 3)], "retry.bin");
+      const state = { confirmed: 0 };
+      const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input), "http://127.0.0.1");
+        if (url.pathname === `${HOST_FS_BASE}/upload/init`) {
+          return Response.json(progressBody("upload-1", file.size, 0), { status: 201 });
+        }
+        if (url.pathname === `${HOST_FS_BASE}/upload/upload-1`) {
+          return Response.json(progressBody("upload-1", file.size, state.confirmed));
+        }
+        if (url.pathname === `${HOST_FS_BASE}/upload/upload-1/complete`) {
+          return Response.json(entryBody("retry.bin", "D:\\repo\\retry.bin", file.size));
+        }
+        return new Response(null, { status: 404 });
+      });
+      installPrimaryTarget(fetchSpy);
+
+      xhrState.responder = (request, xhr) => {
+        if (request.url.includes("offset=0")) {
+          xhr.status = 200;
+          xhr.responseText = JSON.stringify(progressBody("upload-1", file.size, CHUNK_BYTES));
+          xhr.onload?.();
+          state.confirmed = CHUNK_BYTES;
+          return;
+        }
+        xhr.onerror?.();
+      };
+      const first = await uploadHostFsFile(file, { dir: "D:\\repo" }).promise;
+      expect(first.ok).toBe(false);
+
+      const callsBeforeRetry = customApiHarness.calls.length;
+      xhrState.requests = [];
+      xhrState.responder = (request, xhr) => respondChunk(request, xhr, file.size);
+      const second = await uploadHostFsFile(file, { dir: "D:\\repo" }).promise;
+      expect(second.ok).toBe(true);
+
+      const initCalls = customApiHarness.calls.filter((call) => call.path.endsWith("/upload/init"));
+      expect(initCalls).toHaveLength(1);
+      const secondRunCalls = customApiHarness.calls.slice(callsBeforeRetry);
+      expect(secondRunCalls[0]?.path).toBe(`${HOST_FS_BASE}/upload/upload-1`);
+      expect(secondRunCalls[0]?.options?.method ?? "GET").toBe("GET");
+      expect(xhrState.requests[0]?.url).toContain(`offset=${CHUNK_BYTES}`);
+    });
+  });
 });

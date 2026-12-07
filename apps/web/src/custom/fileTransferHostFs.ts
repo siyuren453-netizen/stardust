@@ -1,10 +1,8 @@
 import { transferFraction } from "@t3tools/client-runtime/file-transfer/queue";
 import {
   HOST_FS_API_BASE,
-  DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
   parseHostFsBreadcrumb,
   readFileTransferResponse,
-  isAuthFailureStatus,
   parseHostFsRoot,
   parseHostFsEntry,
   readServerErrorMessage,
@@ -19,21 +17,20 @@ import type {
   HostFsBreadcrumb,
   HostFsEntry,
 } from "@t3tools/contracts/file-transfer";
-import {
-  buildHostFsListUrl,
-  buildHostFsDownloadUrl,
-  buildHostFsUploadUrl,
-} from "./fileTransferUrls";
+import { buildHostFsListUrl, buildHostFsDownloadUrl } from "./fileTransferUrls";
 import { notifyAuthRecoveredSubscriptions } from "./fileTransferEvents";
-import { formatFileTransferBytes } from "./fileTransferPresentation";
 import { shouldSkipHostFsSearchEntry } from "./webFileTransferHelpers";
 import {
-  type FileTransferUploadProgress,
   resolveDirectCookieUrl,
-  createXhrUploadFetchImpl,
   requestFileTransferDownloadTicket,
   triggerAnchorDownload,
 } from "./fileTransferTransport";
+
+export {
+  uploadHostFsFile,
+  type HostFsUploadHandle,
+  type HostFsUploadResult,
+} from "./fileTransferHostFsUpload";
 
 export interface HostFsTextPreviewPayload {
   readonly kind: "text";
@@ -104,24 +101,6 @@ export type HostFsListResult =
       readonly status?: number | undefined;
       readonly aborted?: boolean | undefined;
     };
-
-export type HostFsUploadResult =
-  | {
-      readonly ok: true;
-      readonly entry: HostFsEntry;
-      readonly renamedFrom?: string | undefined;
-    }
-  | {
-      readonly ok: false;
-      readonly error: string;
-      readonly status?: number | undefined;
-      readonly aborted?: boolean | undefined;
-    };
-
-export interface HostFsUploadHandle {
-  readonly promise: Promise<HostFsUploadResult>;
-  readonly cancel: () => void;
-}
 
 export interface HostFsDownloadProgress {
   readonly loaded: number;
@@ -462,108 +441,6 @@ export async function renameHostFsEntry(input: {
     }
     return { ok: false, error: fileTransferText("Rename error") };
   }
-}
-
-export function uploadHostFsFile(
-  file: File,
-  options: {
-    readonly dir: string;
-    readonly environmentId?: EnvironmentId | null | undefined;
-    readonly maxFileBytes?: number | undefined;
-    readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
-  },
-): HostFsUploadHandle {
-  const maxFileBytes = options.maxFileBytes ?? DEFAULT_HOST_FS_MAX_UPLOAD_BYTES;
-  if (file.size > maxFileBytes) {
-    return {
-      promise: Promise.resolve({
-        ok: false,
-        status: 413,
-        error: fileTransferText("File too large", {
-          name: file.name,
-          limit: formatFileTransferBytes(maxFileBytes),
-        }),
-      }),
-      cancel: () => {},
-    };
-  }
-
-  const controller = new AbortController();
-  const cancel = () => {
-    controller.abort();
-  };
-
-  const promise = (async (): Promise<HostFsUploadResult> => {
-    try {
-      const pathname = buildHostFsUploadUrl({
-        dir: options.dir,
-        fileName: file.name || "file",
-      });
-      const response = await fetchWebCustomApi(pathname, {
-        method: "POST",
-        environmentId: options.environmentId,
-        headers: {
-          "Content-Type": "application/octet-stream",
-          Accept: "application/json",
-        },
-        body: file,
-        timeoutMs: 0,
-        signal: controller.signal,
-        fetchImpl: createXhrUploadFetchImpl(file, options.onProgress),
-      });
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-
-      if (response.status === 413) {
-        return {
-          ok: false,
-          status: 413,
-          error: readServerErrorMessage(
-            payload,
-            fileTransferText("File too large", {
-              name: file.name,
-              limit: formatFileTransferBytes(maxFileBytes),
-            }),
-          ),
-        };
-      }
-
-      if (isAuthFailureStatus(response.status)) {
-        return {
-          ok: false,
-          status: response.status,
-          error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
-        };
-      }
-
-      const entry = payload ? parseHostFsEntry(payload.entry) : null;
-      if (response.ok && payload?.ok === true && entry) {
-        options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
-        notifyAuthRecoveredSubscriptions(options.environmentId ?? null);
-        const renamedFrom =
-          typeof payload.renamedFrom === "string" && payload.renamedFrom.length > 0
-            ? payload.renamedFrom
-            : undefined;
-        return {
-          ok: true,
-          entry,
-          ...(renamedFrom !== undefined ? { renamedFrom } : {}),
-        };
-      }
-
-      return {
-        ok: false,
-        status: response.status,
-        error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
-      };
-    } catch (error) {
-      if (isAbortLikeError(error, controller.signal)) {
-        return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
-      }
-      return { ok: false, error: fileTransferText("Upload network error") };
-    }
-  })();
-
-  return { promise, cancel };
 }
 
 export function downloadHostFsFile(

@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { cleanAntigravityCache } from "./antigravityCacheRetention.ts";
@@ -129,6 +130,7 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       yield* createThread("old", 8);
       yield* createThread("recent", 6);
+      yield* createThread("recent-deleted", 6, true);
       yield* createThread("current", null);
       yield* createThread("deleted", null, true);
       const big = "begin" + "汉😀".repeat(7000) + "end";
@@ -144,6 +146,13 @@ it.effect(
         },
         { id: "deleted", thread: "deleted", type: "command_execution", output: big },
         { id: "recent", thread: "recent", type: "command_execution", output: big },
+        { id: "recent-deleted", thread: "recent-deleted", type: "command_execution", output: big },
+        {
+          id: "protected",
+          thread: "old",
+          type: "dynamic_tool",
+          output: { htmlRender: big },
+        },
         { id: "current", thread: "current", type: "command_execution", output: big },
         { id: "small", thread: "old", type: "command_execution", output: "short" },
         { id: "chat", thread: "old", type: "assistant_message", output: big },
@@ -216,8 +225,22 @@ it.effect(
           decodeItem(row.payload_json);
         }
       }
-      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 0);
+      const protectedPayload = originals.get("protected")!;
+      {
+        using parse = vi.spyOn(JSON, "parse");
+        assert.equal(yield* trimArchivedToolOutput(now, reclaim), 0);
+        assert.isFalse(parse.mock.calls.some(([payload]) => payload === protectedPayload));
+      }
       assert.deepEqual(yield* rows, after);
+
+      const updatedPayload = protectedPayload.replace('"htmlRender":', '"toolResult":');
+      assert.equal(Buffer.byteLength(updatedPayload), Buffer.byteLength(protectedPayload));
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${updatedPayload}, updated_at = ${daysAgo(39).toISOString()}
+        WHERE turn_item_id = 'protected'`;
+      assert.equal(yield* trimArchivedToolOutput(now, reclaim, 0), 3);
+      const updated = (yield* rows).find((row) => row.turn_item_id === "protected")!;
+      assert.include(updated.payload_json, "会话归档后自动精简");
     }).pipe(Effect.provide(testLayer)),
 );
 

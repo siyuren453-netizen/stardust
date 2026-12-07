@@ -1,31 +1,53 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { lazy, Suspense, type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
-import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
-import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
+const MobileClientsUserProfilePage = lazy(() =>
+  import("./MobileClientsUserProfilePage").then((module) => ({
+    default: module.MobileClientsUserProfilePage,
+  })),
+);
+const T3ChatUserProfilePage = lazy(() =>
+  import("./T3ChatUserProfilePage").then((module) => ({ default: module.T3ChatUserProfilePage })),
+);
+const T3ConnectUserProfilePage = lazy(() =>
+  import("./T3ConnectUserProfilePage").then((module) => ({
+    default: module.T3ConnectUserProfilePage,
+  })),
+);
 
 export const T3_CONNECT_ACCOUNT_PAGES = [
   {
     label: msg("Mobile clients"),
     url: "mobile-clients",
     icon: <SmartphoneIcon className="size-4" />,
-    content: <MobileClientsUserProfilePage />,
+    content: (
+      <Suspense fallback={null}>
+        <MobileClientsUserProfilePage />
+      </Suspense>
+    ),
   },
   {
     label: msg("Remote Connect"),
     url: "t3-connect",
     icon: <ServerIcon className="size-4" />,
-    content: <T3ConnectUserProfilePage />,
+    content: (
+      <Suspense fallback={null}>
+        <T3ConnectUserProfilePage />
+      </Suspense>
+    ),
   },
   {
     label: msg("External Chat"),
     url: "t3-chat",
     icon: <MessageSquareIcon className="size-4" />,
-    content: <T3ChatUserProfilePage />,
+    content: (
+      <Suspense fallback={null}>
+        <T3ChatUserProfilePage />
+      </Suspense>
+    ),
   },
 ] as const;
 

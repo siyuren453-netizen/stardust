@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  prepareAntigravityEditPatch,
+} from "./AntigravityEditLocation.ts";
+
+function antigravityEditPatch(
+  input: Parameters<typeof prepareAntigravityEditPatch>[0] & {
+    readonly readPreEditFile?: ((path: string) => string | undefined) | undefined;
+  },
+) {
+  const place = prepareAntigravityEditPatch(input);
+  return typeof place === "function" ? place(input.readPreEditFile?.(input.path)) : place;
+}
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>

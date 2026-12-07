@@ -383,6 +383,10 @@ function createSseStreamResponse(frames: readonly string[], keepOpen = true) {
       status: 200,
       headers: { "content-type": "text/event-stream" },
     }),
+    push(frame: string) {
+      streamController.enqueue(encoder.encode(frame));
+    },
+    isClosed: () => closed,
     close() {
       if (!closed) {
         closed = true;
@@ -390,6 +394,10 @@ function createSseStreamResponse(frames: readonly string[], keepOpen = true) {
       }
     },
   };
+}
+
+function snapshotFrame(cpu: number) {
+  return `event: snapshot\ndata: ${JSON.stringify(makeRawMetricsResponsePayload(cpu))}\n\n`;
 }
 
 async function flushMicrotasks(rounds = 40): Promise<void> {
@@ -512,9 +520,7 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
       if (!allowAuthorized) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
       }
-      const stream = createSseStreamResponse([
-        `event: system-metrics\ndata: ${JSON.stringify({ topic: "system-metrics", kind: "snapshot", timestamp: 1, payload: makeRawMetricsResponsePayload(61.5) })}\n\n`,
-      ]);
+      const stream = createSseStreamResponse([snapshotFrame(61.5)]);
       openStreams.push(stream);
       return stream.response;
     });
@@ -553,7 +559,7 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
 
     // 1 initial SSE call + 1 DPoP refresh retry inside fetchWebCustomApi -> 2 raw fetches total.
     expect(customApiHarness.calls).toHaveLength(1);
-    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/events?topics=system-metrics");
+    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/system-metrics/events");
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(states).toEqual(["paused"]);
@@ -583,18 +589,16 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
 
   it("halts fallback polling immediately on 403 and resumes when manual refresh succeeds or user resubscribes", async () => {
     installMockDocument("visible");
-    let sseMode: "503" | "live" = "503";
+    let sseMode: 404 | "live" = 404;
     let pollStatus: 403 | 200 = 403;
 
     const fetchSpy = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes("/events")) {
-        if (sseMode === "503") {
-          return new Response(JSON.stringify({ error: "service unavailable" }), { status: 503 });
+        if (sseMode === 404) {
+          return new Response(null, { status: 404 });
         }
-        const stream = createSseStreamResponse([
-          `event: system-metrics\ndata: ${JSON.stringify({ topic: "system-metrics", kind: "snapshot", timestamp: 1, payload: makeRawMetricsResponsePayload(48) })}\n\n`,
-        ]);
+        const stream = createSseStreamResponse([snapshotFrame(48)]);
         openStreams.push(stream);
         return stream.response;
       }
@@ -629,7 +633,6 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
 
     await flushMicrotasks();
 
-    // SSE 503 falls back to polling; first poll gets 403 and immediately stops polling & retry timers.
     expect(states).toEqual(["polling", "paused"]);
     expect(errors).toEqual(["当前连接鉴权已失效，请重新连接后再试。"]);
     const callsAfter403 = fetchSpy.mock.calls.length;
@@ -663,5 +666,80 @@ describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protec
     await flushMicrotasks();
     expect(resubSnapshots).toHaveLength(1);
     expect(resubSnapshots[0]?.snapshot.cpu.usagePercent).toBe(48);
+  });
+
+  it("delivers full snapshots directly and closes the reader when hidden or unsubscribed", async () => {
+    const doc = installMockDocument("hidden");
+    const streams: ReturnType<typeof createSseStreamResponse>[] = [];
+    const fetchSpy = vi.fn<typeof fetch>(async () => {
+      const stream = createSseStreamResponse([": connected\n\n"]);
+      openStreams.push(stream);
+      streams.push(stream);
+      return stream.response;
+    });
+    customApiHarness.overrides = { fetchImpl: fetchSpy };
+    const onSnapshot = vi.fn();
+    const onStateChange = vi.fn();
+    const unsubscribe = subscribeSystemMetrics({ onSnapshot, onStateChange });
+    unsubscribers.push(unsubscribe);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    doc.setVisibilityState("visible");
+    doc.dispatchVisibilityChange();
+    await flushMicrotasks();
+    const frame = snapshotFrame(30);
+    streams[0]?.push(frame.slice(0, 24));
+    streams[0]?.push(frame.slice(24));
+    await vi.advanceTimersByTimeAsync(2_000);
+    streams[0]?.push(snapshotFrame(40));
+    await flushMicrotasks();
+
+    expect(customApiHarness.calls.map(({ path }) => path)).toEqual([
+      "/api/custom/system-metrics/events",
+    ]);
+    expect(onSnapshot.mock.calls.map(([payload]) => payload)).toEqual(
+      [30, 40].map((cpu) => parseSystemMetricsPayload(makeRawMetricsResponsePayload(cpu))),
+    );
+    expect(onStateChange).toHaveBeenLastCalledWith("live");
+
+    doc.setVisibilityState("hidden");
+    doc.dispatchVisibilityChange();
+    expect(onStateChange).toHaveBeenLastCalledWith("hidden");
+    expect(customApiHarness.calls[0]?.options?.signal?.aborted).toBe(true);
+    expect(streams[0]?.isClosed()).toBe(true);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    doc.setVisibilityState("visible");
+    doc.dispatchVisibilityChange();
+    await flushMicrotasks();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    expect(streams[1]?.isClosed()).toBe(true);
+  });
+
+  it("backs off on transient errors and resets after receiving a snapshot", async () => {
+    installMockDocument();
+    const fetchSpy = vi
+      .fn<typeof fetch>(async () => new Response(null, { status: 503 }))
+      .mockImplementationOnce(async () => createSseStreamResponse([], false).response)
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+      .mockImplementationOnce(
+        async () => createSseStreamResponse([snapshotFrame(40)], false).response,
+      );
+    customApiHarness.overrides = { fetchImpl: fetchSpy };
+    const onStateChange = vi.fn();
+    unsubscribers.push(subscribeSystemMetrics({ onSnapshot: vi.fn(), onStateChange }));
+    await flushMicrotasks();
+    expect(onStateChange).toHaveBeenLastCalledWith("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(customApiHarness.calls.every(({ path }) => path.endsWith("/events"))).toBe(true);
   });
 });

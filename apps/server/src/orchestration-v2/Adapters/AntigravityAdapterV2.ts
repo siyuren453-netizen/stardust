@@ -55,6 +55,7 @@ import {
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
+  normalizeAntigravityToolCallForProjection,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
@@ -419,6 +420,10 @@ export function makeAntigravityAcpAdapterFlavor(
     },
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
+    normalizeToolCallForProjection: (toolCall) =>
+      normalizeAntigravityToolCallForProjection(toolCall).pipe(
+        Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      ),
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,

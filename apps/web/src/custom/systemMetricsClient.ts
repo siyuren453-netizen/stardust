@@ -8,7 +8,7 @@ import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
 import { buildWebCustomApiUrl, fetchWebCustomApi } from "./customHttpClient";
-import { consumeCustomEvents } from "./customEventsClient";
+import { parseSseFrames } from "./customEventFrames";
 import { systemMetricsText } from "./i18n/systemMetricsText";
 
 export type SystemCpuTemperatureSource = "cpu_sensor" | "thermal_zone";
@@ -121,7 +121,6 @@ export interface SparklineGeometry {
 
 const SYSTEM_METRICS_API_BASE = "/api/custom/system-metrics";
 const FALLBACK_POLL_INTERVAL_MS = 2_000;
-const SSE_RETRY_FROM_POLLING_MS = 10_000;
 const SSE_INITIAL_RETRY_MS = 1_500;
 const SSE_MAX_RETRY_MS = 20_000;
 
@@ -715,21 +714,10 @@ export function subscribeSystemMetrics(input: {
     };
 
     void runPoll();
-
-    if (!disposed && !authBlocked && retryTimer === null) {
-      const delay = Math.max(SSE_RETRY_FROM_POLLING_MS, retryDelayMs);
-      retryDelayMs = Math.min(SSE_MAX_RETRY_MS, Math.round(retryDelayMs * 1.5));
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        if (!disposed && !authBlocked && !isDocumentHidden()) {
-          void connectSse();
-        }
-      }, delay);
-    }
   };
 
   const connectSse = async () => {
-    if (disposed) return;
+    if (disposed || authBlocked) return;
     if (isDocumentHidden()) {
       clearTimers();
       abortStreams();
@@ -741,54 +729,80 @@ export function subscribeSystemMetrics(input: {
     abortStreams();
     const controller = new AbortController();
     activeController = controller;
-    if (currentState !== "polling") {
+    if (currentState !== "reconnecting") {
       emitState("connecting");
     }
 
-    let detailInFlight = false;
-    const status = await consumeCustomEvents({
-      topic: "system-metrics",
-      environmentId: input.environmentId,
-      signal: controller.signal,
-      onOpen() {
-        retryDelayMs = SSE_INITIAL_RETRY_MS;
-        authBlocked = false;
-        emitState("live");
-      },
-      onReconnect: () => emitState("reconnecting"),
-      onMessage(raw, _kind, multiplexed) {
-        const payload = parseSystemMetricsPayload(raw);
-        if (!payload) return;
-        if (!multiplexed || payload.history.length > 0) {
-          input.onSnapshot(payload);
+    const { signal } = controller;
+    try {
+      const response = await fetchWebCustomApi(`${SYSTEM_METRICS_API_BASE}/events`, {
+        environmentId: input.environmentId,
+        signal,
+        timeoutMs: 0,
+        headers: { Accept: "text/event-stream", "Cache-Control": "no-cache" },
+      });
+      const isEventStream = response.headers.get("content-type")?.includes("text/event-stream");
+      if (signal.aborted || !response.ok || !response.body || !isEventStream) {
+        void response.body?.cancel().catch(() => undefined);
+        if (signal.aborted) return;
+        if (isAuthFailureStatus(response.status)) {
+          stopForAuthFailure(systemMetricsText("Auth error"));
           return;
         }
-        // Multiplexed summaries omit disks, processes and history. Fetch details only while the panel is subscribed.
-        if (detailInFlight) return;
-        detailInFlight = true;
-        void fetchSystemMetrics({
-          environmentId: input.environmentId,
-          signal: controller.signal,
-        }).then((result) => {
-          detailInFlight = false;
-          if (controller.signal.aborted) return;
-          if (result.ok) input.onSnapshot(result.data);
-          else if (isAuthFailureStatus(result.status))
-            stopForAuthFailure(systemMetricsText("Auth error"));
-          else input.onError?.(result.error);
-        });
-      },
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted)
-        input.onError?.(
-          error instanceof Error ? error.message : systemMetricsText("Network error"),
-        );
-      return 0;
-    });
-    if (disposed || controller.signal.aborted) return;
+        if (response.status === 404 || response.status === 405 || response.ok) {
+          activeController = null;
+          startPollingFallback();
+          return;
+        }
+        input.onError?.(systemMetricsText("Load error"));
+      } else {
+        const reader = response.body.getReader();
+        const cancelReader = () => {
+          void reader.cancel().catch(() => undefined);
+        };
+        signal.addEventListener("abort", cancelReader, { once: true });
+        try {
+          emitState("live");
+          const decoder = new TextDecoder();
+          let carry = "";
+          while (!signal.aborted) {
+            const chunk = await reader.read();
+            if (chunk.done || signal.aborted) break;
+            const parsed = parseSseFrames(decoder.decode(chunk.value, { stream: true }), carry);
+            carry = parsed.rest;
+            for (const frame of parsed.events) {
+              if (signal.aborted) break;
+              if (frame.event !== "snapshot") continue;
+              let raw: unknown;
+              try {
+                raw = JSON.parse(frame.data);
+              } catch {
+                continue;
+              }
+              const payload = parseSystemMetricsPayload(raw);
+              if (!payload) continue;
+              retryDelayMs = SSE_INITIAL_RETRY_MS;
+              input.onSnapshot(payload);
+            }
+          }
+        } finally {
+          signal.removeEventListener("abort", cancelReader);
+          cancelReader();
+          reader.releaseLock();
+        }
+      }
+    } catch {
+      if (!signal.aborted) input.onError?.(systemMetricsText("Network error"));
+    }
+    if (signal.aborted) return;
     activeController = null;
-    if (isAuthFailureStatus(status)) stopForAuthFailure(systemMetricsText("Auth error"));
-    else startPollingFallback();
+    emitState("reconnecting");
+    if (disposed || isDocumentHidden()) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void connectSse();
+    }, retryDelayMs);
+    retryDelayMs = Math.min(SSE_MAX_RETRY_MS, retryDelayMs * 2);
   };
 
   const recoverIfAuthBlocked = () => {
@@ -819,9 +833,7 @@ export function subscribeSystemMetrics(input: {
       emitState("hidden");
       return;
     }
-    if (activeController !== null && currentState === "live") {
-      return;
-    }
+    if (currentState !== "hidden") return;
     authBlocked = false;
     retryDelayMs = SSE_INITIAL_RETRY_MS;
     void connectSse();

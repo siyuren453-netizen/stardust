@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -24,8 +25,8 @@ import {
 
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
-  antigravityEditPatch,
   isAntigravitySnippetPatch,
+  prepareAntigravityEditPatch,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
 
@@ -614,14 +615,18 @@ function hasTruncatedText(value: unknown): boolean {
 }
 
 /** The ACP adapter renders a diff's `patch.text` ahead of its bare old/new snippets. */
-function withAntigravityEditPatches(
-  content: ReadonlyArray<unknown>,
-  data: Record<string, unknown>,
-  readPreEditFile: ((path: string) => string | undefined) | undefined,
-) {
+function prepareAntigravityEditContent(data: Record<string, unknown>): ReadonlyArray<{
+  readonly entry: unknown;
+  readonly preview?: { readonly path: string; readonly render: (file?: string) => unknown };
+}> {
+  const content: ReadonlyArray<unknown> = Array.isArray(data.content) ? data.content : [];
+  // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
+  if (!content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")) {
+    return [...content, { type: "diff", patch: { format: "omitted" } }].map((entry) => ({ entry }));
+  }
   return content.map((entry) => {
     if (!Predicate.isObject(entry) || entry.type !== "diff" || typeof entry.path !== "string")
-      return entry;
+      return { entry };
     // Keep the first patch: once the edit runs, the file no longer holds the old text. A later
     // update's shared text budget can cut or drop it, and a cut patch would misplace the hunk.
     if (entry.patch !== undefined) {
@@ -630,36 +635,74 @@ function withAntigravityEditPatches(
         Predicate.isObject(patch) &&
         patch.format !== "omitted" &&
         (typeof patch.text !== "string" || patch.text.startsWith(TOOL_TEXT_TRUNCATED));
-      return cut ? { ...entry, patch: { format: "omitted" } } : entry;
+      return { entry: cut ? { ...entry, patch: { format: "omitted" } } : entry };
     }
     // Bounding keeps only the tail of long text, so a cut snippet cannot be located and a cut
     // old or new text would render the cut as file content.
     if ([data.rawInput, entry.oldText, entry.newText].some(hasTruncatedText))
-      return { ...entry, patch: { format: "omitted" } };
-    const text = antigravityEditPatch({
+      return { entry: { ...entry, patch: { format: "omitted" } } };
+    const place = prepareAntigravityEditPatch({
       path: entry.path,
       rawInput: data.rawInput,
       locations: data.locations,
-      readPreEditFile,
     });
-    // A truncated patch would no longer parse, and bare snippets would render at line 1.
-    if (
-      text === ANTIGRAVITY_EDIT_DIFF_OMITTED ||
-      (text !== undefined && text.length > TOOL_TEXT_LIMIT)
-    )
-      return { ...entry, patch: { format: "omitted" } };
-    if (text === undefined) return entry;
+    if (place === ANTIGRAVITY_EDIT_DIFF_OMITTED)
+      return { entry: { ...entry, patch: { format: "omitted" } } };
+    if (place === undefined) return { entry };
     return {
-      ...entry,
-      patch: isAntigravitySnippetPatch(text) ? { format: "snippet", text } : { text },
+      entry,
+      preview: {
+        path: entry.path,
+        render: (file) => {
+          const text = place(file);
+          // A truncated patch would no longer parse, and bare snippets would render at line 1.
+          if (
+            text === ANTIGRAVITY_EDIT_DIFF_OMITTED ||
+            (text !== undefined && text.length > TOOL_TEXT_LIMIT)
+          )
+            return { ...entry, patch: { format: "omitted" } };
+          if (text === undefined) return entry;
+          return {
+            ...entry,
+            patch: isAntigravitySnippetPatch(text) ? { format: "snippet", text } : { text },
+          };
+        },
+      },
     };
   });
 }
 
-export function normalizeAntigravityToolCall(
+export function normalizeAntigravityToolCall(toolCall: AcpToolCallState): AcpToolCallState {
+  const normalized = normalizeAntigravityToolFields(toolCall);
+  if (normalized.kind === "edit") {
+    normalized.data.content = prepareAntigravityEditContent(normalized.data).map(
+      ({ entry, preview }) => (preview === undefined ? entry : preview.render()),
+    );
+  }
+  return normalizeAntigravitySwarmToolPresentation(normalized);
+}
+
+// ACP streams tool deltas; trace only the file reads.
+export const normalizeAntigravityToolCallForProjection = Effect.fnUntraced(function* (
   toolCall: AcpToolCallState,
-  readPreEditFile = readAntigravityPreEditFile,
-): AcpToolCallState {
+) {
+  if (toolCall.kind !== "edit" || toolCall.status !== "pending") {
+    return normalizeAntigravityToolCall(toolCall);
+  }
+  const normalized = normalizeAntigravityToolFields(toolCall);
+  normalized.data.content = yield* Effect.forEach(
+    prepareAntigravityEditContent(normalized.data),
+    ({ entry, preview }) =>
+      preview === undefined
+        ? Effect.succeed(entry)
+        : readAntigravityPreEditFile(preview.path).pipe(Effect.map(preview.render)),
+  );
+  return normalizeAntigravitySwarmToolPresentation(normalized);
+});
+
+function normalizeAntigravityToolFields(
+  toolCall: AcpToolCallState,
+): AcpToolCallState & { data: Record<string, unknown> } {
   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
   const nativeCommand =
@@ -691,17 +734,6 @@ export function normalizeAntigravityToolCall(
   if (command !== undefined) data.command = command;
   if (cwd !== undefined) data.cwd = cwd;
   if (imagePath !== undefined) data.imagePath = imagePath;
-  if (kind === "edit") {
-    const content = Array.isArray(data.content) ? data.content : [];
-    // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
-    data.content = content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")
-      ? withAntigravityEditPatches(
-          content,
-          data,
-          toolCall.status === "pending" ? readPreEditFile : undefined,
-        )
-      : [...content, { type: "diff", patch: { format: "omitted" } }];
-  }
   if (kind === "execute") {
     data.item = {
       ...(Predicate.isObject(data.item) ? data.item : {}),
@@ -711,7 +743,7 @@ export function normalizeAntigravityToolCall(
       ...(exitCode !== undefined ? { exitCode } : {}),
     };
   }
-  const normalized: AcpToolCallState = {
+  return {
     ...toolCall,
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
@@ -723,7 +755,6 @@ export function normalizeAntigravityToolCall(
         : {}),
     data,
   };
-  return normalizeAntigravitySwarmToolPresentation(normalized);
 }
 
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([

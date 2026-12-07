@@ -22,6 +22,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   DEFAULT_HOST_FS_LIST_LIMIT,
   HOST_FS_BASE_PATH,
+  HOST_FS_MAX_UPLOAD_BYTES,
   HOST_FS_TEXT_PREVIEW_MAX_BYTES,
   HostFsTooLargeError,
   buildHostFsBreadcrumbs,
@@ -2020,6 +2021,156 @@ describe("fileTransferHostFs HTTP routes", () => {
         if (!protectedRename.ok) {
           expect(protectedRename.error._tag).toBe("HostFsForbiddenError");
         }
+      }),
+  );
+
+  it.effect(
+    "supports resumable uploads via /upload init, chunk, status, complete, and abort routes",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-chunk-"));
+        const testApp = buildHostFsTestHandler("operate", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        const request = (path: string, init?: RequestInit) =>
+          Effect.promise(() =>
+            testApp.handler(new Request(`http://localhost${HOST_FS_BASE_PATH}${path}`, init)),
+          );
+
+        // init -> 201 + fresh progress
+        const initRes = yield* request("/upload/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ dir, name: "parts.bin", sizeBytes: 10, chunkSize: 4 }),
+        });
+        expect(initRes.status).toBe(201);
+        const progress = (yield* Effect.promise(() => initRes.json())) as {
+          uploadId: string;
+          chunkSize: number;
+          sizeBytes: number;
+          uploadedBytes: number;
+          complete: boolean;
+        };
+        expect(progress.chunkSize).toBe(4);
+        expect(progress.sizeBytes).toBe(10);
+        expect(progress.uploadedBytes).toBe(0);
+        expect(progress.complete).toBe(false);
+        const uploadId = progress.uploadId;
+
+        // wrong offset -> 400
+        const wrongOffset = yield* request(`/upload/${uploadId}/chunk?offset=4`, {
+          method: "PUT",
+          body: Buffer.from("0123"),
+        });
+        expect(wrongOffset.status).toBe(400);
+
+        // query/header offset mismatch -> 400
+        const mismatched = yield* request(`/upload/${uploadId}/chunk?offset=0`, {
+          method: "PUT",
+          headers: { "x-upload-offset": "4" },
+          body: Buffer.from("0123"),
+        });
+        expect(mismatched.status).toBe(400);
+
+        // chunk 0..4 via query offset; 4..8 via header offset
+        const chunk1 = yield* request(`/upload/${uploadId}/chunk?offset=0`, {
+          method: "PUT",
+          body: Buffer.from("0123"),
+        });
+        expect(chunk1.status).toBe(200);
+        const chunk1Body = (yield* Effect.promise(() => chunk1.json())) as typeof progress;
+        expect(chunk1Body.uploadedBytes).toBe(4);
+
+        const chunk2 = yield* request(`/upload/${uploadId}/chunk`, {
+          method: "PUT",
+          headers: { "x-upload-offset": "4" },
+          body: Buffer.from("4567"),
+        });
+        expect(chunk2.status).toBe(200);
+
+        // status reflects server-confirmed offset
+        const statusRes = yield* request(`/upload/${uploadId}`);
+        expect(statusRes.status).toBe(200);
+        const statusBody = (yield* Effect.promise(() => statusRes.json())) as typeof progress;
+        expect(statusBody.uploadedBytes).toBe(8);
+        expect(statusBody.complete).toBe(false);
+
+        // final partial chunk -> complete -> promoted file with exact bytes
+        const chunk3 = yield* request(`/upload/${uploadId}/chunk?offset=8`, {
+          method: "PUT",
+          body: Buffer.from("89"),
+        });
+        expect(chunk3.status).toBe(200);
+
+        const completeRes = yield* request(`/upload/${uploadId}/complete`, { method: "POST" });
+        expect(completeRes.status).toBe(200);
+        const completeBody = (yield* Effect.promise(() => completeRes.json())) as {
+          ok: boolean;
+          entry: { name: string; kind: string };
+        };
+        expect(completeBody).toMatchObject({
+          ok: true,
+          entry: { name: "parts.bin", kind: "file" },
+        });
+        expect(
+          yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(dir, "parts.bin"), "utf8")),
+        ).toBe("0123456789");
+
+        // session is dropped after promotion
+        expect((yield* request(`/upload/${uploadId}`)).status).toBe(404);
+
+        // abort removes the session and the .part file
+        const initRes2 = yield* request("/upload/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ dir, name: "aborted.bin", sizeBytes: 8, chunkSize: 4 }),
+        });
+        const progress2 = (yield* Effect.promise(() => initRes2.json())) as typeof progress;
+        yield* request(`/upload/${progress2.uploadId}/chunk?offset=0`, {
+          method: "PUT",
+          body: Buffer.from("0123"),
+        });
+        expect((yield* request(`/upload/${progress2.uploadId}`, { method: "DELETE" })).status).toBe(
+          200,
+        );
+        expect((yield* request(`/upload/${progress2.uploadId}`)).status).toBe(404);
+        const leftovers = yield* Effect.promise(() =>
+          NodeFSP.readdir(dir).then((names) => names.filter((name) => name.includes("aborted"))),
+        );
+        expect(leftovers).toEqual([]);
+
+        // invalid init payloads -> 400; oversize -> 413
+        const badName = yield* request("/upload/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ dir, name: "../evil", sizeBytes: 4, chunkSize: 4 }),
+        });
+        expect(badName.status).toBe(400);
+        const oversize = yield* request("/upload/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            dir,
+            name: "too-big.bin",
+            sizeBytes: HOST_FS_MAX_UPLOAD_BYTES + 1,
+            chunkSize: 4,
+          }),
+        });
+        expect(oversize.status).toBe(413);
+
+        // read scope cannot init sessions
+        const readApp = buildHostFsTestHandler("read", { homeDir: dir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => readApp.dispose()));
+        const readInit = yield* Effect.promise(() =>
+          readApp.handler(
+            new Request(`http://localhost${HOST_FS_BASE_PATH}/upload/init`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ dir, name: "nope.bin", sizeBytes: 4, chunkSize: 4 }),
+            }),
+          ),
+        );
+        expect(readInit.status).toBe(403);
       }),
   );
 });

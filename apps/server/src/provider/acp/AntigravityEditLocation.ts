@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off - the tool-call normalizer is synchronous
-import * as NodeFS from "node:fs";
-
 import { PositiveInt } from "@t3tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const PRE_EDIT_FILE_LIMIT = 1024 * 1024;
-// The live preview runs synchronously. One budget covers every chunk in a call: the generic
+const PRE_EDIT_FILE_LIMIT = ByteSize.bytes(1024 * 1024);
+// Diffing runs synchronously. One budget covers every chunk in a call: the generic
 // ACP formatter's edit-distance limit, plus a size limit that skips diffing entirely.
 const EDIT_DIFF_BUDGET = 1_000;
 const EDIT_TEXT_BUDGET = 256 * 1024;
@@ -62,16 +62,16 @@ const pascalKeys = (value: unknown): unknown => {
 };
 
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
-export function readAntigravityPreEditFile(path: string): string | undefined {
-  try {
-    const stat = NodeFS.statSync(path);
-    return stat.isFile() && stat.size <= PRE_EDIT_FILE_LIMIT
-      ? NodeFS.readFileSync(path, "utf8")
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export const readAntigravityPreEditFile = Effect.fn("Antigravity.readPreEditFile")(
+  function* (path: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const stat = yield* fs.stat(path);
+    if (stat.type === "File" && stat.size <= PRE_EDIT_FILE_LIMIT) {
+      return yield* fs.readFileString(path);
+    }
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 /** The line of the snippet's only match starting within `from`..`to`, if it spans whole lines. */
 function uniqueStartLine(
@@ -129,13 +129,13 @@ const changedLines = (hunks: ReadonlyArray<StructuredPatchHunk>) =>
  * runtime's search range, so a chunk is placed at its unique match in the pre-edit file within
  * that range. All-unplaced chunks get hunks labeled as snippets; a mix is omitted.
  */
-export function antigravityEditPatch(input: {
+type EditPatch = string | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined;
+
+export function prepareAntigravityEditPatch(input: {
   readonly path: string;
   readonly rawInput: unknown;
   readonly locations?: unknown;
-  /** Pass only while the edit is pending, when the file still holds the old text. */
-  readonly readPreEditFile?: ((path: string) => string | undefined) | undefined;
-}): string | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined {
+}): ((file?: string) => EditPatch) | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined {
   const edit = Option.getOrUndefined(decodeEditInput(pascalKeys(input.rawInput)));
   if (edit === undefined) return undefined;
   const announced = lineOf(Option.getOrUndefined(decodeLocations(input.locations))?.[0]?.line);
@@ -145,16 +145,13 @@ export function antigravityEditPatch(input: {
     StartLine: lineOf(chunk.StartLine) ?? (listed.length === 1 ? announced : undefined),
     EndLine: lineOf(chunk.EndLine),
   }));
-  let file: string | undefined;
-  let fileRead = false;
   const textSize = chunks.reduce(
     (total, chunk) => total + chunk.TargetContent.length + chunk.ReplacementContent.length,
     0,
   );
   if (textSize > EDIT_TEXT_BUDGET) return ANTIGRAVITY_EDIT_DIFF_OMITTED;
   let budget = EDIT_DIFF_BUDGET;
-  const placed: Array<{ readonly start: number; readonly hunks: StructuredPatchHunk[] }> = [];
-  const snippets: StructuredPatchHunk[] = [];
+  const prepared: Array<{ chunk: (typeof chunks)[number]; hunks: StructuredPatchHunk[] }> = [];
   for (const chunk of chunks) {
     // Whether a changed final line break, or a cleared line, splits, joins or removes lines
     // depends on what follows the match. Only a whole-line delete is certain.
@@ -174,53 +171,56 @@ export function antigravityEditPatch(input: {
       return ANTIGRAVITY_EDIT_DIFF_OMITTED;
     budget -= changedLines(hunks);
     if (budget < 0) return ANTIGRAVITY_EDIT_DIFF_OMITTED;
-    let start: number | undefined;
-    if (input.readPreEditFile !== undefined) {
-      // Line numbers do not depend on CRLF, so search with LF on both sides.
-      if (!fileRead) file = input.readPreEditFile(input.path)?.replaceAll("\r\n", "\n");
-      fileRead = true;
-      start = uniqueStartLine(
+    prepared.push({ chunk, hunks });
+  }
+  return (preEditFile) => {
+    // Line numbers do not depend on CRLF, so search with LF on both sides.
+    const file = preEditFile?.replaceAll("\r\n", "\n");
+    const placed: Array<{ start: number; hunks: StructuredPatchHunk[] }> = [];
+    const snippets: StructuredPatchHunk[] = [];
+    for (const { chunk, hunks } of prepared) {
+      const start = uniqueStartLine(
         file,
         chunk.TargetContent.replaceAll("\r\n", "\n"),
         chunk.StartLine,
         chunk.EndLine,
       );
+      if (start === undefined) snippets.push(...hunks);
+      else placed.push({ start, hunks });
     }
-    if (start === undefined) snippets.push(...hunks);
-    else placed.push({ start, hunks });
-  }
-  // A placed hunk beside an unplaced one would still number the unplaced one from line 1.
-  if (placed.length > 0 && snippets.length > 0) return ANTIGRAVITY_EDIT_DIFF_OMITTED;
-  let shift = 0;
-  const placedHunks = placed
-    .toSorted((left, right) => left.start - right.start)
-    .flatMap(({ start, hunks }) => {
-      const shifted = hunks.map((hunk) => ({
-        ...hunk,
-        oldStart: hunk.oldStart + start - 1,
-        newStart: hunk.newStart + start - 1 + shift,
-      }));
-      for (const hunk of hunks) shift += hunk.newLines - hunk.oldLines;
-      return shifted;
-    });
-  const section = (hunks: StructuredPatchHunk[]) =>
-    hunks.length === 0
-      ? ""
-      : formatPatch(
-          {
-            oldFileName: input.path,
-            newFileName: input.path,
-            oldHeader: undefined,
-            newHeader: undefined,
-            hunks,
-          },
-          FILE_HEADERS_ONLY,
-        );
-  const patch = [
-    section(placedHunks),
-    section(snippets).replace(/^@@ .* @@$/gm, `$&${SNIPPET_LABEL}`),
-  ]
-    .filter(Boolean)
-    .join("\n");
-  return patch || undefined;
+    // A placed hunk beside an unplaced one would still number the unplaced one from line 1.
+    if (placed.length > 0 && snippets.length > 0) return ANTIGRAVITY_EDIT_DIFF_OMITTED;
+    let shift = 0;
+    const placedHunks = placed
+      .toSorted((left, right) => left.start - right.start)
+      .flatMap(({ start, hunks }) => {
+        const shifted = hunks.map((hunk) => ({
+          ...hunk,
+          oldStart: hunk.oldStart + start - 1,
+          newStart: hunk.newStart + start - 1 + shift,
+        }));
+        for (const hunk of hunks) shift += hunk.newLines - hunk.oldLines;
+        return shifted;
+      });
+    const section = (hunks: StructuredPatchHunk[]) =>
+      hunks.length === 0
+        ? ""
+        : formatPatch(
+            {
+              oldFileName: input.path,
+              newFileName: input.path,
+              oldHeader: undefined,
+              newHeader: undefined,
+              hunks,
+            },
+            FILE_HEADERS_ONLY,
+          );
+    const patch = [
+      section(placedHunks),
+      section(snippets).replace(/^@@ .* @@$/gm, `$&${SNIPPET_LABEL}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return patch || undefined;
+  };
 }

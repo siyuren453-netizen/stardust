@@ -1928,6 +1928,7 @@
   "46694969044eee98": "Activer la zone de travail suivante",
   "0a1011328ba42eef": "Activer la zone de travail précédente",
   "90896a7348c4e7ce": "Ouvrir les paramètres",
+  "bb7486fbaeea9213": "What's new",
   "1d17dc60c59e0524": "Désépingler le projet",
   "5cfaaa20c460c328": "Épingler le projet",
   "24adf508b4c5d6b5": "Paramètres du projet",
@@ -9704,6 +9705,30 @@
   "5c0c973276a61fdb": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "1bfcffe8411e2439": "Routage des pull requests de {environment}",
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
+  "f99fc88b431c749c": [
+    "Glimmer updated to v",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3e25a35d5ea2e6e3": "What's new in Glimmer",
+  "08b04ba8d1029dfd": [
+    "Highlights from your last ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " updates."
+  ],
+  "d4ef1ce652deed48": "Here is what changed in this update.",
+  "818980c794f02931": "Recent improvements and fixes in this version.",
+  "064f0ac917079005": "No release notes are available for this build yet.",
+  "44286707e5d619c1": "Latest only",
+  "9efe2c7e6b15ebe2": "Earlier versions",
+  "a28dff6e4d10f8e1": "Got it",
   "02bca2d9c90e5f1e": "{value} s",
   "af22f973466903c3": "{value} min",
   "401ba3f2391d8742": "{value} h",
@@ -10405,6 +10430,7 @@
   "414e240899c5f148": "Inspectez les processus, l’utilisation des ressources et les journaux d’un environnement à la fois.",
   "6939d310de8dfe5b": "Organisation",
   "c424bee294b9f778": "Cet environnement est géré par {organization}. Certains paramètres et fonctionnalités suivent sa politique.",
+  "13f2da15514e4464": "See what changed in recent Glimmer releases.",
   "82d9538af590f58c": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
@@ -10428,6 +10454,7 @@
   "126a28a1ad4b2d57": "Connectez un environnement pour choisir son modèle de génération de texte.",
   "5fe5a45199fa9c07": "Aucun fournisseur de génération de texte disponible.",
   "99ceba64591c9257": "Voir les diagnostics",
+  "a1852f3f79f996a0": "View",
   "eb576a5feda7b535": "Ouvrir",
   "66647e8c8123a51f": "Voir la politique",
   "fc0af4b7a59ec012": "Sélectionnez un projet pour choisir l’un de ses checkouts.",
@@ -10771,6 +10798,7 @@
   "a8a6da6439b8333e": "titres de fils générés gestion de versions contenu fournisseur par défaut",
   "0c5fc3b5e41e1956": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "a83570bcb45d8fa1": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
+  "90d50273340f9874": "changelog release notes updates announcement",
   "6047eac016ccf5f9": "Command-line tool",
   "46dd4dc08c1e552f": "cli terminal shell chemin installer ligne de commande",
   "6310b97b04ef239f": "Page d’accueil",

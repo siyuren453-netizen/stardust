@@ -34,6 +34,10 @@ import {
   renameHostFsEntry,
   uploadToHostFsDirectory,
 } from "./fileTransferHostFsTransfer.ts";
+import {
+  HOST_FS_MAX_UPLOAD_CHUNK_BYTES,
+  createHostFsUploadSessions,
+} from "./fileTransferHostFsUploadSessions.ts";
 
 const validListQuery = Input.queryValidator({
   path: Input.optionalString(32768),
@@ -149,38 +153,49 @@ const decodeMutation = Schema.decodeUnknownOption(
     }),
   ),
 );
-const readJsonRecordBody = Effect.fnUntraced(function* (
-  request: HttpServerRequest.HttpServerRequest,
-) {
-  const declaredLength = parseOptionalNonNegativeInt(request.headers["content-length"]);
-  if (declaredLength !== undefined && declaredLength > MAX_HOST_FS_JSON_BODY_BYTES) {
-    return {
-      ok: false as const,
-      error: new HostFsValidationError({ message: "请求体过大。" }),
-    };
-  }
-  const rawTextResult = yield* request.text.pipe(
-    Effect.provideService(
-      HttpIncomingMessage.MaxBodySize,
-      ByteSize.bytes(MAX_HOST_FS_JSON_BODY_BYTES),
-    ),
-    Effect.result,
-  );
-  if (rawTextResult._tag === "Failure") {
-    return {
-      ok: false as const,
-      error: new HostFsValidationError({ message: "请求体读取失败或超过长度限制。" }),
-    };
-  }
-  const body = Option.getOrNull(decodeMutation(rawTextResult.success.trim()));
-  if (body === null) {
-    return {
-      ok: false as const,
-      error: new HostFsValidationError({ message: "请求参数必须是有效的 JSON 对象。" }),
-    };
-  }
-  return { ok: true as const, body };
-});
+const decodeUploadInit = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      dir: Input.optionalString(32768),
+      name: Input.optionalString(255),
+      sizeBytes: Schema.optionalKey(Schema.Int),
+      chunkSize: Schema.optionalKey(Schema.Int),
+    }),
+  ),
+);
+const readJsonBody = <A>(decode: (raw: string) => Option.Option<A>) =>
+  Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
+    const declaredLength = parseOptionalNonNegativeInt(request.headers["content-length"]);
+    if (declaredLength !== undefined && declaredLength > MAX_HOST_FS_JSON_BODY_BYTES) {
+      return {
+        ok: false as const,
+        error: new HostFsValidationError({ message: "请求体过大。" }),
+      };
+    }
+    const rawTextResult = yield* request.text.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(MAX_HOST_FS_JSON_BODY_BYTES),
+      ),
+      Effect.result,
+    );
+    if (rawTextResult._tag === "Failure") {
+      return {
+        ok: false as const,
+        error: new HostFsValidationError({ message: "请求体读取失败或超过长度限制。" }),
+      };
+    }
+    const body = Option.getOrNull(decode(rawTextResult.success.trim()));
+    if (body === null) {
+      return {
+        ok: false as const,
+        error: new HostFsValidationError({ message: "请求参数必须是有效的 JSON 对象。" }),
+      };
+    }
+    return { ok: true as const, body };
+  });
+const readJsonRecordBody = readJsonBody(decodeMutation);
+const readUploadInitBody = readJsonBody(decodeUploadInit);
 
 export function hostFsErrorToResponse(error: HostFsError, isHead = false) {
   switch (error._tag) {
@@ -272,9 +287,25 @@ export function hostFsErrorToResponse(error: HostFsError, isHead = false) {
   }
 }
 
+const chunkOffset = Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d{0,15})$/u));
+
+const hostFsRouteErrors = {
+  EnvironmentAuthInvalidError: unauthorizedResponse,
+  EnvironmentScopeRequiredError: forbiddenScopeResponse,
+  HostFsValidationError: (error: HostFsValidationError) =>
+    Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsBinaryFileError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsConflictError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsForbiddenError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsNotFoundError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsTooLargeError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+  HostFsIoError: (error: HostFsError) => Effect.succeed(hostFsErrorToResponse(error)),
+};
+
 export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
   const maxUploadBytes = options.maxUploadBytes ?? HOST_FS_MAX_UPLOAD_BYTES;
   const listDirectory = makeHostFsDirectoryLister();
+  const uploadSessions = createHostFsUploadSessions({ maxUploadBytes });
 
   const rootsRoute = HttpRouter.add(
     "GET",
@@ -465,20 +496,126 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
         },
         201,
       );
+    }).pipe(Effect.catchTags(hostFsRouteErrors), Effect.orElseSucceed(internalErrorResponse)),
+  );
+
+  const uploadInitRoute = HttpRouter.add(
+    "POST",
+    `${HOST_FS_BASE_PATH}/upload/init`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const platform = options.platform ?? (yield* HostProcess.Platform);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const parsedBody = yield* readUploadInitBody(request);
+      if (!parsedBody.ok) {
+        return hostFsErrorToResponse(parsedBody.error);
+      }
+      const progress = yield* uploadSessions.initUpload({
+        rawDir: parsedBody.body.dir,
+        rawName: parsedBody.body.name,
+        sizeBytes: parsedBody.body.sizeBytes,
+        chunkSize: parsedBody.body.chunkSize,
+        platform,
+      });
+      return jsonNoStore({ ok: true, ...progress }, 201);
+    }).pipe(Effect.catchTags(hostFsRouteErrors), Effect.orElseSucceed(internalErrorResponse)),
+  );
+
+  const uploadStatusRoute = HttpRouter.add(
+    "GET",
+    `${HOST_FS_BASE_PATH}/upload/:uploadId`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const progress = yield* uploadSessions.readUpload(uploadId ?? "");
+      return jsonNoStore({ ok: true, ...progress });
+    }).pipe(Effect.catchTags(hostFsRouteErrors), Effect.orElseSucceed(internalErrorResponse)),
+  );
+
+  const uploadChunkRoute = HttpRouter.add(
+    "PUT",
+    `${HOST_FS_BASE_PATH}/upload/:uploadId/chunk`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const query = yield* HttpServerRequest.schemaSearchParams(
+        Schema.Struct({ offset: Schema.optionalKey(chunkOffset) }),
+      );
+      const header = request.headers["x-upload-offset"];
+      if (header !== undefined && query.offset !== undefined && header !== query.offset) {
+        return jsonNoStore(
+          { ok: false, errorCode: "invalid_request", error: "分片位置不一致。" },
+          400,
+        );
+      }
+      const offsetResult = yield* Schema.decodeUnknownEffect(chunkOffset)(
+        query.offset ?? header,
+      ).pipe(Effect.result);
+      if (offsetResult._tag === "Failure") {
+        return jsonNoStore(
+          { ok: false, errorCode: "invalid_request", error: "分片位置无效。" },
+          400,
+        );
+      }
+      const limit = HOST_FS_MAX_UPLOAD_CHUNK_BYTES;
+      if (Number(request.headers["content-length"]) > limit) {
+        return jsonNoStore({ ok: false, errorCode: "file_too_large", error: "分片过大。" }, 413);
+      }
+      const body = yield* request.arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
+        Effect.result,
+      );
+      if (body._tag === "Failure") {
+        const reason = body.failure.reason;
+        return jsonNoStore(
+          { ok: false, errorCode: "invalid_request", error: "无法读取分片或分片过大。" },
+          reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge" ? 413 : 400,
+        );
+      }
+      const progress = yield* uploadSessions.writeChunk(
+        uploadId ?? "",
+        Number(offsetResult.success),
+        new Uint8Array(body.success),
+      );
+      return jsonNoStore({ ok: true, ...progress });
     }).pipe(
       Effect.catchTags({
-        EnvironmentAuthInvalidError: unauthorizedResponse,
-        EnvironmentScopeRequiredError: forbiddenScopeResponse,
-        HostFsValidationError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsBinaryFileError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsConflictError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsForbiddenError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsNotFoundError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsTooLargeError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
-        HostFsIoError: (error) => Effect.succeed(hostFsErrorToResponse(error)),
+        ...hostFsRouteErrors,
+        SchemaError: () =>
+          Effect.succeed(
+            jsonNoStore({ ok: false, errorCode: "invalid_request", error: "分片参数无效。" }, 400),
+          ),
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
+  );
+
+  const uploadCompleteRoute = HttpRouter.add(
+    "POST",
+    `${HOST_FS_BASE_PATH}/upload/:uploadId/complete`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const platform = options.platform ?? (yield* HostProcess.Platform);
+      const { uploadId } = yield* HttpRouter.params;
+      const result = yield* uploadSessions.completeUpload(uploadId ?? "", platform);
+      return jsonNoStore({
+        ok: true,
+        entry: result.entry,
+        ...(result.renamedFrom !== undefined ? { renamedFrom: result.renamedFrom } : {}),
+      });
+    }).pipe(Effect.catchTags(hostFsRouteErrors), Effect.orElseSucceed(internalErrorResponse)),
+  );
+
+  const uploadAbortRoute = HttpRouter.add(
+    "DELETE",
+    `${HOST_FS_BASE_PATH}/upload/:uploadId`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const { uploadId } = yield* HttpRouter.params;
+      yield* uploadSessions.cancelUpload(uploadId ?? "");
+      return jsonNoStore({ ok: true });
+    }).pipe(Effect.catchTags(hostFsRouteErrors), Effect.orElseSucceed(internalErrorResponse)),
   );
 
   const previewRoute = HttpRouter.add(
@@ -680,6 +817,11 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
     listRoute,
     downloadRoute,
     uploadRoute,
+    uploadInitRoute,
+    uploadStatusRoute,
+    uploadChunkRoute,
+    uploadCompleteRoute,
+    uploadAbortRoute,
     previewRoute,
     searchRoute,
     mkdirRoute,

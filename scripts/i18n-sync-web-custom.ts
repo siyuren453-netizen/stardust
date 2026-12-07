@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot maintainer script; synchronous Node APIs keep it small.
-// `gt generate` drops the web Chinese entries that come from src/i18n/catalog.ts, because useUiText
-// resolves them at runtime. Run this after it to write them back into zh.json.
+// `gt generate` cannot extract custom templates resolved at runtime by uiText and useUiText.
+// Run this afterward to copy their Chinese translations from catalog.ts into zh.json.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";

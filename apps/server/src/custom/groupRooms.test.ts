@@ -62,7 +62,7 @@ const auth = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
 });
 
 const open = Effect.fn("GroupRoomsTest.open")(function* (filename = ":memory:", initialize = true) {
-  const db = NodeSqliteClient.layer({ filename });
+  const db = NodeSqliteClient.layer({ filename, readerWorker: true });
   const storage = initialize ? Layer.effectDiscard(migration).pipe(Layer.provideMerge(db)) : db;
   const services = Layer.merge(auth, GroupRooms.layer.pipe(Layer.provide(storage)));
   const app = HttpRouter.toWebHandler(
@@ -196,6 +196,31 @@ it.effect(
       const recovered = yield* send("GET", "read");
       expect(yield* Effect.promise(() => recovered.json())).toEqual(winner);
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refreshes a cached snapshot after another service instance writes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(yield* fs.makeTempDirectoryScoped(), "rooms.sqlite");
+    const first = yield* open(file);
+    const initial = yield* first("GET", "read");
+    expect(yield* Effect.promise(() => readSaved(initial))).toMatchObject({ version: 0 });
+    const second = yield* open(file, false);
+    const saved = yield* second("PUT", "write", { expectedVersion: 0, rooms });
+    const snapshot = yield* Effect.promise(() => readSaved(saved));
+    const firstRead = yield* first("GET", "read");
+    expect(yield* Effect.promise(() => readSaved(firstRead))).toEqual(snapshot);
+
+    const newerRooms = [{ ...rooms[0]!, title: "另一台设备" }];
+    const newer = yield* second("PUT", "write", { expectedVersion: 1, rooms: newerRooms });
+    const { ok, ...newerSnapshot } = yield* Effect.promise(() => readSaved(newer));
+    const conflict = yield* first("PUT", "write", { expectedVersion: 1, rooms });
+    expect(conflict.status).toBe(409);
+    expect(yield* Effect.promise(() => conflict.json())).toMatchObject({ snapshot: newerSnapshot });
+    const refreshed = yield* first("GET", "read");
+    expect(yield* Effect.promise(() => readSaved(refreshed))).toEqual({ ok, ...newerSnapshot });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

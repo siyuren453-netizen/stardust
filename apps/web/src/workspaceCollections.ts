@@ -106,11 +106,10 @@ export function buildWorkspaceCollections(input: {
 }
 
 export function secondaryCollectionRank(name: string): number {
-  if (
-    name === "Automation and tests" ||
-    name === uiText("Automation and tests", undefined, "zh-CN")
-  )
-    return 1;
-  if (name === "Other projects" || name === uiText("Other projects", undefined, "zh-CN")) return 2;
+  const source = Object.hasOwn(collectionLabel, name)
+    ? collectionLabel[name as keyof typeof collectionLabel]
+    : name;
+  if (source === "Automation and tests") return 1;
+  if (source === "Other projects") return 2;
   return 0;
 }

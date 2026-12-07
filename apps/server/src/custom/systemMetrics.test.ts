@@ -12,10 +12,13 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scheduler from "effect/Scheduler";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, vi } from "vite-plus/test";
@@ -156,6 +159,7 @@ function makeFakeHostReader() {
 function buildTestHandler(
   service: SystemMetricsService["Service"],
   credential: "read" | "wrong-scope" | "none",
+  context: Context.Context<never> = Context.empty(),
 ) {
   const authLayer = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
     authenticateHttpRequest: () =>
@@ -178,7 +182,10 @@ function buildTestHandler(
     NodeHttpPlatform.layer,
   );
   return HttpRouter.toWebHandler(
-    makeSystemMetricsRoutes().pipe(HttpRouter.provideRequest(services)),
+    Layer.mergeAll(
+      makeSystemMetricsRoutes().pipe(HttpRouter.provideRequest(services)),
+      Layer.succeedContext(context),
+    ),
     { disableLogger: true },
   );
 }
@@ -702,6 +709,75 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
 });
 
 describe("SystemMetrics HTTP routes auth & SSE", () => {
+  it.effect("streams the first snapshot and stops sampling when the last stream closes", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(FIXED_START_MS);
+      const context = Context.make(Clock.Clock, yield* Clock.Clock).pipe(
+        Context.add(Scheduler.Scheduler, yield* Scheduler.Scheduler),
+      );
+      const service = yield* makeSystemMetricsService({
+        readHostBasicInfo: makeFakeHostReader(),
+        probeOsMetrics: async () => null,
+        probeGpuMetrics: async (): Promise<GpuProbeResult> => ({ status: "missing", gpu: null }),
+        readDisks: () => [],
+      });
+      const { handler, dispose } = buildTestHandler(service, "read", context);
+      const decoder = new TextDecoder();
+      const open = Effect.fnUntraced(function* (signal: AbortSignal | null) {
+        const response = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/api/custom/system-metrics/events", { signal })),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toContain("text/event-stream");
+        if (!response.body) throw new Error("Missing SSE body");
+        const reader = response.body.getReader();
+        yield* Effect.addFinalizer(() => Effect.promise(() => reader.cancel()));
+        const framing = yield* Effect.promise(() => reader.read());
+        expect(decoder.decode(framing.value)).toBe(": connected\n\n");
+        return reader;
+      });
+      const readSnapshot = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
+        Effect.promise(async () => {
+          const chunk = await reader.read();
+          const frame = decoder.decode(chunk.value);
+          expect(frame).toMatch(/^event: snapshot\ndata: /u);
+          return JSON.parse(frame.slice("event: snapshot\ndata: ".length)) as SystemMetricsPayload;
+        });
+
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const first = yield* open(null);
+      const initial = yield* readSnapshot(first);
+      expect(Date.parse(initial.snapshot.sampledAt)).toBe(FIXED_START_MS);
+      expect(initial.history).toHaveLength(1);
+
+      // @effect-diagnostics-next-line abortControllerInEffect:off - Simulates a client disconnect while the test observes server cleanup.
+      const controller = new AbortController();
+      const second = yield* open(controller.signal);
+      expect(yield* readSnapshot(second)).toEqual(initial);
+      yield* Effect.promise(() => first.cancel());
+      expect((yield* service.getRuntimeState).subscriberCount).toBe(1);
+
+      yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS - 1));
+      expect((yield* service.getRuntimeState).sampleCount).toBe(1);
+      yield* TestClock.adjust(Duration.millis(1));
+      const updated = yield* readSnapshot(second);
+      expect(Date.parse(updated.snapshot.sampledAt)).toBe(
+        FIXED_START_MS + SYSTEM_METRICS_SAMPLE_INTERVAL_MS,
+      );
+      expect(updated.history).toHaveLength(2);
+
+      controller.abort();
+      expect((yield* Effect.promise(() => second.read())).done).toBe(true);
+      expect(yield* service.getRuntimeState).toMatchObject({
+        subscriberCount: 0,
+        samplingActive: false,
+        sampleCount: 2,
+      });
+      yield* TestClock.adjust(Duration.seconds(15));
+      expect((yield* service.getRuntimeState).sampleCount).toBe(2);
+    }),
+  );
+
   it.effect("rejects unauthenticated requests with 401 and missing-scope requests with 403", () =>
     Effect.gen(function* () {
       const service = yield* makeSystemMetricsService({
