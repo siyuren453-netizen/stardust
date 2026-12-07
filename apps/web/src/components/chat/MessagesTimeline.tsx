@@ -144,6 +144,7 @@ import {
 } from "./timelineRowContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
+  LiveActivitySpinner,
   WorkGroupSection,
   WorkingTimelineRow,
   ThinkingTimelineRow,
@@ -498,6 +499,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
   );
+  const [collapsedRunIds, setCollapsedRunIds] = useState<ReadonlySet<RunId>>(() => new Set());
+  const expandProcessByDefault = useClientSettings((settings) => settings.expandProcessByDefault);
   const [expandedWorkGroupIds, setExpandedWorkGroupIds] = useState<ReadonlySet<string>>(
     () => listState.rememberedPosition?.disclosures?.workGroups ?? new Set(),
   );
@@ -533,6 +536,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ? timelineListStateFor(listIdentityKey)
     : listState;
   if (identityChanged) {
+    setCollapsedRunIds(new Set());
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -638,6 +642,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`turn-fold:${runId}`);
     setCollapsedStepsSnapshot(null);
+    if (expandProcessByDefault) {
+      const expanded = expandedRunIds.has(runId) || !collapsedRunIds.has(runId);
+      setCollapsedRunIds((existing) => {
+        const next = new Set(existing);
+        if (expanded) next.add(runId);
+        else next.delete(runId);
+        return next;
+      });
+      if (expanded) {
+        setExpandedRunIds((existing) => {
+          const next = new Set(existing);
+          next.delete(runId);
+          return next;
+        });
+      }
+      return;
+    }
     setExpandedRunIds((existing) => {
       const next = new Set(existing);
       if (next.has(runId)) {
@@ -718,11 +739,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
-  const toolCallVisibility = assistantConversationMode
-    ? "zen"
-    : findActive && preferredToolCallVisibility === "zen"
-      ? "hideAll"
-      : preferredToolCallVisibility;
+  const toolCallVisibility =
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -826,6 +844,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     usageLimitRunId,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
+    collapsedRunIds: identityChanged ? undefined : collapsedRunIds,
+    expandProcessByDefault,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
     isWorking,
@@ -1638,10 +1658,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleCollapseHistoricalSteps = () => {
+    const visibleRuns = expandProcessByDefault
+      ? new Set(
+          rawRows.flatMap((row) => (row.kind === "turn-fold" && row.expanded ? [row.runId] : [])),
+        )
+      : paintedExpandedRunIds;
     const result = collapseHistoricalSteps(
       listIdentityKey,
       {
-        runIds: paintedExpandedRunIds,
+        runIds: visibleRuns,
         workGroupIds: paintedExpandedWorkGroupIds,
         attemptIds: paintedExpandedAttemptIds,
         entryIds: workGroupViewState.expandedEntries,
@@ -1675,6 +1700,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       workGroupViewState.expandedEntries.add(entryId);
     }
     setExpandedRunIds(result.next.runIds);
+    if (expandProcessByDefault && result.snapshot?.runIds.length) {
+      setCollapsedRunIds((existing) => new Set([...existing, ...result.snapshot!.runIds]));
+    }
     setExpandedWorkGroupIds(result.next.workGroupIds);
     setExpandedAttemptIds(result.next.attemptIds);
     setCollapsedStepsSnapshot(result.snapshot);
@@ -2239,6 +2267,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           aria-busy={loading}
           className="flex min-h-[30px] flex-1 cursor-pointer select-none items-center gap-2 rounded-md px-3 text-stardust-body leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
+          {row.active ? <LiveActivitySpinner className="size-3.5" /> : null}
           <span>
             {ctx.approvalsInComposer && row.steps
               ? uiText(row.steps === 1 ? "{count} step" : "{count} steps", { count: row.steps }) +

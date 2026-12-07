@@ -17,6 +17,7 @@ import {
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -140,9 +141,28 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 });
 
-const STATIC_LAMP_DOT_CLASS_NAME = "fable-lamp-dot";
-
-const STATIC_LAMP_DOT_SM_CLASS_NAME = "fable-lamp-dot-sm";
+export function LiveActivitySpinner({ className }: { readonly className?: string | undefined }) {
+  return (
+    <svg
+      ref={observeVisibleAnimation}
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      fill="none"
+      strokeWidth={1.75}
+      className={cn("size-3.5 shrink-0 motion-safe:visible-animate-spin", className)}
+    >
+      <circle cx="7" cy="7" r="5.1" className="stroke-(--fable-lamp,var(--primary))/24" />
+      <circle
+        cx="7"
+        cy="7"
+        r="5.1"
+        pathLength={100}
+        transform="rotate(-90 7 7)"
+        className="stroke-(--fable-lamp,var(--primary)) [stroke-dasharray:42_100] [stroke-linecap:round]"
+      />
+    </svg>
+  );
+}
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const locale = useLocale();
@@ -388,7 +408,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   return (
     <div className="border-b border-border/50 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-center gap-2.5 px-2.5 font-sans text-sm leading-relaxed text-muted-foreground tabular-nums">
-        <span aria-hidden className={STATIC_LAMP_DOT_CLASS_NAME} />
+        <LiveActivitySpinner className="size-3.5" />
         <span className="relative shrink-0 overflow-hidden whitespace-nowrap">{label}</span>
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
@@ -420,7 +440,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
           />
         }
       >
-        <span aria-hidden className={STATIC_LAMP_DOT_SM_CLASS_NAME} />
+        <LiveActivitySpinner className="size-3" />
         <span className="truncate">
           <T>Background setup</T>
         </span>
@@ -583,7 +603,7 @@ function LiveActivityContent({
             {iconNode ? (
               <span className="flex opacity-85">{iconNode}</span>
             ) : active ? (
-              <span aria-hidden className={STATIC_LAMP_DOT_SM_CLASS_NAME} />
+              <LiveActivitySpinner className="size-3" />
             ) : (
               <ToolActivityIconView
                 icon={toolIcon}

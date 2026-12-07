@@ -702,8 +702,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         <div className="min-w-0 flex-1 overflow-hidden">
           <p
             className={cn(
-              "flex min-w-0 w-full items-baseline gap-1.5 leading-relaxed",
-              isQuotaSwitchNotice ? "text-xs" : "text-stardust-body",
+              "flex min-w-0 w-full gap-1.5 leading-relaxed",
+              isQuotaSwitchNotice ? "items-baseline text-xs" : "items-center text-stardust-body",
             )}
           >
             <span

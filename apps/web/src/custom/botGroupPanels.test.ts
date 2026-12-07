@@ -69,7 +69,12 @@ it("groups Bot Home items by status and filters by the currently assigned group 
   const homes = [
     {
       id: "alpha",
-      items: [item("needs_you", "beta", "2026-01-01"), item("closed", "owner", "2026-01-02")],
+      items: [
+        item("needs_you", "beta", "2026-01-01"),
+        ...(["closed", "open", "done", "dismissed"] as const).map((status) =>
+          item(status, "owner", "2026-01-02"),
+        ),
+      ],
     },
     { id: "beta", items: [item("needs_you", "owner", "2026-01-03")] },
   ];
@@ -79,5 +84,8 @@ it("groups Bot Home items by status and filters by the currently assigned group 
     ["alpha", "beta"],
   ]);
   expect(filtered.slice(1).flatMap(({ rows }) => rows)).toEqual([]);
-  expect(aggregateGroupBotItems(homes, members, "alpha", false).at(-1)?.rows).toHaveLength(1);
+  const visible = aggregateGroupBotItems(homes, members, "alpha", false);
+  expect(visible.flatMap((group) => group.rows.map((row) => row.item.status))).toEqual(
+    expect.arrayContaining(["closed", "open", "done", "dismissed"]),
+  );
 });

@@ -10,12 +10,11 @@ import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { useThreadShell, useThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { displayThreadTitle } from "../i18n";
-import { cn } from "../lib/utils";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { assistantThreadKey, summarizeAssistantHubStatus } from "./assistantHub.logic";
 import { botThreadParams, useNewBotConversation } from "./botConversations";
 import { useBotAvatarUrl, useBotHomeByThread } from "./botHomeClient";
+import { BotThreadHeaderContext } from "./botThreadHeaderContext";
 import { useAssistantText } from "./i18n/assistantText";
 
 const BotHomePanel = lazy(() =>
@@ -73,16 +72,10 @@ export function BotThreadWorkspace({
     summary.groups.find((group) => group.assistant.id === assistant?.id)?.history ??
     (assistant ? [assistant] : []);
   const workers = (key === null ? undefined : summary.tasksByAssistantKey.get(key)) ?? [];
-  return (
-    <div className="relative flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {!hidden && active && assistant && (
-          <div
-            className={cn(
-              "flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1 wco:pr-(--workspace-native-controls-inset)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          >
+  const headerSlot =
+    !hidden && active && assistant
+      ? {
+          title: (
             <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
               <AssistantAvatar
                 size="sm"
@@ -93,38 +86,44 @@ export function BotThreadWorkspace({
                 botAvatar={bot?.avatar}
                 avatarUrl={avatarUrl}
               />
-              <span className="truncate text-sm font-medium">{assistant.title}</span>
-              <Menu
-                open={historyOpen === key}
-                onOpenChange={(open) => setHistoryOpen(open ? key : null)}
-              >
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={t("Conversation history")}
-                    />
-                  }
+              <span className="truncate text-sm font-semibold text-foreground">
+                {assistant.title}
+              </span>
+              {history.length > 1 || active.id !== assistant.id ? (
+                <Menu
+                  open={historyOpen === key}
+                  onOpenChange={(open) => setHistoryOpen(open ? key : null)}
                 >
-                  <ChevronDownIcon />
-                </MenuTrigger>
-                <MenuPopup align="start">
-                  {history.map((thread) => (
-                    <MenuItem
-                      key={thread.id}
-                      render={
-                        <Link to="/$environmentId/$threadId" params={botThreadParams(thread)} />
-                      }
-                      nativeButton={false}
-                      aria-current={thread.id === active.id ? "page" : undefined}
-                    >
-                      {displayThreadTitle(thread.title)}
-                    </MenuItem>
-                  ))}
-                </MenuPopup>
-              </Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={t("Conversation history")}
+                      />
+                    }
+                  >
+                    <ChevronDownIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    {history.map((thread) => (
+                      <MenuItem
+                        key={thread.id}
+                        render={
+                          <Link to="/$environmentId/$threadId" params={botThreadParams(thread)} />
+                        }
+                        nativeButton={false}
+                        aria-current={thread.id === active.id ? "page" : undefined}
+                      >
+                        {displayThreadTitle(thread.title)}
+                      </MenuItem>
+                    ))}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
             </div>
+          ),
+          actions: (
             <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
               <Button
                 type="button"
@@ -147,12 +146,17 @@ export function BotThreadWorkspace({
                 }}
               >
                 <PanelRightIcon />
-                {t("Bot Home")}
+                <span>{t("Bot Home")}</span>
               </Button>
+              <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/70" />
             </div>
-          </div>
-        )}
-        {children}
+          ),
+        }
+      : null;
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <BotThreadHeaderContext value={headerSlot}>{children}</BotThreadHeaderContext>
       </div>
       {showPanel && active && assistant && (
         <Suspense fallback={null}>

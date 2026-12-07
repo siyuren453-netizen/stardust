@@ -3519,24 +3519,58 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   }
 }
 
-.glimmer-lamp {
+.glimmer-lamp,
+.glimmer-lamp-sm {
+  position: relative;
   display: inline-block;
   flex: none;
-  width: 6px;
-  height: 6px;
   border-radius: 9999px;
-  background: var(--glimmer-accent);
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in srgb, #fff 32%, var(--glimmer-accent)),
+    var(--glimmer-accent) 72%
+  );
   box-shadow: none;
 }
 
+.glimmer-lamp {
+  width: 6px;
+  height: 6px;
+}
+
 .glimmer-lamp-sm {
-  display: inline-block;
-  flex: none;
   width: 5px;
   height: 5px;
+}
+
+.glimmer-lamp::after,
+.glimmer-lamp-sm::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: 9999px;
   background: var(--glimmer-accent);
-  box-shadow: none;
+  pointer-events: none;
+  animation: glimmer-lamp-ripple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes glimmer-lamp-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.48;
+  }
+  75%,
+  100% {
+    transform: scale(2.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glimmer-lamp::after,
+  .glimmer-lamp-sm::after {
+    display: none;
+  }
 }
 
 .glimmer-num {
@@ -3914,7 +3948,13 @@ html[data-window-blurred="true"]
     .assistant-bot-eyes-lid,
     .assistant-bot-hop,
     .assistant-bot-working-body,
-    .assistant-bot-working-scan
+    .assistant-bot-working-scan,
+    .fable-lamp-dot::before,
+    .fable-lamp-dot::after,
+    .fable-lamp-dot-sm::before,
+    .fable-lamp-dot-sm::after,
+    .glimmer-lamp::after,
+    .glimmer-lamp-sm::after
   ) {
   animation-play-state: paused !important;
 }
@@ -3950,7 +3990,13 @@ html[data-stardust-perf="quiet"]
     .assistant-bot-eyes-lid,
     .assistant-bot-hop,
     .assistant-bot-working-body,
-    .assistant-bot-working-scan
+    .assistant-bot-working-scan,
+    .fable-lamp-dot::before,
+    .fable-lamp-dot::after,
+    .fable-lamp-dot-sm::before,
+    .fable-lamp-dot-sm::after,
+    .glimmer-lamp::after,
+    .glimmer-lamp-sm::after
   ) {
   animation: none !important;
   will-change: auto !important;

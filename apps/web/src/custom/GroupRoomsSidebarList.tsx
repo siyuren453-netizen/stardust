@@ -1,3 +1,4 @@
+import { toastManager } from "../components/ui/toast";
 import { BotGroupFaceCluster, BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type {
   EnvironmentProject,
@@ -191,28 +192,30 @@ function deleteGroupRoomSafely(input: {
   void stopGroupRoomRun(input.roomId, {
     appendAbortNotice: false,
     resetAfterStop: true,
-  }).then(() => {
-    if (!input.deleteUnderlyingThreads) return;
-    for (const ref of orphanedThreadRefs) {
-      const envId = ref.environmentId as EnvironmentId;
-      if (
-        !input.connectedSet.has(envId) ||
-        !readEnvironmentScope(envId, AuthOrchestrationOperateScope)
-      ) {
-        continue;
+  })
+    .then(() => {
+      deleteGroupRoom(input.roomId);
+      if (!input.deleteUnderlyingThreads) return;
+      for (const ref of orphanedThreadRefs) {
+        const envId = ref.environmentId as EnvironmentId;
+        if (
+          !input.connectedSet.has(envId) ||
+          !readEnvironmentScope(envId, AuthOrchestrationOperateScope)
+        ) {
+          continue;
+        }
+        void runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.delete,
+          {
+            environmentId: envId,
+            input: { threadId: ref.threadId as ThreadId },
+          },
+          { reportFailure: false },
+        ).catch(() => undefined);
       }
-      void runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.delete,
-        {
-          environmentId: envId,
-          input: { threadId: ref.threadId as ThreadId },
-        },
-        { reportFailure: false },
-      ).catch(() => undefined);
-    }
-  });
-  deleteGroupRoom(input.roomId);
+    })
+    .catch((error) => toastManager.add({ type: "error", title: String(error) }));
 }
 
 export function GroupRoomDeleteDialog({

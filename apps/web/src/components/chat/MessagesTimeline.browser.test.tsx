@@ -134,6 +134,24 @@ it("keeps WorkLogRow icon wrapper overflow-visible so status lamp glow is not cl
   expect(slot).not.toBeNull();
   expect(getComputedStyle(slot!).overflow).toBe("visible");
 });
+
+it("vertically centers WorkLogRow icon with truncated label text", async () => {
+  await using screen = await render(
+    <WorkLogRow
+      icon={<span data-testid="row-icon" className="block size-4" />}
+      label={
+        <span data-testid="row-label" className="block truncate">
+          已向 1 个会话发送 1 条消息、已运行 1 条命令
+        </span>
+      }
+    />,
+  );
+  const iconRect = screen.getByTestId("row-icon").element().getBoundingClientRect();
+  const labelRect = screen.getByTestId("row-label").element().getBoundingClientRect();
+  const iconCenterY = iconRect.top + iconRect.height / 2;
+  const labelCenterY = labelRect.top + labelRect.height / 2;
+  expect(Math.abs(iconCenterY - labelCenterY)).toBeLessThanOrEqual(2);
+});
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
@@ -326,6 +344,69 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
+it("folds live commentary and work while keeping the final reply visible", async () => {
+  const runId = RunId.make("run-1");
+  const requestId = RuntimeRequestId.make("approve-project");
+  const user = message("Check the project", { runId });
+  const assistant = (id: string, text: string, phase: "commentary" | "final_answer") => ({
+    ...message(text, { role: "assistant", runId, streaming: true }, id),
+    projectedItem: v2Item("assistant_message", { phase }),
+  });
+  const entries = [
+    user,
+    work("thought", { runId, itemType: "reasoning", label: "Thought", detail: "Private trace" }),
+    assistant("progress", "I will inspect the files", "commentary"),
+    assistant("plan", "Plan\n\n- Check the files\n- Run the tests", "commentary"),
+    work("command", { runId, label: "Project command", tone: "tool" }),
+    work("approval", {
+      runId,
+      itemType: "approval_request",
+      label: "Approval required",
+      projectedItem: v2Item("approval_request", { requestId, status: "waiting" }),
+    }),
+    work("question", {
+      runId,
+      itemType: "user_input_request",
+      label: "Which workspace should I use?",
+      projectedItem: v2Item("user_input_request", { status: "waiting", questions: [] }),
+    }),
+    assistant("final", "The project is ready", "final_answer"),
+  ];
+  await using screen = await renderTimeline(entries, {
+    assistantConversationMode: true,
+    isWorking: true,
+    runningRunId: runId,
+    pendingApprovals: [
+      {
+        requestId,
+        requestKind: "command",
+        createdAt: CREATED_AT,
+        detail: "Confirm project command",
+        responseCapability: "live",
+      },
+    ],
+    canOperateThread: true,
+    onRespondToApproval: async () => {},
+  });
+  await expect.element(screen.getByText("Check the project")).toBeVisible();
+  await expect.element(screen.getByText("Run the tests")).toBeVisible();
+  await expect.element(screen.getByText("The project is ready")).toBeVisible();
+  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+  await expect.element(screen.getByText("Which workspace should I use?")).toBeVisible();
+  expect(screen.text()).not.toContain("I will inspect the files");
+  expect(screen.text()).not.toContain("Private trace");
+  expect(screen.text()).not.toContain("Project command");
+  const fold = screen.getByRole("button", { name: /^Working/ });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect.element(screen.getByText("I will inspect the files")).toBeVisible();
+  await expect.element(screen.getByText("Private trace")).toBeVisible();
+  await expect.element(screen.getByText("Project command")).toBeVisible();
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Run the tests")).toBeVisible();
+});
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -480,7 +561,9 @@ describe("MessagesTimeline work rows", () => {
           ...Array.from({ length: 12 }, (_, index) =>
             message(`Earlier context ${index}`, {}, `context-${index}`),
           ),
-          message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+          ...Array.from({ length: 50 }, (_, index) =>
+            message(`Progress detail ${index}`, { role: "assistant", runId }, `progress-${index}`),
+          ),
           message("Done", { role: "assistant", runId }, "final"),
         ]}
       />,
@@ -521,7 +604,9 @@ describe("MessagesTimeline work rows", () => {
       ...Array.from({ length: 12 }, (_, index) =>
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
-      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+      ...Array.from({ length: 50 }, (_, index) =>
+        message(`Progress detail ${index}`, { role: "assistant", runId }, `progress-${index}`),
+      ),
       message("Done", { role: "assistant", runId }, "final"),
     ];
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {

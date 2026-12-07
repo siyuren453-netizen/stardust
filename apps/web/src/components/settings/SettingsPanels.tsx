@@ -262,6 +262,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt("Tool calls in chat")]
       : []),
+    ...(settings.expandProcessByDefault ? [gt("Expand conversation process by default")] : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt("Screen reader announcements")]
       : []),
@@ -393,6 +394,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      expandProcessByDefault: DEFAULT_UNIFIED_SETTINGS.expandProcessByDefault,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -1137,6 +1139,18 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt("Activity")}>
         <ToolCallVisibilityRow />
+        <SettingsRow
+          {...setting("expand-process-by-default")}
+          control={
+            <Switch
+              checked={settings.expandProcessByDefault}
+              onCheckedChange={(expandProcessByDefault) =>
+                updateSettings({ expandProcessByDefault })
+              }
+              aria-label={gt("Expand conversation process by default")}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt("Screen reader")}>

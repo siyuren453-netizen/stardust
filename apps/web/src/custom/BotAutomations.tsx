@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { CalendarClockIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -11,6 +12,7 @@ import {
   useScheduledTaskSummary,
 } from "../components/settings/ScheduledTasksSettings";
 import { SettingsScopeProvider } from "../components/settings/SettingsScopeContext";
+import { cn } from "../lib/utils";
 import { serverEnvironment } from "../state/server";
 import { botDraftScheduleId, fixedTimesForBotDraft } from "./botScheduleDraft";
 import { useAssistantText } from "./i18n/assistantText";
@@ -75,57 +77,79 @@ export function BotAutomations({
     if (failed) toastManager.add({ type: "error", title: t("Could not enable schedule") });
   };
 
+  const pendingDrafts = bot.schedules.filter((draft) => {
+    const schedules = fixedTimesForBotDraft(draft.rrule);
+    return (
+      schedules.length === 0 ||
+      schedules.some(
+        (_, index) =>
+          !tasks.some(({ task }) => task.id === botDraftScheduleId(bot.id, draft.id, index)),
+      )
+    );
+  });
+
   return (
     <div className="grid gap-3">
-      <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-muted-foreground">{t("Automations")}</span>
         <Button
           type="button"
-          size="sm"
+          size="xs"
           variant="outline"
           disabled={!canOperate || !canSchedule}
           onClick={() => setEditor({})}
         >
+          <PlusIcon />
           {t("New scheduled task")}
         </Button>
       </div>
-      {tasks.length === 0 && bot.schedules.length === 0 && (
-        <p className="text-sm text-muted-foreground">{t("No scheduled tasks")}</p>
+
+      {tasks.length === 0 && pendingDrafts.length === 0 && (
+        <div className="grid justify-items-center gap-2 rounded-xl border border-dashed border-border/70 px-4 py-8 text-center">
+          <CalendarClockIcon className="size-5 text-muted-foreground/65" aria-hidden />
+          <p className="text-xs text-muted-foreground">{t("No scheduled tasks")}</p>
+        </div>
       )}
+
       {tasks.map(({ task }) => (
         <Link
           key={task.id}
           to="/schedule"
           search={{ environmentId, taskId: task.id }}
-          className="flex items-center justify-between gap-2 rounded-md border border-border p-2 text-sm hover:bg-muted"
+          className="flex items-center justify-between gap-2.5 rounded-xl border border-border/60 bg-background/60 px-3 py-2.5 text-sm transition-colors hover:border-border hover:bg-(--glimmer-hover)"
         >
-          <span>{task.title}</span>
-          <span className="text-xs text-muted-foreground">
-            {t(task.enabled ? "Enabled" : "Paused")}
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                task.enabled ? "bg-success" : "bg-muted-foreground/40",
+              )}
+            />
+            <span className="truncate text-xs font-medium text-foreground">{task.title}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+            <span>{t(task.enabled ? "Enabled" : "Paused")}</span>
+            <ChevronRightIcon className="size-3.5 opacity-60" aria-hidden />
           </span>
         </Link>
       ))}
-      {bot.schedules
-        .filter((draft) => {
-          const schedules = fixedTimesForBotDraft(draft.rrule);
-          return (
-            schedules.length === 0 ||
-            schedules.some(
-              (_, index) =>
-                !tasks.some(({ task }) => task.id === botDraftScheduleId(bot.id, draft.id, index)),
-            )
-          );
-        })
-        .map((draft) => (
+
+      {pendingDrafts.map((draft) => {
+        const supportedTimes = fixedTimesForBotDraft(draft.rrule);
+        return (
           <section
             key={draft.id}
-            className="grid gap-1 rounded-md border border-border p-2 text-sm"
+            className="grid gap-2 rounded-xl border border-border/60 bg-muted/20 p-3 text-sm"
           >
-            <h3 className="font-medium">{draft.what}</h3>
-            <p className="text-xs text-muted-foreground">
-              {draft.when} · {t("Paused")}
-            </p>
-            <div>
-              {fixedTimesForBotDraft(draft.rrule).length > 0 ? (
+            <div className="space-y-0.5">
+              <h3 className="text-xs font-semibold text-foreground">{draft.what}</h3>
+              <p className="text-2xs text-muted-foreground">
+                {draft.when} · {t("Paused")}
+              </p>
+            </div>
+            {supportedTimes.length > 0 ? (
+              <div>
                 <Button
                   type="button"
                   size="xs"
@@ -135,29 +159,31 @@ export function BotAutomations({
                 >
                   {t("Enable schedule")}
                 </Button>
-              ) : (
-                <p className="text-xs text-muted-foreground">
+              </div>
+            ) : (
+              <div className="grid gap-2">
+                <p className="text-2xs leading-relaxed text-muted-foreground">
                   {t(
                     "This recurrence is unavailable. Choose a supported schedule to use this draft.",
                   )}
                 </p>
-              )}
-            </div>
-            {fixedTimesForBotDraft(draft.rrule).length === 0 && (
-              <div>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={!canOperate || !canSchedule}
-                  onClick={() => setEditor({ draft })}
-                >
-                  {t("New scheduled task")}
-                </Button>
+                <div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!canOperate || !canSchedule}
+                    onClick={() => setEditor({ draft })}
+                  >
+                    {t("Set up schedule")}
+                  </Button>
+                </div>
               </div>
             )}
           </section>
-        ))}
+        );
+      })}
+
       {editor && (
         <SettingsScopeProvider search={{}} onChange={() => undefined}>
           <ScheduledTaskEditorDialog

@@ -13,6 +13,7 @@ vi.mock("../components/ThreadRouteView", () => ({ useOpenThreadFamily: () => und
 vi.mock("./botHomeClient", () => ({
   useBotAvatarUrl: () => undefined,
   useBotHomes: () => undefined,
+  useBotRuns: () => undefined,
 }));
 vi.mock("./orchestratorRooms", () => ({ useGroupChatRoomsState: () => ({ rooms: [] }) }));
 vi.mock("./botConversations", () => ({

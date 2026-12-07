@@ -42,6 +42,7 @@ export interface GroupRoomRunSnapshot {
 }
 
 export interface StartGroupRoomRunInput {
+  readonly files?: readonly import("./groupRoomAttachments").RoomDraftImageFile[];
   readonly room: GroupChatRoom;
   readonly project: EnvironmentProject;
   readonly userMessage: string;

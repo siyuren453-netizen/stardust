@@ -71,6 +71,7 @@ import {
   AssistantHubPresetPopover,
   QuickAddPresetRow,
 } from "./AssistantHubBotActions";
+import { BotHubWelcomeGallery } from "./BotHubWelcomeGallery";
 import { PageTopBar } from "../components/shell/PageTopBar";
 import { useAssistantModels } from "./AssistantSettingsDialog";
 import {
@@ -1166,18 +1167,13 @@ const AssistantHubContent = memo(function AssistantHubContent({
               {t("No matching assistants or tasks")}
             </p>
           ) : !showDelegated && !hasQuery && groups.length === 0 ? (
-            <div className="flex flex-col gap-2 px-2 py-5">
-              <div className="px-1 text-center">
-                <p className="text-sm font-medium text-foreground">{t("No assistants yet")}</p>
-                {canCreate ? (
-                  <p className="mt-1 text-xs text-pretty text-muted-foreground">
-                    {t("Choose a preset assistant to get started.")}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex flex-col gap-0.5">
-                {presetRows(["butler", ...SPECIALIST_PRESETS])}
-              </div>
+            <div className="px-3 py-8 text-center">
+              <p className="text-xs font-medium text-foreground/80">{t("No assistants yet")}</p>
+              {canCreate ? (
+                <p className="mt-1 text-2xs text-pretty text-muted-foreground">
+                  {t("Choose a preset assistant to get started.")}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1296,47 +1292,16 @@ const AssistantHubContent = memo(function AssistantHubContent({
             />
           ) : (
             <>
-              <PageTopBar
-                title={t("Assistant")}
-                actions={
-                  environmentId ? (
-                    <AssistantHubBotLibrary
-                      environmentId={environmentId}
-                      hidden={hidden}
-                      canCreate={canCreate}
-                      layout="topbar"
-                    />
-                  ) : undefined
+              <PageTopBar title={t("Assistant")} />
+              <BotHubWelcomeGallery
+                environmentId={environmentId}
+                canCreate={canCreate}
+                createBlockedReason={createBlockedReason}
+                presetCards={presetRows(["butler", ...SPECIALIST_PRESETS])}
+                onCreateNew={() =>
+                  void navigate({ to: "/bots", search: { ...search, create: true } })
                 }
               />
-              <div className="m-auto w-full max-w-sm space-y-3 px-6 text-center text-sm text-muted-foreground">
-                <p>{t("No assistants yet")}</p>
-                {createBlockedReason ? (
-                  <p>{createBlockedReason}</p>
-                ) : (
-                  <>
-                    <div className="grid gap-1 text-start">
-                      {presetRows(["butler", ...SPECIALIST_PRESETS])}
-                    </div>
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        void navigate({ to: "/bots", search: { ...search, create: true } })
-                      }
-                    >
-                      {t("New assistant")}
-                    </Button>
-                    {environmentId ? (
-                      <AssistantHubBotLibrary
-                        environmentId={environmentId}
-                        hidden={hidden}
-                        canCreate={canCreate}
-                        layout="inline"
-                      />
-                    ) : null}
-                  </>
-                )}
-              </div>
             </>
           )}
         </div>

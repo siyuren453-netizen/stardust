@@ -1,11 +1,13 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   BotAvatar,
+  BotBackgroundRunRecord,
   BotHomeSnapshot,
   BotHomeSummary,
   BotImportPreviewPlan,
   BotImportSource,
   BotItem,
+  BotRunPage,
 } from "@t3tools/shared/custom/orca-bot-types";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -45,6 +47,15 @@ export function botHomeClient(environmentId: EnvironmentId) {
     list: async (signal?: AbortSignal) =>
       (await request<{ bots: BotHomeSummary[] }>(base, "GET", undefined, signal)).bots,
     get: (id: string, signal?: AbortSignal) => home(pathFor(id), "GET", undefined, signal),
+    runs: (id: string, signal?: AbortSignal) =>
+      request<BotRunPage>(`${pathFor(id)}/runs`, "GET", undefined, signal),
+    triggerRun: async (id: string, trigger: "tidy" | "look_around") =>
+      (
+        await request<{ run: BotBackgroundRunRecord }>(`${pathFor(id)}/runs`, "POST", {
+          action: "trigger",
+          trigger,
+        })
+      ).run,
     byThread: async (id: ThreadId, signal?: AbortSignal) =>
       (
         await request<{ bot: BotHomeSnapshot | null }>(
@@ -172,6 +183,15 @@ const botHomeByThreadQuery = Atom.family((key: string) => {
   const [environmentId, id]: [EnvironmentId, ThreadId] = JSON.parse(key);
   return botQuery(environmentId, (signal) => botHomeClient(environmentId).byThread(id, signal));
 });
+
+const botRunsQuery = Atom.family((key: string) => {
+  const [environmentId, id]: [EnvironmentId, string] = JSON.parse(key);
+  return botQuery(environmentId, (signal) => botHomeClient(environmentId).runs(id, signal));
+});
+
+export function useBotRuns(environmentId: EnvironmentId, id: string | undefined) {
+  return useAtomValue(id ? botRunsQuery(JSON.stringify([environmentId, id])) : inactiveBotQuery);
+}
 
 export function useBotHomes(environmentId: EnvironmentId | null | undefined) {
   return useAtomValue(environmentId ? botHomesQuery(environmentId) : inactiveBotQuery);

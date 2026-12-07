@@ -210,8 +210,11 @@ describe("deriveMessagesTimelineRows", () => {
         groupedEntries: [tasks.entry],
       });
       expect(rows.filter((row) => row.kind === "work-live" && row.active)).toEqual(
-        placement === "alone" ? [] : [expect.objectContaining({ entry: tool.entry })],
+        placement === "before tool" ? [expect.objectContaining({ entry: tool.entry })] : [],
       );
+      if (placement === "before commentary and tool") {
+        expect(rows.map((row) => row.id)).toEqual([`turn-fold:${runId}`, "tasks"]);
+      }
     },
   );
 
@@ -326,7 +329,7 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it.each(["waiting", "completed"] as const)(
-    "groups approval and user-input requests with commands without expanding them when %s",
+    "keeps pending approval and user-input requests separate from tools when %s",
     (status) => {
       const fixture = makeStreamingTimelineFixture();
       const source = fixture.visibleTurnItems[0]!;
@@ -398,7 +401,17 @@ describe("deriveMessagesTimelineRows", () => {
       const expanded = expandedRows.find((row) => row.kind === "work" && row.isExpandedToolGroup);
       expect(
         expanded?.kind === "work" && expanded.groupedEntries.map((entry) => entry.itemType),
-      ).toEqual(["command_execution", "approval_request", "user_input_request"]);
+      ).toEqual(
+        status === "waiting"
+          ? ["command_execution"]
+          : ["command_execution", "approval_request", "user_input_request"],
+      );
+      if (status === "waiting") {
+        expect(rows.filter((row) => row.kind === "work").map((row) => row.id)).toEqual([
+          "approval",
+          "input",
+        ]);
+      }
       expect(rows.some((row) => row.kind === "event")).toBe(false);
       expect(workRows[0]).not.toMatchObject({ expanded: true });
       expect(workRows[0]).not.toMatchObject({ isExpandedToolGroup: true });
@@ -1159,7 +1172,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(userRow?.revertTurnCount).toBe(0);
   });
 
-  it("folds the first assistant message and settled work before the terminal response", () => {
+  it("keeps a checklist visible while folding settled work before the terminal response", () => {
     const timelineEntries = [
       {
         id: "user-entry",
@@ -1235,28 +1248,36 @@ describe("deriveMessagesTimelineRows", () => {
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "turn-fold:turn-1",
+      "assistant-first-entry",
       "assistant-final-entry",
     ]);
 
-    const expandedRows = deriveMessagesTimelineRows({
+    const defaultOpen = {
       timelineEntries,
-      expandedRunIds: new Set(["turn-1" as never]),
       isWorking: false,
       activeTurnStartedAt: null,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    });
+      expandProcessByDefault: true,
+    };
+    const expandedRows = deriveMessagesTimelineRows(defaultOpen);
 
     expect(expandedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "turn-fold:turn-1",
       "assistant-first-entry",
-      "work-entry-1",
+      "work-group:work-entry-1:details",
       "assistant-final-entry",
     ]);
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
+    expect(
+      deriveMessagesTimelineRows({
+        ...defaultOpen,
+        collapsedRunIds: new Set([RunId.make("turn-1")]),
+      }),
+    ).toEqual(collapsedRows);
   });
 
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {
@@ -1327,10 +1348,10 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       expanded.some(
         (row) =>
-          row.id === "work-entry-after-text-0" ||
-          (row.kind === "work-toggle" &&
-            row.id === "work-toggle:work-entry-after-text-0" &&
-            row.hiddenCount === count),
+          row.kind === "work" &&
+          row.isExpandedToolGroup &&
+          row.id === "work-group:work-entry-after-text-0:details" &&
+          row.groupedEntries.length === count,
       ),
     ).toBe(true);
 
@@ -1354,9 +1375,7 @@ describe("deriveMessagesTimelineRows", () => {
       isWorking: true,
       activeTurnStartedAt: input.latestRun.startedAt,
     });
-    expect(
-      pendingRows.some((row) => row.kind === "work-live" && row.entry.id === "work-after-text-0"),
-    ).toBe(true);
+    expect(pendingRows.map((row) => row.id)).toEqual(["turn-fold:turn-1"]);
   });
 
   it("derives a sane duration for a steer-superseded turn with one instant commentary message", () => {
@@ -1566,13 +1585,13 @@ describe("deriveMessagesTimelineRows", () => {
           });
           expect(rows.slice(0, 3).map((row) => row.id)).toEqual([
             "initial-prompt",
-            isWorking ? "working-indicator-row" : `turn-fold:${runId}`,
+            `turn-fold:${runId}`,
             "steer",
           ]);
           expect(rows[1]?.createdAt).toBe(time(0));
           if (!isWorking) expect(rows[1]).toMatchObject({ label: "Worked for 20s", expanded });
           expect(rows.some((row) => row.id === "final")).toBe(true);
-          expect(rows.some((row) => row.id === "work")).toBe(isWorking || expanded);
+          expect(rows.some((row) => row.id === "work-group:work:details")).toBe(expanded);
         }
       }
     },
@@ -1653,7 +1672,7 @@ describe("deriveMessagesTimelineRows", () => {
       `turn-fold:${runId}`,
       "steer",
       `turn-fold:${segmentKey}`,
-      "work-after-steer",
+      "work-group:work-after-steer:details",
       "final",
       "late-subagent",
     ]);
@@ -1944,23 +1963,8 @@ describe("deriveMessagesTimelineRows", () => {
       supportsConversationRollback: false,
     });
 
-    expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
-    expect(rows.filter((row) => row.id === "working-indicator-row")).toHaveLength(1);
-    expect(rows.findIndex((row) => row.id === "working-indicator-row")).toBeLessThan(
-      rows.findIndex((row) => row.id === "old-work-entry"),
-    );
-    expect(rows.find((row) => row.id === "working-indicator-row")).toMatchObject({
-      createdAt: "2026-01-01T00:01:00Z",
-    });
-    expect(rows.find((row) => row.id === "old-commentary-entry")).toMatchObject({
-      showAssistantMeta: false,
-      showAssistantCopyButton: false,
-      assistantCopyStreaming: true,
-    });
-    expect(rows.filter((row) => row.kind === "work-live" && row.active)).toEqual([
-      expect.objectContaining({ entry: expect.objectContaining({ id: "new-work" }) }),
-    ]);
-    expect(rows.some((row) => row.kind === "thinking")).toBe(false);
+    expect(rows.map((row) => row.id)).toEqual(["user-entry", "turn-fold:turn-after-restart"]);
+    expect(rows[1]).toMatchObject({ label: "Working", expanded: false, steps: 4 });
   });
 
   it("carries the latest thought on the live row while a later tool runs", () => {
@@ -2220,7 +2224,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(shape(expanded)).toEqual([
       "user:launch",
       "fold:Worked for 8s",
-      "work-toggle",
+      "work",
       "assistant:launch-answer",
       "user:resume",
       "fold:Worked for 8s",
@@ -2232,8 +2236,7 @@ describe("deriveMessagesTimelineRows", () => {
       "fold:Worked for 8s",
       "assistant:launch-answer",
       "user:resume",
-      "working",
-      "work-live",
+      "fold:Working",
     ]);
 
     expect(shape(rows({ resume: "failed", working: false }))).toEqual([
@@ -2355,13 +2358,7 @@ describe("deriveMessagesTimelineRows", () => {
       "work:after",
       "assistant:answer",
     ]);
-    expect(shape(rows(false))).toEqual([
-      "user:prompt",
-      "working",
-      "work:before",
-      "work:question",
-      "work-live:after + running",
-    ]);
+    expect(shape(rows(false))).toEqual(["user:prompt", "fold", "work:question"]);
   });
 
   it("shows images the agent viewed outside their collapsed tool group", () => {
@@ -2467,10 +2464,10 @@ describe("deriveMessagesTimelineRows", () => {
     };
     const paths = ["/repo/docs/sidebar.png", "/repo/docs/topbar.png"];
 
-    expect(viewedImages(false)).toEqual([{ after: "work-live", paths }]);
+    expect(viewedImages(false)).toEqual([]);
     // A settled turn's fold keeps hiding its work, images included, until it is opened.
     expect(viewedImages(true)).toEqual([]);
-    expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work-toggle", paths }]);
+    expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work", paths }]);
   });
 
   it("keeps imported V1 turns folded once the thread's first V2 run starts", () => {
@@ -2603,7 +2600,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.at(-1)?.kind).toBe("thinking");
   });
 
-  it("keeps separated in-progress tool runs visible", () => {
+  it("folds in-progress tools separated by short commentary into one turn row", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
         {
@@ -2663,11 +2660,7 @@ describe("deriveMessagesTimelineRows", () => {
       supportsConversationRollback: false,
     });
 
-    expect(rows.map((row) => row.kind)).toEqual(["working", "work-live", "message", "work-live"]);
-    expect(rows.filter((row) => row.kind === "work-live").map((row) => row.entry.id)).toEqual([
-      "first-running",
-      "second-running",
-    ]);
+    expect(rows).toMatchObject([{ kind: "turn-fold", steps: 3, expanded: false }]);
   });
 
   it("does not revive stale in-progress tools before a fresh send has a turn id", () => {
@@ -2836,7 +2829,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(declinedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
   });
 
-  it("does not fold the session's running turn when latestRun regresses", () => {
+  it("keeps the session's fold live when latestRun regresses", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
         {
@@ -2893,8 +2886,9 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(rows.filter((row) => row.kind === "turn-fold").map((row) => row.runId)).toEqual([
       "turn-1",
+      "turn-2",
     ]);
-    expect(rows.map((row) => row.id)).toContain("live-activity-row");
+    expect(rows.at(-1)).toMatchObject({ id: "turn-fold:turn-2", label: "Working" });
   });
 
   it.each([
@@ -3071,7 +3065,7 @@ describe("v2 run and attempt history", () => {
       "user-entry",
       "turn-fold:turn-1",
       "assistant-thought-entry",
-      "work-toggle:work-entry-1",
+      "work-group:work-entry-1:details",
       "thread-created-entry",
       "assistant-final-entry",
     ]);
@@ -3162,7 +3156,7 @@ describe("v2 run and attempt history", () => {
       "user",
       "turn-fold:turn-1",
       "step",
-      "failed",
+      "work-group:failed:details",
       "final",
     ]);
     expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
@@ -4512,7 +4506,7 @@ it.each([true, false])(
     expect(ids).toContain("turn-fold:wake-a");
     expect(ids.indexOf("notification-a")).toBeLessThan(ids.indexOf("turn-fold:wake-a"));
     expect(ids.indexOf("turn-fold:wake-a")).toBeLessThan(ids.indexOf("ack-a"));
-    const boundary = isWorking ? "working-indicator-row" : "turn-fold:wake-b";
+    const boundary = "turn-fold:wake-b";
     expect(ids).toContain(boundary);
     expect(ids.indexOf("notification-b")).toBeLessThan(ids.indexOf(boundary));
     if (isWorking) expect(rows.find((row) => row.id === boundary)?.createdAt).toBe(time(40));
@@ -5097,7 +5091,7 @@ describe("parent run waiting on foreground subagents", () => {
       turnDiffSummaries: [],
       supportsConversationRollback: false,
       ...(toolCallVisibility ? { toolCallVisibility } : {}),
-    }).find((row) => row.id === "live-activity-row");
+    }).find((row) => row.id === "live-activity-row" || row.kind === "turn-fold");
   const thinking = {
     kind: "thinking",
     id: "live-activity-row",
@@ -5119,8 +5113,11 @@ describe("parent run waiting on foreground subagents", () => {
       text: "Subagents launched; waiting for them to report back.",
       streaming: false,
     };
-    expect(liveRow([status])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
-    expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toEqual(thinking);
+    expect(liveRow([status])).toMatchObject({ kind: "turn-fold", label: "Waiting on 2 subagents" });
+    expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toMatchObject({
+      kind: "turn-fold",
+      label: "Working",
+    });
   });
 
   it("keeps Thinking when a hidden newer parent command follows the children", () => {

@@ -119,6 +119,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/overview"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.overviewTooltip}
             aria-current={nav.isOverview ? "page" : undefined}
@@ -152,6 +153,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/board"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.boardTooltip}
             aria-current={nav.isBoard ? "page" : undefined}
@@ -181,6 +183,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/bots"
+            draggable={false}
             onClick={closeDrawer}
             search={{
               host: (nav.isBots ? nav.environmentId : nav.primaryActiveHostId) ?? undefined,
@@ -213,6 +216,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/transfer"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.transferTooltip}
             aria-current={nav.isTransfer ? "page" : undefined}
@@ -262,6 +266,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/schedule"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.scheduleLabel}
             aria-current={nav.isSchedule ? "page" : undefined}
@@ -280,6 +285,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/metrics"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.metricsLabel}
             aria-current={nav.isMetrics ? "page" : undefined}
@@ -298,6 +304,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         render={
           <Link
             to="/usage"
+            draggable={false}
             onClick={closeDrawer}
             aria-label={nav.usageLabel}
             aria-current={nav.isUsage ? "page" : undefined}
@@ -424,6 +431,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
           render={
             <Link
               to="/settings"
+              draggable={false}
               aria-label={settingsLabel}
               aria-current={nav.isSettings ? "page" : undefined}
               data-activity-rail-item="settings"

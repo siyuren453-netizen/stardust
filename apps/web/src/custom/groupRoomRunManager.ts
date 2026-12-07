@@ -1,3 +1,13 @@
+import { ChatAttachmentId, EnvironmentId } from "@t3tools/contracts";
+import { serializeWebGroupRoom } from "@t3tools/shared/custom/group-rooms";
+import { randomUUID } from "../lib/utils";
+import {
+  startAttachmentUpload,
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+} from "../lib/attachmentUploadQueue";
+import { groupRuntimeRequest } from "./botGroupClient";
+import { parseRoomProjectKey, useGroupChatRoomsState } from "./orchestratorRooms";
 import { useSyncExternalStore } from "react";
 import type { UiLocale } from "~/i18n";
 import { stopGroupRoomRuns } from "./groupRoomRuns";
@@ -397,27 +407,87 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
 const defaultGroupRoomRunManager = createGroupRoomRunManager();
 
 export function useActiveGroupRoomCount(roomIds: readonly string[]): number {
+  const rooms = useGroupChatRoomsState().rooms;
   return useSyncExternalStore(
     (listener) => defaultGroupRoomRunManager.subscribe(listener),
-    () => roomIds.filter((id) => defaultGroupRoomRunManager.getRoomSnapshot(id).isRunning).length,
+    () =>
+      roomIds.filter(
+        (id) =>
+          rooms.some((room) => room.id === id && room.runtime?.status === "running") ||
+          defaultGroupRoomRunManager.getRoomSnapshot(id).isRunning,
+      ).length,
     () => 0,
   );
 }
 
 export function useGroupRoomRunSnapshot(roomId: string | null): GroupRoomRunSnapshot {
-  return useSyncExternalStore(
+  const state = useGroupChatRoomsState().rooms.find((room) => room.id === roomId)?.runtime;
+  const local = useSyncExternalStore(
     (listener) => defaultGroupRoomRunManager.subscribe(listener, roomId),
     () => defaultGroupRoomRunManager.getRoomSnapshot(roomId),
     () => IDLE_ROOM_RUN_SNAPSHOT,
   );
+  return state?.status === "running"
+    ? { ...local, isRunning: true, currentRound: state.round }
+    : local;
 }
 
-export function startGroupRoomRun(input: StartGroupRoomRunInput): Promise<void> {
-  return defaultGroupRoomRunManager.startRoomRun(input);
+export async function startGroupRoomRun(input: StartGroupRoomRunInput): Promise<void> {
+  const environmentId = input.project.environmentId;
+  const files = input.files ?? [];
+  if (files.length && !(await groupRuntimeRequest(environmentId, input.room.id, "runtime")))
+    return defaultGroupRoomRunManager.startRoomRun(input);
+  const images = files.map((file) => ({
+    id: ChatAttachmentId.make(file.id),
+    type: "image" as const,
+    name: file.name,
+    mimeType: file.mimeType,
+    sizeBytes: file.sizeBytes,
+    file: file.file,
+    previewUrl: file.previewUrl ?? "",
+  }));
+  for (const image of images) startAttachmentUpload({ environmentId, image });
+  if (images.length) await awaitAttachmentUploads(images.map((image) => image.id));
+  const attachments = getUploadedAttachments({ environmentId, images });
+  if (!attachments)
+    throw new Error(orchestratorRoomsText("Could not attach images", undefined, input.locale));
+  const supported = await groupRuntimeRequest(
+    environmentId,
+    input.room.id,
+    "dispatch",
+    {
+      message: input.userMessage,
+      messageId: randomUUID(),
+      roomUpdatedAt: input.room.updatedAt,
+      hostParticipantId: input.hostParticipantId,
+      autoSummary: input.autoSummary,
+      maxRounds: input.maxRounds,
+      attachments,
+      messageAttachments: input.messageAttachments,
+    },
+    () => serializeWebGroupRoom(input.room),
+  );
+  if (!supported) await defaultGroupRoomRunManager.startRoomRun(input);
 }
 
-export function continueGroupRoomRun(input: ContinueGroupRoomRunInput): Promise<void> {
-  return defaultGroupRoomRunManager.continueRoomRun(input);
+export async function continueGroupRoomRun(input: ContinueGroupRoomRunInput): Promise<void> {
+  const topic = input.room.messages.findLast((m) => m.role === "user" || m.topicReset);
+  if (!topic || topic.role !== "user") return;
+  const supported = await groupRuntimeRequest(
+    input.project.environmentId,
+    input.room.id,
+    "dispatch",
+    {
+      message: topic.text,
+      messageId: randomUUID(),
+      continueRound: true,
+      roomUpdatedAt: input.room.updatedAt,
+      hostParticipantId: input.hostParticipantId,
+      autoSummary: input.autoSummary,
+    },
+    () => serializeWebGroupRoom(input.room),
+  );
+  if (!supported) await defaultGroupRoomRunManager.continueRoomRun(input);
 }
 
 export function retryGroupRoomMessage(input: RetryGroupRoomMessageInput): Promise<void> {
@@ -428,10 +498,18 @@ export function summarizeGroupRoom(input: SummarizeGroupRoomInput): Promise<void
   return defaultGroupRoomRunManager.summarizeRoom(input);
 }
 
-export function stopGroupRoomRun(
+export async function stopGroupRoomRun(
   roomId: string,
   options?: StopGroupRoomRunOptions,
 ): Promise<boolean> {
+  const room = getGroupRoomsSnapshot().rooms.find((r) => r.id === roomId);
+  const owner = room && parseRoomProjectKey(room.projectKey);
+  if (
+    owner &&
+    room?.runtime?.status === "running" &&
+    (await groupRuntimeRequest(EnvironmentId.make(owner.environmentId), roomId, "stop", {}))
+  )
+    return true;
   return defaultGroupRoomRunManager.stopRoom(roomId, options);
 }
 

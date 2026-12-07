@@ -5,6 +5,7 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { AlertCircleIcon } from "lucide-react";
 import { useState } from "react";
 import {
   Select,
@@ -91,10 +92,13 @@ export function BotGroupApprovalDock({
   return (
     <section
       aria-label={t("Group requests")}
-      className="flex max-h-[35dvh] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border bg-card px-3 py-2"
+      className="flex max-h-[35dvh] shrink-0 flex-col gap-2 overflow-y-auto border-b border-warning/25 bg-warning/5 px-3.5 py-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium">{t("Group requests")}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning-foreground">
+          <AlertCircleIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{t("Group requests")}</span>
+        </span>
         {waiting.size === 1 ? (
           <span className="text-xs text-muted-foreground">{names.get(key) ?? t("Room reply")}</span>
         ) : (

@@ -614,6 +614,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "expand-process-by-default",
+    title: msg("Expand conversation process by default"),
+    to: "/settings/chat",
+  },
+  {
     id: "screen-reader-announcements",
     title: msg("Screen reader announcements"),
     to: "/settings/chat",

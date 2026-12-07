@@ -11,12 +11,7 @@ export interface OrchestratorQuickTemplate {
   readonly includeSituationContext: boolean;
 }
 
-export const GROUP_ROOM_ALL_MENTION_TOKENS: readonly string[] = Object.freeze([
-  "all",
-  "everyone",
-  "所有人",
-  "全员",
-]);
+export { GROUP_ROOM_ALL_MENTION_TOKENS } from "@t3tools/shared/custom/group-rooms";
 
 export const GROUP_ROOM_FATAL_ERROR_LOCALIZED_TOKENS: readonly string[] = Object.freeze([
   "已被删除",
@@ -84,6 +79,11 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Continue discussion": "再来一轮",
   "Room options": "房间选项",
   "Discussion summary": "讨论总结",
+  "Question for member": "{from} 问 {to}",
+  "Closed work item": "已关闭",
+  "Open work item": "待处理",
+  "Done work item": "已完成",
+  "Dismissed work item": "已忽略",
   "Room reply": "回应",
   "Mention participants": "提及成员",
   "Could not attach images": "无法添加图片",
@@ -438,6 +438,11 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Continue discussion": "Discuss another round",
   "Room options": "Room options",
   "Discussion summary": "Discussion summary",
+  "Question for member": "{from} asks {to}",
+  "Closed work item": "Closed",
+  "Open work item": "Open",
+  "Done work item": "Done",
+  "Dismissed work item": "Dismissed",
   "Room reply": "Reply",
   "Mention participants": "Mention participants",
   "Could not attach images": "Could not attach images",

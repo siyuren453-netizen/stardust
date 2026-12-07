@@ -739,7 +739,8 @@ export function subscribeSystemMetrics(input: {
         environmentId: input.environmentId,
         signal,
         timeoutMs: 0,
-        headers: { Accept: "text/event-stream", "Cache-Control": "no-cache" },
+        cache: "no-store",
+        headers: { Accept: "text/event-stream" },
       });
       const isEventStream = response.headers.get("content-type")?.includes("text/event-stream");
       if (signal.aborted || !response.ok || !response.body || !isEventStream) {

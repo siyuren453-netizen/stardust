@@ -22,6 +22,7 @@ import {
 } from "./assistantHub.logic";
 import { botThreadParams, useNewBotConversation } from "./botConversations";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
+import { BotRunHistory } from "./BotRunHistory";
 import { useAssistantText } from "./i18n/assistantText";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 
@@ -62,7 +63,7 @@ function SidebarBot({
   const mood = summary?.mood ?? "idle";
   return (
     <li className="min-w-0">
-      <div className="flex min-w-0 items-center">
+      <div className="group/bot-row flex min-w-0 items-center gap-0.5">
         <Button
           type="button"
           size="icon-xs"
@@ -75,9 +76,12 @@ function SidebarBot({
         </Button>
         <Link
           to="/$environmentId/$threadId"
+          draggable={false}
           params={botThreadParams(history[0] ?? assistant)}
-          activeProps={{ className: "bg-accent" }}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-accent"
+          activeProps={{
+            className: "bg-accent text-foreground font-medium",
+          }}
+          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-xs text-foreground transition-colors hover:bg-accent"
         >
           <AssistantAvatar
             size="sm"
@@ -96,7 +100,7 @@ function SidebarBot({
           {needsYou > 0 && (
             <span
               aria-label={t("{count} need you", { count: String(needsYou) })}
-              className="shrink-0 rounded-full bg-warning/15 px-1.5 text-xs text-foreground"
+              className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/20 px-1 text-2xs font-semibold tabular-nums text-warning-foreground"
             >
               {needsYou}
             </span>
@@ -104,18 +108,23 @@ function SidebarBot({
         </Link>
       </div>
       {expanded && (
-        <div className="ml-5 grid gap-0.5 border-l border-border pl-2">
+        <div className="ml-4 mt-0.5 grid gap-0.5 border-l border-border/80 pl-2">
           {history.map((thread) => (
             <SidebarBotThread key={thread.id} thread={thread} />
           ))}
-          {tasks.length > 0 && (
-            <span className="px-2 pt-1 text-xs text-muted-foreground">{t("Delegated tasks")}</span>
-          )}
-          {tasks.map((thread) => (
-            <SidebarBotThread key={assistantThreadKey(thread)} thread={thread} />
-          ))}
+          <BotRunHistory
+            environmentId={assistant.environmentId}
+            botId={bot?.id}
+            workers={tasks}
+            compact
+          />
+          {tasks
+            .filter((thread) => thread.environmentId !== assistant.environmentId)
+            .map((thread) => (
+              <SidebarBotThread key={assistantThreadKey(thread)} thread={thread} />
+            ))}
           {operate && (
-            <div>
+            <div className="pt-0.5">
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -137,9 +146,10 @@ function SidebarBotThread({ thread }: { thread: EnvironmentThreadShell }) {
   return (
     <Link
       to="/$environmentId/$threadId"
+      draggable={false}
       params={botThreadParams(thread)}
-      activeProps={{ className: "bg-accent" }}
-      className="truncate rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
+      activeProps={{ className: "bg-accent text-foreground font-medium" }}
+      className="truncate rounded-md px-2 py-1 text-xs text-sidebar-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       {displayThreadTitle(thread.title)}
     </Link>
@@ -195,18 +205,22 @@ export function SidebarBotsSection({ environmentId }: { environmentId: Environme
   const canCreate =
     canOperate && machine?.serverConfig?.environment.capabilities.assistants === true;
   return (
-    <section aria-label={t("Bots")} className="mb-2 min-w-0">
-      <div className="flex h-7 items-center justify-between gap-1 px-1">
-        <Button
+    <section aria-label={t("Bots")} className="mb-1 min-w-0">
+      <div className="group/cap mb-1 flex items-center justify-between pl-1.5 pr-1">
+        <button
           type="button"
-          size="xs"
-          variant="ghost-muted"
           aria-expanded={expanded}
+          data-sidebar-cap=""
           onClick={() => setExpanded(!expanded)}
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-0.5 py-0.5 text-2xs font-medium tracking-wider text-sidebar-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          {t("Bots")}
-        </Button>
+          {expanded ? (
+            <ChevronDownIcon className="size-3 shrink-0 opacity-70" aria-hidden />
+          ) : (
+            <ChevronRightIcon className="size-3 shrink-0 opacity-70" aria-hidden />
+          )}
+          <span>{t("Bots")}</span>
+        </button>
         <Menu>
           <MenuTrigger
             render={<Button size="icon-xs" variant="ghost-muted" aria-label={t("Add Bot")} />}
@@ -235,7 +249,7 @@ export function SidebarBotsSection({ environmentId }: { environmentId: Environme
           </MenuPopup>
         </Menu>
       </div>
-      {expanded && (
+      {expanded && (hosts.length > 0 || rooms.length > 0) && (
         <ul className="grid gap-0.5">
           {hosts.map((id) => (
             <SidebarBotsHost
@@ -255,9 +269,10 @@ export function SidebarBotsSection({ environmentId }: { environmentId: Environme
             <li key={room.id}>
               <Link
                 to="/rooms"
-                className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
+                draggable={false}
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                <MessagesSquareIcon className="size-3.5 shrink-0" />
+                <MessagesSquareIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
                 <span className="truncate">{room.name}</span>
               </Link>
             </li>

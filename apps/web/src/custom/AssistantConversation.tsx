@@ -772,7 +772,7 @@ export function AssistantConversation({
   return (
     <div
       data-assistant-workspace=""
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [--chat-content-max-width:100%] [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
     >
       {profile.kind === "butler" && situationThreads ? (
         <ButlerWorkspace

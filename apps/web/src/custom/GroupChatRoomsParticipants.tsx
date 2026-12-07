@@ -65,14 +65,15 @@ export function GroupChatRoomsParticipants({
 
   const roomAssistants = threads.filter(
     (thread) =>
-      thread.environmentId === activeEnvironmentId &&
       thread.assistantProfile !== undefined &&
       thread.assistantProfile.allowDelegation !== false &&
       !thread.deletedAt &&
       !thread.archivedAt &&
       !activeRoom.participants.some(
         (member) =>
-          member.id !== editingParticipantId && member.assistantRef?.threadId === thread.id,
+          member.id !== editingParticipantId &&
+          member.assistantRef?.threadId === thread.id &&
+          member.assistantRef.environmentId === thread.environmentId,
       ),
   );
 
@@ -159,7 +160,7 @@ export function GroupChatRoomsParticipants({
             <div className="flex flex-wrap items-center gap-1">
               {otherAssistants.map((assistant) => (
                 <Button
-                  key={assistant.id}
+                  key={assistant.environmentId + ":" + assistant.id}
                   size="xs"
                   variant="outline"
                   disabled={isActiveRoomRunning}

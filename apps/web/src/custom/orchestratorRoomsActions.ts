@@ -31,6 +31,7 @@ import {
   VALID_MODES,
   VALID_EXECUTION_MODES,
   clampGroupRoomMaxRounds,
+  parseRoomProjectKey,
   normalizeParticipantHandle,
   sanitizeThreadBinding,
   sanitizeRoomThreadRef,
@@ -229,7 +230,14 @@ export function collectOrphanedGroupRoomThreadRefs(
   const seen = new Set<string>();
   for (const participant of targetRoom.participants) {
     const ref = participant.threadRef;
-    if (!ref) continue;
+    if (
+      !ref ||
+      (participant.assistantRef?.threadId === ref.threadId &&
+        participant.assistantRef.environmentId === ref.environmentId) ||
+      (participant.environmentId &&
+        participant.environmentId !== parseRoomProjectKey(targetRoom.projectKey)?.environmentId)
+    )
+      continue;
     const key = `${ref.environmentId}:${ref.threadId}`;
     if (seen.has(key) || referencedElsewhere.has(key)) continue;
     seen.add(key);

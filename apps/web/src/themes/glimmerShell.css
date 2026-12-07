@@ -324,9 +324,9 @@ html:root:is(
 }
 .shell-rail-status-mark {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  padding: 1px;
+  top: 0;
+  right: 0;
+  padding: 1.5px;
   pointer-events: none;
   display: inline-flex;
   align-items: center;

@@ -1,3 +1,4 @@
+import { GroupRoomRuntimePanel } from "./GroupRoomRuntimePanel";
 import { BotGroupApprovalDock } from "./BotGroupApprovalDock";
 import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import { BotGroupItemsPanel } from "./BotGroupItemsPanel";
@@ -214,6 +215,7 @@ function GroupChatRoomsContent() {
       .filter((message) => message.role === "assistant" && message.status === "streaming")
       .map((message) => message.participantId),
   );
+  for (const job of activeRoom?.runtime?.active ?? []) speakingParticipants.add(job.memberId);
   const discussionMeta = buildDiscussionMetaMap(activeRoom?.messages ?? []);
   const currentRound = activeRoomRun.currentRound;
   const stoppingAll = activeRoomRun.stopping;
@@ -379,6 +381,9 @@ function GroupChatRoomsContent() {
     const stopped = await stopGroupRoomRun(activeRoom.id, {
       appendAbortNotice: true,
       locale,
+    }).catch((error: unknown) => {
+      toastManager.add({ type: "error", title: String(error) });
+      return false;
     });
     if (!stopped) return;
     toastManager.add({
@@ -402,7 +407,11 @@ function GroupChatRoomsContent() {
 
   const resolveEligibleParticipants = (room: GroupChatRoom): readonly GroupRoomParticipant[] =>
     room.participants.filter((member) => {
-      if (!member.assistantRef) return true;
+      if (
+        !member.assistantRef ||
+        member.assistantRef.environmentId !== parseRoomProjectKey(room.projectKey)?.environmentId
+      )
+        return true;
       const assistant = threadShellByKey.get(
         `${member.assistantRef.environmentId}:${member.assistantRef.threadId}`,
       );
@@ -410,8 +419,7 @@ function GroupChatRoomsContent() {
         (member.botId !== undefined || assistant?.assistantProfile !== undefined) &&
         assistant?.assistantProfile?.allowDelegation !== false &&
         !assistant?.archivedAt &&
-        !assistant?.deletedAt &&
-        member.assistantRef.environmentId === parseRoomProjectKey(room.projectKey)?.environmentId
+        !assistant?.deletedAt
       );
     });
 
@@ -491,11 +499,20 @@ function GroupChatRoomsContent() {
       room: activeRoom,
       project,
       userMessage: trimmed,
+      files,
       attachments: uploadAttachments,
       messageAttachments,
       targetParticipants,
       hostParticipantId: roomHost?.id,
       locale,
+    }).catch((error: unknown) => {
+      updateRoomDraft(activeRoom.id, (draft) =>
+        draft.text || draft.files.length ? draft : { text: trimmed, files },
+      );
+      toastManager.add({
+        type: "error",
+        title: error instanceof Error ? error.message : t("Send failed offline"),
+      });
     });
   };
 
@@ -534,7 +551,7 @@ function GroupChatRoomsContent() {
       targetParticipants,
       hostParticipantId: roomHost?.id,
       locale,
-    });
+    }).catch((error) => toastManager.add({ type: "error", title: String(error) }));
   };
 
   const handleRetryMessage = (messageId: string) => {
@@ -716,7 +733,13 @@ function GroupChatRoomsContent() {
                 </div>
               ) : null}
 
-              {/* Storage quota error notice */}
+              {activeRoom.runtime && activeEnvironmentId && (
+                <GroupRoomRuntimePanel
+                  room={activeRoom}
+                  environmentId={activeEnvironmentId}
+                  canAnswer={activeEnvironmentOperable}
+                />
+              )}
               {storageError !== null ? (
                 <div
                   role="alert"

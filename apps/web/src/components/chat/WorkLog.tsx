@@ -63,13 +63,20 @@ function WorkLogLine({ icon, label, trailing, wrapLabel }: RowContent) {
     <div
       className={cn(
         "flex min-h-[30px] min-w-0 gap-2 text-stardust-body leading-relaxed select-none [&_*]:select-none",
-        wrapLabel ? "items-start" : "items-center",
+        wrapLabel ? "items-start py-1" : "items-center",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+      <div
+        className={cn("flex min-w-0 flex-1 gap-1.5", wrapLabel ? "items-start" : "items-center")}
+      >
         {icon ? (
-          <span className="relative w-6 shrink-0 leading-0">
-            <span className="inline-block size-6 overflow-visible align-[calc(0.5cap_-_0.75rem)]">
+          <span
+            className={cn(
+              "relative flex w-6 shrink-0 items-center justify-center overflow-visible",
+              wrapLabel ? "h-[1lh]" : "h-6",
+            )}
+          >
+            <span className="flex size-6 items-center justify-center overflow-visible">
               <span className="flex size-full items-center justify-center">{icon}</span>
             </span>
           </span>

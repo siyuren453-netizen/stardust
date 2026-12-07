@@ -1,3 +1,4 @@
+import { requestBotGroupRuntime } from "@t3tools/shared/custom/group-rooms";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   BotHomeSnapshot,
@@ -38,7 +39,7 @@ export async function updateGroupBotItem(input: {
   readonly patch: {
     readonly status?: BotItemStatus;
     readonly assignee?: string;
-    readonly comment?: { readonly text: string };
+    readonly comment?: { readonly text: string; readonly kind?: "comment" | "decision" };
   };
 }) {
   const { bot } = await readBotResponse<{ bot: BotHomeSnapshot }>(
@@ -87,4 +88,26 @@ const groupBotCatalog = Atom.family((environmentId: EnvironmentId | null) =>
 
 export function useGroupBotCatalog(environmentId: EnvironmentId | null) {
   return useAtomValue(groupBotCatalog(environmentId));
+}
+
+export async function groupRuntimeRequest(
+  environmentId: EnvironmentId,
+  roomId: string,
+  action: string,
+  body?: Readonly<Record<string, unknown>>,
+  room?: () => Record<string, unknown>,
+) {
+  return requestBotGroupRuntime({
+    action,
+    body,
+    room,
+    send: (body) =>
+      fetchWebCustomApi("/api/custom/group-rooms/" + encodeURIComponent(roomId) + "/" + action, {
+        environmentId,
+        method: body === undefined ? "GET" : "POST",
+        ...(body === undefined
+          ? {}
+          : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      }),
+  });
 }
