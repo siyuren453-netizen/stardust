@@ -77,6 +77,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
+import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
@@ -321,6 +322,13 @@ export function CommandPalette(props: {
         title: gt("Open settings"),
         searchTerms: ["preferences", "configuration"],
         run: () => selectTab("settings"),
+      },
+      {
+        key: "releaseNotes",
+        kind: "action",
+        title: gt("What's new"),
+        searchTerms: ["release notes", "changelog", "updates", "announcement"],
+        run: () => openMobileReleaseNotes(),
       },
       {
         key: "appearance",

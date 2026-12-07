@@ -1,18 +1,16 @@
-import type {
-  FileTransferUploadRequest,
-  FileTransferUploadState,
-} from "@t3tools/shared/custom/file-transfer";
+import type { FileTransferUploadState } from "@t3tools/shared/custom/file-transfer";
 import { CustomHttpError } from "@t3tools/client-runtime/custom-http";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { fetchCustomApi, isCustomHttpError, type CustomServerConnection } from "./customHttp";
 
-const base = "/api/custom/file-transfer/upload";
+const DEFAULT_UPLOAD_BASE = "/api/custom/file-transfer/upload";
 export const RESUMABLE_UPLOAD_THRESHOLD = 8 * 1024 * 1024;
 interface Input {
   environmentId?: EnvironmentId | null | undefined;
   connection: CustomServerConnection;
   fileUri: string;
-  metadata: FileTransferUploadRequest;
+  basePath?: string | undefined;
+  metadata: { readonly sizeBytes: number } & Readonly<Record<string, unknown>>;
   signal?: AbortSignal | undefined;
   onProgress?: ((bytes: number) => void) | undefined;
 }
@@ -75,16 +73,15 @@ export async function resumableUpload(
   request = requestUpload,
 ) {
   const { connection, metadata, signal } = input;
+  const base = input.basePath ?? DEFAULT_UPLOAD_BASE;
   const key =
     "glimmer.upload." +
     JSON.stringify([
+      base,
       input.environmentId ?? connection.dpop?.environmentId ?? connection.httpBaseUrl,
       input.fileUri,
       source.revision,
-      metadata.name,
-      metadata.sizeBytes,
-      metadata.mimeType,
-      metadata.sourceClient,
+      metadata,
     ]);
   const send = (
     path: string,

@@ -1181,12 +1181,17 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     ).toBe(false);
   });
 
-  it("pushes AssistantChat onto the native navigation stack so iOS swipe-back and Android predictive back work natively", () => {
+  it("opens assistants and their history in the full native thread while keeping compatibility links", () => {
     const stackSource = NodeFS.readFileSync(NodePath.resolve(__dirname, "../../Stack.tsx"), "utf8");
     const workspaceSource = readAssistantWorkspaceSource();
     expect(stackSource).toContain("AssistantChat: createNativeStackScreen");
     expect(stackSource).toContain("AssistantChatRouteScreen");
-    expect(workspaceSource).toContain('StackActions.push("AssistantChat"');
+    expect(workspaceSource).not.toContain('StackActions.push("AssistantChat"');
+    expect(workspaceSource).toContain('StackActions.push("Thread"');
+    expect(workspaceSource).toContain(
+      "openFullThread(payload.environmentId, payload.latestConversationId)",
+    );
+    expect(workspaceSource).toContain("openFullThread(assistant.environmentId, conversationId)");
     expect(workspaceSource).not.toContain("setActiveChat(");
   });
 
@@ -1315,7 +1320,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("主对话");
     expect(workspaceSource).toContain("<AssistantConversationSheet");
     expect(routeSource).toContain("onSwitchConversation={openNewConversationThread}");
-    expect(routeSource).toContain("CommonActions.setParams(");
+    expect(routeSource).toContain("openFullThread(environmentId, nextConversationThreadId)");
   });
 
   it("filters cross-project status counts by active environment and excludes deleted or archived threads", () => {

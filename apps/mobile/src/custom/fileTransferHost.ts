@@ -41,7 +41,9 @@ import {
   parseJsonRecord,
   runMobileUpload,
   runMobileDownload,
+  normalizeProgress,
 } from "./fileTransferNative";
+import { nativeUploadSource, resumableUpload, RESUMABLE_UPLOAD_THRESHOLD } from "./resumableUpload";
 
 const HOST_TRANSFER_ERRORS = {
   disconnected: "当前未连接任何环境。",
@@ -384,11 +386,23 @@ export async function uploadMobileHostFsFile(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
-    const result = await runMobileUpload(
-      { ...input, connection: input.connection },
-      pathname,
-      runTransport,
-    );
+    const chunked =
+      knownSize !== null && knownSize > RESUMABLE_UPLOAD_THRESHOLD && !input.transport
+        ? await resumableUpload(
+            {
+              connection: input.connection,
+              fileUri: input.fileUri,
+              basePath: MOBILE_HOST_FS_UPLOAD_PATH,
+              metadata: { dir: input.dir, name: input.name, sizeBytes: knownSize },
+              signal: input.signal,
+              onProgress: (bytes) => input.onProgress?.(normalizeProgress(bytes, knownSize)),
+            },
+            await nativeUploadSource(input.fileUri),
+          )
+        : null;
+    const result = chunked
+      ? { status: chunked.status, body: await chunked.text() }
+      : await runMobileUpload({ ...input, connection: input.connection }, pathname, runTransport);
     const payload = parseJsonRecord(result.body);
     if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
       return {

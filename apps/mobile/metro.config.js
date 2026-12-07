@@ -9,12 +9,21 @@ const extraThemes = require("./generated-uniwind-theme-names.json");
 const config = getDefaultConfig(__dirname);
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
+const generatedReleaseNotesModuleRoot = path.join(__dirname, ".generated", "release-notes");
 const licenseGeneratorSource = path.join(
   workspaceRoot,
   "scripts",
   "lib",
   "third-party-licenses.ts",
 );
+const releaseNotesParserSource = path.join(
+  workspaceRoot,
+  "packages",
+  "shared",
+  "src",
+  "glimmerReleaseNotes.ts",
+);
+const releaseNotesChangelogPath = path.join(workspaceRoot, "GLIMMER_CHANGELOG.md");
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const escapedMobileRoot = __dirname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
@@ -38,6 +47,7 @@ config.resolver = {
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
+    "@t3tools/mobile-release-notes": generatedReleaseNotesModuleRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
   },
@@ -70,6 +80,28 @@ async function generateMobileThirdPartyLicenses() {
     ),
     writeFileIfChanged(
       path.join(generatedLicenseModuleRoot, "package.json"),
+      '{"main":"index.js"}\n',
+    ),
+  ]);
+}
+
+async function generateMobileReleaseNotes() {
+  await fs.promises.mkdir(generatedReleaseNotesModuleRoot, { recursive: true });
+  const parserVersion = (await fs.promises.stat(releaseNotesParserSource)).mtimeMs;
+  const { parseGlimmerChangelog } = await import(
+    `${pathToFileURL(releaseNotesParserSource).href}?version=${String(parserVersion)}`
+  );
+  const raw = fs.existsSync(releaseNotesChangelogPath)
+    ? await fs.promises.readFile(releaseNotesChangelogPath, "utf8")
+    : "";
+  const entries = parseGlimmerChangelog(raw, { maxEntries: 12 });
+  await Promise.all([
+    writeFileIfChanged(
+      path.join(generatedReleaseNotesModuleRoot, "index.js"),
+      `module.exports = ${JSON.stringify({ entries })};\n`,
+    ),
+    writeFileIfChanged(
+      path.join(generatedReleaseNotesModuleRoot, "package.json"),
       '{"main":"index.js"}\n',
     ),
   ]);
@@ -115,11 +147,14 @@ async function prepareStreamScripts() {
   }
 }
 
-module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
-  () =>
-    withUniwindConfig(config, {
-      cssEntryFile: "./global.css",
-      extraThemes,
-      polyfills: { rem: 14 },
-    }),
+module.exports = Promise.all([
+  generateMobileThirdPartyLicenses(),
+  generateMobileReleaseNotes(),
+  prepareStreamScripts(),
+]).then(() =>
+  withUniwindConfig(config, {
+    cssEntryFile: "./global.css",
+    extraThemes,
+    polyfills: { rem: 14 },
+  }),
 );

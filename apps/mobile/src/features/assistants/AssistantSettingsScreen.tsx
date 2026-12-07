@@ -1,3 +1,8 @@
+import { BOT_MASCOT_IDS, mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
+import type { BotMascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
+import { useMobileBotClient } from "../../custom/use-mobile-bots";
+import { useBotHome } from "./MobileBotHomeSheet";
+import { BotError } from "./MobileBotSheetControls";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { ReactNode } from "react";
@@ -110,6 +115,10 @@ function AssistantSettingsForm(props: {
     (option) => !option.isUnavailable,
   );
   const [avatar, setAvatar] = useState(assistantAvatarPreset(props.profile) ?? "development");
+  const client = useMobileBotClient(props.environmentId);
+  const { home, error: botError } = useBotHome(client, props.threadId);
+  const [mascot, setMascot] = useState<BotMascotAvatar | null>(null);
+  const [soul, setSoul] = useState<string | null>(null);
   const [name, setName] = useState(props.initialName);
   const [role, setRole] = useState(props.profile.role);
   const [instructions, setInstructions] = useState(props.profile.instructions);
@@ -166,11 +175,25 @@ function AssistantSettingsForm(props: {
       environmentId: props.environmentId,
       input: { threadId: props.threadId, title: name.trim(), assistantSettings },
     });
-    setBusy(false);
     if (result._tag === "Success") {
-      navigation.goBack();
+      const saveBotSettings = async () => {
+        if (client && home && (mascot !== null || name.trim() !== home.name)) {
+          await client.save(home.id, { name: name.trim(), ...(mascot ? { avatar: mascot } : {}) });
+        }
+        if (client && home && soul !== null) await client.soul(home.id, soul);
+        navigation.goBack();
+      };
+      await saveBotSettings()
+        .catch((error: unknown) =>
+          Alert.alert(
+            gt("Could not save settings"),
+            error instanceof Error ? error.message : String(error),
+          ),
+        )
+        .finally(() => setBusy(false));
       return;
     }
+    setBusy(false);
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       Alert.alert(
@@ -242,25 +265,43 @@ function AssistantSettingsForm(props: {
       >
         <SettingsSection>
           <View className="flex-row items-center gap-3 px-3.5 py-3">
-            <Menu
-              actions={ALL_ASSISTANT_PRESETS.map((id) => ({
-                id,
-                title: createAssistantPresetDraft(id).name,
-              }))}
-              onPressAction={({ nativeEvent }) => {
-                const preset = ALL_ASSISTANT_PRESETS.find((p) => p === nativeEvent.event);
-                if (preset && permitted && !busy) setAvatar(preset);
-              }}
-            >
-              <Pressable
-                accessibilityRole="button"
-                disabled={!permitted || busy}
-                accessibilityLabel={gt("Change appearance")}
-                className="h-11 w-11 items-center justify-center"
+            {home ? (
+              <AssistantAvatarSvg
+                preset={avatar}
+                avatar={mascot ?? undefined}
+                bot={home}
+                botClient={client}
+                size={38}
+                hideStatusDot
+              />
+            ) : (
+              <Menu
+                actions={ALL_ASSISTANT_PRESETS.map((id) => ({
+                  id,
+                  title: createAssistantPresetDraft(id).name,
+                }))}
+                onPressAction={({ nativeEvent }) => {
+                  const preset = ALL_ASSISTANT_PRESETS.find((p) => p === nativeEvent.event);
+                  if (preset && permitted && !busy) setAvatar(preset);
+                }}
               >
-                <AssistantAvatarSvg preset={avatar} size={38} hideStatusDot />
-              </Pressable>
-            </Menu>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!permitted || busy}
+                  accessibilityLabel={gt("Change appearance")}
+                  className="h-11 w-11 items-center justify-center"
+                >
+                  <AssistantAvatarSvg
+                    preset={avatar}
+                    avatar={mascot ?? undefined}
+                    bot={home ?? undefined}
+                    botClient={client}
+                    size={38}
+                    hideStatusDot
+                  />
+                </Pressable>
+              </Menu>
+            )}
             <View className="min-w-0 flex-1 gap-2.5">
               <View className="gap-1">
                 <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Name")}</Text>
@@ -289,6 +330,37 @@ function AssistantSettingsForm(props: {
             </View>
           </View>
         </SettingsSection>
+        <SettingsSection title={gt("Bot mascot")}>
+          <BotError error={botError} />
+          <View className="flex-row flex-wrap gap-2 p-3">
+            {BOT_MASCOT_IDS.map((id) => {
+              const value = mascotAvatar(id);
+              const selected = (mascot ?? home?.avatar) === value;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Mascot {id}", { id })}
+                  accessibilityState={{ selected }}
+                  disabled={!home || !permitted || busy}
+                  className={
+                    selected
+                      ? "rounded-xl border-2 border-primary p-1"
+                      : "rounded-xl border-2 border-transparent p-1"
+                  }
+                  onPress={() => setMascot(value)}
+                >
+                  <AssistantAvatarSvg avatar={value} size={38} hideStatusDot />
+                </Pressable>
+              );
+            })}
+          </View>
+        </SettingsSection>
+        {home ? (
+          <SettingsSection title={gt("SOUL.md")}>
+            {field(gt("SOUL.md"), soul ?? home.soul, setSoul, true, 1024 * 1024)}
+          </SettingsSection>
+        ) : null}
         <SettingsSection title={gt("Agent and model")} showDividers dividerInsetLeft={14}>
           {picker(
             <ProviderIcon

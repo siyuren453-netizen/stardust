@@ -212,7 +212,15 @@ export function AssistantConversationView({
             props.chat.isButler,
           ]}
           onBack={props.onBack}
-          actions={[historyConversationAction, newConversationAction]}
+          actions={[
+            {
+              icon: "arrow.up.right",
+              accessibilityLabel: gt("Open full conversation"),
+              onPress: () => props.onOpenFullThread(),
+            },
+            historyConversationAction,
+            newConversationAction,
+          ]}
           menus={[assistantManageMenu]}
           hideBottomBorder
         />

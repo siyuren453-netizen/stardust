@@ -1,8 +1,10 @@
+import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
+import { BotAction } from "./MobileBotSheetControls";
+import { AssistantHubBotSheets } from "./AssistantHubBotSheets";
 import { useAtomSet } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
 import { PageAction } from "../../components/ui/PageAction";
-import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { useDiscussionRooms, watchDiscussionRooms } from "./room-store";
@@ -97,7 +99,6 @@ import {
   resolveActiveAssistantEnvironment,
   resolveAssistantComposerClosedBottomPad,
   resolveAssistantHubSheetAppearance,
-  type ActiveMobileAssistantChat,
 } from "./assistantHubWorkspaceLogic";
 import {
   resolveConversationHistoryIcon,
@@ -243,6 +244,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
     () => props.initialEnvironmentId ?? null,
   );
+  const [botSheet, setBotSheet] = useState<"templates" | "import" | null>(null);
   const [creatingPreset, setCreatingPreset] = useState<AssistantPreset | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -270,6 +272,12 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const activeEnvironment = resolveActiveAssistantEnvironment(environments, selectedEnvironmentId);
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
+  const botClient = useMobileBotClient(activeEnvironmentId);
+  const bots = useMobileBotDirectory(botClient, screenActive);
+  const botWriteDenied = useEnvironmentScopeDenied(
+    activeEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
   const activePreparedOption = usePreparedConnection(activeEnvironmentId);
   const activeCustomConnectionKey = formatPreparedConnectionKey(
     Option.getOrNull(activePreparedOption),
@@ -374,39 +382,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     );
   };
 
-  const openAssistantChat = (chat: ActiveMobileAssistantChat) => {
-    Keyboard.dismiss();
-    markVisited(chat.environmentId, [chat.assistantThreadId, chat.conversationThreadId]);
-    startOpeningEnvironmentThread(chat.environmentId, ThreadId.make(chat.conversationThreadId));
-    if (layout.usesSplitView) {
-      openFullThread(chat.environmentId, chat.conversationThreadId);
-      return;
-    }
-    navigation.dispatch(
-      StackActions.push("AssistantChat", {
-        environmentId: String(chat.environmentId),
-        assistantThreadId: chat.assistantThreadId,
-        conversationThreadId: chat.conversationThreadId,
-        name: chat.name,
-        role: chat.role,
-        ...(chat.preset ? { preset: chat.preset } : {}),
-        isButler: chat.isButler,
-      }),
-    );
-  };
-
   const handleOpenAssistant = (payload: OpenAssistantPayload) => {
-    const profile = payload.assistant.assistantProfile;
-    const isButler = profile?.kind === "butler";
-    openAssistantChat({
-      environmentId: payload.environmentId,
-      assistantThreadId: payload.threadId,
-      conversationThreadId: payload.latestConversationId,
-      name: payload.assistant.title,
-      role: profile?.role ?? "",
-      preset: assistantAvatarPreset(profile),
-      isButler,
-    });
+    markVisited(payload.environmentId, [payload.threadId]);
+    openFullThread(payload.environmentId, payload.latestConversationId);
   };
 
   const historySheetOperateDenied = useEnvironmentScopeDenied(
@@ -440,8 +418,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const handleStartNewAssistantConversation = async (assistant: EnvironmentThreadShell) => {
     if (startingHubConversation) return;
-    const profile = assistant.assistantProfile;
-    const isButler = profile?.kind === "butler";
     const nextThreadId = ThreadId.make(uuidv4());
     setStartingHubConversation(true);
     const result = await createThread({
@@ -471,15 +447,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       return;
     }
     setHistorySheetTarget(null);
-    openAssistantChat({
-      environmentId: assistant.environmentId,
-      assistantThreadId: String(assistant.id),
-      conversationThreadId: String(nextThreadId),
-      name: assistant.title,
-      role: profile?.role ?? "",
-      preset: assistantAvatarPreset(profile),
-      isButler,
-    });
+    markVisited(assistant.environmentId, [String(assistant.id)]);
+    openFullThread(assistant.environmentId, String(nextThreadId));
   };
 
   const handleDeleteHubConversation = (item: AssistantConversationItem) => {
@@ -602,13 +571,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         onPress: () => void handleStartNewAssistantConversation(payload.assistant),
       },
       {
-        id: "open-full",
-        label: gt("Open full conversation"),
-        icon: "arrow.up.right" as AppSymbolName,
-        destructive: false,
-        onPress: () => openFullThread(payload.environmentId, payload.latestConversationId),
-      },
-      {
         id: "delete-assistant",
         label: gt("Delete assistant"),
         icon: "trash" as AppSymbolName,
@@ -706,15 +668,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     }
 
     setPresetPickerOpen(false);
-    openAssistantChat({
-      environmentId,
-      assistantThreadId: String(threadId),
-      conversationThreadId: String(threadId),
-      name: payload.name,
-      role: payload.profile.role,
-      preset: payload.preset,
-      isButler: payload.profile.kind === "butler",
-    });
+    openFullThread(environmentId, String(threadId));
   };
 
   const bottomPadding =
@@ -790,6 +744,22 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
+          bots={bots}
+          botClient={botClient}
+          botTools={
+            <View className="mx-4 mb-2 flex-row flex-wrap gap-2">
+              <BotAction
+                label={gt("24 Bot templates")}
+                disabled={!botClient || botWriteDenied}
+                onPress={() => setBotSheet("templates")}
+              />
+              <BotAction
+                label={gt("Import Bot")}
+                disabled={!botClient || botWriteDenied}
+                onPress={() => setBotSheet("import")}
+              />
+            </View>
+          }
           precomputedData={hubSnapshot}
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
@@ -911,6 +881,17 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         />
       </View>
 
+      <AssistantHubBotSheets
+        sheet={botSheet}
+        botClient={botClient}
+        activeEnvironmentId={activeEnvironmentId}
+        botWriteDenied={botWriteDenied}
+        serverConfigs={serverConfigs}
+        threads={threads}
+        openFullThread={openFullThread}
+        onClose={() => setBotSheet(null)}
+      />
+
       <AssistantPresetPicker
         depthTokens={depthTokens}
         presetSheetStyle={presetSheetStyle}
@@ -938,17 +919,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           const assistant = historySheetAssistant;
           setHistorySheetTarget(null);
           if (!assistant) return;
-          const profile = assistant.assistantProfile;
-          const isButler = profile?.kind === "butler";
-          openAssistantChat({
-            environmentId: assistant.environmentId,
-            assistantThreadId: String(assistant.id),
-            conversationThreadId: conversationId,
-            name: assistant.title,
-            role: profile?.role ?? "",
-            preset: assistantAvatarPreset(profile),
-            isButler,
-          });
+          markVisited(assistant.environmentId, [String(assistant.id)]);
+          openFullThread(assistant.environmentId, conversationId);
         }}
         onStartNewConversation={() => {
           if (historySheetAssistant) {

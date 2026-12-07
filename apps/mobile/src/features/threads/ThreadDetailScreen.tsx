@@ -1,3 +1,4 @@
+import { ThreadBotActions } from "../assistants/ThreadBotActions";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   isReasoningEffortDescriptor,
@@ -2052,6 +2053,23 @@ function ThreadDetailBody(
             gap: 6,
           }}
         >
+          {!props.draftMode &&
+          (props.selectedThread.assistantProfile ||
+            props.selectedThread.assistantConversationOf) ? (
+            <ThreadBotActions
+              key={selectedThreadKey}
+              thread={props.selectedThread}
+              onPrompt={(text) => {
+                if (props.composerDraftKey) {
+                  insertComposerDraftText(
+                    props.composerDraftKey,
+                    text,
+                    captureComposerDraftInsertion(props.composerDraftKey),
+                  );
+                }
+              }}
+            />
+          ) : null}
           {!props.draftMode && allSubagents.totalCount > 0 ? (
             <Pressable
               accessibilityRole="button"

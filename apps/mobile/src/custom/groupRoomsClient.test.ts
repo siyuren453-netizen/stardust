@@ -192,6 +192,7 @@ describe("groupRoomsClient cross-device sync", () => {
     expect(webRoom?.rounds[0]?.prompt).toBe("Compare sync strategies");
     expect(webRoom?.rounds[0]?.replies[0]).toEqual({
       memberId: ThreadId.make("assistant-r1"),
+      memberName: "Researcher",
       messageId: MessageId.make("a-1"),
       text: "Use optimistic concurrency with updatedAt merge.",
     });

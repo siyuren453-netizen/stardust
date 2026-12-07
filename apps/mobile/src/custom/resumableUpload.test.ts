@@ -131,6 +131,27 @@ it("cancels the remote session with a fresh signal", async () => {
   });
   expect(await f.source.get()).toBeNull();
 });
+it("targets a custom base path for host directory uploads", async () => {
+  const f = setup();
+  const base = "/api/custom/file-transfer/host-fs/upload";
+  const res = await resumableUpload(
+    {
+      ...f.input,
+      basePath: base,
+      metadata: { dir: "D:\\repo", name: "movie", sizeBytes: 8 },
+    },
+    f.source,
+    f.request,
+  );
+  expect(res?.ok).toBe(true);
+  expect(f.request.mock.calls.map(([r]) => r.pathname)).toEqual([
+    `${base}/init`,
+    `${base}/id/chunk?offset=0`,
+    `${base}/id/chunk?offset=3`,
+    `${base}/id/chunk?offset=6`,
+    `${base}/id/complete`,
+  ]);
+});
 it("selects the legacy transport only for an unsupported init", async () => {
   const f = setup();
   f.request.mockResolvedValueOnce(new Response(null, { status: 404 }));

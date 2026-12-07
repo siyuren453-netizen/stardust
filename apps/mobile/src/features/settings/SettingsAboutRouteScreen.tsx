@@ -17,6 +17,7 @@ import {
   registerHiddenUpdateTap,
   runAppUpdateCheck,
 } from "../updates/app-updates";
+import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -129,6 +130,12 @@ function AppSettingsSection() {
 
   return (
     <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
+      <SettingsRow
+        icon="doc.text"
+        label={gt("What's new")}
+        value={version !== "0.0.0" ? `v${version}` : undefined}
+        onPress={openMobileReleaseNotes}
+      />
       <SettingsRow
         icon="internaldrive"
         label={gt("Client Storage")}

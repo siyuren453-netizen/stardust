@@ -6,7 +6,14 @@ import {
 import Storage from "expo-sqlite/kv-store";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
-import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
+import { DiscussionRoomSchema, type DiscussionRoom } from "@t3tools/shared/custom/group-rooms";
+export type {
+  DiscussionRoom,
+  DiscussionRoomMember,
+  DiscussionRoomReply,
+  DiscussionRoomRound,
+} from "@t3tools/shared/custom/group-rooms";
 
 import type { CustomServerConnection } from "../../custom/customHttp";
 import {
@@ -15,34 +22,7 @@ import {
   type GroupRoomsSyncResult,
 } from "../../custom/groupRoomsClient";
 
-const Member = Schema.Struct({ assistantId: ThreadId, threadId: ThreadId, name: Schema.String });
-const Reply = Schema.Struct({
-  memberId: ThreadId,
-  messageId: MessageId,
-  error: Schema.optionalKey(Schema.String),
-  text: Schema.optionalKey(Schema.String),
-});
-const Round = Schema.Struct({
-  id: Schema.String,
-  prompt: Schema.String,
-  createdAt: Schema.String,
-  replies: Schema.Array(Reply),
-  summaryMessageId: Schema.optionalKey(MessageId),
-  summaryText: Schema.optionalKey(Schema.String),
-});
-const Room = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String,
-  members: Schema.Array(Member),
-  rounds: Schema.Array(Round),
-  createdAt: Schema.optionalKey(Schema.String),
-  updatedAt: Schema.optionalKey(Schema.String),
-});
-export type DiscussionRoomMember = typeof Member.Type;
-export type DiscussionRoomReply = typeof Reply.Type;
-export type DiscussionRoomRound = typeof Round.Type;
-export type DiscussionRoom = typeof Room.Type;
-const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Room)));
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(DiscussionRoomSchema)));
 const empty: readonly DiscussionRoom[] = [];
 const listeners = new Set<() => void>();
 const cached = new Map<EnvironmentId, readonly DiscussionRoom[]>();

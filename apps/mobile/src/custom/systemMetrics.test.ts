@@ -1,15 +1,19 @@
-vi.mock("./customEventsClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./customEventsClient")>();
-  return {
-    ...original,
-    subscribeCustomEvents: original.createCustomEventsClient({
-      open: null,
-      active: () => true,
-      onActiveChange: () => () => {},
-    }),
-  };
-});
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+const appState = vi.hoisted(() => ({
+  active: true,
+  listeners: new Set<() => void>(),
+}));
+const nativeFetch = vi.hoisted(() => vi.fn<typeof fetch>());
+
+vi.mock("../lib/appState", () => ({
+  isAppActive: () => appState.active,
+  subscribeAppState(listener: () => void) {
+    appState.listeners.add(listener);
+    return () => appState.listeners.delete(listener);
+  },
+}));
+vi.mock("expo/fetch", () => ({ fetch: nativeFetch }));
 
 import {
   buildSparklinePaths,
@@ -190,6 +194,22 @@ describe("mobile systemMetrics formatters and geometry", () => {
 });
 
 describe("mobile systemMetrics fetch & poller lifecycle", () => {
+  const connection = {
+    httpBaseUrl: "http://127.0.0.1:3773",
+    bearerToken: "secret-token",
+  };
+
+  afterEach(() => {
+    appState.active = true;
+    appState.listeners.clear();
+    nativeFetch.mockReset();
+  });
+
+  function setAppActive(active: boolean) {
+    appState.active = active;
+    for (const listener of appState.listeners) listener();
+  }
+
   it("fetches metrics with DPoP proof headers and handles 401 errors", async () => {
     const seenHeaders: Array<Record<string, string>> = [];
     const mockFetch: typeof fetch = async (_url, init) => {
@@ -231,12 +251,69 @@ describe("mobile systemMetrics fetch & poller lifecycle", () => {
     }
   });
 
-  it("polls every 2s while active, stops immediately on pause/dispose, and cleans up timers", async () => {
+  it("streams complete snapshots through native fetch and disconnects on background or disposal", async () => {
+    vi.useFakeTimers();
+    const sendFrames: Array<(data: string) => void> = [];
+    const cancel = vi.fn();
+    nativeFetch.mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              const encoder = new TextEncoder();
+              sendFrames.push((data) => controller.enqueue(encoder.encode(data)));
+            },
+            cancel,
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const onData = vi.fn();
+    const poller = createMobileSystemMetricsPoller({ connection, onData });
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(
+      "http://127.0.0.1:3773/api/custom/system-metrics/events",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer secret-token",
+          Accept: "text/event-stream",
+        }),
+      }),
+    );
+    const push = sendFrames[0]!;
+    push(": connected\n\nevent: snapshot\ndata: ");
+    push(`${JSON.stringify(SAMPLE_RESPONSE)}\n\n`);
+    await vi.advanceTimersByTimeAsync(2_000);
+    push(`event: snapshot\ndata: ${JSON.stringify(SAMPLE_RESPONSE)}\n\n`);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onData).toHaveBeenCalledTimes(2);
+    expect(onData).toHaveBeenLastCalledWith(parseMobileSystemMetricsPayload(SAMPLE_RESPONSE));
+    expect(nativeFetch).toHaveBeenCalledTimes(1);
+
+    setAppActive(false);
+    expect(nativeFetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(nativeFetch).toHaveBeenCalledTimes(1);
+
+    setAppActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(nativeFetch).toHaveBeenCalledTimes(2);
+    poller.dispose();
+    expect(nativeFetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(appState.listeners.size).toBe(0);
+  });
+
+  it.each([404, 405, 200])("polls every 2s when SSE is unavailable (HTTP %s)", async (status) => {
     vi.useFakeTimers();
     let fetchCalls = 0;
     const receivedSnapshots: number[] = [];
 
-    const mockFetch: typeof fetch = async () => {
+    const mockFetch: typeof fetch = async (url) => {
+      if (String(url).endsWith("/events")) return new Response(null, { status });
       fetchCalls += 1;
       return new Response(JSON.stringify(SAMPLE_RESPONSE), {
         status: 200,
@@ -245,10 +322,7 @@ describe("mobile systemMetrics fetch & poller lifecycle", () => {
     };
 
     const poller = createMobileSystemMetricsPoller({
-      connection: {
-        httpBaseUrl: "http://127.0.0.1:3773",
-        bearerToken: "secret-token",
-      },
+      connection,
       intervalMs: 2_000,
       fetchImpl: mockFetch,
       onData: (payload) => {
@@ -271,22 +345,57 @@ describe("mobile systemMetrics fetch & poller lifecycle", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(fetchCalls).toBe(3);
 
-    // Pausing stops polling immediately; advancing time makes 0 extra fetches.
+    setAppActive(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetchCalls).toBe(3);
+
+    setAppActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchCalls).toBe(4);
+
     poller.pause();
     expect(poller.isRunning()).toBe(false);
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(fetchCalls).toBe(3);
+    expect(fetchCalls).toBe(4);
 
     // Resuming restarts polling cleanly.
     poller.resume();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fetchCalls).toBe(4);
+    expect(fetchCalls).toBe(5);
 
     // Disposing tears down completely; resume afterwards is a no-op.
     poller.dispose();
     expect(poller.isRunning()).toBe(false);
     poller.resume();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(fetchCalls).toBe(4);
+    expect(fetchCalls).toBe(5);
+  });
+
+  it.each([
+    { status: 401, fallback: false },
+    { status: 403, fallback: false },
+    { status: 401, fallback: true },
+    { status: 403, fallback: true },
+  ])("stops after HTTP $status with fallback=$fallback", async ({ status, fallback }) => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn<typeof fetch>(
+      async (url) =>
+        new Response(null, { status: fallback && String(url).endsWith("/events") ? 404 : status }),
+    );
+    const onError = vi.fn();
+    const poller = createMobileSystemMetricsPoller({
+      connection,
+      fetchImpl,
+      onData: vi.fn(),
+      onError,
+    });
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    setAppActive(false);
+    setAppActive(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(fallback ? 2 : 1);
+    poller.dispose();
   });
 });

@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { AppBar } from "../components/ui/AppBar";
@@ -77,7 +77,6 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const bottomPadding = Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36);
 
   const [paused, setPaused] = useState(false);
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [syncState, setSyncState] = useState<MetricsSyncState | null>(null);
 
@@ -89,17 +88,9 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     : null;
   const isConnected = connection !== null && connectionKey !== null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks app foreground state so polling stops immediately when app enters background.
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
-    });
-    return () => subscription.remove();
-  }, []);
+  const shouldSubscribe = isConnected && isFocused && !paused;
 
-  const shouldPoll = isConnected && isFocused && appActive && !paused;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Creates and owns the on-demand 2s metrics poller, stopping and aborting immediately on blur, background, pause, or unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the metrics stream for the focused screen.
   useEffect(() => {
     if (!connection || !connectionKey) {
       pollerRef.current?.dispose();
@@ -123,7 +114,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     });
     pollerRef.current = poller;
 
-    if (shouldPoll) {
+    if (shouldSubscribe) {
       poller.start();
     }
 
@@ -133,7 +124,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
         pollerRef.current = null;
       }
     };
-  }, [connection, connectionKey, shouldPoll]);
+  }, [connection, connectionKey, shouldSubscribe]);
 
   const currentSync =
     syncState !== null && syncState.connectionKey === connectionKey ? syncState : null;

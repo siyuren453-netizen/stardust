@@ -1,4 +1,4 @@
-import { subscribeCustomEvents } from "./customEventsClient";
+import { consumeMobileEventStream } from "./customEventsClient";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 
 import {
@@ -11,6 +11,8 @@ import { attachMobileDpopRefresher } from "./fileTransfer";
 
 export const MOBILE_SYSTEM_METRICS_PATH = "/api/custom/system-metrics";
 export const MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS = 2_000;
+const STREAM_RETRY_MS = 1_000;
+const MAX_STREAM_RETRY_MS = 30_000;
 
 export type SystemCpuTemperatureSource = "cpu_sensor" | "thermal_zone";
 
@@ -497,32 +499,115 @@ export function createMobileSystemMetricsPoller(input: {
     Math.trunc(input.intervalMs ?? MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS),
   );
   let disposed = false;
-  let unsubscribe: (() => void) | undefined;
+  let authBlocked = false;
+  let pollingFallback = false;
+  let lifecycle: AbortController | undefined;
+  let releaseAppState: (() => void) | undefined;
+  let active: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let manual: AbortController | undefined;
-  const load = async (signal: AbortSignal, forceRefresh = false) => {
-    const result = await fetchMobileSystemMetrics({ ...input, signal, forceRefresh });
-    if (!result.ok) throw new Error(result.error);
-    return result.data;
+
+  const stop = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    active?.abort();
+    active = undefined;
+    manual?.abort();
+    manual = undefined;
   };
-  const reportError = (error: unknown) =>
-    input.onError?.(error instanceof Error ? error.message : String(error));
+  const handleLoad = (result: MobileSystemMetricsResult) => {
+    if (result.ok) {
+      input.onData(result.data);
+    } else if (!result.aborted) {
+      if (result.statusCode === 401 || result.statusCode === 403) {
+        authBlocked = true;
+        stop();
+      }
+      input.onError?.(result.error);
+    }
+  };
+  const run = (signal: AbortSignal) => {
+    let retryDelay = STREAM_RETRY_MS;
+    const schedule = (next: () => Promise<void>, delay: number) => {
+      if (!signal.aborted) {
+        timer = setTimeout(() => void next(), delay);
+      }
+    };
+    const poll = async () => {
+      const result = await fetchMobileSystemMetrics({ ...input, signal });
+      if (signal.aborted) return;
+      handleLoad(result);
+      schedule(poll, intervalMs);
+    };
+    const connect = async () => {
+      try {
+        await consumeMobileEventStream({
+          connection: input.connection,
+          pathname: `${MOBILE_SYSTEM_METRICS_PATH}/events`,
+          signal,
+          fetchImpl: input.fetchImpl,
+          onFrame(event, data) {
+            if (event !== "snapshot") return;
+            let raw: unknown;
+            try {
+              raw = JSON.parse(data);
+            } catch {
+              return;
+            }
+            const payload = parseMobileSystemMetricsPayload(raw);
+            if (!payload) return;
+            retryDelay = STREAM_RETRY_MS;
+            input.onData(payload);
+          },
+        });
+      } catch (error) {
+        if (signal.aborted) return;
+        const status = isRecord(error) ? error.status : undefined;
+        if (status === 401 || status === 403) {
+          handleLoad({
+            ok: false,
+            statusCode: status,
+            error: readServerErrorMessage(null, status),
+          });
+          return;
+        }
+        if (status === 404 || status === 405 || status === 415) {
+          pollingFallback = true;
+          void poll();
+          return;
+        }
+        input.onError?.("无法连接到环境，请检查网络。");
+      }
+      schedule(connect, retryDelay);
+      retryDelay = Math.min(MAX_STREAM_RETRY_MS, retryDelay * 2);
+    };
+    void (pollingFallback ? poll() : connect());
+  };
+
   const start = () => {
-    if (disposed || unsubscribe) return;
-    unsubscribe = subscribeCustomEvents(input.connection, "system-metrics", {
-      poll: (signal) => load(signal),
-      interval: () => intervalMs,
-      refreshOnEvent: () => true,
-      receive: (value) => {
-        const payload = parseMobileSystemMetricsPayload(value);
-        if (payload) input.onData(payload);
-      },
-      onError: reportError,
+    if (disposed || lifecycle) return;
+    const session = new AbortController();
+    lifecycle = session;
+    void import("../lib/appState").then(({ isAppActive, subscribeAppState }) => {
+      if (session.signal.aborted) return;
+      const reconcile = () => {
+        if (!isAppActive()) {
+          stop();
+        } else if (!active && !authBlocked) {
+          active = new AbortController();
+          run(active.signal);
+        }
+      };
+      releaseAppState = subscribeAppState(reconcile);
+      reconcile();
     });
   };
   const pause = () => {
-    unsubscribe?.();
-    unsubscribe = undefined;
-    manual?.abort();
+    lifecycle?.abort();
+    lifecycle = undefined;
+    releaseAppState?.();
+    releaseAppState = undefined;
+    stop();
   };
   return {
     start,
@@ -532,17 +617,30 @@ export function createMobileSystemMetricsPoller(input: {
       disposed = true;
       pause();
     },
-    isRunning: () => Boolean(unsubscribe),
+    isRunning: () => Boolean(lifecycle),
     refreshNow: async () => {
       if (disposed) return;
       manual?.abort();
       const request = new AbortController();
       manual = request;
+      const { isAppActive, subscribeAppState } = await import("../lib/appState");
+      if (request.signal.aborted || !isAppActive()) {
+        if (manual === request) manual = undefined;
+        return;
+      }
+      const release = subscribeAppState(() => {
+        if (!isAppActive()) request.abort();
+      });
       try {
-        const payload = await load(request.signal, true);
-        if (!request.signal.aborted) input.onData(payload);
-      } catch (error) {
-        if (!request.signal.aborted) reportError(error);
+        const result = await fetchMobileSystemMetrics({
+          ...input,
+          signal: request.signal,
+          forceRefresh: true,
+        });
+        if (!request.signal.aborted) handleLoad(result);
+      } finally {
+        release();
+        if (manual === request) manual = undefined;
       }
     },
   };

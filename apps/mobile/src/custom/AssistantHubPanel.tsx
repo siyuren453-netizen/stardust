@@ -1,8 +1,15 @@
+import { emptyBotQuery, makeMobileBotQuery } from "./mobile-bot-query";
+import { Image } from "expo-image";
+import { parseBotMascot } from "@t3tools/shared/custom/orca-bot-mascots";
+import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
+import { useAtomValue } from "@effect/atom-react";
+import type { BotHomeClient } from "./botHomeClient";
+import { MOBILE_BOT_MASCOTS } from "./mobileBotMascots";
 import { assistantAvatarPreset } from "./assistantProfiles";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { useGT, useMessages } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
 
@@ -116,6 +123,9 @@ export function resolveGlimmerAvatarVisual(input: {
 }
 
 export interface AssistantAvatarSvgProps {
+  readonly avatar?: string | undefined;
+  readonly bot?: BotHomeSummary | undefined;
+  readonly botClient?: BotHomeClient | null | undefined;
   readonly preset?: AssistantPreset | undefined;
   readonly seed?: string | undefined;
   readonly slotIndex?: number | undefined;
@@ -127,7 +137,54 @@ export interface AssistantAvatarSvgProps {
   readonly hideStatusDot?: boolean | undefined;
 }
 
-export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
+export const AssistantAvatarSvg = memo(function AssistantAvatarSvg(props: AssistantAvatarSvgProps) {
+  const mascot = parseBotMascot(props.avatar ?? props.bot?.avatar);
+  const size = props.size ?? 40;
+  if (mascot) {
+    return (
+      <Image
+        source={MOBILE_BOT_MASCOTS[mascot]()}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+      />
+    );
+  }
+  if (props.bot?.avatar === "custom" && props.botClient) {
+    return <UploadedBotAvatar key={props.bot.id + props.bot.updatedAt} {...props} />;
+  }
+  return <AssistantAvatarFallback {...props} />;
+});
+
+export const MobileBotAvatar = AssistantAvatarSvg;
+
+function UploadedBotAvatar(props: AssistantAvatarSvgProps) {
+  const botId = props.bot?.id;
+  const revision = props.bot?.updatedAt;
+  const client = props.botClient;
+  const sourceAtom = useMemo(
+    () =>
+      botId && revision && client
+        ? makeMobileBotQuery(() => client.avatarSource(botId, revision))
+        : emptyBotQuery,
+    [botId, revision, client],
+  );
+  const result = useAtomValue(sourceAtom);
+  const [failedSource, setFailedSource] = useState<typeof result | null>(null);
+  const source = result._tag === "Success" && result !== failedSource ? result.value : null;
+
+  const size = props.size ?? 40;
+  return source ? (
+    <Image
+      source={source}
+      cachePolicy="none"
+      onError={() => setFailedSource(result)}
+      style={{ width: size, height: size, borderRadius: size / 2 }}
+    />
+  ) : (
+    <AssistantAvatarFallback {...props} />
+  );
+}
+
+const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
   preset,
   seed,
   slotIndex,
@@ -442,6 +499,9 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly onOpenDelegatedTask?: ((payload: OpenDelegatedTaskPayload<T>) => void) | undefined;
   /** 顶部大标题插槽（搜索展开时依然可见） */
   readonly titleHeader?: ReactNode | undefined;
+  readonly botTools?: ReactNode | undefined;
+  readonly bots?: readonly BotHomeSummary[] | undefined;
+  readonly botClient?: BotHomeClient | null | undefined;
   /** 可选顶部插槽（例如常驻管家主区），随列表自然滚动 */
   readonly header?: ReactNode | undefined;
   /** 隐藏列表中的常驻管家项（当顶部已用独立主区展示时避免重复） */
@@ -582,6 +642,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
     >
       {props.titleHeader}
+      {props.botTools}
       {props.header}
       {props.showSearch ? (
         <AppTextInput
@@ -647,6 +708,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             avatar={
               <AssistantAvatarSvg
                 preset={card.preset}
+                bot={props.bots?.find((bot) => bot.threadId === card.thread.id)}
+                botClient={props.botClient}
                 appearance={props.appearance}
                 slotIndex={index}
                 size={30}

@@ -863,12 +863,6 @@ export function useAssistantConversation(
         onPress: () => void handleStartNewConversation(),
       },
       {
-        id: "open-full",
-        title: gt("Open full conversation"),
-        icon: "arrow.up.right",
-        onPress: () => props.onOpenFullThread(),
-      },
-      {
         id: "delete-assistant",
         title: gt("Delete assistant"),
         icon: "trash",

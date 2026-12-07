@@ -20,19 +20,44 @@ type StreamConnection = (
 ) => Promise<void>;
 
 const openStream: StreamConnection = async (connection, topics, signal, deliver) => {
+  await consumeMobileEventStream({
+    connection,
+    pathname: "/api/custom/events?topics=" + encodeURIComponent(topics.join(",")),
+    signal,
+    onFrame(event, data) {
+      const message = parseCustomEventMessage(event, data);
+      if (message) deliver(message.topic, message.payload);
+    },
+  });
+};
+
+export async function consumeMobileEventStream({
+  connection,
+  pathname,
+  signal,
+  fetchImpl,
+  onFrame,
+}: {
+  connection: CustomServerConnection;
+  pathname: string;
+  signal: AbortSignal;
+  fetchImpl?: typeof globalThis.fetch | undefined;
+  onFrame: (event: string, data: string) => void;
+}): Promise<void> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal.addEventListener("abort", stop, { once: true });
   let deadline = setTimeout(stop, 45_000);
   try {
     if (signal.aborted) return;
-    const { fetch } = await import("expo/fetch");
+    const send = fetchImpl ?? (await import("expo/fetch").catch(() => null))?.fetch;
+    if (!send) throw Object.assign(new Error("Streaming unavailable"), { status: 415 });
     const response = await fetchCustomApi({
       connection,
-      pathname: "/api/custom/events?topics=" + encodeURIComponent(topics.join(",")),
+      pathname,
       method: "GET",
       headers: { Accept: "text/event-stream" },
-      fetchImpl: fetch as typeof globalThis.fetch,
+      fetchImpl: send as typeof globalThis.fetch,
       timeoutMs: 0,
       signal: controller.signal,
     });
@@ -44,17 +69,21 @@ const openStream: StreamConnection = async (connection, topics, signal, deliver)
     )
       throw Object.assign(new Error("Streaming unavailable"), { status: 415 });
     const reader = response.body.getReader();
+    const cancelReader = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    controller.signal.addEventListener("abort", cancelReader, { once: true });
     const decode = new TextDecoder();
     let buffer = "";
     try {
-      for (;;) {
+      while (!controller.signal.aborted) {
         const { value, done } = await reader.read();
-        if (done || signal.aborted) break;
+        if (done || controller.signal.aborted) break;
         clearTimeout(deadline);
         deadline = setTimeout(stop, 45_000);
         buffer = (buffer + decode.decode(value, { stream: true })).replace(/\r\n/g, "\n");
         let end;
-        while ((end = buffer.indexOf("\n\n")) >= 0) {
+        while (!controller.signal.aborted && (end = buffer.indexOf("\n\n")) >= 0) {
           const frame = buffer.slice(0, end);
           buffer = buffer.slice(end + 2);
           let event = "";
@@ -63,11 +92,11 @@ const openStream: StreamConnection = async (connection, topics, signal, deliver)
             if (line.startsWith("event:")) event = line.slice(6).trim();
             if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
           }
-          const message = parseCustomEventMessage(event, data.join("\n"));
-          if (message) deliver(message.topic, message.payload);
+          onFrame(event, data.join("\n"));
         }
       }
     } finally {
+      controller.signal.removeEventListener("abort", cancelReader);
       reader.releaseLock();
     }
   } finally {
@@ -75,7 +104,7 @@ const openStream: StreamConnection = async (connection, topics, signal, deliver)
     stop();
     signal.removeEventListener("abort", stop);
   }
-};
+}
 export interface CustomEventsUnauthorizedError extends Error {
   readonly status: 401;
   readonly code: "unauthorized";

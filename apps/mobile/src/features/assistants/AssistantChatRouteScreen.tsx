@@ -1,12 +1,7 @@
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useGT } from "gt-react-native";
 import { EnvironmentId, ThreadId, type AssistantPreset } from "@t3tools/contracts";
-import {
-  CommonActions,
-  StackActions,
-  useNavigation,
-  type StaticScreenProps,
-} from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { Keyboard, type ViewStyle } from "react-native";
 
@@ -121,18 +116,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
         });
       }
     }
-    startOpeningEnvironmentThread(environmentId, ThreadId.make(nextConversationThreadId));
-    navigation.dispatch(
-      CommonActions.setParams({
-        environmentId: String(environmentId),
-        assistantThreadId,
-        conversationThreadId: nextConversationThreadId,
-        name: chat.name,
-        role: chat.role,
-        ...(chat.preset ? { preset: chat.preset } : {}),
-        isButler: chat.isButler,
-      }),
-    );
+    openFullThread(environmentId, nextConversationThreadId);
   };
 
   return (

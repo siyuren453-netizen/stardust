@@ -228,8 +228,8 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                     accessibilityState={{ selected: isCurrent }}
                     accessibilityLabel={
                       item.isRoot
-                        ? gt("Switch to main conversation {title}", { title: displayTitle })
-                        : gt("Switch to {title}", { title: displayTitle })
+                        ? gt("Open main conversation {title}", { title: displayTitle })
+                        : gt("Open conversation {title}", { title: displayTitle })
                     }
                     onPress={() => {
                       void Haptics.selectionAsync().catch(() => undefined);

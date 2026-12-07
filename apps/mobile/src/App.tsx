@@ -109,6 +109,8 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
+import { installMobileReleaseNotes } from "./features/updates/mobileReleaseNotes";
+import { ReleaseNotesSheetHost } from "./features/updates/ReleaseNotesSheetHost";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -217,6 +219,7 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installMobileReleaseNotes(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -333,6 +336,7 @@ function AppContent() {
                 <IncomingShareDestinationHost />
                 <Dialog.Host />
                 <ThreadArrangementHost />
+                <ReleaseNotesSheetHost />
                 <ProjectChipIconRasterizer />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
