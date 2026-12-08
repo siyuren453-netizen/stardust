@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   platformOS: "android" as string,
   nativeModule: null as null | {
     getStatus: ReturnType<typeof vi.fn>;
+    getPairingFileInfo?: ReturnType<typeof vi.fn>;
+    importPairingFile?: ReturnType<typeof vi.fn>;
+    clearPairingFile?: ReturnType<typeof vi.fn>;
     openAccessibilitySettings: ReturnType<typeof vi.fn>;
     consumePendingAssistantPrompt?: ReturnType<typeof vi.fn>;
     executeAction: ReturnType<typeof vi.fn>;
@@ -22,9 +25,12 @@ vi.mock("../custom/nativePlatform", () => ({
 }));
 
 import {
+  clearIosPairingFile,
   consumePendingIosAssistantPrompt,
   executeNativePhoneControlAction,
+  getIosPairingFileInfo,
   getNativePhoneControlDiagnostics,
+  importIosPairingFile,
   isNativePhoneControlModuleAvailable,
   openAndroidAccessibilitySettings,
 } from "./phoneControl";
@@ -319,5 +325,200 @@ describe("native phoneControl bridge", () => {
     expect(await consumePendingIosAssistantPrompt()).toBe("帮我发一条消息");
     expect(await consumePendingIosAssistantPrompt()).toBeNull();
     expect(await consumePendingIosAssistantPrompt()).toBeNull();
+  });
+
+  it("normalizes ios_coredevice and ios_native_tools diagnostics and forwards iosTunnelAddress & explicitCoreDeviceProbe", async () => {
+    mocks.platformOS = "ios";
+    const getStatus = vi
+      .fn()
+      .mockResolvedValueOnce({
+        platform: "ios",
+        ready: true,
+        controlMode: "ios_coredevice",
+        capabilities: [
+          "reminders",
+          "calendar",
+          "contacts",
+          "sms_draft",
+          "navigation",
+          "ocr",
+          "open_app",
+          "list_apps",
+          "diagnostics",
+          "screenshot",
+          "ui_tree",
+        ],
+        iosCoreDeviceBundled: true,
+        iosPairingFileImported: true,
+        iosPairingDeviceName: "Siyu's iPhone",
+        iosTunnelAddress: "10.7.0.1",
+        iosCoreDeviceConnected: true,
+        iosCoreDeviceScreenshotReady: true,
+        iosCoreDeviceStatus: "CoreDevice 已连接（可截屏、OCR 读屏与启动任意应用）",
+        iosNativeToolsAvailable: true,
+        iosWdaUrl: "http://127.0.0.1:8100",
+        iosWdaReachable: false,
+        iosWdaStatus: "未连接 WDA",
+        iosShortcutsAvailable: true,
+        issues: [],
+        guidance: [],
+      })
+      .mockResolvedValueOnce({
+        platform: "ios",
+        controlMode: "ios_native_tools",
+        capabilities: [
+          "reminders",
+          "calendar",
+          "contacts",
+          "sms_draft",
+          "navigation",
+          "ocr",
+          "diagnostics",
+        ],
+        iosCoreDeviceBundled: true,
+        iosPairingFileImported: false,
+        iosPairingDeviceName: null,
+        iosTunnelAddress: "10.7.0.2",
+        iosCoreDeviceConnected: false,
+        iosCoreDeviceScreenshotReady: false,
+        iosCoreDeviceStatus: "未导入配对文件（原生系统工具已就绪）",
+        iosNativeToolsAvailable: true,
+        iosWdaUrl: "http://127.0.0.1:8100",
+        iosWdaReachable: false,
+        iosShortcutsAvailable: true,
+        issues: [],
+        guidance: [],
+      });
+
+    mocks.nativeModule = {
+      getStatus,
+      openAccessibilitySettings: vi.fn(),
+      executeAction: vi.fn(),
+    };
+
+    const coreDeviceDiag = await getNativePhoneControlDiagnostics({
+      iosWdaUrl: "http://127.0.0.1:8100",
+      iosTunnelAddress: " 10.7.0.1 ",
+      explicitCoreDeviceProbe: true,
+      guardMode: "trusted",
+    });
+    expect(decodeDiagnostics(coreDeviceDiag)).toEqual(coreDeviceDiag);
+    expect(getStatus).toHaveBeenNthCalledWith(1, {
+      iosWdaUrl: "http://127.0.0.1:8100",
+      iosTunnelAddress: "10.7.0.1",
+      explicitCoreDeviceProbe: true,
+    });
+    expect(coreDeviceDiag).toMatchObject({
+      platform: "ios",
+      ready: true,
+      controlMode: "ios_coredevice",
+      iosCoreDeviceBundled: true,
+      iosPairingFileImported: true,
+      iosPairingDeviceName: "Siyu's iPhone",
+      iosTunnelAddress: "10.7.0.1",
+      iosCoreDeviceConnected: true,
+      iosCoreDeviceScreenshotReady: true,
+      iosCoreDeviceStatus: "CoreDevice 已连接（可截屏、OCR 读屏与启动任意应用）",
+      iosNativeToolsAvailable: true,
+    });
+
+    const nativeToolsDiag = await getNativePhoneControlDiagnostics({
+      iosTunnelAddress: "10.7.0.2",
+      guardMode: "sensitive",
+    });
+    expect(decodeDiagnostics(nativeToolsDiag)).toEqual(nativeToolsDiag);
+    expect(nativeToolsDiag).toMatchObject({
+      platform: "ios",
+      ready: true,
+      controlMode: "ios_native_tools",
+      iosCoreDeviceBundled: true,
+      iosPairingFileImported: false,
+      iosPairingDeviceName: null,
+      iosTunnelAddress: "10.7.0.2",
+      iosCoreDeviceConnected: false,
+      iosCoreDeviceScreenshotReady: false,
+      iosNativeToolsAvailable: true,
+      issues: [],
+    });
+  });
+
+  it("forwards iosTunnelAddress in executeNativePhoneControlAction and supports iOS pairing file management", async () => {
+    const executeAction = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { mode: "coredevice_ocr", nodeCount: 3, fullText: "设置 蓝牙" },
+    });
+    const getPairingFileInfo = vi.fn().mockResolvedValue({
+      imported: true,
+      deviceName: "Siyu iPhone",
+      udid: "00008130-0011223344556677",
+      updatedAt: "2026-12-08T12:00:00Z",
+    });
+    const importPairingFile = vi.fn().mockResolvedValue({
+      ok: true,
+      info: {
+        imported: true,
+        deviceName: "Siyu iPhone",
+        udid: "00008130-0011223344556677",
+        updatedAt: "2026-12-08T12:00:00Z",
+      },
+    });
+    const clearPairingFile = vi.fn().mockResolvedValue(true);
+
+    mocks.nativeModule = {
+      getStatus: vi.fn(),
+      getPairingFileInfo,
+      importPairingFile,
+      clearPairingFile,
+      openAccessibilitySettings: vi.fn(),
+      executeAction,
+    };
+
+    // Guard against calling pairing APIs on Android.
+    mocks.platformOS = "android";
+    expect(await getIosPairingFileInfo()).toEqual({ imported: false });
+    expect(await importIosPairingFile("abc", "test.plist")).toMatchObject({ ok: false });
+    expect(await clearIosPairingFile()).toBe(false);
+    expect(getPairingFileInfo).not.toHaveBeenCalled();
+    expect(importPairingFile).not.toHaveBeenCalled();
+    expect(clearPairingFile).not.toHaveBeenCalled();
+
+    // iOS path.
+    mocks.platformOS = "ios";
+    expect(await getIosPairingFileInfo()).toEqual({
+      imported: true,
+      deviceName: "Siyu iPhone",
+      udid: "00008130-0011223344556677",
+      updatedAt: "2026-12-08T12:00:00Z",
+    });
+    expect(await importIosPairingFile("  PHBsaXN0Lz4=  ", "iphone.mobiledevicepairing")).toEqual({
+      ok: true,
+      info: {
+        imported: true,
+        deviceName: "Siyu iPhone",
+        udid: "00008130-0011223344556677",
+        updatedAt: "2026-12-08T12:00:00Z",
+      },
+    });
+    expect(importPairingFile).toHaveBeenCalledWith("PHBsaXN0Lz4=", "iphone.mobiledevicepairing");
+    expect(await importIosPairingFile("   ")).toMatchObject({ ok: false });
+    expect(await clearIosPairingFile()).toBe(true);
+
+    const ocrTreeRes = await executeNativePhoneControlAction(
+      { action: "ui_tree", maxDepth: 10, maxNodes: 100 },
+      { iosTunnelAddress: " 10.7.0.1 " },
+    );
+    expect(executeAction).toHaveBeenCalledWith(
+      { action: "ui_tree", maxDepth: 10, maxNodes: 100 },
+      {
+        iosWdaUrl: null,
+        callbackRequestId: null,
+        callbackScheme: null,
+        iosTunnelAddress: "10.7.0.1",
+      },
+    );
+    expect(ocrTreeRes).toEqual({
+      ok: true,
+      data: { mode: "coredevice_ocr", nodeCount: 3, fullText: "设置 蓝牙" },
+    });
   });
 });

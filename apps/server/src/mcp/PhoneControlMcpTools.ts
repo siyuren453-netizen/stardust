@@ -110,7 +110,7 @@ const PhoneListTool = standardTool("phone_list", {
 const PhoneDiagnosticsTool = standardTool("phone_diagnostics", {
   title: "Run phone diagnostics",
   description:
-    "Run diagnostics on a connected Android Accessibility or iOS Shortcuts/WDA phone control bridge to inspect readiness, capabilities, issues, and setup guidance.",
+    "Run diagnostics on a connected Android Accessibility or iOS native tools / CoreDevice / WDA phone control bridge to inspect readiness, capabilities, issues, and setup guidance.",
   parameters: Schema.Struct(targetFields),
   success: CommandResult,
   readOnly: true,
@@ -307,6 +307,142 @@ export const PhoneScreenshotTool = Tool.make("phone_screenshot", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const PhoneRemindersListTool = standardTool("phone_reminders_list", {
+  title: "List phone reminders",
+  description: "List reminders from the connected phone's native Reminders app.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    includeCompleted: Schema.optionalKey(Schema.Boolean),
+    listName: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+    limit: Schema.optionalKey(PositiveInt),
+  }),
+  success: CommandResult,
+  readOnly: true,
+  idempotent: true,
+  openWorld: true,
+});
+
+const PhoneRemindersCreateTool = standardTool("phone_reminders_create", {
+  title: "Create phone reminder",
+  description: "Create a reminder on the connected phone after user confirmation.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    notes: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_000))),
+    dueIso: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+    listName: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+    priority: Schema.optionalKey(Schema.Int),
+  }),
+  success: CommandResult,
+  readOnly: false,
+  idempotent: false,
+  openWorld: true,
+});
+
+const PhoneRemindersCompleteTool = standardTool("phone_reminders_complete", {
+  title: "Complete phone reminder",
+  description: "Mark a reminder complete on the connected phone after user confirmation.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    reminderId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+    title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+  }),
+  success: CommandResult,
+  readOnly: false,
+  idempotent: true,
+  openWorld: true,
+});
+
+const PhoneCalendarListTool = standardTool("phone_calendar_list", {
+  title: "List phone calendar events",
+  description: "List calendar events from the connected phone's native Calendar app.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    startIso: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+    endIso: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+    limit: Schema.optionalKey(PositiveInt),
+  }),
+  success: CommandResult,
+  readOnly: true,
+  idempotent: true,
+  openWorld: true,
+});
+
+const PhoneCalendarCreateTool = standardTool("phone_calendar_create", {
+  title: "Create phone calendar event",
+  description: "Create a calendar event on the connected phone after user confirmation.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    startIso: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    endIso: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+    location: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+    notes: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_000))),
+  }),
+  success: CommandResult,
+  readOnly: false,
+  idempotent: false,
+  openWorld: true,
+});
+
+const PhoneContactsSearchTool = standardTool("phone_contacts_search", {
+  title: "Search phone contacts",
+  description: "Search contacts on the connected phone by name, phone number, or email.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    limit: Schema.optionalKey(PositiveInt),
+  }),
+  success: CommandResult,
+  readOnly: true,
+  idempotent: true,
+  openWorld: true,
+});
+
+const PhoneSmsDraftTool = standardTool("phone_sms_draft", {
+  title: "Draft SMS on phone",
+  description:
+    "Open a prefilled SMS draft composer on the connected phone so the user can review and tap Send.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    recipients: Schema.Array(Schema.String.check(Schema.isMaxLength(128))),
+    body: Schema.String.check(Schema.isMaxLength(4_000)),
+  }),
+  success: CommandResult,
+  readOnly: false,
+  idempotent: false,
+  openWorld: true,
+});
+
+const PhoneOpenNavigationTool = standardTool("phone_open_navigation", {
+  title: "Open phone navigation",
+  description: "Open turn-by-turn map navigation to a destination on the connected phone.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    destination: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    mode: Schema.optionalKey(Schema.Literals(["driving", "walking", "transit"])),
+    provider: Schema.optionalKey(Schema.Literals(["apple", "amap", "auto"])),
+  }),
+  success: CommandResult,
+  readOnly: false,
+  idempotent: true,
+  openWorld: true,
+});
+
+const PhoneOcrImageTool = standardTool("phone_ocr_image", {
+  title: "Recognize text on phone",
+  description: "Run on-device OCR text recognition on an image or screen capture.",
+  parameters: Schema.Struct({
+    ...actionTargetFields,
+    base64: Schema.optionalKey(Schema.String),
+    filePath: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_024))),
+  }),
+  success: CommandResult,
+  readOnly: true,
+  idempotent: true,
+  openWorld: true,
+});
+
 export const PhoneControlStandardToolkit = Toolkit.make(
   PhoneListTool,
   PhoneDiagnosticsTool,
@@ -317,6 +453,15 @@ export const PhoneControlStandardToolkit = Toolkit.make(
   PhoneKeyeventTool,
   PhoneOpenAppTool,
   PhoneListAppsTool,
+  PhoneRemindersListTool,
+  PhoneRemindersCreateTool,
+  PhoneRemindersCompleteTool,
+  PhoneCalendarListTool,
+  PhoneCalendarCreateTool,
+  PhoneContactsSearchTool,
+  PhoneSmsDraftTool,
+  PhoneOpenNavigationTool,
+  PhoneOcrImageTool,
   PhoneIosShortcutTool,
 );
 
@@ -332,6 +477,15 @@ const PhoneControlAllToolkit = Toolkit.make(
   PhoneKeyeventTool,
   PhoneOpenAppTool,
   PhoneListAppsTool,
+  PhoneRemindersListTool,
+  PhoneRemindersCreateTool,
+  PhoneRemindersCompleteTool,
+  PhoneCalendarListTool,
+  PhoneCalendarCreateTool,
+  PhoneContactsSearchTool,
+  PhoneSmsDraftTool,
+  PhoneOpenNavigationTool,
+  PhoneOcrImageTool,
   PhoneIosShortcutTool,
   PhoneScreenshotTool,
 );
@@ -370,11 +524,13 @@ const dispatchCommand = Effect.fn("PhoneControlMcpTools.dispatchCommand")(functi
   },
 ) {
   const broker = yield* PhoneControlBroker.PhoneControlBrokerService;
+  const threadTaskId = context.scope.thread?.threadId?.trim() || undefined;
   const response = yield* broker
     .invoke({
       ...(input.deviceId === undefined ? {} : { deviceId: input.deviceId }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(threadTaskId === undefined ? {} : { taskId: threadTaskId }),
       callerLabel: callerLabelOf(context),
       payload: input.payload,
     })
@@ -619,6 +775,154 @@ const handlers = {
           action: "list_apps",
           ...(query === undefined ? {} : { query }),
           ...(limit === undefined ? {} : { limit }),
+        },
+      });
+    }),
+  ),
+  phone_reminders_list: Access.reads(
+    ({ deviceId, timeoutMs, reason, includeCompleted, listName, limit }) =>
+      Effect.gen(function* () {
+        const caller = yield* readPhoneCaller();
+        return yield* dispatchCommand(caller, {
+          deviceId,
+          timeoutMs,
+          reason,
+          payload: {
+            action: "reminders_list",
+            ...(includeCompleted === undefined ? {} : { includeCompleted }),
+            ...(listName === undefined ? {} : { listName }),
+            ...(limit === undefined ? {} : { limit }),
+          },
+        });
+      }),
+  ),
+  phone_reminders_create: Access.writes(
+    ({ deviceId, timeoutMs, reason, title, notes, dueIso, listName, priority }) =>
+      Effect.gen(function* () {
+        const caller = yield* writePhoneCaller();
+        return yield* dispatchCommand(caller, {
+          deviceId,
+          timeoutMs,
+          reason,
+          payload: {
+            action: "reminders_create",
+            title,
+            ...(notes === undefined ? {} : { notes }),
+            ...(dueIso === undefined ? {} : { dueIso }),
+            ...(listName === undefined ? {} : { listName }),
+            ...(priority === undefined ? {} : { priority }),
+          },
+        });
+      }),
+  ),
+  phone_reminders_complete: Access.writes(({ deviceId, timeoutMs, reason, reminderId, title }) =>
+    Effect.gen(function* () {
+      const caller = yield* writePhoneCaller();
+      return yield* dispatchCommand(caller, {
+        deviceId,
+        timeoutMs,
+        reason,
+        payload: {
+          action: "reminders_complete",
+          ...(reminderId === undefined ? {} : { reminderId }),
+          ...(title === undefined ? {} : { title }),
+        },
+      });
+    }),
+  ),
+  phone_calendar_list: Access.reads(({ deviceId, timeoutMs, reason, startIso, endIso, limit }) =>
+    Effect.gen(function* () {
+      const caller = yield* readPhoneCaller();
+      return yield* dispatchCommand(caller, {
+        deviceId,
+        timeoutMs,
+        reason,
+        payload: {
+          action: "calendar_list",
+          ...(startIso === undefined ? {} : { startIso }),
+          ...(endIso === undefined ? {} : { endIso }),
+          ...(limit === undefined ? {} : { limit }),
+        },
+      });
+    }),
+  ),
+  phone_calendar_create: Access.writes(
+    ({ deviceId, timeoutMs, reason, title, startIso, endIso, location, notes }) =>
+      Effect.gen(function* () {
+        const caller = yield* writePhoneCaller();
+        return yield* dispatchCommand(caller, {
+          deviceId,
+          timeoutMs,
+          reason,
+          payload: {
+            action: "calendar_create",
+            title,
+            startIso,
+            ...(endIso === undefined ? {} : { endIso }),
+            ...(location === undefined ? {} : { location }),
+            ...(notes === undefined ? {} : { notes }),
+          },
+        });
+      }),
+  ),
+  phone_contacts_search: Access.reads(({ deviceId, timeoutMs, reason, query, limit }) =>
+    Effect.gen(function* () {
+      const caller = yield* readPhoneCaller();
+      return yield* dispatchCommand(caller, {
+        deviceId,
+        timeoutMs,
+        reason,
+        payload: {
+          action: "contacts_search",
+          query,
+          ...(limit === undefined ? {} : { limit }),
+        },
+      });
+    }),
+  ),
+  phone_sms_draft: Access.writes(({ deviceId, timeoutMs, reason, recipients, body }) =>
+    Effect.gen(function* () {
+      const caller = yield* writePhoneCaller();
+      return yield* dispatchCommand(caller, {
+        deviceId,
+        timeoutMs,
+        reason,
+        payload: {
+          action: "sms_draft",
+          recipients,
+          body,
+        },
+      });
+    }),
+  ),
+  phone_open_navigation: Access.writes(
+    ({ deviceId, timeoutMs, reason, destination, mode, provider }) =>
+      Effect.gen(function* () {
+        const caller = yield* writePhoneCaller();
+        return yield* dispatchCommand(caller, {
+          deviceId,
+          timeoutMs,
+          reason,
+          payload: {
+            action: "open_navigation",
+            destination,
+            ...(mode === undefined ? {} : { mode }),
+            ...(provider === undefined ? {} : { provider }),
+          },
+        });
+      }),
+  ),
+  phone_ocr_image: Access.reads(({ deviceId, timeoutMs, reason, base64, filePath }) =>
+    Effect.gen(function* () {
+      const caller = yield* readPhoneCaller();
+      return yield* dispatchCommand(caller, {
+        deviceId,
+        timeoutMs,
+        reason,
+        payload: {
+          action: "ocr_image",
+          ...(base64 === undefined ? {} : { base64 }),
+          ...(filePath === undefined ? {} : { filePath }),
         },
       });
     }),

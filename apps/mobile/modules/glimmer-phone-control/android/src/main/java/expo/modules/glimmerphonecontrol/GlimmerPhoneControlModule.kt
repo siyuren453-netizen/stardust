@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import expo.modules.kotlin.Promise
@@ -92,11 +93,28 @@ class GlimmerPhoneControlModule : Module() {
         val target = (payload["target"] as? String).orEmpty()
         promise.resolve(outcomeMap(launchApp(context, target)))
       }
+      "sms_draft" -> promise.resolve(outcomeMap(openSmsDraft(context, payload)))
+      "open_navigation" -> promise.resolve(outcomeMap(openNavigation(context, payload)))
+      "reminders_list",
+      "reminders_create",
+      "reminders_complete",
+      "calendar_list",
+      "calendar_create",
+      "contacts_search",
+      "ocr_image" -> promise.resolve(
+        outcomeMap(
+          ServiceActionOutcome(
+            ok = false,
+            errorCode = "UNSUPPORTED_ON_ANDROID",
+            errorMessage = "当前动作「${payload["action"]}」为 iOS 原生系统工具专属能力，Android 请直接通过无障碍操控对应系统应用。"
+          )
+        )
+      )
       "ios_shortcut" -> promise.resolve(
         outcomeMap(
           ServiceActionOutcome(
             ok = false,
-            errorCode = "UNSUPPORTED_PLATFORM",
+            errorCode = "UNSUPPORTED_ON_ANDROID",
             errorMessage = "快捷指令动作仅支持 iOS 设备。"
           )
         )
@@ -283,7 +301,7 @@ class GlimmerPhoneControlModule : Module() {
     val enabledInSettings = GlimmerAccessibilityService.isEnabledInSettings(context)
     val accessibilityEnabled = serviceActive && enabledInSettings
     val apiLevel = Build.VERSION.SDK_INT
-    val capabilities = mutableListOf("open_app", "list_apps", "diagnostics")
+    val capabilities = mutableListOf("open_app", "list_apps", "sms_draft", "navigation", "diagnostics")
     val issues = mutableListOf<String>()
     val guidance = mutableListOf<String>()
     if (accessibilityEnabled) {
@@ -324,6 +342,131 @@ class GlimmerPhoneControlModule : Module() {
     "issues" to listOf("应用上下文尚未初始化完成。"),
     "guidance" to listOf("请回到微光前台页面后重新检查状态。")
   )
+
+  private fun openSmsDraft(context: Context, payload: Map<String, Any?>): ServiceActionOutcome {
+    val rawRecipients = (payload["recipients"] as? List<*>) ?: emptyList<Any?>()
+    val recipients = rawRecipients.mapNotNull { entry ->
+      (entry as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val body = (payload["body"] as? String).orEmpty()
+    val recipientPart = recipients.joinToString(",")
+    val smsUri = Uri.parse("smsto:${Uri.encode(recipientPart, ",;")}")
+    val intent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+      putExtra("sms_body", body)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return try {
+      context.startActivity(intent)
+      ServiceActionOutcome(
+        ok = true,
+        data = mapOf(
+          "presented" to true,
+          "status" to "opened",
+          "method" to "intent",
+          "recipients" to recipients
+        )
+      )
+    } catch (_: ActivityNotFoundException) {
+      ServiceActionOutcome(
+        ok = false,
+        errorCode = "SMS_UNAVAILABLE",
+        errorMessage = "未找到可发送短信的系统应用。"
+      )
+    } catch (_: SecurityException) {
+      ServiceActionOutcome(
+        ok = false,
+        errorCode = "SMS_UNAVAILABLE",
+        errorMessage = "系统拒绝打开短信草稿界面。"
+      )
+    }
+  }
+
+  private fun openNavigation(context: Context, payload: Map<String, Any?>): ServiceActionOutcome {
+    val destination = (payload["destination"] as? String)?.trim().orEmpty()
+    if (destination.isEmpty()) {
+      return ServiceActionOutcome(
+        ok = false,
+        errorCode = "INVALID_ARGUMENT",
+        errorMessage = "请提供导航目的地名称或地址。"
+      )
+    }
+    val mode = when ((payload["mode"] as? String)?.trim()?.lowercase(Locale.ROOT)) {
+      "walking" -> "walking"
+      "transit" -> "transit"
+      else -> "driving"
+    }
+    val provider = (payload["provider"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: "auto"
+    val amapMode = when (mode) {
+      "transit" -> "1"
+      "walking" -> "2"
+      else -> "0"
+    }
+    val encodedDest = Uri.encode(destination)
+
+    if (provider == "amap" || provider == "auto") {
+      val amapUriString = "androidamap://route/plan/?sourceApplication=Glimmer&dname=$encodedDest&dev=0&t=$amapMode"
+      val amapIntent = Intent(Intent.ACTION_VIEW, Uri.parse(amapUriString)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      try {
+        context.startActivity(amapIntent)
+        return ServiceActionOutcome(
+          ok = true,
+          data = mapOf(
+            "destination" to destination,
+            "mode" to mode,
+            "provider" to "amap",
+            "url" to amapUriString
+          )
+        )
+      } catch (_: ActivityNotFoundException) {
+        if (provider == "amap") {
+          return ServiceActionOutcome(
+            ok = false,
+            errorCode = "NAVIGATION_UNAVAILABLE",
+            errorMessage = "未检测到已安装的高德地图应用。"
+          )
+        }
+      } catch (_: SecurityException) {
+        if (provider == "amap") {
+          return ServiceActionOutcome(
+            ok = false,
+            errorCode = "NAVIGATION_UNAVAILABLE",
+            errorMessage = "系统拒绝拉起高德地图导航。"
+          )
+        }
+      }
+    }
+
+    val geoUriString = "geo:0,0?q=$encodedDest"
+    val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUriString)).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return try {
+      context.startActivity(geoIntent)
+      ServiceActionOutcome(
+        ok = true,
+        data = mapOf(
+          "destination" to destination,
+          "mode" to mode,
+          "provider" to "geo",
+          "url" to geoUriString
+        )
+      )
+    } catch (_: ActivityNotFoundException) {
+      ServiceActionOutcome(
+        ok = false,
+        errorCode = "NAVIGATION_UNAVAILABLE",
+        errorMessage = "未找到可用的地图导航应用。"
+      )
+    } catch (_: SecurityException) {
+      ServiceActionOutcome(
+        ok = false,
+        errorCode = "NAVIGATION_UNAVAILABLE",
+        errorMessage = "系统拒绝打开地图导航应用。"
+      )
+    }
+  }
 
   private fun launchAccessibilitySettings(context: Context): Boolean {
     val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {

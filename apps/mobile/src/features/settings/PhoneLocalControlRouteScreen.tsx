@@ -22,6 +22,7 @@ import {
 import { usePhoneControlCopy } from "../../custom/phoneControl/phoneControlCopy";
 import {
   clearPhoneControlEmergencyStop,
+  DEFAULT_IOS_TUNNEL_ADDRESS,
   DEFAULT_IOS_WDA_URL,
   getPhoneControlSettings,
   subscribePhoneControlSettings,
@@ -79,6 +80,7 @@ import {
   refreshPhoneControlDiagnostics,
   subscribePhoneControlDiagnostics,
   subscribePhoneLocalWorkspaceReady,
+  type RefreshDiagnosticsProbeOptions,
 } from "./components/PhoneLocalSetupCards";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -115,6 +117,7 @@ export function PhoneLocalControlRouteScreen() {
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const providersSectionYRef = useRef(0);
+  const iosControlSectionYRef = useRef(0);
   const baseUrlInputRef = useRef<ComponentRef<typeof AppTextInput>>(null);
   const apiKeyInputRef = useRef<ComponentRef<typeof AppTextInput>>(null);
   const editorSessionRef = useRef(0);
@@ -134,6 +137,7 @@ export function PhoneLocalControlRouteScreen() {
   const [saveBanner, setSaveBanner] = useState<SaveProviderBannerSummary | null>(null);
 
   const [wdaDraft, setWdaDraft] = useState<string | null>(null);
+  const [tunnelDraft, setTunnelDraft] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState<string | null>(null);
 
   const activeEditor =
@@ -175,6 +179,25 @@ export function PhoneLocalControlRouteScreen() {
     }
     setWdaDraft(null);
     return changed;
+  };
+
+  const commitTunnelAddress = (): boolean => {
+    if (tunnelDraft === null) return false;
+    const cleaned = tunnelDraft.trim() || DEFAULT_IOS_TUNNEL_ADDRESS;
+    const changed = cleaned !== settings.iosTunnelAddress;
+    if (changed) {
+      updatePhoneControlSettings({ iosTunnelAddress: cleaned });
+    }
+    setTunnelDraft(null);
+    return changed;
+  };
+
+  const handleScrollToIosControl = () => {
+    void Haptics.selectionAsync();
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, iosControlSectionYRef.current - 12),
+      animated: true,
+    });
   };
 
   const commitDeviceLabel = () => {
@@ -400,12 +423,23 @@ export function PhoneLocalControlRouteScreen() {
     });
   };
 
-  const handleRunDiagnostics = async (): Promise<PhoneControlDiagnostics | null> => {
+  const handleRunDiagnostics = async (
+    options?: Pick<RefreshDiagnosticsProbeOptions, "explicitCoreDeviceProbe" | "explicitWdaTest">,
+  ): Promise<PhoneControlDiagnostics | null> => {
     void Haptics.selectionAsync();
     const nextWdaUrl =
       wdaDraft !== null ? wdaDraft.trim() || DEFAULT_IOS_WDA_URL : settings.iosWdaUrl;
+    const nextTunnelAddress =
+      tunnelDraft !== null
+        ? tunnelDraft.trim() || DEFAULT_IOS_TUNNEL_ADDRESS
+        : settings.iosTunnelAddress;
     commitWdaUrl();
-    return refreshPhoneControlDiagnostics(nextWdaUrl);
+    commitTunnelAddress();
+    return refreshPhoneControlDiagnostics(nextWdaUrl, {
+      iosTunnelAddress: nextTunnelAddress,
+      ...(options?.explicitCoreDeviceProbe ? { explicitCoreDeviceProbe: true } : {}),
+      ...(options?.explicitWdaTest ? { explicitWdaTest: true } : {}),
+    });
   };
 
   const activeOriginChanged = activeEditor !== null && isProviderEditorOriginChanged(activeEditor);
@@ -477,7 +511,8 @@ export function PhoneLocalControlRouteScreen() {
           startingChat={startingChat}
           onQuickConnectModel={handleQuickConnectModel}
           onStartLocalChat={() => void handleStartLocalChat()}
-          onRecheckDiagnostics={() => void handleRunDiagnostics()}
+          onRecheckDiagnostics={() => void handleRunDiagnostics({ explicitCoreDeviceProbe: true })}
+          onOpenIosControlSetup={handleScrollToIosControl}
         />
 
         {saveBanner ? (
@@ -1055,18 +1090,29 @@ export function PhoneLocalControlRouteScreen() {
           </SettingsSection>
         </View>
 
-        <PhoneLocalDiagnosticsCard
-          t={t}
-          settings={settings}
-          diagnostics={diagnosticsState.diagnostics}
-          checkingDiagnostics={diagnosticsState.checking}
-          wdaDraft={wdaDraft}
-          onChangeWdaDraft={setWdaDraft}
-          onCommitWdaUrl={() => {
-            commitWdaUrl();
+        <View
+          onLayout={(event) => {
+            iosControlSectionYRef.current = event.nativeEvent.layout.y;
           }}
-          onRunDiagnostics={handleRunDiagnostics}
-        />
+        >
+          <PhoneLocalDiagnosticsCard
+            t={t}
+            settings={settings}
+            diagnostics={diagnosticsState.diagnostics}
+            checkingDiagnostics={diagnosticsState.checking}
+            wdaDraft={wdaDraft}
+            tunnelDraft={tunnelDraft}
+            onChangeWdaDraft={setWdaDraft}
+            onCommitWdaUrl={() => {
+              commitWdaUrl();
+            }}
+            onChangeTunnelDraft={setTunnelDraft}
+            onCommitTunnelAddress={() => {
+              commitTunnelAddress();
+            }}
+            onRunDiagnostics={handleRunDiagnostics}
+          />
+        </View>
 
         <PhoneLocalSafetyCard
           t={t}

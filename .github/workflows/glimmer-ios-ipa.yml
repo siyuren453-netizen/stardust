@@ -100,6 +100,46 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cocoapods-
 
+      - name: Cache IDevice.xcframework (MIT)
+        id: cache-idevice-xcframework
+        uses: actions/cache@v4
+        with:
+          path: apps/mobile/modules/glimmer-phone-control/ios/Frameworks/IDevice.xcframework
+          key: idevice-xcframework-v0.1.68
+
+      - name: Prepare IDevice.xcframework (MIT)
+        if: steps.cache-idevice-xcframework.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_dir="apps/mobile/modules/glimmer-phone-control/ios/Frameworks/IDevice.xcframework"
+          if [[ -f "$target_dir/Info.plist" ]]; then
+            echo "IDevice.xcframework already present at $target_dir"
+            exit 0
+          fi
+          zip_path="$RUNNER_TEMP/idevice-xcframework-v0.1.68.zip"
+          extract_dir="$RUNNER_TEMP/idevice-xcframework-v0.1.68"
+          expected_sha256="c9eccdd1942de756d746a2569d93302774ab0eff1cff314ec8118f768b3d8dc7"
+          rm -rf "$zip_path" "$extract_dir" "$target_dir"
+          curl -fSL --retry 3 --retry-delay 5 \
+            "https://github.com/jkcoxson/idevice/releases/download/v0.1.68/idevice-xcframework-v0.1.68.zip" \
+            -o "$zip_path"
+          actual_sha256="$(shasum -a 256 "$zip_path" | awk '{print $1}')"
+          if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+            echo "::error::SHA256 mismatch for idevice-xcframework-v0.1.68.zip: expected $expected_sha256, got $actual_sha256"
+            exit 1
+          fi
+          mkdir -p "$extract_dir" "$(dirname "$target_dir")"
+          unzip -q "$zip_path" -d "$extract_dir"
+          if [[ ! -d "$extract_dir/swift/IDevice.xcframework" ]]; then
+            echo "::error::Missing swift/IDevice.xcframework in downloaded archive"
+            exit 1
+          fi
+          mv "$extract_dir/swift/IDevice.xcframework" "$target_dir"
+          rm -rf "$zip_path" "$extract_dir"
+          test -f "$target_dir/Info.plist"
+          echo "Prepared IDevice.xcframework at $target_dir"
+
       - name: Install CocoaPods dependencies
         working-directory: apps/mobile/ios
         shell: bash
@@ -184,6 +224,17 @@ jobs:
             echo "The Release app does not contain main.jsbundle" >&2
             exit 1
           fi
+          app_exec="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          app_bin="$app/$app_exec"
+          if [[ ! -f "$app_bin" ]]; then
+            echo "::error::Missing compiled iOS executable at $app_bin" >&2
+            exit 1
+          fi
+          if ! nm -g "$app_bin" 2>/dev/null | grep -q "idevice_tcp_provider_new"; then
+            echo "::error::Expected IDevice symbol idevice_tcp_provider_new not found in $app_bin (canImport(IDevice) may have compiled false)" >&2
+            exit 1
+          fi
+          echo "Verified IDevice.xcframework symbols linked into $app_bin"
           versioned_ipa_name="Glimmer-iOS-v${RESOLVED_APP_VERSION}.ipa"
           versioned_ipa_path="$GITHUB_WORKSPACE/${versioned_ipa_name}"
           rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$versioned_ipa_path"

@@ -69,6 +69,7 @@ export type LocalChatMessage =
       readonly preserveEmptyReasoning?: boolean | undefined;
       readonly toolCalls?: ReadonlyArray<LocalChatToolCall> | undefined;
       readonly rawGeminiParts?: ReadonlyArray<Record<string, unknown>> | undefined;
+      readonly rawAnthropicThinkingBlocks?: ReadonlyArray<Record<string, unknown>> | undefined;
     }
   | {
       readonly role: "tool";
@@ -204,6 +205,9 @@ export function buildAnthropicMessages(
       }
     } else if (msg.role === "assistant") {
       const blocks: Array<Record<string, unknown>> = [];
+      for (const thinkingBlock of msg.rawAnthropicThinkingBlocks ?? []) {
+        blocks.push(thinkingBlock);
+      }
       if (msg.content) {
         blocks.push({ type: "text", text: msg.content });
       }

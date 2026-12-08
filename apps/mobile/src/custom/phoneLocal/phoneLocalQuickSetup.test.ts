@@ -10,6 +10,7 @@ vi.mock("../nativePlatform", () => ({
 }));
 
 import {
+  PHONE_CONTROL_ACTION_COPY_KEYS,
   PHONE_CONTROL_CAPABILITY_COPY_KEYS,
   phoneControlText,
 } from "../phoneControl/phoneControlCopy";
@@ -121,7 +122,7 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
     expect(phoneControlText("Custom Relay", undefined, "en")).toBe("Custom Relay");
   });
 
-  it("maps every phone control capability to clean Chinese copy without raw internal identifiers", () => {
+  it("maps every phone control capability and action to clean Chinese copy without raw internal identifiers", () => {
     for (const capability of PHONE_CONTROL_CAPABILITIES) {
       const label = phoneControlText(
         PHONE_CONTROL_CAPABILITY_COPY_KEYS[capability],
@@ -129,6 +130,11 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
         "zh-CN",
       );
       expect(label).not.toBe(capability);
+      expect(label).not.toContain("_");
+    }
+    for (const [action, copyKey] of Object.entries(PHONE_CONTROL_ACTION_COPY_KEYS)) {
+      const label = phoneControlText(copyKey, undefined, "zh-CN");
+      expect(label).not.toBe(action);
       expect(label).not.toContain("_");
     }
   });

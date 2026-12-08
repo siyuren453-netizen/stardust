@@ -26,28 +26,36 @@ private enum ParsedPhoneControlAction: Sendable {
   case typeText(text: String, submit: Bool)
   case keyevent(key: String)
   case screenshot(maxWidth: Int, quality: Int)
+  case remindersList(includeCompleted: Bool, listName: String?, limit: Int)
+  case remindersCreate(title: String, notes: String?, dueIso: String?, listName: String?, priority: Int?)
+  case remindersComplete(reminderId: String?, title: String?)
+  case calendarList(startIso: String?, endIso: String?, limit: Int)
+  case calendarCreate(title: String, startIso: String, endIso: String?, location: String?, notes: String?)
+  case contactsSearch(query: String, limit: Int)
+  case smsDraft(recipients: [String], body: String)
+  case openNavigation(destination: String, mode: String?, provider: String?)
+  case ocrImage(base64: String?, filePath: String?)
   case invalid(code: String, message: String)
 }
 
 public final class GlimmerPhoneControlModule: Module {
-  private static let allCapabilities = [
-    "ui_tree",
-    "tap",
-    "swipe",
-    "type",
-    "keyevent",
+  private static let nativeToolCapabilities = [
+    "reminders",
+    "calendar",
+    "contacts",
+    "sms_draft",
+    "navigation",
+    "ocr",
     "open_app",
     "list_apps",
-    "screenshot",
-    "ios_shortcut",
     "diagnostics"
   ]
 
-  private static let shortcutsOnlyCapabilities = [
-    "open_app",
-    "list_apps",
-    "ios_shortcut",
-    "diagnostics"
+  private static let wdaInteractiveCapabilities = [
+    "tap",
+    "swipe",
+    "type",
+    "keyevent"
   ]
 
   private static let knownApps: [KnownIosApp] = [
@@ -106,6 +114,12 @@ public final class GlimmerPhoneControlModule: Module {
       aliases: ["高德", "高德地图", "amap"]
     ),
     KnownIosApp(
+      id: "com.baidu.map",
+      name: "百度地图",
+      scheme: "baidumap://",
+      aliases: ["百度地图", "baidumap"]
+    ),
+    KnownIosApp(
       id: "com.meituan.imeituan",
       name: "美团",
       scheme: "imeituan://",
@@ -144,21 +158,55 @@ public final class GlimmerPhoneControlModule: Module {
   ]
 
   private let wdaClient = WdaBridgeClient()
+  private let coreDeviceClient = CoreDeviceBridgeClient()
 
   public func definition() -> ModuleDefinition {
     Name("GlimmerPhoneControl")
 
     AsyncFunction("getStatus") { (options: [String: Any]?, promise: Promise) in
       let iosWdaUrl = options?["iosWdaUrl"] as? String
+      let iosTunnelAddress = options?["iosTunnelAddress"] as? String
       let explicitWdaTest = (options?["explicitWdaTest"] as? Bool) ?? false
-      let client = self.wdaClient
+      let explicitCoreDeviceProbe = (options?["explicitCoreDeviceProbe"] as? Bool) ?? false
+      let wda = self.wdaClient
+      let coreDevice = self.coreDeviceClient
       Task {
         let status = await Self.collectStatus(
-          client: client,
+          wdaClient: wda,
+          coreDeviceClient: coreDevice,
           iosWdaUrl: iosWdaUrl,
-          explicitWdaTest: explicitWdaTest
+          iosTunnelAddress: iosTunnelAddress,
+          explicitWdaTest: explicitWdaTest,
+          explicitCoreDeviceProbe: explicitCoreDeviceProbe
         )
         promise.resolve(status)
+      }
+    }
+
+    AsyncFunction("getPairingFileInfo") { (promise: Promise) in
+      let coreDevice = self.coreDeviceClient
+      Task {
+        let info = await coreDevice.getPairingFileInfo()
+        promise.resolve(info.toDictionary())
+      }
+    }
+
+    AsyncFunction("importPairingFile") { (base64Content: String, fileName: String?, promise: Promise) in
+      let coreDevice = self.coreDeviceClient
+      Task {
+        let result = await coreDevice.importPairingFile(
+          base64Content: base64Content,
+          fileName: fileName
+        )
+        promise.resolve(result.toDictionary())
+      }
+    }
+
+    AsyncFunction("clearPairingFile") { (promise: Promise) in
+      let coreDevice = self.coreDeviceClient
+      Task {
+        let cleared = await coreDevice.clearPairingFile()
+        promise.resolve(cleared)
       }
     }
 
@@ -168,16 +216,29 @@ public final class GlimmerPhoneControlModule: Module {
 
     AsyncFunction("listApps") { (query: String?, limit: Int?, promise: Promise) in
       let safeLimit = min(max(limit ?? 50, 1), 500)
+      let coreDevice = self.coreDeviceClient
       Task {
-        let apps = await Self.listKnownApps(query: query, limit: safeLimit)
-        promise.resolve(apps)
+        let apps = await Self.listAppsBestEffort(
+          coreDeviceClient: coreDevice,
+          iosTunnelAddress: nil,
+          query: query,
+          limit: safeLimit
+        )
+        promise.resolve(apps.apps)
       }
     }
 
     AsyncFunction("openApp") { (target: String, iosWdaUrl: String?, promise: Promise) in
-      let client = self.wdaClient
+      let wda = self.wdaClient
+      let coreDevice = self.coreDeviceClient
       Task {
-        let result = await Self.openAppTarget(target: target, iosWdaUrl: iosWdaUrl, client: client)
+        let result = await Self.openAppTarget(
+          target: target,
+          iosWdaUrl: iosWdaUrl,
+          iosTunnelAddress: nil,
+          wdaClient: wda,
+          coreDeviceClient: coreDevice
+        )
         promise.resolve(result)
       }
     }
@@ -210,65 +271,170 @@ public final class GlimmerPhoneControlModule: Module {
     AsyncFunction("executeAction") { (payload: [String: Any], options: [String: Any]?, promise: Promise) in
       let parsedAction = Self.parseAction(payload)
       let iosWdaUrl = options?["iosWdaUrl"] as? String
+      let iosTunnelAddress = options?["iosTunnelAddress"] as? String
       let callbackRequestId = options?["callbackRequestId"] as? String
       let callbackScheme = options?["callbackScheme"] as? String
-      let client = self.wdaClient
+      let wda = self.wdaClient
+      let coreDevice = self.coreDeviceClient
       Task {
         let result = await Self.runAction(
           action: parsedAction,
           iosWdaUrl: iosWdaUrl,
+          iosTunnelAddress: iosTunnelAddress,
           callbackRequestId: callbackRequestId,
           callbackScheme: callbackScheme,
-          client: client
+          wdaClient: wda,
+          coreDeviceClient: coreDevice
         )
         promise.resolve(result)
       }
     }
   }
 
+  // MARK: - Status & Diagnostics
+
   private static func collectStatus(
-    client: WdaBridgeClient,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient,
     iosWdaUrl: String?,
-    explicitWdaTest: Bool = false
+    iosTunnelAddress: String?,
+    explicitWdaTest: Bool = false,
+    explicitCoreDeviceProbe: Bool = false
   ) async -> [String: Any] {
-    let wdaStatus = await client.checkStatus(baseUrl: iosWdaUrl, explicitTest: explicitWdaTest)
+    let resolvedTunnelAddress = CoreDeviceBridgeClient.normalizeTunnelAddress(iosTunnelAddress)
+    let pairingInfo = await coreDeviceClient.getPairingFileInfo()
     let shortcutsAvailable = await canOpenUrlString("shortcuts://")
-    let controlMode: String
-    let capabilities: [String]
-    let ready: Bool
-    if wdaStatus.reachable {
-      controlMode = "ios_wda"
-      capabilities = allCapabilities
-      ready = true
-    } else if shortcutsAvailable {
-      controlMode = "ios_shortcuts_only"
-      capabilities = shortcutsOnlyCapabilities
-      ready = true
+
+    let coreDeviceProbe: CoreDeviceProbeResult
+    if pairingInfo.imported || explicitCoreDeviceProbe {
+      coreDeviceProbe = await coreDeviceClient.probe(tunnelAddress: resolvedTunnelAddress)
     } else {
-      controlMode = "unavailable"
-      capabilities = ["diagnostics"]
-      ready = false
+      let quietStatusText = CoreDeviceBridgeClient.isBundled
+        ? "未导入配对文件（原生系统工具已就绪）"
+        : "原生系统工具已就绪（当前安装包未内置 CoreDevice）"
+      coreDeviceProbe = CoreDeviceProbeResult(
+        bundled: CoreDeviceBridgeClient.isBundled,
+        pairingImported: false,
+        pairingDeviceName: nil,
+        tunnelAddress: resolvedTunnelAddress,
+        connected: false,
+        screenshotReady: false,
+        statusText: quietStatusText,
+        issues: [],
+        guidance: []
+      )
     }
 
-    var issues = wdaStatus.issues
-    var guidance = wdaStatus.guidance
-    if !shortcutsAvailable && !wdaStatus.reachable {
-      issues.append("未检测到系统“快捷指令”应用，请确认未卸载快捷指令。")
-      guidance.append("可在 App Store 重新安装 Apple 官方“快捷指令”应用以启用基础操控。")
+    let wdaStatus = await wdaClient.checkStatus(baseUrl: iosWdaUrl, explicitTest: explicitWdaTest)
+    let tunnelWdaReachable: Bool
+    if !wdaStatus.reachable && coreDeviceProbe.connected {
+      tunnelWdaReachable = await coreDeviceClient.probeWdaOverTunnel(tunnelAddress: resolvedTunnelAddress)
+    } else {
+      tunnelWdaReachable = false
+    }
+    let effectiveWdaReachable = wdaStatus.reachable || tunnelWdaReachable
+    let effectiveWdaStatusText: String
+    if wdaStatus.reachable {
+      effectiveWdaStatusText = wdaStatus.statusText
+    } else if tunnelWdaReachable {
+      effectiveWdaStatusText = "已通过 CoreDevice 隧道连接本机 WDA（8100）"
+    } else {
+      effectiveWdaStatusText = wdaStatus.statusText
+    }
+
+    var capabilities = nativeToolCapabilities
+    if shortcutsAvailable {
+      appendUnique("ios_shortcut", to: &capabilities)
+    }
+
+    let controlMode: String
+    if coreDeviceProbe.connected {
+      controlMode = "ios_coredevice"
+      if coreDeviceProbe.screenshotReady || effectiveWdaReachable {
+        appendUnique("screenshot", to: &capabilities)
+        appendUnique("ui_tree", to: &capabilities)
+      }
+      if effectiveWdaReachable {
+        for cap in wdaInteractiveCapabilities {
+          appendUnique(cap, to: &capabilities)
+        }
+      }
+    } else if wdaStatus.reachable {
+      controlMode = "ios_wda"
+      appendUnique("ui_tree", to: &capabilities)
+      appendUnique("screenshot", to: &capabilities)
+      for cap in wdaInteractiveCapabilities {
+        appendUnique(cap, to: &capabilities)
+      }
+    } else {
+      controlMode = "ios_native_tools"
+    }
+
+    var issues: [String] = []
+    var guidance: [String] = []
+
+    if pairingInfo.imported || explicitCoreDeviceProbe {
+      for item in coreDeviceProbe.issues {
+        appendUnique(item, to: &issues)
+      }
+      for item in coreDeviceProbe.guidance {
+        appendUnique(item, to: &guidance)
+      }
+    }
+
+    if !effectiveWdaReachable {
+      for item in wdaStatus.issues {
+        appendUnique(item, to: &issues)
+      }
+      for item in wdaStatus.guidance {
+        appendUnique(item, to: &guidance)
+      }
     }
 
     return [
       "platform": "ios",
-      "ready": ready,
+      "ready": true,
       "controlMode": controlMode,
       "capabilities": capabilities,
+      "iosCoreDeviceBundled": coreDeviceProbe.bundled,
+      "iosPairingFileImported": pairingInfo.imported,
+      "iosPairingDeviceName": pairingInfo.deviceName ?? NSNull(),
+      "iosTunnelAddress": resolvedTunnelAddress,
+      "iosCoreDeviceConnected": coreDeviceProbe.connected,
+      "iosCoreDeviceScreenshotReady": coreDeviceProbe.screenshotReady,
+      "iosCoreDeviceStatus": coreDeviceProbe.statusText,
+      "iosNativeToolsAvailable": true,
       "iosWdaUrl": wdaStatus.baseUrl,
-      "iosWdaReachable": wdaStatus.reachable,
-      "iosWdaStatus": wdaStatus.statusText,
+      "iosWdaReachable": effectiveWdaReachable,
+      "iosWdaStatus": effectiveWdaStatusText,
       "iosShortcutsAvailable": shortcutsAvailable,
       "issues": issues,
       "guidance": guidance
     ]
+  }
+
+  // MARK: - App Listing & Launch
+
+  private static func listAppsBestEffort(
+    coreDeviceClient: CoreDeviceBridgeClient,
+    iosTunnelAddress: String?,
+    query: String?,
+    limit: Int
+  ) async -> (apps: [[String: Any]], source: String) {
+    if CoreDeviceBridgeClient.isBundled {
+      let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+      if pairingInfo.imported {
+        if let installed = try? await coreDeviceClient.listInstalledApps(
+          tunnelAddress: iosTunnelAddress,
+          query: query,
+          limit: limit
+        ) {
+          return (installed.map { $0.toDictionary() }, "coredevice")
+        }
+      }
+    }
+    let known = await listKnownApps(query: query, limit: limit)
+    return (known, "url_scheme")
   }
 
   private static func listKnownApps(query: String?, limit: Int) async -> [[String: Any]] {
@@ -303,7 +469,9 @@ public final class GlimmerPhoneControlModule: Module {
   private static func openAppTarget(
     target: String,
     iosWdaUrl: String?,
-    client: WdaBridgeClient
+    iosTunnelAddress: String?,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
   ) async -> [String: Any] {
     let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
@@ -313,11 +481,28 @@ public final class GlimmerPhoneControlModule: Module {
     let matched = matchKnownApp(trimmed)
     let candidateBundleId = matched?.id ?? (looksLikeBundleId(trimmed) ? trimmed : nil)
 
+    if CoreDeviceBridgeClient.isBundled {
+      let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+      if pairingInfo.imported {
+        do {
+          let launched = try await coreDeviceClient.launchApp(
+            tunnelAddress: iosTunnelAddress,
+            target: trimmed,
+            preferredBundleId: candidateBundleId,
+            preferredName: matched?.name
+          )
+          return successResult(launched.toDictionary())
+        } catch {
+          // Fall back to WDA or URL scheme when CoreDevice tunnel is unavailable or app launch fails.
+        }
+      }
+    }
+
     if let bundleId = candidateBundleId {
-      let status = await client.checkStatus(baseUrl: iosWdaUrl)
+      let status = await wdaClient.checkStatus(baseUrl: iosWdaUrl)
       if status.reachable {
         do {
-          try await client.launchApp(baseUrl: iosWdaUrl, bundleId: bundleId)
+          try await wdaClient.launchApp(baseUrl: iosWdaUrl, bundleId: bundleId)
           return successResult([
             "id": bundleId,
             "name": matched?.name ?? bundleId,
@@ -333,7 +518,7 @@ public final class GlimmerPhoneControlModule: Module {
     guard let scheme = candidateScheme, let url = URL(string: scheme) else {
       return failureResult(
         code: "APP_NOT_FOUND",
-        message: "未匹配到 iOS 应用「\(trimmed)」。可连接 WDA 按 Bundle ID 启动，或传入已知应用名 / URL Scheme。"
+        message: "未匹配到 iOS 应用「\(trimmed)」。导入配对文件开启 CoreDevice 隧道后可按名称或 Bundle ID 启动手机上的任意应用。"
       )
     }
 
@@ -351,6 +536,8 @@ public final class GlimmerPhoneControlModule: Module {
       message: "无法通过系统 URL Scheme 打开「\(matched?.name ?? trimmed)」，请确认已安装该应用。"
     )
   }
+
+  // MARK: - Shortcuts
 
   private static func triggerShortcut(
     name: String,
@@ -434,22 +621,48 @@ public final class GlimmerPhoneControlModule: Module {
     )
   }
 
+  // MARK: - Action Dispatch
+
   private static func runAction(
     action: ParsedPhoneControlAction,
     iosWdaUrl: String?,
+    iosTunnelAddress: String?,
     callbackRequestId: String?,
     callbackScheme: String?,
-    client: WdaBridgeClient
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
   ) async -> [String: Any] {
     switch action {
     case .diagnostics:
-      let status = await collectStatus(client: client, iosWdaUrl: iosWdaUrl)
+      let status = await collectStatus(
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress
+      )
       return successResult(status)
+
     case .listApps(let query, let limit):
-      let apps = await listKnownApps(query: query, limit: limit)
-      return successResult(["apps": apps])
+      let result = await listAppsBestEffort(
+        coreDeviceClient: coreDeviceClient,
+        iosTunnelAddress: iosTunnelAddress,
+        query: query,
+        limit: limit
+      )
+      return successResult([
+        "apps": result.apps,
+        "source": result.source
+      ])
+
     case .openApp(let target):
-      return await openAppTarget(target: target, iosWdaUrl: iosWdaUrl, client: client)
+      return await openAppTarget(
+        target: target,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress,
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient
+      )
+
     case .iosShortcut(let name, let inputText, let waitForCallback):
       return await triggerShortcut(
         name: name,
@@ -458,50 +671,378 @@ public final class GlimmerPhoneControlModule: Module {
         callbackRequestId: callbackRequestId,
         callbackScheme: callbackScheme
       )
+
+    case .remindersList,
+         .remindersCreate,
+         .remindersComplete,
+         .calendarList,
+         .calendarCreate,
+         .contactsSearch,
+         .smsDraft,
+         .openNavigation,
+         .ocrImage:
+      return await runNativeSystemToolAction(
+        action,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress,
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient
+      )
+
+    case .screenshot(let maxWidth, let quality):
+      return await runScreenshotAction(
+        maxWidth: maxWidth,
+        quality: quality,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress,
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient
+      )
+
+    case .uiTree(let maxDepth, let maxNodes):
+      return await runUiTreeAction(
+        maxDepth: maxDepth,
+        maxNodes: maxNodes,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress,
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient
+      )
+
+    case .tap,
+         .swipe,
+         .typeText,
+         .keyevent:
+      return await runInteractiveAction(
+        action: action,
+        iosWdaUrl: iosWdaUrl,
+        iosTunnelAddress: iosTunnelAddress,
+        wdaClient: wdaClient,
+        coreDeviceClient: coreDeviceClient
+      )
+
     case .invalid(let code, let message):
       return failureResult(code: code, message: message)
-    default:
-      return await runWdaAction(action: action, iosWdaUrl: iosWdaUrl, client: client)
     }
   }
 
-  private static func runWdaAction(
-    action: ParsedPhoneControlAction,
+  private static func runNativeSystemToolAction(
+    _ action: ParsedPhoneControlAction,
     iosWdaUrl: String?,
-    client: WdaBridgeClient
+    iosTunnelAddress: String?,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
   ) async -> [String: Any] {
     do {
       switch action {
-      case .uiTree(let maxDepth, let maxNodes):
-        let tree = try await client.fetchUiTree(baseUrl: iosWdaUrl, maxDepth: maxDepth, maxNodes: maxNodes)
-        return successResult(tree.toDictionary())
-      case .tap(let x, let y, let durationMs):
-        try await client.tap(baseUrl: iosWdaUrl, x: x, y: y, durationMs: durationMs)
-        return successResult(["x": x, "y": y, "durationMs": durationMs])
-      case .swipe(let x1, let y1, let x2, let y2, let durationMs):
-        try await client.swipe(baseUrl: iosWdaUrl, x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs)
-        return successResult(["x1": x1, "y1": y1, "x2": x2, "y2": y2, "durationMs": durationMs])
-      case .typeText(let text, let submit):
-        try await client.typeText(baseUrl: iosWdaUrl, text: text, submit: submit)
-        return successResult(["length": text.count, "submitted": submit])
-      case .keyevent(let key):
-        try await client.pressKey(baseUrl: iosWdaUrl, key: key)
-        return successResult(["key": key])
-      case .screenshot(let maxWidth, let quality):
-        let shot = try await client.captureScreenshot(baseUrl: iosWdaUrl, maxWidth: maxWidth, quality: quality)
-        return successResult(shot.toDictionary())
+      case .remindersList(let includeCompleted, let listName, let limit):
+        let result = try await IosSystemTools.listReminders(
+          includeCompleted: includeCompleted,
+          listName: listName,
+          limit: limit
+        )
+        return successResult(result.toDictionary())
+
+      case .remindersCreate(let title, let notes, let dueIso, let listName, let priority):
+        let item = try await IosSystemTools.createReminder(
+          title: title,
+          notes: notes,
+          dueIso: dueIso,
+          listName: listName,
+          priority: priority
+        )
+        return successResult(["reminder": item.toDictionary()])
+
+      case .remindersComplete(let reminderId, let title):
+        let item = try await IosSystemTools.completeReminder(reminderId: reminderId, title: title)
+        return successResult(["reminder": item.toDictionary()])
+
+      case .calendarList(let startIso, let endIso, let limit):
+        let result = try await IosSystemTools.listCalendarEvents(
+          startIso: startIso,
+          endIso: endIso,
+          limit: limit
+        )
+        return successResult(result.toDictionary())
+
+      case .calendarCreate(let title, let startIso, let endIso, let location, let notes):
+        let item = try await IosSystemTools.createCalendarEvent(
+          title: title,
+          startIso: startIso,
+          endIso: endIso,
+          location: location,
+          notes: notes
+        )
+        return successResult(["event": item.toDictionary()])
+
+      case .contactsSearch(let query, let limit):
+        let result = try await IosSystemTools.searchContacts(query: query, limit: limit)
+        return successResult(result.toDictionary())
+
+      case .smsDraft(let recipients, let body):
+        let result = try await IosSystemTools.presentSmsDraft(recipients: recipients, body: body)
+        return successResult(result.toDictionary())
+
+      case .openNavigation(let destination, let mode, let provider):
+        let result = try await IosSystemTools.openNavigation(
+          destination: destination,
+          mode: mode,
+          provider: provider
+        )
+        return successResult(result.toDictionary())
+
+      case .ocrImage(let base64, let filePath):
+        let hasBase64 = !(base64?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasFilePath = !(filePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if !hasBase64 && !hasFilePath {
+          let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+          if CoreDeviceBridgeClient.isBundled && pairingInfo.imported {
+            do {
+              let pngData = try await coreDeviceClient.captureRawScreenshotPng(
+                tunnelAddress: iosTunnelAddress
+              )
+              let logicalSize = await IosSystemTools.currentScreenLogicalSize()
+              let result = try await IosSystemTools.recognizeText(
+                imageData: pngData,
+                screenWidthPt: logicalSize.width,
+                screenHeightPt: logicalSize.height,
+                maxNodes: 400
+              )
+              return successResult(result.toDictionary(mode: "coredevice_ocr"))
+            } catch {
+              // Fall through to WDA screenshot fallback if CoreDevice tunnel is unavailable.
+            }
+          }
+          if let wdaShot = try? await wdaClient.captureScreenshot(
+            baseUrl: iosWdaUrl,
+            maxWidth: 1600,
+            quality: 90
+          ), let decoded = Data(base64Encoded: wdaShot.base64, options: .ignoreUnknownCharacters) {
+            let logicalSize = await IosSystemTools.currentScreenLogicalSize()
+            let result = try await IosSystemTools.recognizeText(
+              imageData: decoded,
+              screenWidthPt: logicalSize.width,
+              screenHeightPt: logicalSize.height,
+              maxNodes: 400
+            )
+            return successResult(result.toDictionary(mode: "wda_ocr"))
+          }
+          return failureResult(
+            code: "INVALID_ARGUMENT",
+            message: "未提供 base64 或 filePath，且当前无法通过 CoreDevice/WDA 截取实时屏幕。请传入图片参数，或开启 LocalDevVPN 隧道后重试。"
+          )
+        }
+        let result = try await IosSystemTools.ocrImage(base64: base64, filePath: filePath)
+        return successResult(result.toDictionary(mode: "vision_ocr"))
+
       default:
-        return failureResult(code: "UNSUPPORTED_ACTION", message: "不支持的操作类型。")
+        return failureResult(code: "UNSUPPORTED_ACTION", message: "不支持的系统工具操作类型。")
       }
-    } catch let error as WdaBridgeError {
+    } catch let error as IosSystemToolError {
       return failureResult(code: error.errorCode, message: error.localizedMessage)
     } catch {
       return failureResult(
-        code: "WDA_ACTION_FAILED",
-        message: "执行 iOS WDA 操作失败：\(error.localizedDescription)"
+        code: "SYSTEM_TOOL_FAILED",
+        message: "执行 iOS 原生系统工具失败：\(error.localizedDescription)"
       )
     }
   }
+
+  private static func runScreenshotAction(
+    maxWidth: Int,
+    quality: Int,
+    iosWdaUrl: String?,
+    iosTunnelAddress: String?,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
+  ) async -> [String: Any] {
+    var coreDeviceError: CoreDeviceBridgeError?
+    let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+
+    if CoreDeviceBridgeClient.isBundled && pairingInfo.imported {
+      do {
+        let shot = try await coreDeviceClient.takeScreenshot(
+          tunnelAddress: iosTunnelAddress,
+          maxWidth: maxWidth,
+          quality: quality
+        )
+        return successResult(shot.toDictionary())
+      } catch let error as CoreDeviceBridgeError {
+        coreDeviceError = error
+      } catch {
+        coreDeviceError = .executionFailed(error.localizedDescription)
+      }
+    }
+
+    do {
+      let wdaShot = try await wdaClient.captureScreenshot(
+        baseUrl: iosWdaUrl,
+        maxWidth: maxWidth,
+        quality: quality
+      )
+      return successResult(wdaShot.toDictionary())
+    } catch {
+      if CoreDeviceBridgeClient.isBundled && pairingInfo.imported {
+        if let outcome = try? await coreDeviceClient.executeWdaOverTunnel(
+          tunnelAddress: iosTunnelAddress,
+          action: .screenshot(maxWidth: maxWidth, quality: quality)
+        ) {
+          return successResult(outcome.toDictionary())
+        }
+      }
+      if let coreDeviceError {
+        return failureResult(code: coreDeviceError.errorCode, message: coreDeviceError.localizedMessage)
+      }
+      return failureResult(
+        code: "SCREENSHOT_UNAVAILABLE",
+        message: "截屏需要导入配对文件并开启 LocalDevVPN（CoreDevice 隧道），或连接运行中的 WDA 服务。"
+      )
+    }
+  }
+
+  private static func runUiTreeAction(
+    maxDepth: Int,
+    maxNodes: Int,
+    iosWdaUrl: String?,
+    iosTunnelAddress: String?,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
+  ) async -> [String: Any] {
+    let wdaStatus = await wdaClient.checkStatus(baseUrl: iosWdaUrl)
+    if wdaStatus.reachable {
+      do {
+        let tree = try await wdaClient.fetchUiTree(
+          baseUrl: iosWdaUrl,
+          maxDepth: maxDepth,
+          maxNodes: maxNodes
+        )
+        return successResult(tree.toDictionary())
+      } catch {
+        // Fall through to CoreDevice OCR screen reading when WDA fails.
+      }
+    }
+
+    let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+    if CoreDeviceBridgeClient.isBundled && pairingInfo.imported {
+      do {
+        let pngData = try await coreDeviceClient.captureRawScreenshotPng(
+          tunnelAddress: iosTunnelAddress
+        )
+        let logicalSize = await IosSystemTools.currentScreenLogicalSize()
+        let ocrResult = try await IosSystemTools.recognizeText(
+          imageData: pngData,
+          screenWidthPt: logicalSize.width,
+          screenHeightPt: logicalSize.height,
+          maxNodes: maxNodes
+        )
+        return successResult(ocrResult.toDictionary(mode: "coredevice_ocr"))
+      } catch let coreError as CoreDeviceBridgeError {
+        if let wdaTree = try? await coreDeviceClient.executeWdaOverTunnel(
+          tunnelAddress: iosTunnelAddress,
+          action: .source(maxDepth: maxDepth, maxNodes: maxNodes)
+        ) {
+          return successResult(wdaTree.toDictionary())
+        }
+        return failureResult(code: coreError.errorCode, message: coreError.localizedMessage)
+      } catch let ocrError as IosSystemToolError {
+        return failureResult(code: ocrError.errorCode, message: ocrError.localizedMessage)
+      } catch {
+        return failureResult(
+          code: "UI_TREE_FAILED",
+          message: "CoreDevice 截屏 OCR 读屏失败：\(error.localizedDescription)"
+        )
+      }
+    }
+
+    return failureResult(
+      code: "UI_TREE_UNAVAILABLE",
+      message: "读取屏幕内容需要导入配对文件并开启 LocalDevVPN（CoreDevice OCR 读屏），或连接运行中的 WDA 服务。"
+    )
+  }
+
+  private static func runInteractiveAction(
+    action: ParsedPhoneControlAction,
+    iosWdaUrl: String?,
+    iosTunnelAddress: String?,
+    wdaClient: WdaBridgeClient,
+    coreDeviceClient: CoreDeviceBridgeClient
+  ) async -> [String: Any] {
+    let externalStatus = await wdaClient.checkStatus(baseUrl: iosWdaUrl)
+    if externalStatus.reachable {
+      do {
+        switch action {
+        case .tap(let x, let y, let durationMs):
+          try await wdaClient.tap(baseUrl: iosWdaUrl, x: x, y: y, durationMs: durationMs)
+          return successResult(["x": x, "y": y, "durationMs": durationMs])
+        case .swipe(let x1, let y1, let x2, let y2, let durationMs):
+          try await wdaClient.swipe(baseUrl: iosWdaUrl, x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs)
+          return successResult(["x1": x1, "y1": y1, "x2": x2, "y2": y2, "durationMs": durationMs])
+        case .typeText(let text, let submit):
+          try await wdaClient.typeText(baseUrl: iosWdaUrl, text: text, submit: submit)
+          return successResult(["length": text.count, "submitted": submit])
+        case .keyevent(let key):
+          try await wdaClient.pressKey(baseUrl: iosWdaUrl, key: key)
+          return successResult(["key": key])
+        default:
+          return failureResult(code: "UNSUPPORTED_ACTION", message: "不支持的操作类型。")
+        }
+      } catch let error as WdaBridgeError {
+        return failureResult(code: error.errorCode, message: error.localizedMessage)
+      } catch {
+        return failureResult(
+          code: "WDA_ACTION_FAILED",
+          message: "执行 iOS WDA 操作失败：\(error.localizedDescription)"
+        )
+      }
+    }
+
+    let pairingInfo = await coreDeviceClient.getPairingFileInfo()
+    if CoreDeviceBridgeClient.isBundled && pairingInfo.imported {
+      let tunnelAction: CoreDeviceWdaAction?
+      switch action {
+      case .tap(let x, let y, let durationMs):
+        tunnelAction = .tap(x: x, y: y, durationMs: durationMs)
+      case .swipe(let x1, let y1, let x2, let y2, let durationMs):
+        tunnelAction = .swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs)
+      case .typeText(let text, let submit):
+        tunnelAction = .sendKeys(text: text, submit: submit)
+      case .keyevent(let key):
+        tunnelAction = .pressButton(key: key)
+      default:
+        tunnelAction = nil
+      }
+
+      if let tunnelAction {
+        do {
+          let outcome = try await coreDeviceClient.executeWdaOverTunnel(
+            tunnelAddress: iosTunnelAddress,
+            action: tunnelAction
+          )
+          return successResult(outcome.toDictionary())
+        } catch let error as CoreDeviceBridgeError {
+          if case .wdaNotRunning = error {
+            return failureResult(
+              code: "WDA_NOT_RUNNING",
+              message: "屏幕点击、滑动与输入需要先启动 XCTest/WDA 点按引擎（8100 端口）。当前无需 WDA 即可直接使用提醒、日历、联系人、短信草稿、导航、截屏 OCR 读屏与打开应用。"
+            )
+          }
+          return failureResult(code: error.errorCode, message: error.localizedMessage)
+        } catch {
+          return failureResult(
+            code: "WDA_ACTION_FAILED",
+            message: "通过 CoreDevice 执行 WDA 操作失败：\(error.localizedDescription)"
+          )
+        }
+      }
+    }
+
+    return failureResult(
+      code: "WDA_NOT_RUNNING",
+      message: "屏幕点击、滑动与输入需要先启动 XCTest/WDA 点按引擎。当前可直接使用的免 WDA 功能包括提醒、日历、联系人、短信草稿、导航、识图 OCR 及打开应用。"
+    )
+  }
+
+  // MARK: - Payload Parsing
 
   private static func parseAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
     guard let action = payload["action"] as? String else {
@@ -535,6 +1076,40 @@ public final class GlimmerPhoneControlModule: Module {
       return .keyevent(key: (payload["key"] as? String) ?? "")
     case "screenshot":
       return parseScreenshotAction(payload)
+    case "reminders_list":
+      return parseRemindersListAction(payload)
+    case "reminders_create":
+      return parseRemindersCreateAction(payload)
+    case "reminders_complete":
+      return .remindersComplete(
+        reminderId: payload["reminderId"] as? String,
+        title: payload["title"] as? String
+      )
+    case "calendar_list":
+      return parseCalendarListAction(payload)
+    case "calendar_create":
+      return .calendarCreate(
+        title: (payload["title"] as? String) ?? "",
+        startIso: (payload["startIso"] as? String) ?? "",
+        endIso: payload["endIso"] as? String,
+        location: payload["location"] as? String,
+        notes: payload["notes"] as? String
+      )
+    case "contacts_search":
+      return parseContactsSearchAction(payload)
+    case "sms_draft":
+      return parseSmsDraftAction(payload)
+    case "open_navigation":
+      return .openNavigation(
+        destination: (payload["destination"] as? String) ?? "",
+        mode: payload["mode"] as? String,
+        provider: payload["provider"] as? String
+      )
+    case "ocr_image":
+      return .ocrImage(
+        base64: payload["base64"] as? String,
+        filePath: payload["filePath"] as? String
+      )
     default:
       return .invalid(code: "UNSUPPORTED_ACTION", message: "未知的手机控制动作：\(action)")
     }
@@ -631,6 +1206,98 @@ public final class GlimmerPhoneControlModule: Module {
       return .invalid(code: "INVALID_ARGUMENT", message: message)
     }
     return .screenshot(maxWidth: maxWidth, quality: quality)
+  }
+
+  private static func parseRemindersListAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
+    let limit: Int
+    switch parseBoundedInt(payload["limit"], min: 1, max: 200, label: "limit") {
+    case .missing:
+      limit = 50
+    case .valid(let value):
+      limit = value
+    case .invalid(let message):
+      return .invalid(code: "INVALID_ARGUMENT", message: message)
+    }
+    return .remindersList(
+      includeCompleted: (payload["includeCompleted"] as? Bool) ?? false,
+      listName: payload["listName"] as? String,
+      limit: limit
+    )
+  }
+
+  private static func parseRemindersCreateAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
+    let priority: Int?
+    switch parseBoundedInt(payload["priority"], min: 0, max: 9, label: "priority") {
+    case .missing:
+      priority = nil
+    case .valid(let value):
+      priority = value
+    case .invalid(let message):
+      return .invalid(code: "INVALID_ARGUMENT", message: message)
+    }
+    return .remindersCreate(
+      title: (payload["title"] as? String) ?? "",
+      notes: payload["notes"] as? String,
+      dueIso: payload["dueIso"] as? String,
+      listName: payload["listName"] as? String,
+      priority: priority
+    )
+  }
+
+  private static func parseCalendarListAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
+    let limit: Int
+    switch parseBoundedInt(payload["limit"], min: 1, max: 200, label: "limit") {
+    case .missing:
+      limit = 50
+    case .valid(let value):
+      limit = value
+    case .invalid(let message):
+      return .invalid(code: "INVALID_ARGUMENT", message: message)
+    }
+    return .calendarList(
+      startIso: payload["startIso"] as? String,
+      endIso: payload["endIso"] as? String,
+      limit: limit
+    )
+  }
+
+  private static func parseContactsSearchAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
+    let limit: Int
+    switch parseBoundedInt(payload["limit"], min: 1, max: 25, label: "limit") {
+    case .missing:
+      limit = 10
+    case .valid(let value):
+      limit = value
+    case .invalid(let message):
+      return .invalid(code: "INVALID_ARGUMENT", message: message)
+    }
+    return .contactsSearch(
+      query: (payload["query"] as? String) ?? "",
+      limit: limit
+    )
+  }
+
+  private static func parseSmsDraftAction(_ payload: [String: Any]) -> ParsedPhoneControlAction {
+    let rawRecipients = (payload["recipients"] as? [Any]) ?? []
+    let recipients = rawRecipients.compactMap { entry -> String? in
+      guard let text = entry as? String else { return nil }
+      let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? nil : trimmed
+    }
+    return .smsDraft(
+      recipients: recipients,
+      body: (payload["body"] as? String) ?? ""
+    )
+  }
+
+  // MARK: - Helpers
+
+  private static func appendUnique(_ value: String, to list: inout [String]) {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !list.contains(trimmed) else {
+      return
+    }
+    list.append(trimmed)
   }
 
   private static func matchKnownApp(_ target: String) -> KnownIosApp? {
@@ -782,7 +1449,8 @@ public final class GlimmerPhoneControlModule: Module {
     } else if let intVal = raw as? Int {
       parsed = Double(intVal)
     } else if let number = raw as? NSNumber {
-      parsed = number.doubleValue
+      let parsedVal = number.doubleValue
+      parsed = parsedVal
     } else {
       parsed = nil
     }

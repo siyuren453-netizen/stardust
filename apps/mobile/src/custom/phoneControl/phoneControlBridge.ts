@@ -245,11 +245,16 @@ function startHostBridge(
     inFlightRequests.set(command.requestId, reqController);
     const deadlineMs = Date.now() + (command.timeoutMs ?? DEFAULT_REMOTE_COMMAND_TIMEOUT_MS);
 
+    const callerLabel = command.callerLabel?.trim() || m(msg("Desktop Agent"));
+    const remoteTaskId = command.taskId?.trim()
+      ? `remote:${String(environmentId)}:${command.taskId.trim()}`
+      : `remote:${String(environmentId)}:req:${command.requestId}`;
     void executePhoneControlCommand({
       requestId: command.requestId,
       source: "remote",
+      taskId: remoteTaskId,
       payload: command.payload,
-      callerLabel: command.callerLabel?.trim() || m(msg("Desktop Agent")),
+      callerLabel,
       reason: command.reason,
       timeoutMs: command.timeoutMs,
       deadlineMs,
@@ -263,6 +268,7 @@ function startHostBridge(
   };
 
   let retryDelayMs = 1_500;
+  let useLegacyControlMode = false;
 
   const loop = async () => {
     while (!signal.aborted) {
@@ -273,22 +279,33 @@ function startHostBridge(
         return;
       }
 
+      let attemptedControlMode = "unavailable";
       try {
         const [deviceId, diagnostics] = await Promise.all([
           getOrCreatePhoneControlDeviceId(),
           NativePhoneControl.getNativePhoneControlDiagnostics({
             iosWdaUrl: settings.iosWdaUrl,
+            iosTunnelAddress: settings.iosTunnelAddress,
             guardMode: settings.guardMode,
             emergencyStopped: settings.emergencyStopped,
           }).catch(() => null),
         ]);
         if (signal.aborted) return;
 
+        const rawControlMode = diagnostics?.controlMode ?? "unavailable";
+        attemptedControlMode =
+          useLegacyControlMode &&
+          (rawControlMode === "ios_coredevice" || rawControlMode === "ios_native_tools")
+            ? diagnostics?.iosWdaReachable
+              ? "ios_wda"
+              : "ios_shortcuts_only"
+            : rawControlMode;
+
         const pathname = buildStreamPathname({
           deviceId,
           label: settings.deviceLabel,
           platform: diagnostics?.platform ?? currentPlatform(),
-          controlMode: diagnostics?.controlMode ?? "unavailable",
+          controlMode: attemptedControlMode,
           guardMode: settings.guardMode,
           capabilities: diagnostics?.capabilities ?? ["diagnostics"],
           osVersion: String(Platform.Version ?? ""),
@@ -333,6 +350,15 @@ function startHostBridge(
           typeof error.status === "number"
             ? error.status
             : null;
+        if (
+          status === 400 &&
+          !useLegacyControlMode &&
+          (attemptedControlMode === "ios_coredevice" || attemptedControlMode === "ios_native_tools")
+        ) {
+          useLegacyControlMode = true;
+          retryDelayMs = 1_500;
+          continue;
+        }
         // Stop retrying frequently if the desktop server does not expose phone-control routes yet.
         if (status === 404 || status === 405 || status === 501) {
           retryDelayMs = Math.min(60_000, Math.max(retryDelayMs * 2, 15_000));

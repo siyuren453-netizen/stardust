@@ -2,6 +2,7 @@ import {
   PhoneControlCapability,
   PhoneControlDeviceDescriptor,
   PhoneControlPlatform,
+  phoneControlRequiredCapability,
   type PhoneControlActionPayload,
   type PhoneControlCommandRequest,
   type PhoneControlCommandResponse,
@@ -55,6 +56,7 @@ export interface PhoneControlInvokeInput {
   readonly deviceId?: string;
   readonly payload: PhoneControlActionPayload;
   readonly timeoutMs?: number;
+  readonly taskId?: string;
   readonly callerLabel?: string;
   readonly reason?: string;
 }
@@ -379,7 +381,9 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const timeoutMs = normalizeTimeoutMs(input.timeoutMs);
     const requestedDeviceId = input.deviceId?.trim() || undefined;
-    const requiredCapability: PhoneControlCapability = input.payload.action;
+    const requiredCapability: PhoneControlCapability = phoneControlRequiredCapability(
+      input.payload.action,
+    );
     const deferred = yield* Deferred.make<PhoneControlCommandResponse, PhoneControlBrokerError>();
     const requestToken = (yield* random.uuidV4()).slice(0, 8);
 
@@ -453,11 +457,13 @@ const make = Effect.gen(function* () {
 
         const requestSequence = current.requestSequence + 1;
         const requestId = `phone-${requestSequence}-${requestToken}`;
+        const trimmedTaskId = input.taskId?.trim() || undefined;
         const request: PhoneControlCommandRequest = {
           requestId,
           deviceId: connection.descriptor.deviceId,
           payload: input.payload,
           timeoutMs,
+          ...(trimmedTaskId === undefined ? {} : { taskId: trimmedTaskId }),
           ...(input.callerLabel === undefined ? {} : { callerLabel: input.callerLabel }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         };

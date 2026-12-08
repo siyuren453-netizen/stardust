@@ -68,7 +68,12 @@ import {
   subscribePhoneLocalServerConfig,
 } from "./phoneLocalRuntime";
 import { __resetPhoneLocalStateForTests } from "./phoneLocalState";
-import { __resetPhoneLocalWorkspaceForTests, executePhoneLocalTool } from "./phoneLocalTools";
+import {
+  PHONE_LOCAL_TOOL_DEFINITIONS,
+  __resetPhoneLocalWorkspaceForTests,
+  __setPhoneControlExecutorOverrideForTests,
+  executePhoneLocalTool,
+} from "./phoneLocalTools";
 import { __setPhoneLocalFetchOverrideForTests } from "./phoneLocalTurnRunner";
 
 const encodeConfig = Schema.encodeSync(ServerConfig);
@@ -1187,5 +1192,359 @@ describe("phoneLocalRuntime regression checks", () => {
     const finalAssistant = finalProj.messages.at(-1);
     expect(finalAssistant?.text).toContain("先查一下目录。");
     expect(finalAssistant?.text).toContain("目录检查完毕！");
+  });
+
+  it("declares 5-level reasoningEffort capabilities on local models and forwards high/off selections to provider payloads", async () => {
+    const openAi = await upsertLocalProvider({
+      id: "openai-local",
+      name: "OpenAI",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.openai.test/v1",
+      models: ["gpt-5-mini"],
+      enabled: true,
+      apiKey: "sk-openai",
+    });
+    const deepSeek = await upsertLocalProvider({
+      id: "deepseek-local",
+      name: "DeepSeek",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.test/v1",
+      models: ["deepseek-v4"],
+      enabled: true,
+      apiKey: "sk-deepseek",
+    });
+
+    const config = decodeConfig(encodeConfig(buildPhoneLocalServerConfig()));
+    const openAiModel = config.providers
+      .find((provider) => provider.instanceId === toLocalProviderInstanceId(openAi.id))
+      ?.models.find((entry) => entry.slug === "gpt-5-mini");
+    const reasoningDescriptor = openAiModel?.capabilities?.optionDescriptors?.find(
+      (descriptor) => descriptor.id === "reasoningEffort",
+    );
+    expect(reasoningDescriptor).toMatchObject({
+      id: "reasoningEffort",
+      type: "select",
+      role: "reasoning",
+      currentValue: "medium",
+    });
+    expect(
+      reasoningDescriptor?.type === "select"
+        ? reasoningDescriptor.options.map((opt) => ({
+            id: opt.id,
+            label: opt.label,
+            ...(opt.isDefault ? { isDefault: true } : {}),
+          }))
+        : [],
+    ).toEqual([
+      { id: "off", label: "Off" },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium", isDefault: true },
+      { id: "high", label: "High" },
+      { id: "max", label: "Max" },
+    ]);
+
+    const options = buildModelOptions(config, null, undefined, PHONE_LOCAL_PROJECT_ID);
+    expect(
+      options
+        .find((opt) => opt.selection.model === "deepseek-v4")
+        ?.capabilities?.optionDescriptors?.some((d) => d.id === "reasoningEffort"),
+    ).toBe(true);
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    __setPhoneLocalFetchOverrideForTests(async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"收到"}}]}\n\n',
+        "data: [DONE]\n",
+      ]);
+    });
+
+    const openAiThread = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_effort_oa"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "OpenAI High Effort",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(openAi.id),
+        model: "gpt-5-mini",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_effort_oa"),
+        text: "深度分析一下",
+        attachments: [],
+      },
+    });
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(openAiThread.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    const deepSeekThread = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_effort_ds_off"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "DeepSeek Off Effort",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(deepSeek.id),
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "off" }],
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_effort_ds_1"),
+        text: "直接回答",
+        attachments: [],
+      },
+    });
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(deepSeekThread.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    expect(capturedBodies).toHaveLength(2);
+    expect(capturedBodies[0]?.reasoning_effort).toBe("high");
+    expect(capturedBodies[1]?.thinking).toEqual({ type: "disabled" });
+  });
+
+  it("registers and dispatches all 9 native phone tools with validation, plan-mode gating, and approval checks", async () => {
+    const toolNames = PHONE_LOCAL_TOOL_DEFINITIONS.map((tool) => tool.name);
+    for (const expectedName of [
+      "phone_reminders_list",
+      "phone_reminders_create",
+      "phone_reminders_complete",
+      "phone_calendar_list",
+      "phone_calendar_create",
+      "phone_contacts_search",
+      "phone_sms_draft",
+      "phone_open_navigation",
+      "phone_ocr_image",
+      "phone_ios_shortcut",
+    ]) {
+      expect(toolNames).toContain(expectedName);
+    }
+
+    const dispatched: Array<{
+      readonly source?: string | undefined;
+      readonly payload: Record<string, unknown>;
+      readonly reason?: string | undefined;
+    }> = [];
+    __setPhoneControlExecutorOverrideForTests(async (request) => {
+      dispatched.push({
+        source: request.source,
+        payload: request.payload as unknown as Record<string, unknown>,
+        reason: request.reason,
+      });
+      return {
+        requestId: "req_mock",
+        ok: true,
+        data: { dispatchedAction: request.payload.action },
+        approvalStatus: "not_required",
+        durationMs: 2,
+      };
+    });
+
+    // 1. Direct dispatch of reminders_create, contacts_search, sms_draft, open_navigation, ocr_image
+    const createdReminder = await executePhoneLocalTool(
+      "phone_reminders_create",
+      {
+        title: "  买牛奶  ",
+        notes: "低脂",
+        dueIso: "2026-12-09T09:00:00Z",
+        listName: "购物",
+        priority: 1,
+        reason: "按用户要求创建提醒",
+      },
+      { runtimeMode: "full-access", interactionMode: "default" },
+    );
+    expect(createdReminder.ok).toBe(true);
+    expect(dispatched.at(-1)).toEqual({
+      source: "local",
+      reason: "按用户要求创建提醒",
+      payload: {
+        action: "reminders_create",
+        title: "买牛奶",
+        notes: "低脂",
+        dueIso: "2026-12-09T09:00:00Z",
+        listName: "购物",
+        priority: 1,
+      },
+    });
+
+    const searchedContacts = await executePhoneLocalTool(
+      "phone_contacts_search",
+      { query: "张三", limit: 5, reason: "查找收件人号码" },
+      { runtimeMode: "full-access", interactionMode: "plan" },
+    );
+    expect(searchedContacts.ok).toBe(true);
+    expect(dispatched.at(-1)).toEqual({
+      source: "local",
+      reason: "查找收件人号码",
+      payload: { action: "contacts_search", query: "张三", limit: 5 },
+    });
+
+    const draftedSms = await executePhoneLocalTool(
+      "phone_sms_draft",
+      { recipients: [" 13800138000 ", ""], body: "一会儿见" },
+      { runtimeMode: "full-access" },
+    );
+    expect(draftedSms.ok).toBe(true);
+    expect(dispatched.at(-1)?.payload).toEqual({
+      action: "sms_draft",
+      recipients: ["13800138000"],
+      body: "一会儿见",
+    });
+
+    const openedNav = await executePhoneLocalTool(
+      "phone_open_navigation",
+      { destination: "北京南站", mode: "transit", provider: "amap" },
+      { runtimeMode: "full-access" },
+    );
+    expect(openedNav.ok).toBe(true);
+    expect(dispatched.at(-1)?.payload).toEqual({
+      action: "open_navigation",
+      destination: "北京南站",
+      mode: "transit",
+      provider: "amap",
+    });
+
+    const ocrResult = await executePhoneLocalTool(
+      "phone_ocr_image",
+      { filePath: "/tmp/receipt.png" },
+      { runtimeMode: "full-access", interactionMode: "plan" },
+    );
+    expect(ocrResult.ok).toBe(true);
+    expect(dispatched.at(-1)?.payload).toEqual({
+      action: "ocr_image",
+      filePath: "/tmp/receipt.png",
+    });
+
+    // 2. Plan mode allows read-only queries and blocks write actions
+    const countBeforePlan = dispatched.length;
+    for (const readCall of [
+      ["phone_reminders_list", { includeCompleted: false, limit: 10 }],
+      ["phone_calendar_list", { startIso: "2026-12-08T00:00:00Z", limit: 5 }],
+    ] as const) {
+      const res = await executePhoneLocalTool(readCall[0], readCall[1], {
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      });
+      expect(res.ok).toBe(true);
+    }
+    expect(dispatched).toHaveLength(countBeforePlan + 2);
+
+    const countBeforeBlocked = dispatched.length;
+    for (const writeCall of [
+      ["phone_reminders_create", { title: "禁止写入" }],
+      ["phone_reminders_complete", { title: "买牛奶" }],
+      ["phone_calendar_create", { title: "开会", startIso: "2026-12-09T10:00:00Z" }],
+      ["phone_sms_draft", { recipients: ["10086"], body: "test" }],
+      ["phone_open_navigation", { destination: "机场" }],
+    ] as const) {
+      const blocked = await executePhoneLocalTool(writeCall[0], writeCall[1], {
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.result).toMatchObject({ errorCode: "PLAN_MODE_READ_ONLY" });
+    }
+    expect(dispatched).toHaveLength(countBeforeBlocked);
+
+    // 3. Approval-required blocks mutating tools until confirmed
+    updatePhoneControlSettings({ guardMode: "trusted" });
+    const deniedCreate = await executePhoneLocalTool(
+      "phone_reminders_create",
+      { title: "需要确认" },
+      {
+        runtimeMode: "approval-required",
+        confirmToolExecution: async () => "denied",
+      },
+    );
+    expect(deniedCreate.ok).toBe(false);
+    expect(deniedCreate.result).toMatchObject({ errorCode: "USER_DENIED" });
+    expect(dispatched).toHaveLength(countBeforeBlocked);
+
+    // 4. Parameter validation catches malformed inputs
+    expect((await executePhoneLocalTool("phone_reminders_create", { title: "   " })).ok).toBe(
+      false,
+    );
+    expect(
+      (await executePhoneLocalTool("phone_reminders_create", { title: "x", priority: 1.5 })).ok,
+    ).toBe(false);
+    expect((await executePhoneLocalTool("phone_reminders_complete", {})).ok).toBe(false);
+    expect((await executePhoneLocalTool("phone_calendar_create", { title: "会议" })).ok).toBe(
+      false,
+    );
+    expect(
+      (await executePhoneLocalTool("phone_sms_draft", { recipients: "13800", body: "hi" })).ok,
+    ).toBe(false);
+    expect(
+      (
+        await executePhoneLocalTool("phone_open_navigation", {
+          destination: "机场",
+          mode: "rocket",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(dispatched).toHaveLength(countBeforeBlocked);
+
+    // 5. End-to-end tool loop via launchPhoneLocalThread invokes phone_contacts_search & phone_reminders_create
+    const provider = await upsertLocalProvider({
+      name: "NativeToolProvider",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.nativetool.test/v1",
+      models: ["gpt-5-mini"],
+      enabled: true,
+      apiKey: "sk-native",
+    });
+    let round = 0;
+    __setPhoneLocalFetchOverrideForTests(async () => {
+      round += 1;
+      if (round === 1) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_c1","function":{"name":"phone_contacts_search","arguments":"{\\"query\\":\\"李四\\"}"}},{"index":1,"id":"call_r1","function":{"name":"phone_reminders_create","arguments":"{\\"title\\":\\"给李四回电话\\",\\"reason\\":\\"用户要求创建回电提醒\\"}"}}]}}]}\n\n',
+          "data: [DONE]\n",
+        ]);
+      }
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"已查到联系人并创建提醒。"}}]}\n\n',
+        "data: [DONE]\n",
+      ]);
+    });
+
+    const thread = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_native_tools_e2e"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "原生工具调度测试",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "gpt-5-mini",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_native_1"),
+        text: "找一下李四并提醒我回电话",
+        attachments: [],
+      },
+    });
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(thread.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    expect(dispatched.slice(-2).map((entry) => entry.payload)).toEqual([
+      { action: "contacts_search", query: "李四" },
+      { action: "reminders_create", title: "给李四回电话" },
+    ]);
+    const finalProj = (await getPhoneLocalThreadProjection(thread.threadId))!;
+    expect(finalProj.messages.at(-1)?.text).toBe("已查到联系人并创建提醒。");
   });
 });

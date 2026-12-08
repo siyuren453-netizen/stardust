@@ -15,11 +15,28 @@ export const PHONE_CONTROL_CAPABILITIES = [
   "open_app",
   "list_apps",
   "screenshot",
+  "reminders",
+  "calendar",
+  "contacts",
+  "sms_draft",
+  "navigation",
+  "ocr",
   "ios_shortcut",
   "diagnostics",
 ] as const;
 export const PhoneControlCapability = Schema.Literals(PHONE_CONTROL_CAPABILITIES);
 export type PhoneControlCapability = typeof PhoneControlCapability.Type;
+
+export const PHONE_CONTROL_MODES = [
+  "android_accessibility",
+  "ios_coredevice",
+  "ios_wda",
+  "ios_native_tools",
+  "ios_shortcuts_only",
+  "unavailable",
+] as const;
+export const PhoneControlMode = Schema.Literals(PHONE_CONTROL_MODES);
+export type PhoneControlMode = typeof PhoneControlMode.Type;
 
 export const PHONE_CONTROL_GUARD_MODES = ["always", "sensitive", "trusted"] as const;
 export const PhoneControlGuardMode = Schema.Literals(PHONE_CONTROL_GUARD_MODES);
@@ -74,17 +91,20 @@ export type PhoneControlAppEntry = typeof PhoneControlAppEntry.Type;
 export const PhoneControlDiagnostics = Schema.Struct({
   platform: PhoneControlPlatform,
   ready: Schema.Boolean,
-  controlMode: Schema.Literals([
-    "android_accessibility",
-    "ios_wda",
-    "ios_shortcuts_only",
-    "unavailable",
-  ]),
+  controlMode: PhoneControlMode,
   capabilities: Schema.Array(PhoneControlCapability),
   guardMode: PhoneControlGuardMode,
   emergencyStopped: Schema.Boolean,
   accessibilityEnabled: Schema.optional(Schema.Boolean),
   androidApiLevel: Schema.optional(Schema.Int),
+  iosCoreDeviceBundled: Schema.optional(Schema.Boolean),
+  iosPairingFileImported: Schema.optional(Schema.Boolean),
+  iosPairingDeviceName: Schema.optional(Schema.NullOr(Schema.String)),
+  iosTunnelAddress: Schema.optional(Schema.NullOr(Schema.String)),
+  iosCoreDeviceConnected: Schema.optional(Schema.Boolean),
+  iosCoreDeviceScreenshotReady: Schema.optional(Schema.Boolean),
+  iosCoreDeviceStatus: Schema.optional(Schema.NullOr(Schema.String)),
+  iosNativeToolsAvailable: Schema.optional(Schema.Boolean),
   iosWdaUrl: Schema.optional(Schema.NullOr(Schema.String)),
   iosWdaReachable: Schema.optional(Schema.Boolean),
   iosWdaStatus: Schema.optional(Schema.NullOr(Schema.String)),
@@ -143,6 +163,60 @@ export const PhoneControlActionPayload = Schema.Union([
     quality: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   }),
   Schema.Struct({
+    action: Schema.Literal("reminders_list"),
+    includeCompleted: Schema.optional(Schema.Boolean),
+    listName: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("reminders_create"),
+    title: TrimmedNonEmptyString,
+    notes: Schema.optional(Schema.String),
+    dueIso: Schema.optional(Schema.String),
+    listName: Schema.optional(Schema.String),
+    priority: Schema.optional(Schema.Int),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("reminders_complete"),
+    reminderId: Schema.optional(Schema.String),
+    title: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("calendar_list"),
+    startIso: Schema.optional(Schema.String),
+    endIso: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("calendar_create"),
+    title: TrimmedNonEmptyString,
+    startIso: TrimmedNonEmptyString,
+    endIso: Schema.optional(Schema.String),
+    location: Schema.optional(Schema.String),
+    notes: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("contacts_search"),
+    query: TrimmedNonEmptyString,
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("sms_draft"),
+    recipients: Schema.Array(Schema.String),
+    body: Schema.String,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("open_navigation"),
+    destination: TrimmedNonEmptyString,
+    mode: Schema.optional(Schema.Literals(["driving", "walking", "transit"])),
+    provider: Schema.optional(Schema.Literals(["apple", "amap", "auto"])),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("ocr_image"),
+    base64: Schema.optional(Schema.String),
+    filePath: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
     action: Schema.Literal("ios_shortcut"),
     name: TrimmedNonEmptyString,
     inputText: Schema.optional(Schema.String),
@@ -160,12 +234,7 @@ export const PhoneControlDeviceDescriptor = Schema.Struct({
   platform: PhoneControlPlatform,
   osVersion: Schema.optional(Schema.String),
   appVersion: Schema.optional(Schema.String),
-  controlMode: Schema.Literals([
-    "android_accessibility",
-    "ios_wda",
-    "ios_shortcuts_only",
-    "unavailable",
-  ]),
+  controlMode: PhoneControlMode,
   guardMode: PhoneControlGuardMode,
   capabilities: Schema.Array(PhoneControlCapability),
   connectedAt: Schema.String,
@@ -180,6 +249,7 @@ export const PhoneControlCommandRequest = Schema.Struct({
   timeoutMs: Schema.optional(
     Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(120_000)),
   ),
+  taskId: Schema.optional(TrimmedNonEmptyString),
   callerLabel: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
 });
@@ -215,3 +285,25 @@ export const PHONE_LOCAL_PROVIDER_PROTOCOLS = [
 ] as const;
 export const PhoneLocalProviderProtocol = Schema.Literals(PHONE_LOCAL_PROVIDER_PROTOCOLS);
 export type PhoneLocalProviderProtocol = typeof PhoneLocalProviderProtocol.Type;
+
+export function phoneControlRequiredCapability(
+  action: PhoneControlActionPayload["action"],
+): PhoneControlCapability {
+  switch (action) {
+    case "reminders_list":
+    case "reminders_create":
+    case "reminders_complete":
+      return "reminders";
+    case "calendar_list":
+    case "calendar_create":
+      return "calendar";
+    case "contacts_search":
+      return "contacts";
+    case "open_navigation":
+      return "navigation";
+    case "ocr_image":
+      return "ocr";
+    default:
+      return action;
+  }
+}

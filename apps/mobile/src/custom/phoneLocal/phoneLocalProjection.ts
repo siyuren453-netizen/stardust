@@ -14,6 +14,7 @@ import {
   type AuthSessionState,
   type ChatAttachment,
   type ExecutionEnvironmentDescriptor,
+  type ModelCapabilities,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
@@ -24,6 +25,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   type ProviderInstanceConfig,
+  type ProviderOptionDescriptor,
   type ServerConfig,
   type ServerProvider,
   type ServerSettings,
@@ -48,6 +50,27 @@ export const PHONE_LOCAL_WORKSPACE_ROOT = "/glimmer-local-workspace";
 const LOCAL_PROVIDER_DRIVER = ProviderDriverKind.make("customApi");
 export const FALLBACK_INSTANCE_ID = ProviderInstanceId.make("phone_local");
 export const FALLBACK_MODEL_SLUG = "phone-local-unconfigured";
+
+function buildPhoneLocalModelCapabilities(): ModelCapabilities {
+  const reasoningDescriptor: ProviderOptionDescriptor = {
+    id: "reasoningEffort",
+    label: m(msg("Reasoning effort")),
+    description: m(msg("Controls thinking depth for models that support reasoning effort.")),
+    type: "select",
+    currentValue: "medium",
+    role: "reasoning",
+    options: [
+      { id: "off", label: m(msg("Off")) },
+      { id: "low", label: m(msg("Low")) },
+      { id: "medium", label: m(msg("Medium")), isDefault: true },
+      { id: "high", label: m(msg("High")) },
+      { id: "max", label: m(msg("Max")) },
+    ],
+  };
+  return {
+    optionDescriptors: [reasoningDescriptor],
+  };
+}
 
 export interface QueuedLocalDispatch {
   readonly messageId: MessageId;
@@ -122,12 +145,13 @@ export function buildServerProviders(
     const cleanedModels = record.models
       .map((slug) => slug.trim())
       .filter((slug) => slug.length > 0);
+    const modelCapabilities = buildPhoneLocalModelCapabilities();
     const models = cleanedModels.map((slug, index) => ({
       slug,
       name: slug,
       isCustom: true,
       ...(index === 0 ? { isDefault: true } : {}),
-      capabilities: null,
+      capabilities: modelCapabilities,
     }));
     return {
       instanceId,

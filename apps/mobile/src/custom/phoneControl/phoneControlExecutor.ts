@@ -16,10 +16,10 @@ import {
   registerShortcutCallback,
   type PhoneControlShortcutCallbackResult,
 } from "./phoneControlCallbacks";
+import { phoneControlText } from "./phoneControlCopy";
 import {
-  classifyPhoneControlRisk,
+  evaluatePhoneControlPolicy,
   inspectUiTreeForAction,
-  needsUserApproval,
   requestPhoneControlApproval,
   type PhoneControlCommandSource,
   type PhoneControlScreenVerification,
@@ -29,6 +29,7 @@ import { getPhoneControlSettings } from "./phoneControlSettings";
 export interface ExecutePhoneControlCommandInput {
   readonly requestId?: string | undefined;
   readonly source?: PhoneControlCommandSource | undefined;
+  readonly taskId?: string | null | undefined;
   readonly payload: PhoneControlActionPayload;
   readonly callerLabel: string;
   readonly reason?: string | undefined;
@@ -123,7 +124,7 @@ function sanitizeHistoryLabel(raw: string | undefined): string | undefined {
   return trimmed.slice(0, 32);
 }
 
-function buildSafeHistoryDescriptor(
+function extractHistoryTarget(
   payload: PhoneControlActionPayload,
   screen?: PhoneControlScreenVerification,
 ): {
@@ -158,6 +159,40 @@ function buildSafeHistoryDescriptor(
       const safeLabel = screen?.hasPasswordField ? undefined : sanitizeHistoryLabel(payload.label);
       return { ...(safeLabel ? { target: safeLabel } : {}), swipeDirection };
     }
+    case "reminders_list": {
+      const safeList = sanitizeHistoryLabel(payload.listName);
+      return safeList ? { target: safeList } : {};
+    }
+    case "reminders_create": {
+      const safeTitle = sanitizeHistoryLabel(payload.title);
+      return safeTitle ? { target: safeTitle } : {};
+    }
+    case "reminders_complete": {
+      const safeTitle = sanitizeHistoryLabel(payload.title);
+      return safeTitle ? { target: safeTitle } : {};
+    }
+    case "calendar_create": {
+      const safeTitle = sanitizeHistoryLabel(payload.title);
+      return safeTitle ? { target: safeTitle } : {};
+    }
+    case "contacts_search":
+      return {
+        target: phoneControlText("Keyword ({count} chars)", {
+          count: payload.query.trim().length,
+        }),
+      };
+    case "sms_draft": {
+      const recipientCount = payload.recipients.map((item) => item.trim()).filter(Boolean).length;
+      return recipientCount > 0
+        ? { target: phoneControlText("{count} recipient(s)", { count: recipientCount }) }
+        : {};
+    }
+    case "open_navigation": {
+      const safeDest = sanitizeHistoryLabel(payload.destination);
+      return safeDest ? { target: safeDest } : {};
+    }
+    case "calendar_list":
+    case "ocr_image":
     case "ui_tree":
     case "screenshot":
     case "diagnostics":
@@ -187,7 +222,7 @@ function recordActionHistory(input: {
   readonly screen?: PhoneControlScreenVerification | undefined;
   readonly response: PhoneControlCommandResponse;
 }): void {
-  const descriptor = buildSafeHistoryDescriptor(input.payload, input.screen);
+  const descriptor = extractHistoryTarget(input.payload, input.screen);
   const entry: PhoneControlActionHistoryEntry = Object.freeze({
     id: input.requestId,
     action: input.payload.action,
@@ -444,6 +479,7 @@ export async function executePhoneControlCommand(
         try {
           const diagnostics = await getNativePhoneControlDiagnostics({
             iosWdaUrl: settings.iosWdaUrl,
+            iosTunnelAddress: settings.iosTunnelAddress,
             guardMode: settings.guardMode,
             emergencyStopped: settings.emergencyStopped,
           });
@@ -475,7 +511,10 @@ export async function executePhoneControlCommand(
         try {
           const treeResult = await executeNativePhoneControlAction(
             { action: "ui_tree", maxDepth: 10, maxNodes: 120 },
-            { iosWdaUrl: settings.iosWdaUrl },
+            {
+              iosWdaUrl: settings.iosWdaUrl,
+              iosTunnelAddress: settings.iosTunnelAddress,
+            },
           );
           screenVerification = treeResult.ok
             ? inspectUiTreeForAction(request.payload, treeResult.data)
@@ -507,19 +546,29 @@ export async function executePhoneControlCommand(
       });
       if (postInspectBlocked) return finalize(postInspectBlocked);
 
-      const risk = classifyPhoneControlRisk(request.payload, {
-        callerLabel: request.callerLabel,
-        reason: request.reason,
-        screen: screenVerification,
+      const policy = evaluatePhoneControlPolicy({
+        source,
+        taskId: request.taskId,
+        payload: request.payload,
+        guardMode: settings.guardMode,
+        context: {
+          callerLabel: request.callerLabel,
+          reason: request.reason,
+          screen: screenVerification,
+        },
       });
 
-      let approvalStatus: PhoneControlApprovalStatus = "not_required";
-      if (needsUserApproval(risk, settings.guardMode)) {
+      let approvalStatus: PhoneControlApprovalStatus = policy.bypassedByTaskGrant
+        ? "approved"
+        : "not_required";
+      if (policy.requiresApproval) {
         const decision = await requestPhoneControlApproval({
           source,
+          taskId: request.taskId,
           callerLabel: request.callerLabel,
           payload: request.payload,
-          risk,
+          risk: policy.risk,
+          allowTaskGrant: policy.allowTaskGrant,
           reason: request.reason,
           screen: screenVerification,
           signal: request.signal,
@@ -600,10 +649,12 @@ export async function executePhoneControlCommand(
 
       const nativeOptions: {
         readonly iosWdaUrl?: string | null;
+        readonly iosTunnelAddress?: string | null;
         readonly callbackRequestId?: string;
         readonly callbackScheme?: string;
       } = {
         iosWdaUrl: latestSettings.iosWdaUrl,
+        iosTunnelAddress: latestSettings.iosTunnelAddress,
         ...(expectsShortcutCallback
           ? { callbackRequestId: requestId, callbackScheme: callbackScheme ?? "glimmer" }
           : {}),

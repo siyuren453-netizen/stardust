@@ -4,6 +4,7 @@ import type {
   PhoneControlUiNode,
 } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
+import { useSyncExternalStore } from "react";
 
 import { m } from "../../i18n/messages";
 import { phoneControlText } from "./phoneControlCopy";
@@ -12,6 +13,24 @@ import { getPhoneControlSettings, subscribePhoneControlSettings } from "./phoneC
 export type PhoneControlRiskLevel = "read" | "interactive" | "sensitive";
 
 export type PhoneControlCommandSource = "local" | "remote";
+
+export type PhoneControlTaskGrantSource = "local" | "remote" | "all";
+
+export interface PhoneControlTaskGrant {
+  readonly active: boolean;
+  readonly grantedAt: number;
+  readonly expiresAt: number;
+  readonly remainingMs: number;
+  readonly source: PhoneControlTaskGrantSource;
+  readonly taskId: string | null;
+}
+
+export const PHONE_CONTROL_TASK_GRANT_MS = 30 * 60 * 1000;
+
+function normalizeTaskId(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+}
 
 export interface PhoneControlScreenVerification {
   readonly verified: boolean;
@@ -31,9 +50,11 @@ export interface PhoneControlRiskContext {
 export interface PendingPhoneControlApproval {
   readonly id: string;
   readonly source: PhoneControlCommandSource;
+  readonly taskId?: string | undefined;
   readonly callerLabel: string;
   readonly payload: PhoneControlActionPayload;
   readonly risk: PhoneControlRiskLevel;
+  readonly allowTaskGrant: boolean;
   readonly summary: string;
   readonly detail: string;
   readonly reason?: string | undefined;
@@ -55,7 +76,18 @@ const READ_ONLY_ACTIONS = new Set<PhoneControlActionPayload["action"]>([
   "ui_tree",
   "screenshot",
   "list_apps",
+  "ocr_image",
   "diagnostics",
+]);
+
+const PRIVACY_SYSTEM_ACTIONS = new Set<PhoneControlActionPayload["action"]>([
+  "reminders_list",
+  "reminders_create",
+  "reminders_complete",
+  "calendar_list",
+  "calendar_create",
+  "contacts_search",
+  "sms_draft",
 ]);
 
 const SENSITIVE_TEXT_PATTERN =
@@ -63,6 +95,7 @@ const SENSITIVE_TEXT_PATTERN =
 
 const SENSITIVE_APP_PACKAGE_PATTERN =
   /(?:com\.eg\.android\.alipaygphone|com\.android\.settings|com\.apple\.preferences|com\.unionpay|com\.icbc|com\.cmbchina|com\.ccb|com\.chinamworld|com\.bankcomm|com\.abchina|com\.tencent\.mm\.plugin\.wallet|settings:\/\/|app-prefs:|prefs:)/iu;
+const SENSITIVE_APP_TARGET_PATTERN = /(?:^|[\s:/.])(?:settings|设置|偏好设置)(?:$|[\s:/.])/iu;
 
 const OTP_OR_PIN_CODE_PATTERN = /^\s*\d{4,8}\s*$/u;
 const OTP_OR_PIN_HINT_PATTERN =
@@ -70,6 +103,23 @@ const OTP_OR_PIN_HINT_PATTERN =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstNonEmptyString(...values: ReadonlyArray<unknown>): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return undefined;
+}
+
+function unverifiedScreen(
+  foregroundPackage: string | undefined,
+  verificationFailureReason: string,
+): PhoneControlScreenVerification {
+  return { verified: false, foregroundPackage, matchedTexts: [], verificationFailureReason };
 }
 
 function parseUiNode(raw: unknown): PhoneControlUiNode | null {
@@ -113,56 +163,42 @@ function extractUiTreeNodes(raw: unknown): {
   if (Array.isArray(raw)) {
     rawNodes = raw;
   } else if (isRecord(raw)) {
-    if (typeof raw.packageName === "string" && raw.packageName.trim().length > 0) {
-      foregroundPackage = raw.packageName.trim();
-    } else if (typeof raw.activePackage === "string" && raw.activePackage.trim().length > 0) {
-      foregroundPackage = raw.activePackage.trim();
-    } else if (
-      typeof raw.foregroundPackage === "string" &&
-      raw.foregroundPackage.trim().length > 0
-    ) {
-      foregroundPackage = raw.foregroundPackage.trim();
-    }
-    if (Array.isArray(raw.nodes)) {
-      rawNodes = raw.nodes;
-    } else if (Array.isArray(raw.elements)) {
-      rawNodes = raw.elements;
-    }
+    foregroundPackage = firstNonEmptyString(
+      raw.packageName,
+      raw.activePackage,
+      raw.foregroundPackage,
+    );
+    rawNodes = Array.isArray(raw.nodes)
+      ? raw.nodes
+      : Array.isArray(raw.elements)
+        ? raw.elements
+        : [];
   }
 
   const nodes: PhoneControlUiNode[] = [];
   for (const item of rawNodes) {
     const parsed = parseUiNode(item);
-    if (parsed) {
-      nodes.push(parsed);
-      if (!foregroundPackage && parsed.packageName && parsed.packageName.trim().length > 0) {
-        foregroundPackage = parsed.packageName.trim();
-      }
-    }
+    if (!parsed) continue;
+    nodes.push(parsed);
+    foregroundPackage ??= firstNonEmptyString(parsed.packageName);
   }
   return { foregroundPackage, nodes };
 }
 
 function nodeContainsPoint(node: PhoneControlUiNode, x: number, y: number): boolean {
   const { bounds } = node;
-  if (bounds.width <= 0 || bounds.height <= 0) return false;
   return (
-    x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height
+    bounds.width > 0 &&
+    bounds.height > 0 &&
+    x >= bounds.x &&
+    x <= bounds.x + bounds.width &&
+    y >= bounds.y &&
+    y <= bounds.y + bounds.height
   );
 }
 
 function nodeArea(node: PhoneControlUiNode): number {
   return Math.max(0, node.bounds.width) * Math.max(0, node.bounds.height);
-}
-
-function collectNodeDescriptors(node: PhoneControlUiNode): ReadonlyArray<string> {
-  const parts: string[] = [];
-  if (node.text && node.text.trim().length > 0) parts.push(node.text.trim());
-  if (node.contentDescription && node.contentDescription.trim().length > 0) {
-    parts.push(node.contentDescription.trim());
-  }
-  if (node.resourceId && node.resourceId.trim().length > 0) parts.push(node.resourceId.trim());
-  return parts;
 }
 
 function findNodesAtPoint(
@@ -172,11 +208,7 @@ function findNodesAtPoint(
 ): ReadonlyArray<PhoneControlUiNode> {
   return nodes
     .filter((node) => nodeContainsPoint(node, x, y))
-    .sort((left, right) => {
-      const areaDiff = nodeArea(left) - nodeArea(right);
-      if (areaDiff !== 0) return areaDiff;
-      return right.depth - left.depth;
-    });
+    .sort((left, right) => nodeArea(left) - nodeArea(right) || right.depth - left.depth);
 }
 
 function summarizeNodes(nodes: ReadonlyArray<PhoneControlUiNode>): {
@@ -188,24 +220,20 @@ function summarizeNodes(nodes: ReadonlyArray<PhoneControlUiNode>): {
   let hasPasswordField = false;
   for (const node of nodes) {
     if (node.passwordMasked === true) hasPasswordField = true;
-    for (const part of collectNodeDescriptors(node)) {
-      if (!texts.includes(part)) {
-        texts.push(part);
-      }
+    for (const raw of [node.text, node.contentDescription, node.resourceId]) {
+      const part = firstNonEmptyString(raw);
+      if (part && !texts.includes(part)) texts.push(part);
     }
   }
   const primary = nodes[0];
-  const labelCandidate =
-    primary?.text?.trim() ||
-    primary?.contentDescription?.trim() ||
-    texts[0] ||
-    primary?.resourceId?.trim() ||
-    primary?.className?.trim();
-  return {
-    summary: labelCandidate ? labelCandidate.slice(0, 120) : undefined,
-    texts,
-    hasPasswordField,
-  };
+  const labelCandidate = firstNonEmptyString(
+    primary?.text,
+    primary?.contentDescription,
+    texts[0],
+    primary?.resourceId,
+    primary?.className,
+  );
+  return { summary: labelCandidate?.slice(0, 120), texts, hasPasswordField };
 }
 
 export function inspectUiTreeForAction(
@@ -214,36 +242,26 @@ export function inspectUiTreeForAction(
 ): PhoneControlScreenVerification {
   const { foregroundPackage, nodes } = extractUiTreeNodes(uiTreeData);
   if (nodes.length === 0) {
-    return {
-      verified: false,
+    return unverifiedScreen(
       foregroundPackage,
-      matchedTexts: [],
-      verificationFailureReason: m(
-        msg("Could not read foreground screen elements to verify this action."),
-      ),
-    };
+      m(msg("Could not read foreground screen elements to verify this action.")),
+    );
   }
 
   switch (payload.action) {
     case "tap": {
       const hitNodes = findNodesAtPoint(nodes, payload.x, payload.y);
       if (hitNodes.length === 0) {
-        return {
-          verified: false,
+        return unverifiedScreen(
           foregroundPackage,
-          matchedTexts: [],
-          verificationFailureReason: m(
-            msg("Tap coordinates did not match any verified UI element on screen."),
-          ),
-        };
+          m(msg("Tap coordinates did not match any verified UI element on screen.")),
+        );
       }
       const primary = hitNodes[0]!;
       const info = summarizeNodes(hitNodes.slice(0, 4));
       const hasIdentifiableTarget =
         info.texts.length > 0 ||
-        Boolean(primary.resourceId?.trim()) ||
-        Boolean(primary.text?.trim()) ||
-        Boolean(primary.contentDescription?.trim());
+        Boolean(firstNonEmptyString(primary.resourceId, primary.text, primary.contentDescription));
       return {
         verified: hasIdentifiableTarget,
         foregroundPackage: primary.packageName ?? foregroundPackage,
@@ -261,18 +279,15 @@ export function inspectUiTreeForAction(
     }
 
     case "swipe": {
-      const startHits = findNodesAtPoint(nodes, payload.x1, payload.y1).slice(0, 3);
-      const endHits = findNodesAtPoint(nodes, payload.x2, payload.y2).slice(0, 3);
-      const combined = [...startHits, ...endHits];
+      const combined = [
+        ...findNodesAtPoint(nodes, payload.x1, payload.y1).slice(0, 3),
+        ...findNodesAtPoint(nodes, payload.x2, payload.y2).slice(0, 3),
+      ];
       if (combined.length === 0) {
-        return {
-          verified: false,
+        return unverifiedScreen(
           foregroundPackage,
-          matchedTexts: [],
-          verificationFailureReason: m(
-            msg("Swipe start and end points did not match any verified UI element."),
-          ),
-        };
+          m(msg("Swipe start and end points did not match any verified UI element.")),
+        );
       }
       const info = summarizeNodes(combined);
       const hasScrollableOrNamed =
@@ -299,37 +314,26 @@ export function inspectUiTreeForAction(
       if (explicitNodeId) {
         const byId = nodes.find((node) => node.id === explicitNodeId);
         if (!byId) {
-          return {
-            verified: false,
+          return unverifiedScreen(
             foregroundPackage,
-            matchedTexts: [],
-            verificationFailureReason: phoneControlText(
+            phoneControlText(
               "The target input field is no longer on screen. Read the screen again.",
             ),
-          };
+          );
         }
         targetNodes = [byId];
       } else {
-        const focused = nodes.filter((node) => node.focused);
-        if (focused.length > 0) {
-          targetNodes = focused;
-        }
+        targetNodes = nodes.filter((node) => node.focused);
         if (targetNodes.length === 0) {
           const editable = nodes.filter((node) => node.editable);
-          if (editable.length === 1) {
-            targetNodes = editable;
-          }
+          if (editable.length === 1) targetNodes = editable;
         }
       }
       if (targetNodes.length === 0) {
-        return {
-          verified: false,
+        return unverifiedScreen(
           foregroundPackage,
-          matchedTexts: [],
-          verificationFailureReason: m(
-            msg("Could not verify which input field will receive the typed text."),
-          ),
-        };
+          m(msg("Could not verify which input field will receive the typed text.")),
+        );
       }
       const info = summarizeNodes(targetNodes);
       return {
@@ -342,11 +346,7 @@ export function inspectUiTreeForAction(
     }
 
     default:
-      return {
-        verified: true,
-        foregroundPackage,
-        matchedTexts: [],
-      };
+      return { verified: true, foregroundPackage, matchedTexts: [] };
   }
 }
 
@@ -373,6 +373,31 @@ function extractInspectableStrings(
     case "open_app":
       parts.push(payload.target);
       break;
+    case "open_navigation":
+      parts.push(payload.destination);
+      break;
+    case "reminders_list":
+      if (payload.listName) parts.push(payload.listName);
+      break;
+    case "reminders_create":
+      parts.push(payload.title);
+      if (payload.notes) parts.push(payload.notes);
+      if (payload.listName) parts.push(payload.listName);
+      break;
+    case "reminders_complete":
+      if (payload.title) parts.push(payload.title);
+      break;
+    case "calendar_create":
+      parts.push(payload.title);
+      if (payload.location) parts.push(payload.location);
+      if (payload.notes) parts.push(payload.notes);
+      break;
+    case "contacts_search":
+      parts.push(payload.query);
+      break;
+    case "sms_draft":
+      parts.push(...payload.recipients, payload.body);
+      break;
     case "ios_shortcut":
       parts.push(payload.name);
       if (payload.inputText) parts.push(payload.inputText);
@@ -380,6 +405,8 @@ function extractInspectableStrings(
     case "keyevent":
       parts.push(payload.key);
       break;
+    case "calendar_list":
+    case "ocr_image":
     case "ui_tree":
     case "list_apps":
     case "screenshot":
@@ -389,37 +416,20 @@ function extractInspectableStrings(
   return parts;
 }
 
-export function classifyPhoneControlRisk(
+function hasHighRiskSignals(
   payload: PhoneControlActionPayload,
   context?: PhoneControlRiskContext,
-): PhoneControlRiskLevel {
-  if (READ_ONLY_ACTIONS.has(payload.action)) {
-    return "read";
+): boolean {
+  if (context?.screen?.hasPasswordField === true || (context?.screen && !context.screen.verified)) {
+    return true;
   }
-
-  // Submitting forms (enter), locking the phone, launching arbitrary apps, or running arbitrary
-  // shortcuts cannot be statically proven safe on-device and always require review under sensitive mode.
-  if (payload.action === "keyevent" && (payload.key === "lock" || payload.key === "enter")) {
-    return "sensitive";
+  if (payload.action === "open_app" && SENSITIVE_APP_TARGET_PATTERN.test(payload.target.trim())) {
+    return true;
   }
-  if (payload.action === "open_app" || payload.action === "ios_shortcut") {
-    return "sensitive";
-  }
-
-  if (context?.screen?.hasPasswordField === true) {
-    return "sensitive";
-  }
-  if (context?.screen && !context.screen.verified) {
-    return "sensitive";
-  }
-
   const parts = extractInspectableStrings(payload, context);
-  for (const part of parts) {
-    if (SENSITIVE_TEXT_PATTERN.test(part) || SENSITIVE_APP_PACKAGE_PATTERN.test(part)) {
-      return "sensitive";
-    }
+  if (parts.some((p) => SENSITIVE_TEXT_PATTERN.test(p) || SENSITIVE_APP_PACKAGE_PATTERN.test(p))) {
+    return true;
   }
-
   if (payload.action === "type" && OTP_OR_PIN_CODE_PATTERN.test(payload.text)) {
     const hint = [
       payload.nodeId ?? "",
@@ -427,12 +437,37 @@ export function classifyPhoneControlRisk(
       context?.screen?.matchedNodeSummary ?? "",
       ...(context?.screen?.matchedTexts ?? []),
     ].join(" ");
-    if (OTP_OR_PIN_HINT_PATTERN.test(hint)) {
-      return "sensitive";
-    }
+    if (OTP_OR_PIN_HINT_PATTERN.test(hint)) return true;
   }
+  return false;
+}
 
-  return "interactive";
+export function classifyPhoneControlRisk(
+  payload: PhoneControlActionPayload,
+  context?: PhoneControlRiskContext,
+): PhoneControlRiskLevel {
+  if (READ_ONLY_ACTIONS.has(payload.action)) return "read";
+  if (PRIVACY_SYSTEM_ACTIONS.has(payload.action)) return "sensitive";
+  // Submitting forms (enter), locking, launching apps, or running shortcuts require review under sensitive mode.
+  if (payload.action === "keyevent" && (payload.key === "lock" || payload.key === "enter")) {
+    return "sensitive";
+  }
+  if (payload.action === "open_app" || payload.action === "ios_shortcut") return "sensitive";
+  return hasHighRiskSignals(payload, context) ? "sensitive" : "interactive";
+}
+
+export function isActionEligibleForTaskGrant(
+  payload: PhoneControlActionPayload,
+  risk: PhoneControlRiskLevel,
+  context?: PhoneControlRiskContext,
+): boolean {
+  if (PRIVACY_SYSTEM_ACTIONS.has(payload.action) || payload.action === "ios_shortcut") return false;
+  if (payload.action === "keyevent" && (payload.key === "lock" || payload.key === "enter")) {
+    return false;
+  }
+  if (hasHighRiskSignals(payload, context)) return false;
+  if (payload.action === "open_app" || payload.action === "open_navigation") return true;
+  return risk !== "sensitive";
 }
 
 export function needsUserApproval(
@@ -440,15 +475,192 @@ export function needsUserApproval(
   guardMode: PhoneControlGuardMode,
 ): boolean {
   if (risk === "read") return false;
-  switch (guardMode) {
-    case "always":
-      return risk === "interactive" || risk === "sensitive";
-    case "sensitive":
-      return risk === "sensitive";
-    case "trusted":
-      return false;
+  if (guardMode === "always") return risk === "interactive" || risk === "sensitive";
+  if (guardMode === "sensitive") return risk === "sensitive";
+  return false;
+}
+
+interface StoredTaskGrant {
+  readonly grantedAt: number;
+  readonly expiresAt: number;
+  readonly source: PhoneControlTaskGrantSource;
+  readonly taskId: string | null;
+}
+
+const TASK_GRANT_TICK_MS = 15_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+let activeTaskGrant: StoredTaskGrant | null = null;
+let taskGrantStoreSnapshot: PhoneControlTaskGrant | null = null;
+let taskGrantExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+let taskGrantTickTimer: ReturnType<typeof setInterval> | null = null;
+const taskGrantListeners = new Set<() => void>();
+
+function clearTaskGrantTimers(): void {
+  if (taskGrantExpiryTimer !== null) {
+    clearTimeout(taskGrantExpiryTimer);
+    taskGrantExpiryTimer = null;
+  }
+  if (taskGrantTickTimer !== null) {
+    clearInterval(taskGrantTickTimer);
+    taskGrantTickTimer = null;
   }
 }
+
+function buildTaskGrantSnapshot(nowMs: number): PhoneControlTaskGrant | null {
+  if (!activeTaskGrant || getPhoneControlSettings().emergencyStopped) return null;
+  const remainingMs = activeTaskGrant.expiresAt - nowMs;
+  if (remainingMs <= 0) return null;
+  return Object.freeze({
+    active: true,
+    grantedAt: activeTaskGrant.grantedAt,
+    expiresAt: activeTaskGrant.expiresAt,
+    remainingMs,
+    source: activeTaskGrant.source,
+    taskId: activeTaskGrant.taskId,
+  });
+}
+
+function emitTaskGrantChanged(): void {
+  taskGrantStoreSnapshot = buildTaskGrantSnapshot(Date.now());
+  for (const listener of taskGrantListeners) listener();
+}
+
+function ensureTaskGrantTickRunning(): void {
+  if (taskGrantTickTimer !== null || taskGrantListeners.size === 0 || activeTaskGrant === null) {
+    return;
+  }
+  taskGrantTickTimer = setInterval(() => {
+    if (!activeTaskGrant || Date.now() >= activeTaskGrant.expiresAt) {
+      revokePhoneControlTaskSession();
+      return;
+    }
+    emitTaskGrantChanged();
+  }, TASK_GRANT_TICK_MS);
+}
+
+export function grantPhoneControlTaskSession(
+  durationMs = PHONE_CONTROL_TASK_GRANT_MS,
+  source: PhoneControlTaskGrantSource = "local",
+  taskId?: string | null | undefined,
+): void {
+  if (getPhoneControlSettings().emergencyStopped || durationMs <= 0) {
+    revokePhoneControlTaskSession();
+    return;
+  }
+  const normalizedTaskId = normalizeTaskId(taskId);
+  if (!normalizedTaskId) {
+    revokePhoneControlTaskSession();
+    return;
+  }
+  clearTaskGrantTimers();
+  const grantedAt = Date.now();
+  activeTaskGrant = {
+    grantedAt,
+    expiresAt: grantedAt + durationMs,
+    source,
+    taskId: normalizedTaskId,
+  };
+  taskGrantExpiryTimer = setTimeout(
+    () => revokePhoneControlTaskSession(),
+    Math.min(durationMs, MAX_TIMEOUT_MS),
+  );
+  ensureTaskGrantTickRunning();
+  emitTaskGrantChanged();
+}
+
+export function revokePhoneControlTaskSession(): void {
+  const hadGrant = activeTaskGrant !== null || taskGrantStoreSnapshot !== null;
+  clearTaskGrantTimers();
+  activeTaskGrant = null;
+  if (!hadGrant) return;
+  emitTaskGrantChanged();
+}
+
+export function getPhoneControlTaskGrant(nowMs?: number): PhoneControlTaskGrant | null {
+  return buildTaskGrantSnapshot(nowMs ?? Date.now());
+}
+
+export function subscribePhoneControlTaskGrant(listener: () => void): () => void {
+  taskGrantListeners.add(listener);
+  if (taskGrantListeners.size === 1 && activeTaskGrant !== null) ensureTaskGrantTickRunning();
+  return () => {
+    taskGrantListeners.delete(listener);
+    if (taskGrantListeners.size === 0 && taskGrantTickTimer !== null) {
+      clearInterval(taskGrantTickTimer);
+      taskGrantTickTimer = null;
+    }
+  };
+}
+
+export function usePhoneControlTaskGrant(): PhoneControlTaskGrant | null {
+  return useSyncExternalStore(
+    subscribePhoneControlTaskGrant,
+    () => taskGrantStoreSnapshot,
+    () => taskGrantStoreSnapshot,
+  );
+}
+
+export function isTaskGrantActiveFor(
+  source: PhoneControlCommandSource,
+  risk: PhoneControlRiskLevel,
+  payload?: PhoneControlActionPayload,
+  context?: PhoneControlRiskContext,
+  nowMs?: number,
+  taskId?: string | null | undefined,
+): boolean {
+  const grant = getPhoneControlTaskGrant(nowMs);
+  if (!grant?.active || !grant.taskId) return false;
+  if (grant.source !== "all" && grant.source !== source) return false;
+  const normalizedTaskId = normalizeTaskId(taskId);
+  if (!normalizedTaskId || normalizedTaskId !== grant.taskId) return false;
+  return payload ? isActionEligibleForTaskGrant(payload, risk, context) : risk !== "sensitive";
+}
+
+export interface PhoneControlPolicyDecision {
+  readonly risk: PhoneControlRiskLevel;
+  readonly requiresApproval: boolean;
+  readonly allowTaskGrant: boolean;
+  readonly bypassedByTaskGrant: boolean;
+}
+
+export function evaluatePhoneControlPolicy(input: {
+  readonly source: PhoneControlCommandSource;
+  readonly taskId?: string | null | undefined;
+  readonly payload: PhoneControlActionPayload;
+  readonly guardMode: PhoneControlGuardMode;
+  readonly context?: PhoneControlRiskContext | undefined;
+  readonly nowMs?: number | undefined;
+}): PhoneControlPolicyDecision {
+  const risk = classifyPhoneControlRisk(input.payload, input.context);
+  const normalizedTaskId = normalizeTaskId(input.taskId);
+  const allowTaskGrant =
+    normalizedTaskId !== null && isActionEligibleForTaskGrant(input.payload, risk, input.context);
+  const baseNeedsApproval = needsUserApproval(risk, input.guardMode);
+  const bypassedByTaskGrant =
+    baseNeedsApproval &&
+    allowTaskGrant &&
+    isTaskGrantActiveFor(
+      input.source,
+      risk,
+      input.payload,
+      input.context,
+      input.nowMs,
+      normalizedTaskId,
+    );
+  return {
+    risk,
+    requiresApproval: baseNeedsApproval && !bypassedByTaskGrant,
+    allowTaskGrant,
+    bypassedByTaskGrant,
+  };
+}
+
+const NAVIGATION_MODE_COPY = {
+  driving: "Driving",
+  walking: "Walking",
+  transit: "Transit",
+} as const;
 
 export function describePhoneControlAction(payload: PhoneControlActionPayload): {
   readonly summary: string;
@@ -473,20 +685,90 @@ export function describePhoneControlAction(payload: PhoneControlActionPayload): 
       };
     case "type": {
       const preview = payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text;
-      return {
-        summary: m(msg("Type text")),
-        detail: preview || m(msg("(empty text)")),
-      };
+      return { summary: m(msg("Type text")), detail: preview || m(msg("(empty text)")) };
     }
     case "keyevent":
-      return {
-        summary: m(msg("System key")),
-        detail: payload.key,
-      };
+      return { summary: m(msg("System key")), detail: payload.key };
     case "open_app":
+      return { summary: m(msg("Open app")), detail: payload.target };
+    case "reminders_list":
       return {
-        summary: m(msg("Open app")),
-        detail: payload.target,
+        summary: phoneControlText("Read reminders"),
+        detail: payload.listName?.trim()
+          ? phoneControlText("List: {name}", { name: payload.listName.trim() })
+          : phoneControlText("All reminder lists"),
+      };
+    case "reminders_create":
+      return {
+        summary: phoneControlText("Create reminder"),
+        detail: [
+          payload.title.trim().slice(0, 80),
+          payload.dueIso?.trim(),
+          payload.listName?.trim(),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      };
+    case "reminders_complete":
+      return {
+        summary: phoneControlText("Complete reminder"),
+        detail:
+          firstNonEmptyString(payload.title, payload.reminderId) ??
+          phoneControlText("Reminder item"),
+      };
+    case "calendar_list":
+      return {
+        summary: phoneControlText("Read calendar events"),
+        detail:
+          [payload.startIso?.trim(), payload.endIso?.trim()].filter(Boolean).join(" → ") ||
+          phoneControlText("Upcoming events"),
+      };
+    case "calendar_create":
+      return {
+        summary: phoneControlText("Create calendar event"),
+        detail: [
+          payload.title.trim().slice(0, 80),
+          payload.startIso.trim(),
+          payload.location?.trim().slice(0, 40),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      };
+    case "contacts_search":
+      return {
+        summary: phoneControlText("Search contacts"),
+        detail: phoneControlText("Query: {query}", { query: payload.query.trim().slice(0, 60) }),
+      };
+    case "sms_draft": {
+      const recipients = payload.recipients.map((item) => item.trim()).filter(Boolean);
+      const recipientText =
+        recipients.length > 0
+          ? `${recipients.slice(0, 3).join(", ")}${recipients.length > 3 ? ` (+${recipients.length - 3})` : ""}`
+          : phoneControlText("No recipient specified");
+      const trimmedBody = payload.body.trim();
+      const bodyPreview = trimmedBody.length > 60 ? `${trimmedBody.slice(0, 60)}…` : trimmedBody;
+      return {
+        summary: phoneControlText("Draft SMS message"),
+        detail: bodyPreview
+          ? phoneControlText("To {recipients}: {body}", {
+              recipients: recipientText,
+              body: bodyPreview,
+            })
+          : phoneControlText("To {recipients}", { recipients: recipientText }),
+      };
+    }
+    case "open_navigation": {
+      const modeText = payload.mode ? phoneControlText(NAVIGATION_MODE_COPY[payload.mode]) : null;
+      const dest = payload.destination.trim().slice(0, 80);
+      return {
+        summary: phoneControlText("Start map navigation"),
+        detail: modeText ? `${dest} · ${modeText}` : dest,
+      };
+    }
+    case "ocr_image":
+      return {
+        summary: phoneControlText("Recognize text in image"),
+        detail: payload.filePath?.trim().slice(0, 80) || phoneControlText("On-device image OCR"),
       };
     case "ios_shortcut":
       return {
@@ -505,10 +787,7 @@ export function describePhoneControlAction(payload: PhoneControlActionPayload): 
         detail: payload.query ?? m(msg("All apps")),
       };
     case "diagnostics":
-      return {
-        summary: m(msg("Check phone control readiness")),
-        detail: m(msg("Diagnostics")),
-      };
+      return { summary: m(msg("Check phone control readiness")), detail: m(msg("Diagnostics")) };
   }
 }
 
@@ -543,9 +822,11 @@ export function subscribePhoneControlApprovals(listener: () => void): () => void
 
 export function requestPhoneControlApproval(input: {
   readonly source?: PhoneControlCommandSource | undefined;
+  readonly taskId?: string | null | undefined;
   readonly callerLabel: string;
   readonly payload: PhoneControlActionPayload;
   readonly risk: PhoneControlRiskLevel;
+  readonly allowTaskGrant?: boolean | undefined;
   readonly reason?: string | undefined;
   readonly screen?: PhoneControlScreenVerification | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -553,6 +834,7 @@ export function requestPhoneControlApproval(input: {
   readonly timeoutMs?: number | undefined;
 }): Promise<PhoneControlApprovalDecision> {
   const source: PhoneControlCommandSource = input.source ?? "local";
+  const normalizedTaskId = normalizeTaskId(input.taskId);
   const settings = getPhoneControlSettings();
 
   if (settings.emergencyStopped) {
@@ -577,12 +859,22 @@ export function requestPhoneControlApproval(input: {
   approvalCounter += 1;
   const id = `pc_approval_${Date.now().toString(36)}_${approvalCounter}`;
   const { summary, detail } = describePhoneControlAction(input.payload);
+  const allowTaskGrant =
+    normalizedTaskId !== null &&
+    (input.allowTaskGrant ??
+      isActionEligibleForTaskGrant(input.payload, input.risk, {
+        callerLabel: input.callerLabel,
+        reason: input.reason,
+        screen: input.screen,
+      }));
   const approval: PendingPhoneControlApproval = Object.freeze({
     id,
     source,
+    ...(normalizedTaskId ? { taskId: normalizedTaskId } : {}),
     callerLabel: input.callerLabel,
     payload: input.payload,
     risk: input.risk,
+    allowTaskGrant,
     summary,
     detail,
     ...(input.reason ? { reason: input.reason } : {}),
@@ -624,11 +916,24 @@ export function requestPhoneControlApproval(input: {
 export function resolvePhoneControlApproval(
   id: string,
   decision: PhoneControlApprovalDecision,
+  options?: { readonly grantTask30m?: boolean | undefined },
 ): boolean {
   const index = approvalQueue.findIndex((entry) => entry.approval.id === id);
   if (index < 0) return false;
   const [removed] = approvalQueue.splice(index, 1);
   removed?.cleanup();
+  if (
+    decision === "approved" &&
+    options?.grantTask30m === true &&
+    removed?.approval.allowTaskGrant === true &&
+    removed.approval.taskId
+  ) {
+    grantPhoneControlTaskSession(
+      PHONE_CONTROL_TASK_GRANT_MS,
+      removed.approval.source,
+      removed.approval.taskId,
+    );
+  }
   emitQueueChanged();
   removed?.resolve(decision);
   return true;
@@ -660,19 +965,24 @@ export function denyAllPendingPhoneControlApprovals(
   denyPendingPhoneControlApprovals(undefined, decision);
 }
 
-// Immediately revoke pending approvals when emergency stop activates or remote control is turned off.
+// Immediately revoke pending approvals and active task grants on emergency stop or remote disable.
 subscribePhoneControlSettings(() => {
   const settings = getPhoneControlSettings();
   if (settings.emergencyStopped) {
+    revokePhoneControlTaskSession();
     denyAllPendingPhoneControlApprovals("emergency_stopped");
     return;
   }
   if (!settings.remoteControlEnabled) {
+    if (activeTaskGrant?.source === "remote") {
+      revokePhoneControlTaskSession();
+    }
     denyPendingPhoneControlApprovals((approval) => approval.source === "remote", "remote_disabled");
   }
 });
 
 export function __resetPhoneControlGuardForTests(): void {
+  revokePhoneControlTaskSession();
   denyAllPendingPhoneControlApprovals("cancelled");
   approvalCounter = 0;
 }

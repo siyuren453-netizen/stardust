@@ -15,22 +15,20 @@ import {
   type PhoneControlApprovalDecision,
 } from "../phoneControl/phoneControlGuard";
 import { getPhoneControlSettings } from "../phoneControl/phoneControlSettings";
+import {
+  PHONE_LOCAL_TOOL_DEFINITIONS,
+  PHONE_NAVIGATION_MODES,
+  PHONE_NAVIGATION_PROVIDERS,
+  type PhoneLocalToolDefinition,
+} from "./phoneLocalToolSchemas";
+
+export { PHONE_LOCAL_TOOL_DEFINITIONS, type PhoneLocalToolDefinition };
 
 export interface PhoneLocalToolApprovalRequest {
   readonly toolName: string;
   readonly args: Record<string, unknown>;
   readonly summary: string;
   readonly reason?: string | undefined;
-}
-
-export interface PhoneLocalToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: {
-    readonly type: "object";
-    readonly properties: Readonly<Record<string, unknown>>;
-    readonly required?: ReadonlyArray<string>;
-  };
 }
 
 export interface PhoneLocalWorkspaceEntry {
@@ -43,9 +41,22 @@ const WORKSPACE_DIR_NAME = "glimmer-local-workspace";
 const MAX_READ_FILE_CHARS = 32_768;
 const MAX_WEB_FETCH_CHARS = 16_384;
 const VALID_KEY_EVENTS = new Set<string>(PHONE_CONTROL_KEY_EVENTS);
+const VALID_NAVIGATION_MODES = new Set<string>(PHONE_NAVIGATION_MODES);
+const VALID_NAVIGATION_PROVIDERS = new Set<string>(PHONE_NAVIGATION_PROVIDERS);
+const READ_ONLY_PHONE_ACTIONS = new Set<PhoneControlActionPayload["action"]>([
+  "diagnostics",
+  "ui_tree",
+  "screenshot",
+  "list_apps",
+  "reminders_list",
+  "calendar_list",
+  "contacts_search",
+  "ocr_image",
+]);
 
 // In-memory sandbox fallback used in Node tests when expo-file-system is unavailable.
 const memoryWorkspaceFiles = new Map<string, string>();
+let phoneControlExecutorOverride: typeof executePhoneControlCommand | undefined;
 
 export function sanitizeWorkspaceRelativePath(rawPath: string | undefined): string {
   const input = (rawPath ?? "").replace(/\\/g, "/").trim();
@@ -261,164 +272,6 @@ async function runWebFetchTool(
   };
 }
 
-function schemaProp(
-  type: "string" | "integer" | "number" | "boolean",
-  doc?: string,
-  enumValues?: ReadonlyArray<string>,
-): Readonly<Record<string, unknown>> {
-  return {
-    type,
-    ...(doc ? { description: doc } : {}),
-    ...(enumValues ? { enum: [...enumValues] } : {}),
-  };
-}
-
-function defineTool(
-  name: string,
-  doc: string,
-  properties: Readonly<Record<string, unknown>>,
-  required?: ReadonlyArray<string>,
-): PhoneLocalToolDefinition {
-  return {
-    name,
-    description: doc,
-    inputSchema: {
-      type: "object",
-      properties,
-      ...(required ? { required } : {}),
-    },
-  };
-}
-
-export const PHONE_LOCAL_TOOL_DEFINITIONS: ReadonlyArray<PhoneLocalToolDefinition> = Object.freeze([
-  defineTool(
-    "local_list_files",
-    "List files and directories inside the phone's local Glimmer workspace sandbox.",
-    {
-      path: schemaProp("string", "Optional relative subdirectory path."),
-    },
-  ),
-  defineTool(
-    "local_read_file",
-    "Read a UTF-8 text file inside the phone's local Glimmer workspace sandbox.",
-    {
-      path: schemaProp("string", "Relative file path inside the local workspace."),
-      maxChars: schemaProp("integer", "Optional maximum characters to return."),
-    },
-    ["path"],
-  ),
-  defineTool(
-    "local_write_file",
-    "Create or overwrite a UTF-8 text file inside the phone's local Glimmer workspace sandbox.",
-    {
-      path: schemaProp("string", "Relative file path inside the local workspace."),
-      content: schemaProp("string", "Full UTF-8 file contents to write."),
-    },
-    ["path", "content"],
-  ),
-  defineTool(
-    "local_web_fetch",
-    "Fetch an http(s) webpage or JSON endpoint directly from the phone and return cleaned text.",
-    {
-      url: schemaProp("string", "Target http:// or https:// URL."),
-      maxChars: schemaProp("integer", "Optional max characters (up to 16384)."),
-    },
-    ["url"],
-  ),
-  defineTool(
-    "phone_diagnostics",
-    "Check the phone's automation capabilities, permissions, guard mode, and readiness.",
-    {},
-  ),
-  defineTool(
-    "phone_ui_tree",
-    "Inspect the current phone screen accessibility / UI hierarchy tree.",
-    {
-      maxDepth: schemaProp("integer"),
-      maxNodes: schemaProp("integer"),
-      includeInvisible: schemaProp("boolean"),
-    },
-  ),
-  defineTool(
-    "phone_tap",
-    "Tap a coordinate on the phone screen.",
-    {
-      x: schemaProp("number"),
-      y: schemaProp("number"),
-      durationMs: schemaProp("integer"),
-      label: schemaProp("string", "Human-readable label of the target UI element."),
-      reason: schemaProp(
-        "string",
-        "Short explanation shown to the user if confirmation is needed.",
-      ),
-    },
-    ["x", "y"],
-  ),
-  defineTool(
-    "phone_swipe",
-    "Swipe from (x1, y1) to (x2, y2) on the phone screen.",
-    {
-      x1: schemaProp("number"),
-      y1: schemaProp("number"),
-      x2: schemaProp("number"),
-      y2: schemaProp("number"),
-      durationMs: schemaProp("integer"),
-      label: schemaProp("string"),
-      reason: schemaProp("string"),
-    },
-    ["x1", "y1", "x2", "y2"],
-  ),
-  defineTool(
-    "phone_type",
-    "Type text into the currently focused or targeted input element on the phone.",
-    {
-      text: schemaProp("string"),
-      nodeId: schemaProp("string"),
-      clearExisting: schemaProp("boolean"),
-      submit: schemaProp("boolean"),
-      reason: schemaProp("string"),
-    },
-    ["text"],
-  ),
-  defineTool(
-    "phone_keyevent",
-    "Press a system key on the phone (back, home, recents, notifications, lock, enter, volume_up, volume_down).",
-    {
-      key: schemaProp("string", undefined, PHONE_CONTROL_KEY_EVENTS),
-      reason: schemaProp("string"),
-    },
-    ["key"],
-  ),
-  defineTool(
-    "phone_open_app",
-    "Open an installed app by package name, bundle id, or URL scheme.",
-    {
-      target: schemaProp("string"),
-      reason: schemaProp("string"),
-    },
-    ["target"],
-  ),
-  defineTool("phone_list_apps", "List installed or launchable apps on the phone.", {
-    query: schemaProp("string"),
-    limit: schemaProp("integer"),
-  }),
-  defineTool("phone_screenshot", "Capture a screenshot of the current phone screen.", {
-    maxWidth: schemaProp("integer"),
-    quality: schemaProp("integer"),
-  }),
-  defineTool(
-    "phone_ios_shortcut",
-    "Run an Apple Shortcut by name on iOS via x-callback-url.",
-    {
-      name: schemaProp("string"),
-      inputText: schemaProp("string"),
-      waitForCallback: schemaProp("boolean"),
-      reason: schemaProp("string"),
-    },
-    ["name"],
-  ),
-]);
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -428,6 +281,11 @@ function asRecord(value: unknown): Record<string, unknown> {
 function readString(obj: Record<string, unknown>, key: string): string | undefined {
   const value = obj[key];
   return typeof value === "string" ? value : undefined;
+}
+
+function readTrimmedString(obj: Record<string, unknown>, key: string): string | undefined {
+  const value = readString(obj, key)?.trim();
+  return value && value.length > 0 ? value : undefined;
 }
 
 function readNumber(obj: Record<string, unknown>, key: string): number | undefined {
@@ -445,6 +303,19 @@ function readPositiveInt(obj: Record<string, unknown>, key: string): number | un
 function readBoolean(obj: Record<string, unknown>, key: string): boolean | undefined {
   const value = obj[key];
   return typeof value === "boolean" ? value : undefined;
+}
+
+async function resolveWorkspaceFileUriForOcr(rawPath: string): Promise<string> {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.startsWith("/") || trimmed.startsWith("file://")) {
+    return trimmed;
+  }
+  const safePath = sanitizeWorkspaceRelativePath(trimmed);
+  if (!safePath) return trimmed;
+  const expoFs = await loadExpoFs();
+  if (!expoFs) return safePath;
+  const rootDir = new expoFs.Directory(expoFs.Paths.document, WORKSPACE_DIR_NAME);
+  return new expoFs.File(rootDir, ...safePath.split("/")).uri;
 }
 
 function toPhoneControlPayload(
@@ -554,6 +425,153 @@ function toPhoneControlPayload(
           ? { quality: readPositiveInt(args, "quality") }
           : {}),
       };
+    case "phone_reminders_list": {
+      const includeCompleted = readBoolean(args, "includeCompleted");
+      const listName = readTrimmedString(args, "listName");
+      const limit = readPositiveInt(args, "limit");
+      return {
+        action: "reminders_list",
+        ...(includeCompleted !== undefined ? { includeCompleted } : {}),
+        ...(listName !== undefined ? { listName } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      };
+    }
+    case "phone_reminders_create": {
+      const title = readTrimmedString(args, "title");
+      if (!title) {
+        throw new Error("phone_reminders_create requires a non-empty title.");
+      }
+      const notes = readString(args, "notes");
+      const dueIso = readTrimmedString(args, "dueIso");
+      const listName = readTrimmedString(args, "listName");
+      let priority: number | undefined;
+      if (args.priority !== undefined) {
+        const parsedPriority = readNumber(args, "priority");
+        if (parsedPriority === undefined || !Number.isInteger(parsedPriority)) {
+          throw new Error("phone_reminders_create priority must be an integer.");
+        }
+        priority = parsedPriority;
+      }
+      return {
+        action: "reminders_create",
+        title,
+        ...(notes !== undefined ? { notes } : {}),
+        ...(dueIso !== undefined ? { dueIso } : {}),
+        ...(listName !== undefined ? { listName } : {}),
+        ...(priority !== undefined ? { priority } : {}),
+      };
+    }
+    case "phone_reminders_complete": {
+      const reminderId = readTrimmedString(args, "reminderId");
+      const title = readTrimmedString(args, "title");
+      if (!reminderId && !title) {
+        throw new Error("phone_reminders_complete requires reminderId or title.");
+      }
+      return {
+        action: "reminders_complete",
+        ...(reminderId !== undefined ? { reminderId } : {}),
+        ...(title !== undefined ? { title } : {}),
+      };
+    }
+    case "phone_calendar_list": {
+      const startIso = readTrimmedString(args, "startIso");
+      const endIso = readTrimmedString(args, "endIso");
+      const limit = readPositiveInt(args, "limit");
+      return {
+        action: "calendar_list",
+        ...(startIso !== undefined ? { startIso } : {}),
+        ...(endIso !== undefined ? { endIso } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      };
+    }
+    case "phone_calendar_create": {
+      const title = readTrimmedString(args, "title");
+      const startIso = readTrimmedString(args, "startIso");
+      if (!title || !startIso) {
+        throw new Error("phone_calendar_create requires non-empty title and startIso.");
+      }
+      const endIso = readTrimmedString(args, "endIso");
+      const location = readString(args, "location");
+      const notes = readString(args, "notes");
+      return {
+        action: "calendar_create",
+        title,
+        startIso,
+        ...(endIso !== undefined ? { endIso } : {}),
+        ...(location !== undefined ? { location } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      };
+    }
+    case "phone_contacts_search": {
+      const query = readTrimmedString(args, "query");
+      if (!query) {
+        throw new Error("phone_contacts_search requires a non-empty query.");
+      }
+      const limit = readPositiveInt(args, "limit");
+      return {
+        action: "contacts_search",
+        query,
+        ...(limit !== undefined ? { limit } : {}),
+      };
+    }
+    case "phone_sms_draft": {
+      const rawRecipients = args.recipients;
+      if (
+        !Array.isArray(rawRecipients) ||
+        !rawRecipients.every((entry) => typeof entry === "string")
+      ) {
+        throw new Error("phone_sms_draft requires recipients as an array of strings.");
+      }
+      const recipients = rawRecipients
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+      const body = readString(args, "body");
+      if (body === undefined) {
+        throw new Error("phone_sms_draft requires a body string.");
+      }
+      return {
+        action: "sms_draft",
+        recipients,
+        body,
+      };
+    }
+    case "phone_open_navigation": {
+      const destination = readTrimmedString(args, "destination");
+      if (!destination) {
+        throw new Error("phone_open_navigation requires a non-empty destination.");
+      }
+      let mode: "driving" | "walking" | "transit" | undefined;
+      if (args.mode !== undefined) {
+        const parsedMode = readTrimmedString(args, "mode");
+        if (!parsedMode || !VALID_NAVIGATION_MODES.has(parsedMode)) {
+          throw new Error("phone_open_navigation mode must be one of: driving, walking, transit.");
+        }
+        mode = parsedMode as "driving" | "walking" | "transit";
+      }
+      let provider: "apple" | "amap" | "auto" | undefined;
+      if (args.provider !== undefined) {
+        const parsedProvider = readTrimmedString(args, "provider");
+        if (!parsedProvider || !VALID_NAVIGATION_PROVIDERS.has(parsedProvider)) {
+          throw new Error("phone_open_navigation provider must be one of: apple, amap, auto.");
+        }
+        provider = parsedProvider as "apple" | "amap" | "auto";
+      }
+      return {
+        action: "open_navigation",
+        destination,
+        ...(mode !== undefined ? { mode } : {}),
+        ...(provider !== undefined ? { provider } : {}),
+      };
+    }
+    case "phone_ocr_image": {
+      const base64 = readTrimmedString(args, "base64");
+      const filePath = readTrimmedString(args, "filePath");
+      return {
+        action: "ocr_image",
+        ...(base64 !== undefined ? { base64 } : {}),
+        ...(filePath !== undefined ? { filePath } : {}),
+      };
+    }
     case "phone_ios_shortcut": {
       const name = readString(args, "name")?.trim();
       if (!name) {
@@ -651,6 +669,7 @@ export async function executePhoneLocalTool(
   name: string,
   rawArgs: unknown,
   options?: {
+    readonly taskId?: string | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly fetchImpl?: typeof globalThis.fetch | undefined;
     readonly runtimeMode?: RuntimeMode | undefined;
@@ -736,8 +755,8 @@ export async function executePhoneLocalTool(
           return { ok: false, result: { error: m(msg("Unknown tool: {name}", { name })) } };
         }
         const reason = readString(args, "reason");
-        const staticRisk = classifyPhoneControlRisk(payload, { callerLabel, reason });
-        if (staticRisk !== "read") {
+        const isReadOnlyAction = READ_ONLY_PHONE_ACTIONS.has(payload.action);
+        if (!isReadOnlyAction) {
           if (options?.interactionMode === "plan") {
             const message = m(msg("Phone control write actions are disabled in plan mode."));
             return {
@@ -751,6 +770,9 @@ export async function executePhoneLocalTool(
               },
             };
           }
+          const classifiedRisk = classifyPhoneControlRisk(payload, { callerLabel, reason });
+          const writeRisk: "interactive" | "sensitive" =
+            classifiedRisk === "sensitive" ? "sensitive" : "interactive";
           const requiresRuntimeApproval =
             options?.runtimeMode === "approval-required" ||
             options?.runtimeMode === "auto-accept-edits";
@@ -761,14 +783,14 @@ export async function executePhoneLocalTool(
             }
             const executorWillAlwaysPrompt =
               settings.guardMode === "always" ||
-              (settings.guardMode === "sensitive" && staticRisk === "sensitive");
+              (settings.guardMode === "sensitive" && writeRisk === "sensitive");
             if (options?.confirmToolExecution || !executorWillAlwaysPrompt) {
               const decision = await resolveToolApproval({
                 toolName: name,
                 args,
                 summary: name,
                 payload,
-                risk: staticRisk,
+                risk: writeRisk,
                 callerLabel,
                 reason,
                 signal: options?.signal,
@@ -780,9 +802,18 @@ export async function executePhoneLocalTool(
             }
           }
         }
-        const response = await executePhoneControlCommand({
+        const resolvedPayload: PhoneControlActionPayload =
+          payload.action === "ocr_image" && payload.filePath !== undefined
+            ? {
+                ...payload,
+                filePath: await resolveWorkspaceFileUriForOcr(payload.filePath),
+              }
+            : payload;
+        const runCommand = phoneControlExecutorOverride ?? executePhoneControlCommand;
+        const response = await runCommand({
           source: "local",
-          payload,
+          taskId: options?.taskId,
+          payload: resolvedPayload,
           callerLabel,
           reason,
           signal: options?.signal,
@@ -798,6 +829,13 @@ export async function executePhoneLocalTool(
   }
 }
 
+export function __setPhoneControlExecutorOverrideForTests(
+  override: typeof executePhoneControlCommand | undefined,
+): void {
+  phoneControlExecutorOverride = override;
+}
+
 export function __resetPhoneLocalWorkspaceForTests(): void {
   memoryWorkspaceFiles.clear();
+  phoneControlExecutorOverride = undefined;
 }

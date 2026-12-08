@@ -275,6 +275,15 @@ const photoLibraryAddPermission = isGlimmerBrand
 const microphonePermission = isGlimmerBrand
   ? "允许微光使用你的麦克风进行语音输入。"
   : "Allow T3 Code to use your microphone for voice input.";
+const remindersPermission = isGlimmerBrand
+  ? "允许微光读写你的提醒事项，以便帮你查看、创建和完成待办。"
+  : "Allow T3 Code to access your reminders so it can list, create, and complete tasks.";
+const calendarsPermission = isGlimmerBrand
+  ? "允许微光读写你的日历日程，以便帮你查询行程和创建日程。"
+  : "Allow T3 Code to access your calendars so it can view and create events.";
+const contactsPermission = isGlimmerBrand
+  ? "允许微光访问你的通讯录，以便帮你查找联系人或起草短信。"
+  : "Allow T3 Code to access your contacts so it can look up contact details or draft messages.";
 
 const config: ExpoConfig = {
   name: isGlimmerBrand ? "Glimmer" : variant.appName,
@@ -321,6 +330,26 @@ const config: ExpoConfig = {
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryUsageDescription: photoLibraryPermission,
       NSPhotoLibraryAddUsageDescription: photoLibraryAddPermission,
+      NSRemindersUsageDescription: remindersPermission,
+      NSRemindersFullAccessUsageDescription: remindersPermission,
+      NSCalendarsUsageDescription: calendarsPermission,
+      NSCalendarsFullAccessUsageDescription: calendarsPermission,
+      NSContactsUsageDescription: contactsPermission,
+      LSApplicationQueriesSchemes: [
+        "weixin",
+        "alipay",
+        "iosamap",
+        "baidumap",
+        "imeituan",
+        "xhsdiscover",
+        "bilibili",
+        "tg",
+        "shortcuts",
+        "sms",
+        "maps",
+        "mobilenotes",
+        "calshow",
+      ],
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,

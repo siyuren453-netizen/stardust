@@ -27,12 +27,17 @@ export function PhoneControlApprovalModal() {
     return null;
   }
 
-  const isSensitive = current.risk === "sensitive";
+  const isSensitive = !current.allowTaskGrant;
   const extraCount = pending.length - 1;
 
   const handleApprove = () => {
     void Haptics.selectionAsync();
     resolvePhoneControlApproval(current.id, "approved");
+  };
+
+  const handleApproveTask30m = () => {
+    void Haptics.selectionAsync();
+    resolvePhoneControlApproval(current.id, "approved", { grantTask30m: true });
   };
 
   const handleDeny = () => {
@@ -122,6 +127,15 @@ export function PhoneControlApprovalModal() {
 
           <View className="gap-2">
             <Button label={t("Allow Once")} tone="primary" fullWidth onPress={handleApprove} />
+            {current.allowTaskGrant ? (
+              <Button
+                label={t("Allow for This Task (30 min)")}
+                icon="timer"
+                tone="secondary"
+                fullWidth
+                onPress={handleApproveTask30m}
+              />
+            ) : null}
             <View className="flex-row gap-2">
               <View className="flex-1">
                 <Button label={t("Deny")} tone="secondary" fullWidth onPress={handleDeny} />

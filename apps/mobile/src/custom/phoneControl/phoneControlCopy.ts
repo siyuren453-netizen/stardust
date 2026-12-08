@@ -77,8 +77,10 @@ const PHONE_CONTROL_ZH_CN = {
   "Phone Control Capabilities": "操控手机能力",
   "Control Mode": "操控通道",
   "Android Accessibility": "Android 无障碍服务",
+  "iOS CoreDevice Bridge": "iOS CoreDevice 本机通道",
   "iOS WDA Bridge": "iOS 全屏 WDA 桥接",
-  "iOS Shortcuts Only": "基础模式（快捷指令与应用跳转）",
+  "iOS Native System Tools": "iOS 本机系统工具",
+  "iOS Shortcuts Only": "兼容模式（快捷指令与应用跳转）",
   Unavailable: "暂不可用",
   Ready: "已就绪",
   "Needs Setup": "需配置",
@@ -121,14 +123,14 @@ const PHONE_CONTROL_ZH_CN = {
   "Every tap, swipe, typing, or app launch will ask for your confirmation first.":
     "每次点击、滑动、输入文字或打开应用前，都会先弹窗问你同意。",
   "Routine browsing runs automatically; payments, transfers, deletions, passwords, verification codes, app launches, and system settings still ask first.":
-    "普通浏览和点击自动执行；遇到支付、转账、删除、密码、验证码、打开应用或系统设置时先弹窗确认。",
+    "普通浏览和点击自动执行；遇到支付、转账、删除、密码、验证码、提醒/日历/联系人/短信、打开应用或系统设置时先弹窗确认。",
   "All phone-control actions run without popups. Tap Emergency Stop below anytime to block everything immediately.":
     "自动执行所有操控指令不再弹窗；随时可点下方「紧急停止」立刻拦下全部操作。",
   "Financial & sensitive protection": "敏感金融/支付默认保护",
   "By default, payment apps, bank transfers, passwords, verification codes, deletions, and system settings require your confirmation.":
-    "默认对支付宝、微信支付、银行转账、密码框、验证码、删除及系统设置启用弹窗保护。",
+    "默认对支付宝、微信支付、银行转账、密码框、验证码、删除、系统设置，以及提醒/日历/联系人/短信草稿启用弹窗保护。",
   "Always Ask prompts on every tap, swipe, type, or app launch. Sensitive Only prompts for payment, delete, password, and system settings. Trusted skips prompts unless Emergency Stop is active.":
-    "「每次操作确认」对所有交互操作弹窗；「仅敏感操作确认」拦截支付、删除、密码、验证码、打开应用与系统设置；「免确认」仅在紧急停止时拦截。",
+    "「每次操作确认」对所有交互操作弹窗；「仅敏感操作确认」拦截支付、删除、密码、验证码、提醒/日历/联系人/短信、打开应用与系统设置；「免确认」仅在紧急停止时拦截。",
   "Allow PC Glimmer Agent to Control Phone": "允许电脑端微光智能体远程操控本机",
   "Stream commands from connected desktop hosts to this phone over your authenticated connection.":
     "开启后，已连接的电脑端微光智能体可通过加密通道向本机发送操控指令（仍受上方安全护栏保护）。",
@@ -155,7 +157,13 @@ const PHONE_CONTROL_ZH_CN = {
   "Screen verification note": "安全核验提示",
   "Unknown error": "未知错误",
   "My Phone": "我的手机",
-  "Allow Once": "允许本次",
+  "Allow Once": "允许一次",
+  "Allow for This Task (30 min)": "本会话免确认（30 分钟）",
+  "Task grant active · {minutes} min left · Sensitive & privacy actions still ask":
+    "当前会话免确认剩余 {minutes} 分钟 · 敏感与隐私操作仍会确认",
+  "Task grant active · <1 min left · Sensitive & privacy actions still ask":
+    "当前会话免确认剩余不足 1 分钟 · 敏感与隐私操作仍会确认",
+  "Revoke Now": "立即撤销",
   Deny: "拒绝",
   "+{count} more pending": "还有 {count} 条待确认",
   "On-Device Agent": "手机本机智能体",
@@ -276,6 +284,95 @@ const PHONE_CONTROL_ZH_CN = {
   "Swipe left": "向左滑动",
   "Swipe right": "向右滑动",
   Dismiss: "关闭",
+  Reminders: "提醒事项",
+  Calendar: "日历",
+  Contacts: "联系人",
+  "SMS Draft": "短信草稿",
+  "Map Navigation": "地图导航",
+  "Image OCR": "识图读字",
+  "Read reminders": "查看提醒事项",
+  "Create reminder": "新建提醒事项",
+  "Complete reminder": "完成提醒事项",
+  "Read calendar events": "查看日历日程",
+  "Create calendar event": "新建日历日程",
+  "Search contacts": "查询联系人",
+  "Draft SMS message": "生成短信草稿",
+  "Start map navigation": "发起地图导航",
+  "Recognize text in image": "识别图片文字",
+  "List: {name}": "列表：{name}",
+  "All reminder lists": "全部提醒列表",
+  "Reminder item": "指定提醒事项",
+  "Upcoming events": "近期日程",
+  "Query: {query}": "关键词：{query}",
+  "No recipient specified": "未指定收件人",
+  "To {recipients}: {body}": "收件人：{recipients} · 内容：{body}",
+  "To {recipients}": "收件人：{recipients}",
+  Driving: "驾车",
+  Walking: "步行",
+  Transit: "公交",
+  "On-device image OCR": "本机图片文字识别",
+  "Keyword ({count} chars)": "关键词（{count} 字）",
+  "{count} recipient(s)": "{count} 位收件人",
+  "Full-screen reading & tapping ready": "全屏读屏与点按已就绪",
+  "Native tools + cross-app screen reading ready": "本机工具 + 跨应用读屏已就绪",
+  "Native system tools ready (Reminders / Contacts / SMS / Maps)":
+    "本机系统工具已就绪（提醒/联系人/短信/导航）",
+  "Enable Screen Read": "开启跨应用读屏",
+  "iOS Phone Control": "iOS 操控本机",
+  "Built-in System Tools (Ready Out of the Box)": "本机系统工具（开箱即用）",
+  "Ready to Use": "开箱即用",
+  "No pairing needed. Ask directly in chat, and every action still asks for your confirmation first.":
+    "无需配对，直接对话即可调用；提醒、日历、联系人与短信默认遵循上方安全护栏保护。",
+  "Cross-App Screen Reading & Control (CoreDevice)":
+    "跨应用读屏与操控（CoreDevice 本机开发者通道）",
+  "Full Control Ready": "全屏操控已就绪",
+  "CoreDevice Connected": "本机通道已连通",
+  "Pairing Needed": "待导入配对",
+  "Tunnel Offline": "待连隧道",
+  "1. Pairing File (.mobiledevicepairing)": "1. 配对文件（.mobiledevicepairing）",
+  "Imported · {device}": "已导入 · {device}",
+  Imported: "已导入",
+  "Not imported yet": "未导入",
+  "Import Pairing File": "导入配对文件",
+  "Importing…": "导入中…",
+  "Re-import": "重新导入",
+  Remove: "清除",
+  "Remove pairing file?": "确定清除已导入的配对文件？",
+  "Cross-app screen reading will pause until you import a pairing file again.":
+    "清除后跨应用读屏会暂停，重新导入配对文件即可恢复。",
+  "Pairing file imported ({device}).": "配对文件导入成功（{device}）。",
+  "Pairing file imported.": "配对文件导入成功。",
+  "Failed to import pairing file: {error}": "导入配对文件失败：{error}",
+  "Pairing file removed.": "已清除配对文件。",
+  "Failed to remove pairing file.": "清除配对文件失败，请重试。",
+  "Selected file is empty.": "所选文件为空，请重新选择 .mobiledevicepairing 文件。",
+  "2. Local Developer Tunnel (LocalDevVPN)": "2. 本机开发者隧道（LocalDevVPN）",
+  Connected: "已连通",
+  "Not connected": "未连通",
+  "Tunnel Address": "隧道地址",
+  "Check Connection": "检查连接",
+  "Test Screen Read": "测试读屏",
+  "Reading…": "读屏中…",
+  "CoreDevice tunnel connected ({address}).": "CoreDevice 隧道已连通（{address}）。",
+  "CoreDevice tunnel not reachable at {address}. Open LocalDevVPN and try again.":
+    "未连通 CoreDevice 隧道（{address}），请打开 LocalDevVPN 后重试。",
+  "Read {count} screen text item(s) successfully.": "读屏成功，共识别出 {count} 条屏幕文字。",
+  "Screen read succeeded (0 text elements on current view).":
+    "读屏成功，当前界面未发现可读文字元素。",
+  "Screen read failed: {error}": "测试读屏失败：{error}",
+  "3-Step Pairing Guide": "3 步开启跨应用读屏",
+  "Enable Developer Mode in iPhone Settings > Privacy & Security.":
+    "在 iPhone「设置 > 隐私与安全性」中开启开发者模式。",
+  "Export .mobiledevicepairing from your computer and import it here.":
+    "用电脑导出 .mobiledevicepairing 配对文件并导入这里。",
+  "Turn on LocalDevVPN, then tap Check Connection above.":
+    "打开 LocalDevVPN，再点上方「检查连接」。",
+  "Advanced: Tap Engine & Compatibility (Optional)": "进阶：点按引擎与兼容项（可选）",
+  "3. Tap Engine (XCTest / WDA)": "3. 点按引擎（XCTest / WDA）",
+  "Not connected (optional)": "未连接（可选）",
+  "No local WDA service detected at {url}. Built-in tools and CoreDevice still work normally.":
+    "当前未检测到 WDA 服务（{url}），本机系统工具与 CoreDevice 读屏仍可正常使用。",
+  "Apple Shortcuts (Compatibility)": "苹果快捷指令（兼容项）",
 } as const satisfies Record<string, string>;
 
 export type PhoneControlCopyKey = keyof typeof PHONE_CONTROL_ZH_CN;
@@ -291,13 +388,39 @@ export const PHONE_CONTROL_CAPABILITY_COPY_KEYS: Readonly<
   open_app: "Open Apps",
   list_apps: "List Apps",
   screenshot: "Screenshot",
+  reminders: "Reminders",
+  calendar: "Calendar",
+  contacts: "Contacts",
+  sms_draft: "SMS Draft",
+  navigation: "Map Navigation",
+  ocr: "Image OCR",
   ios_shortcut: "Run Shortcuts",
   diagnostics: "Diagnostics",
 };
 
 export const PHONE_CONTROL_ACTION_COPY_KEYS: Readonly<
   Record<PhoneControlActionPayload["action"], PhoneControlCopyKey>
-> = PHONE_CONTROL_CAPABILITY_COPY_KEYS;
+> = {
+  ui_tree: "Read Screen",
+  tap: "Tap Screen",
+  swipe: "Swipe Screen",
+  type: "Keyboard Input",
+  keyevent: "System Keys",
+  open_app: "Open Apps",
+  list_apps: "List Apps",
+  screenshot: "Screenshot",
+  reminders_list: "Read reminders",
+  reminders_create: "Create reminder",
+  reminders_complete: "Complete reminder",
+  calendar_list: "Read calendar events",
+  calendar_create: "Create calendar event",
+  contacts_search: "Search contacts",
+  sms_draft: "Draft SMS message",
+  open_navigation: "Start map navigation",
+  ocr_image: "Recognize text in image",
+  ios_shortcut: "Run Shortcuts",
+  diagnostics: "Diagnostics",
+};
 
 export const PHONE_CONTROL_KEY_EVENT_COPY_KEYS: Readonly<
   Record<PhoneControlKeyEvent, PhoneControlCopyKey>

@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react-native";
 
@@ -666,6 +667,9 @@ async function executeLocalAgentLoop(
     return;
   }
 
+  const reasoningEffort =
+    getModelSelectionStringOptionValue(selection, "reasoningEffort") ?? "medium";
+
   try {
     const turnResult = await runPhoneLocalAgentTurn({
       config: {
@@ -676,6 +680,7 @@ async function executeLocalAgentLoop(
       model,
       history: historyResult.history,
       tools: PHONE_LOCAL_TOOL_DEFINITIONS,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       signal: controller.signal,
       ...(fetchOverrideForTests ? { fetchImpl: fetchOverrideForTests } : {}),
       beforeRound: () => {
@@ -694,6 +699,7 @@ async function executeLocalAgentLoop(
       },
       executeTool: (name, args) =>
         executePhoneLocalTool(name, args, {
+          taskId: String(threadId),
           signal: controller.signal,
           runtimeMode: state.thread.runtimeMode,
           interactionMode: state.thread.interactionMode,

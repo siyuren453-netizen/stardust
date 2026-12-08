@@ -1,5 +1,6 @@
 import {
   PHONE_CONTROL_GUARD_MODES,
+  type PhoneControlCapability,
   type PhoneControlDiagnostics,
   type PhoneControlGuardMode,
   type PhoneControlKeyEvent,
@@ -7,12 +8,13 @@ import {
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import type { PhoneControlBridgeStatus } from "../../../custom/phoneControl/phoneControlBridge";
 import {
@@ -30,7 +32,12 @@ import {
   type PhoneControlSwipeDirection,
 } from "../../../custom/phoneControl/phoneControlExecutor";
 import {
+  revokePhoneControlTaskSession,
+  usePhoneControlTaskGrant,
+} from "../../../custom/phoneControl/phoneControlGuard";
+import {
   clearPhoneControlEmergencyStop,
+  DEFAULT_IOS_TUNNEL_ADDRESS,
   DEFAULT_IOS_WDA_URL,
   getPhoneControlSettings,
   isDefaultIosWdaUrl,
@@ -52,10 +59,15 @@ import {
 } from "../../../custom/phoneLocal/phoneLocalQuickSetup";
 import { subscribeAppActive } from "../../../lib/appState";
 import { cn } from "../../../lib/cn";
+import { beginForegroundHandoff } from "../../../lib/foreground-handoff";
 import {
+  clearIosPairingFile,
   executeNativePhoneControlAction,
+  getIosPairingFileInfo,
   getNativePhoneControlDiagnostics,
+  importIosPairingFile,
   openAndroidAccessibilitySettings,
+  type IosPairingFileInfo,
 } from "../../../native/phoneControl";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -105,8 +117,25 @@ export function subscribePhoneLocalWorkspaceReady(listener: () => void): () => v
   };
 }
 
+export interface RefreshDiagnosticsProbeOptions {
+  readonly iosTunnelAddress?: string | undefined;
+  readonly explicitCoreDeviceProbe?: boolean | undefined;
+  readonly explicitWdaTest?: boolean | undefined;
+}
+
+let pendingDiagnosticsProbe: RefreshDiagnosticsProbeOptions | null = null;
+
 const diagnosticsStore = createPhoneControlDiagnosticsStore({
-  runDiagnostics: getNativePhoneControlDiagnostics,
+  runDiagnostics: (options) => {
+    const probe = pendingDiagnosticsProbe;
+    pendingDiagnosticsProbe = null;
+    return getNativePhoneControlDiagnostics({
+      ...options,
+      iosTunnelAddress: probe?.iosTunnelAddress ?? getPhoneControlSettings().iosTunnelAddress,
+      ...(probe?.explicitCoreDeviceProbe ? { explicitCoreDeviceProbe: true } : {}),
+      ...(probe?.explicitWdaTest ? { explicitWdaTest: true } : {}),
+    });
+  },
   getSettings: getPhoneControlSettings,
   subscribeSettings: subscribePhoneControlSettings,
   subscribeAppActive,
@@ -114,7 +143,63 @@ const diagnosticsStore = createPhoneControlDiagnosticsStore({
 
 export const subscribePhoneControlDiagnostics = diagnosticsStore.subscribe;
 export const getPhoneControlDiagnosticsSnapshot = diagnosticsStore.getSnapshot;
-export const refreshPhoneControlDiagnostics = diagnosticsStore.refresh;
+export function refreshPhoneControlDiagnostics(
+  overrideIosWdaUrl?: string,
+  options?: RefreshDiagnosticsProbeOptions,
+): Promise<PhoneControlDiagnostics | null> {
+  pendingDiagnosticsProbe = options ?? null;
+  return diagnosticsStore.refresh(overrideIosWdaUrl);
+}
+
+let pairingInfoSnapshot: IosPairingFileInfo | null = null;
+let pairingInfoLoaded = false;
+const pairingInfoListeners = new Set<() => void>();
+
+function emitPairingInfo(next: IosPairingFileInfo | null): void {
+  pairingInfoSnapshot = next;
+  for (const listener of pairingInfoListeners) {
+    listener();
+  }
+}
+
+async function refreshIosPairingFileInfo(): Promise<IosPairingFileInfo | null> {
+  if (Platform.OS !== "ios") return null;
+  try {
+    const info = await getIosPairingFileInfo();
+    pairingInfoLoaded = true;
+    emitPairingInfo(info);
+    return info;
+  } catch {
+    return pairingInfoSnapshot;
+  }
+}
+
+function subscribeIosPairingFileInfo(listener: () => void): () => void {
+  pairingInfoListeners.add(listener);
+  if (pairingInfoListeners.size === 1 && Platform.OS === "ios" && !pairingInfoLoaded) {
+    void refreshIosPairingFileInfo();
+  }
+  return () => {
+    pairingInfoListeners.delete(listener);
+  };
+}
+
+function useIosPairingFileInfo(): IosPairingFileInfo | null {
+  return useSyncExternalStore(
+    subscribeIosPairingFileInfo,
+    () => pairingInfoSnapshot,
+    () => pairingInfoSnapshot,
+  );
+}
+
+const IOS_NATIVE_TOOL_CAPABILITIES: ReadonlyArray<PhoneControlCapability> = [
+  "reminders",
+  "calendar",
+  "contacts",
+  "sms_draft",
+  "navigation",
+  "ocr",
+];
 
 const GUARD_MODE_LABELS: Readonly<Record<PhoneControlGuardMode, PhoneControlCopyKey>> = {
   always: "Always Ask",
@@ -134,7 +219,9 @@ const CONTROL_MODE_COPY_KEYS: Readonly<
   Record<PhoneControlDiagnostics["controlMode"], PhoneControlCopyKey>
 > = {
   android_accessibility: "Android Accessibility",
+  ios_coredevice: "iOS CoreDevice Bridge",
   ios_wda: "iOS WDA Bridge",
+  ios_native_tools: "iOS Native System Tools",
   ios_shortcuts_only: "iOS Shortcuts Only",
   unavailable: "Unavailable",
 };
@@ -186,10 +273,13 @@ function formatHistoryClock(timestamp: number): string {
   return `${hh}:${mm}:${ss}`;
 }
 
-async function openIosShortcutsCheck(iosWdaUrl: string): Promise<boolean> {
+async function openIosShortcutsCheck(
+  iosWdaUrl: string,
+  iosTunnelAddress: string,
+): Promise<boolean> {
   const nativeResult = await executeNativePhoneControlAction(
     { action: "open_app", target: "shortcuts://" },
-    { iosWdaUrl },
+    { iosWdaUrl, iosTunnelAddress },
   );
   if (nativeResult.ok) {
     return true;
@@ -205,6 +295,56 @@ async function openIosShortcutsCheck(iosWdaUrl: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function abbreviateUdid(udid: string | null | undefined): string | null {
+  const trimmed = udid?.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 14) return trimmed;
+  return `${trimmed.slice(0, 8)}…${trimmed.slice(-4)}`;
+}
+
+function formatPairingDeviceLabel(
+  info: IosPairingFileInfo | null,
+  diagnostics: PhoneControlDiagnostics | null,
+): string | null {
+  const name = info?.deviceName?.trim() || diagnostics?.iosPairingDeviceName?.trim() || null;
+  const shortUdid = abbreviateUdid(info?.udid);
+  if (name && shortUdid) return `${name} (${shortUdid})`;
+  return name ?? shortUdid;
+}
+
+function countUiTreeTextItems(data: unknown): number {
+  const seen = new Set<string>();
+  const addText = (value: unknown) => {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) seen.add(trimmed);
+    }
+  };
+  const visitList = (items: ReadonlyArray<unknown>) => {
+    for (const item of items) {
+      if (typeof item === "string") {
+        addText(item);
+      } else if (item && typeof item === "object") {
+        const node = item as Record<string, unknown>;
+        addText(node.text);
+        addText(node.contentDescription);
+        addText(node.label);
+      }
+    }
+  };
+  if (Array.isArray(data)) {
+    visitList(data);
+    return seen.size;
+  }
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    if (Array.isArray(record.texts)) visitList(record.texts);
+    if (Array.isArray(record.nodes)) visitList(record.nodes);
+    if (Array.isArray(record.elements)) visitList(record.elements);
+  }
+  return seen.size;
 }
 
 function StatusDot(props: { readonly tone: "ready" | "warning" | "active" | "danger" | "muted" }) {
@@ -317,18 +457,14 @@ export function PhoneLocalReadinessCard(props: {
   readonly onQuickConnectModel: () => void;
   readonly onStartLocalChat: () => void;
   readonly onRecheckDiagnostics: () => void;
+  readonly onOpenIosControlSetup?: () => void;
 }) {
   const { t, settings, bridgeStatus, modelReadiness, diagnostics, checkingDiagnostics } = props;
-  const [testingShortcuts, setTestingShortcuts] = useState(false);
-  const [shortcutFeedback, setShortcutFeedback] = useState<{
-    readonly tone: "ok" | "error";
-    readonly text: string;
-  } | null>(null);
 
   const isAndroid = Platform.OS === "android";
   const androidReady = diagnostics?.accessibilityEnabled === true;
+  const iosCoreDeviceConnected = diagnostics?.iosCoreDeviceConnected === true;
   const iosWdaConnected = diagnostics?.iosWdaReachable === true;
-  const iosShortcutsReady = diagnostics?.iosShortcutsAvailable !== false;
 
   const step1Subtitle = modelReadiness.ready
     ? t("Ready · {providers} provider(s) · {models} model(s)", {
@@ -339,13 +475,7 @@ export function PhoneLocalReadinessCard(props: {
       ? t("Add model IDs or enable a provider")
       : t("Not connected yet");
 
-  const step2DotTone = isAndroid
-    ? androidReady
-      ? "ready"
-      : "warning"
-    : iosWdaConnected || iosShortcutsReady
-      ? "ready"
-      : "warning";
+  const step2DotTone = isAndroid ? (androidReady ? "ready" : "warning") : "ready";
 
   const step2Subtitle = isAndroid
     ? androidReady
@@ -355,11 +485,11 @@ export function PhoneLocalReadinessCard(props: {
       : diagnostics === null && checkingDiagnostics
         ? t("Checking accessibility status…")
         : t("Accessibility not enabled")
-    : iosWdaConnected
-      ? t("Full-screen control ready (WDA connected)")
-      : iosShortcutsReady
-        ? t("Basic control ready (Shortcuts & app launch)")
-        : t("Shortcuts app not detected");
+    : iosCoreDeviceConnected && iosWdaConnected
+      ? t("Full-screen reading & tapping ready")
+      : iosCoreDeviceConnected
+        ? t("Native tools + cross-app screen reading ready")
+        : t("Native system tools ready (Reminders / Contacts / SMS / Maps)");
 
   const step3DotTone = settings.emergencyStopped
     ? "danger"
@@ -376,23 +506,6 @@ export function PhoneLocalReadinessCard(props: {
       : bridgeStatus.activeHostCount > 0
         ? t("Connected to {count} PC host(s)", { count: bridgeStatus.activeHostCount })
         : t("On · Waiting for connected PC");
-
-  const handleTestShortcuts = async () => {
-    if (testingShortcuts) return;
-    void Haptics.selectionAsync();
-    setTestingShortcuts(true);
-    setShortcutFeedback(null);
-    const opened = await openIosShortcutsCheck(settings.iosWdaUrl);
-    setShortcutFeedback(
-      opened
-        ? { tone: "ok", text: t("Opened Apple Shortcuts. Return to Glimmer to refresh status.") }
-        : {
-            tone: "error",
-            text: t("Could not open Apple Shortcuts. Make sure the Shortcuts app is installed."),
-          },
-    );
-    setTestingShortcuts(false);
-  };
 
   return (
     <SettingsSection title={t("Quick Setup")}>
@@ -463,14 +576,13 @@ export function PhoneLocalReadinessCard(props: {
             )
           ) : (
             <View className="flex-row items-center gap-1.5">
-              {!iosWdaConnected ? (
+              {!iosCoreDeviceConnected && props.onOpenIosControlSetup ? (
                 <Button
-                  label={t("Test Shortcuts")}
-                  icon="play"
+                  label={t("Enable Screen Read")}
+                  icon="eye"
                   tone="secondary"
                   size="compact"
-                  loading={testingShortcuts}
-                  onPress={() => void handleTestShortcuts()}
+                  onPress={props.onOpenIosControlSetup}
                 />
               ) : null}
               <Pressable
@@ -491,16 +603,6 @@ export function PhoneLocalReadinessCard(props: {
             </View>
           )}
         </View>
-        {shortcutFeedback ? (
-          <Text
-            className={cn(
-              "pl-4.5 text-2xs leading-relaxed",
-              shortcutFeedback.tone === "ok" ? "text-primary-text" : "text-danger-foreground",
-            )}
-          >
-            {shortcutFeedback.text}
-          </Text>
-        ) : null}
       </View>
 
       <View className="border-t border-border-subtle px-4 py-3.5">
@@ -534,80 +636,33 @@ export function PhoneLocalDiagnosticsCard(props: {
   readonly diagnostics: PhoneControlDiagnostics | null;
   readonly checkingDiagnostics: boolean;
   readonly wdaDraft: string | null;
+  readonly tunnelDraft: string | null;
   readonly onChangeWdaDraft: (value: string) => void;
   readonly onCommitWdaUrl: () => void;
+  readonly onChangeTunnelDraft: (value: string) => void;
+  readonly onCommitTunnelAddress: () => void;
+  readonly onRunDiagnostics: (
+    options?: Pick<RefreshDiagnosticsProbeOptions, "explicitCoreDeviceProbe" | "explicitWdaTest">,
+  ) => Promise<PhoneControlDiagnostics | null> | void;
+}) {
+  if (Platform.OS !== "android") {
+    return <IosPhoneControlCard {...props} />;
+  }
+  return <AndroidDiagnosticsCard {...props} />;
+}
+
+function AndroidDiagnosticsCard(props: {
+  readonly t: PhoneControlTranslator;
+  readonly diagnostics: PhoneControlDiagnostics | null;
+  readonly checkingDiagnostics: boolean;
   readonly onRunDiagnostics: () => Promise<PhoneControlDiagnostics | null> | void;
 }) {
-  const { t, settings, diagnostics, checkingDiagnostics } = props;
-  const isAndroid = Platform.OS === "android";
+  const { t, diagnostics, checkingDiagnostics } = props;
   const [expanded, setExpanded] = useState(false);
-  const [guideExpanded, setGuideExpanded] = useState(false);
-  const [wdaTestNotice, setWdaTestNotice] = useState<{
-    readonly tone: "ok" | "neutral";
-    readonly text: string;
-  } | null>(null);
-
-  const effectiveWdaUrl = props.wdaDraft ?? settings.iosWdaUrl;
-  const usingDefaultWdaUrl = isDefaultIosWdaUrl(effectiveWdaUrl);
-  const iosWdaConnected = diagnostics?.iosWdaReachable === true;
-  const iosShortcutsReady = diagnostics?.iosShortcutsAvailable !== false;
-
-  const headerTitle = isAndroid
-    ? t("Diagnostics Details")
-    : t("Advanced: iOS Full-Screen WDA Bridge (Optional)");
-
-  const statusReady = isAndroid
-    ? diagnostics?.accessibilityEnabled === true
-    : iosWdaConnected || iosShortcutsReady;
-  const statusLabel = isAndroid
-    ? diagnostics?.accessibilityEnabled === true
-      ? t("Ready")
-      : t("Needs Setup")
-    : iosWdaConnected
-      ? t("WDA Connected")
-      : iosShortcutsReady
-        ? t("Basic Ready")
-        : t("Needs Setup");
-
-  const visibleIssues = (diagnostics?.issues ?? []).filter((issue) => {
-    if (isAndroid || iosWdaConnected) return true;
-    if (usingDefaultWdaUrl && wdaTestNotice === null) {
-      return !LEGACY_DEFAULT_WDA_NOISE_PATTERN.test(issue);
-    }
-    return true;
-  });
-
-  const visibleGuidance = (diagnostics?.guidance ?? []).filter((step) => {
-    if (isAndroid || iosWdaConnected) return true;
-    if (usingDefaultWdaUrl && wdaTestNotice === null) {
-      return !LEGACY_DEFAULT_WDA_NOISE_PATTERN.test(step);
-    }
-    return true;
-  });
-
-  const handleTestWdaOrDiagnostics = async () => {
-    setWdaTestNotice(null);
-    const result = await props.onRunDiagnostics();
-    if (isAndroid) return;
-    const testedUrl = effectiveWdaUrl.trim() || DEFAULT_IOS_WDA_URL;
-    if (result?.iosWdaReachable) {
-      setWdaTestNotice({
-        tone: "ok",
-        text: t("WDA bridge connected ({url}).", { url: testedUrl }),
-      });
-    } else {
-      setWdaTestNotice({
-        tone: "neutral",
-        text: t(
-          "No local WDA service detected at {url}. Shortcuts and app launches still work normally.",
-          { url: testedUrl },
-        ),
-      });
-    }
-  };
+  const ready = diagnostics?.accessibilityEnabled === true;
 
   return (
-    <SettingsSection title={isAndroid ? t("Phone Control Capabilities") : undefined}>
+    <SettingsSection title={t("Phone Control Capabilities")}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
@@ -618,10 +673,10 @@ export function PhoneLocalDiagnosticsCard(props: {
         className="flex-row items-center justify-between gap-2 px-4 py-3.5 active:opacity-75"
       >
         <Text className="min-w-0 flex-1 text-sm font-t3-semibold text-foreground">
-          {headerTitle}
+          {t("Diagnostics Details")}
         </Text>
         <View className="flex-row items-center gap-2">
-          <StatusPill ready={statusReady} label={statusLabel} />
+          <StatusPill ready={ready} label={ready ? t("Ready") : t("Needs Setup")} />
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}
             size={14}
@@ -633,37 +688,564 @@ export function PhoneLocalDiagnosticsCard(props: {
 
       {expanded ? (
         <View className="gap-3 border-t border-border-subtle px-4 py-3.5">
-          {isAndroid ? (
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Button
-                label={t("Open System Accessibility Settings")}
-                icon="gearshape"
-                tone="secondary"
-                size="compact"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  void openAndroidAccessibilitySettings();
-                }}
-              />
-              <Button
-                label={checkingDiagnostics ? t("Checking…") : t("Run Diagnostics")}
-                icon="stethoscope"
-                tone="secondary"
-                size="compact"
-                loading={checkingDiagnostics}
-                onPress={() => void handleTestWdaOrDiagnostics()}
-              />
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Button
+              label={t("Open System Accessibility Settings")}
+              icon="gearshape"
+              tone="secondary"
+              size="compact"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void openAndroidAccessibilitySettings();
+              }}
+            />
+            <Button
+              label={checkingDiagnostics ? t("Checking…") : t("Run Diagnostics")}
+              icon="stethoscope"
+              tone="secondary"
+              size="compact"
+              loading={checkingDiagnostics}
+              onPress={() => void props.onRunDiagnostics()}
+            />
+          </View>
+
+          {diagnostics ? (
+            <DiagnosticsDetailsSection
+              t={t}
+              diagnostics={diagnostics}
+              issues={diagnostics.issues}
+              guidance={diagnostics.guidance}
+              highlightIssuesAsDanger
+            />
+          ) : null}
+        </View>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function IosPhoneControlCard(props: {
+  readonly t: PhoneControlTranslator;
+  readonly settings: PhoneControlSettings;
+  readonly diagnostics: PhoneControlDiagnostics | null;
+  readonly checkingDiagnostics: boolean;
+  readonly wdaDraft: string | null;
+  readonly tunnelDraft: string | null;
+  readonly onChangeWdaDraft: (value: string) => void;
+  readonly onCommitWdaUrl: () => void;
+  readonly onChangeTunnelDraft: (value: string) => void;
+  readonly onCommitTunnelAddress: () => void;
+  readonly onRunDiagnostics: (
+    options?: Pick<RefreshDiagnosticsProbeOptions, "explicitCoreDeviceProbe" | "explicitWdaTest">,
+  ) => Promise<PhoneControlDiagnostics | null> | void;
+}) {
+  const { t, settings, diagnostics, checkingDiagnostics } = props;
+  const pairingInfo = useIosPairingFileInfo();
+  const [advancedExpanded, setAdvancedExpanded] = useState(false);
+  const [importingPairing, setImportingPairing] = useState(false);
+  const [testingScreenRead, setTestingScreenRead] = useState(false);
+  const [testingShortcuts, setTestingShortcuts] = useState(false);
+  const [pairingFeedback, setPairingFeedback] = useState<{
+    readonly tone: "ok" | "error" | "neutral";
+    readonly text: string;
+  } | null>(null);
+  const [tunnelFeedback, setTunnelFeedback] = useState<{
+    readonly tone: "ok" | "error" | "neutral";
+    readonly text: string;
+  } | null>(null);
+  const [wdaFeedback, setWdaFeedback] = useState<{
+    readonly tone: "ok" | "neutral";
+    readonly text: string;
+  } | null>(null);
+  const [shortcutFeedback, setShortcutFeedback] = useState<{
+    readonly tone: "ok" | "error";
+    readonly text: string;
+  } | null>(null);
+
+  const effectiveTunnelAddress = props.tunnelDraft ?? settings.iosTunnelAddress;
+  const effectiveWdaUrl = props.wdaDraft ?? settings.iosWdaUrl;
+  const usingDefaultWdaUrl = isDefaultIosWdaUrl(effectiveWdaUrl);
+
+  const pairingImported =
+    pairingInfo?.imported === true || diagnostics?.iosPairingFileImported === true;
+  const pairingDeviceLabel = formatPairingDeviceLabel(pairingInfo, diagnostics);
+  const iosCoreDeviceConnected = diagnostics?.iosCoreDeviceConnected === true;
+  const iosWdaConnected = diagnostics?.iosWdaReachable === true;
+
+  const coreDevicePillReady = iosCoreDeviceConnected;
+  const coreDevicePillLabel =
+    iosCoreDeviceConnected && iosWdaConnected
+      ? t("Full Control Ready")
+      : iosCoreDeviceConnected
+        ? t("CoreDevice Connected")
+        : pairingImported
+          ? t("Tunnel Offline")
+          : t("Pairing Needed");
+
+  const visibleIssues = (diagnostics?.issues ?? []).filter((issue) => {
+    if (iosWdaConnected) return true;
+    if (usingDefaultWdaUrl && wdaFeedback === null) {
+      return !LEGACY_DEFAULT_WDA_NOISE_PATTERN.test(issue);
+    }
+    return true;
+  });
+
+  const visibleGuidance = (diagnostics?.guidance ?? []).filter((step) => {
+    if (iosWdaConnected) return true;
+    if (usingDefaultWdaUrl && wdaFeedback === null) {
+      return !LEGACY_DEFAULT_WDA_NOISE_PATTERN.test(step);
+    }
+    return true;
+  });
+
+  const handleImportPairingFile = async () => {
+    if (importingPairing) return;
+    void Haptics.selectionAsync();
+    setImportingPairing(true);
+    setPairingFeedback(null);
+    const endHandoff = beginForegroundHandoff();
+    let cachedPickedUri: string | null = null;
+    try {
+      const { getDocumentAsync } = await import("expo-document-picker");
+      const picked = await getDocumentAsync({
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets[0]) {
+        return;
+      }
+      const asset = picked.assets[0];
+      cachedPickedUri = asset.uri;
+      const { File } = await import("expo-file-system");
+      const base64Content = await new File(asset.uri).base64();
+      if (!base64Content || base64Content.trim().length === 0) {
+        setPairingFeedback({ tone: "error", text: t("Selected file is empty.") });
+        return;
+      }
+      const imported = await importIosPairingFile(base64Content, asset.name);
+      if (!imported.ok) {
+        setPairingFeedback({
+          tone: "error",
+          text: t("Failed to import pairing file: {error}", {
+            error: imported.error || t("Unknown error"),
+          }),
+        });
+        return;
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const nextInfo = imported.info ?? (await refreshIosPairingFileInfo());
+      if (imported.info) {
+        pairingInfoLoaded = true;
+        emitPairingInfo(imported.info);
+      }
+      const nextDevice = formatPairingDeviceLabel(nextInfo, diagnostics);
+      setPairingFeedback({
+        tone: "ok",
+        text: nextDevice
+          ? t("Pairing file imported ({device}).", { device: nextDevice })
+          : t("Pairing file imported."),
+      });
+      await props.onRunDiagnostics({ explicitCoreDeviceProbe: true });
+    } catch (error) {
+      setPairingFeedback({
+        tone: "error",
+        text: t("Failed to import pairing file: {error}", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      if (cachedPickedUri) {
+        try {
+          const { File } = await import("expo-file-system");
+          new File(cachedPickedUri).delete();
+        } catch {
+          // Best-effort cleanup of the temporary document picker copy containing pairing private keys.
+        }
+      }
+      endHandoff();
+      setImportingPairing(false);
+    }
+  };
+
+  const handleRemovePairingFile = () => {
+    Dialog.confirm({
+      title: t("Remove pairing file?"),
+      message: t("Cross-app screen reading will pause until you import a pairing file again."),
+      confirmText: t("Remove"),
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          const cleared = await clearIosPairingFile().catch(() => false);
+          if (cleared) {
+            pairingInfoLoaded = true;
+            emitPairingInfo({ imported: false });
+            setPairingFeedback({ tone: "neutral", text: t("Pairing file removed.") });
+            await props.onRunDiagnostics({ explicitCoreDeviceProbe: false });
+          } else {
+            setPairingFeedback({ tone: "error", text: t("Failed to remove pairing file.") });
+          }
+        })();
+      },
+    });
+  };
+
+  const handleCheckCoreDeviceConnection = async () => {
+    setTunnelFeedback(null);
+    const testedAddress = effectiveTunnelAddress.trim() || DEFAULT_IOS_TUNNEL_ADDRESS;
+    const result = await props.onRunDiagnostics({ explicitCoreDeviceProbe: true });
+    if (result?.iosCoreDeviceConnected) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setTunnelFeedback({
+        tone: "ok",
+        text: t("CoreDevice tunnel connected ({address}).", { address: testedAddress }),
+      });
+    } else {
+      setTunnelFeedback({
+        tone: "neutral",
+        text: t("CoreDevice tunnel not reachable at {address}. Open LocalDevVPN and try again.", {
+          address: testedAddress,
+        }),
+      });
+    }
+  };
+
+  const handleTestScreenRead = async () => {
+    if (testingScreenRead) return;
+    void Haptics.selectionAsync();
+    props.onCommitTunnelAddress();
+    props.onCommitWdaUrl();
+    setTestingScreenRead(true);
+    setTunnelFeedback(null);
+    const nextTunnel = effectiveTunnelAddress.trim() || DEFAULT_IOS_TUNNEL_ADDRESS;
+    const nextWda = effectiveWdaUrl.trim() || DEFAULT_IOS_WDA_URL;
+    try {
+      const result = await executeNativePhoneControlAction(
+        { action: "ui_tree", maxDepth: 10, maxNodes: 120 },
+        { iosWdaUrl: nextWda, iosTunnelAddress: nextTunnel },
+      );
+      if (result.ok) {
+        const count = countUiTreeTextItems(result.data);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setTunnelFeedback({
+          tone: "ok",
+          text:
+            count > 0
+              ? t("Read {count} screen text item(s) successfully.", { count })
+              : t("Screen read succeeded (0 text elements on current view)."),
+        });
+      } else {
+        setTunnelFeedback({
+          tone: "error",
+          text: t("Screen read failed: {error}", {
+            error: result.errorMessage || t("Unknown error"),
+          }),
+        });
+      }
+    } catch (error) {
+      setTunnelFeedback({
+        tone: "error",
+        text: t("Screen read failed: {error}", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      setTestingScreenRead(false);
+    }
+  };
+
+  const handleTestWdaConnection = async () => {
+    setWdaFeedback(null);
+    const testedUrl = effectiveWdaUrl.trim() || DEFAULT_IOS_WDA_URL;
+    const result = await props.onRunDiagnostics({ explicitWdaTest: true });
+    if (result?.iosWdaReachable) {
+      setWdaFeedback({
+        tone: "ok",
+        text: t("WDA bridge connected ({url}).", { url: testedUrl }),
+      });
+    } else {
+      setWdaFeedback({
+        tone: "neutral",
+        text: t(
+          "No local WDA service detected at {url}. Built-in tools and CoreDevice still work normally.",
+          { url: testedUrl },
+        ),
+      });
+    }
+  };
+
+  const handleTestShortcuts = async () => {
+    if (testingShortcuts) return;
+    void Haptics.selectionAsync();
+    setTestingShortcuts(true);
+    setShortcutFeedback(null);
+    const opened = await openIosShortcutsCheck(
+      effectiveWdaUrl.trim() || DEFAULT_IOS_WDA_URL,
+      effectiveTunnelAddress.trim() || DEFAULT_IOS_TUNNEL_ADDRESS,
+    );
+    setShortcutFeedback(
+      opened
+        ? { tone: "ok", text: t("Opened Apple Shortcuts. Return to Glimmer to refresh status.") }
+        : {
+            tone: "error",
+            text: t("Could not open Apple Shortcuts. Make sure the Shortcuts app is installed."),
+          },
+    );
+    setTestingShortcuts(false);
+  };
+
+  return (
+    <SettingsSection title={t("iOS Phone Control")}>
+      <View className="gap-2.5 px-4 py-3.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="min-w-0 flex-1 text-sm font-t3-semibold text-foreground">
+            {t("Built-in System Tools (Ready Out of the Box)")}
+          </Text>
+          <StatusPill ready label={t("Ready to Use")} />
+        </View>
+        <View className="flex-row flex-wrap gap-1.5">
+          {IOS_NATIVE_TOOL_CAPABILITIES.map((cap) => (
+            <View key={cap} className="rounded-lg bg-subtle px-2.5 py-1">
+              <Text className="text-2xs font-t3-medium text-foreground">
+                {t(PHONE_CONTROL_CAPABILITY_COPY_KEYS[cap])}
+              </Text>
             </View>
-          ) : (
-            <View className="gap-2.5">
+          ))}
+        </View>
+        <Text className="text-xs leading-relaxed text-foreground-muted">
+          {t(
+            "No pairing needed. Ask directly in chat, and every action still asks for your confirmation first.",
+          )}
+        </Text>
+      </View>
+
+      <View className="gap-3.5 border-t border-border-subtle px-4 py-3.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="min-w-0 flex-1 text-sm font-t3-semibold text-foreground">
+            {t("Cross-App Screen Reading & Control (CoreDevice)")}
+          </Text>
+          <StatusPill ready={coreDevicePillReady} label={coreDevicePillLabel} />
+        </View>
+
+        <View className="gap-2 rounded-2xl bg-subtle/45 p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="min-w-0 flex-1 gap-0.5">
+              <View className="flex-row items-center gap-2">
+                <StatusDot tone={pairingImported ? "ready" : "warning"} />
+                <Text className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground">
+                  {t("1. Pairing File (.mobiledevicepairing)")}
+                </Text>
+              </View>
+              <Text className="pl-4.5 text-2xs text-foreground-muted">
+                {pairingImported
+                  ? pairingDeviceLabel
+                    ? t("Imported · {device}", { device: pairingDeviceLabel })
+                    : t("Imported")
+                  : t("Not imported yet")}
+              </Text>
+            </View>
+          </View>
+          <View className="flex-row flex-wrap items-center gap-2 pl-4.5">
+            {!pairingImported ? (
+              <Button
+                label={importingPairing ? t("Importing…") : t("Import Pairing File")}
+                icon="tray.and.arrow.down"
+                tone="primary"
+                size="compact"
+                loading={importingPairing}
+                onPress={() => void handleImportPairingFile()}
+              />
+            ) : (
+              <>
+                <Button
+                  label={importingPairing ? t("Importing…") : t("Re-import")}
+                  icon="tray.and.arrow.down"
+                  tone="secondary"
+                  size="compact"
+                  loading={importingPairing}
+                  onPress={() => void handleImportPairingFile()}
+                />
+                <Button
+                  label={t("Remove")}
+                  tone="text"
+                  size="compact"
+                  disabled={importingPairing}
+                  onPress={handleRemovePairingFile}
+                />
+              </>
+            )}
+          </View>
+          {pairingFeedback ? (
+            <Text
+              className={cn(
+                "pl-4.5 text-2xs leading-relaxed",
+                pairingFeedback.tone === "ok"
+                  ? "text-primary-text"
+                  : pairingFeedback.tone === "error"
+                    ? "text-danger-foreground"
+                    : "text-foreground-muted",
+              )}
+            >
+              {pairingFeedback.text}
+            </Text>
+          ) : null}
+        </View>
+
+        <View className="gap-2.5 rounded-2xl bg-subtle/45 p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <StatusDot
+                tone={iosCoreDeviceConnected ? "ready" : pairingImported ? "warning" : "muted"}
+              />
+              <Text className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground">
+                {t("2. Local Developer Tunnel (LocalDevVPN)")}
+              </Text>
+            </View>
+            <Text
+              className={cn(
+                "text-2xs font-t3-medium",
+                iosCoreDeviceConnected ? "text-adaptive-emerald-700-300" : "text-foreground-muted",
+              )}
+            >
+              {iosCoreDeviceConnected ? t("Connected") : t("Not connected")}
+            </Text>
+          </View>
+
+          <View className="gap-1 pl-4.5">
+            <Text className="text-2xs font-t3-medium text-foreground-muted">
+              {t("Tunnel Address")}
+            </Text>
+            <AppTextInput
+              value={effectiveTunnelAddress}
+              onChangeText={(value) => {
+                setTunnelFeedback(null);
+                props.onChangeTunnelDraft(value);
+              }}
+              onBlur={props.onCommitTunnelAddress}
+              onSubmitEditing={props.onCommitTunnelAddress}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder={DEFAULT_IOS_TUNNEL_ADDRESS}
+              className="min-h-10 rounded-xl border border-border-subtle bg-grouped-card px-3 py-2 font-mono text-xs text-foreground"
+            />
+          </View>
+
+          <View className="flex-row flex-wrap items-center gap-2 pl-4.5">
+            <Button
+              label={checkingDiagnostics ? t("Checking…") : t("Check Connection")}
+              icon="stethoscope"
+              tone={pairingImported && !iosCoreDeviceConnected ? "primary" : "secondary"}
+              size="compact"
+              loading={checkingDiagnostics}
+              onPress={() => void handleCheckCoreDeviceConnection()}
+            />
+            <Button
+              label={testingScreenRead ? t("Reading…") : t("Test Screen Read")}
+              icon="eye"
+              tone="secondary"
+              size="compact"
+              loading={testingScreenRead}
+              onPress={() => void handleTestScreenRead()}
+            />
+          </View>
+
+          {tunnelFeedback ? (
+            <View
+              className={cn(
+                "ml-4.5 rounded-xl border px-3 py-2",
+                tunnelFeedback.tone === "ok"
+                  ? "border-primary/25 bg-primary/10"
+                  : tunnelFeedback.tone === "error"
+                    ? "border-danger-border bg-danger/10"
+                    : "border-border-subtle bg-grouped-card",
+              )}
+              style={{ borderWidth: StyleSheet.hairlineWidth }}
+            >
+              <Text
+                className={cn(
+                  "text-2xs leading-relaxed",
+                  tunnelFeedback.tone === "ok"
+                    ? "text-primary-text"
+                    : tunnelFeedback.tone === "error"
+                      ? "text-danger-foreground"
+                      : "text-foreground-muted",
+                )}
+              >
+                {tunnelFeedback.text}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {!iosCoreDeviceConnected ? (
+          <View
+            className="gap-1.5 rounded-2xl border border-border-subtle bg-subtle/35 px-3 py-2.5"
+            style={{ borderWidth: StyleSheet.hairlineWidth }}
+          >
+            <View className="flex-row items-center gap-1.5">
+              <SymbolView
+                name="info.circle"
+                size={13}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+              <Text className="text-2xs font-t3-semibold text-foreground">
+                {t("3-Step Pairing Guide")}
+              </Text>
+            </View>
+            <Text className="text-2xs leading-relaxed text-foreground-muted">
+              1. {t("Enable Developer Mode in iPhone Settings > Privacy & Security.")}
+            </Text>
+            <Text className="text-2xs leading-relaxed text-foreground-muted">
+              2. {t("Export .mobiledevicepairing from your computer and import it here.")}
+            </Text>
+            <Text className="text-2xs leading-relaxed text-foreground-muted">
+              3. {t("Turn on LocalDevVPN, then tap Check Connection above.")}
+            </Text>
+          </View>
+        ) : null}
+
+        <View className="rounded-2xl bg-subtle/45">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: advancedExpanded }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setAdvancedExpanded((current) => !current);
+            }}
+            className="flex-row items-center justify-between gap-2 px-3 py-3 active:opacity-75"
+          >
+            <View className="min-w-0 flex-1 gap-0.5">
+              <View className="flex-row items-center gap-2">
+                <StatusDot tone={iosWdaConnected ? "ready" : "muted"} />
+                <Text className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground">
+                  {t("3. Tap Engine (XCTest / WDA)")}
+                </Text>
+              </View>
+              <Text className="pl-4.5 text-2xs text-foreground-muted">
+                {iosWdaConnected
+                  ? t("WDA Connected")
+                  : t("Advanced: Tap Engine & Compatibility (Optional)")}
+              </Text>
+            </View>
+            <SymbolView
+              name={advancedExpanded ? "chevron.up" : "chevron.down"}
+              size={14}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
+
+          {advancedExpanded ? (
+            <View className="gap-3 border-t border-border-subtle px-3 py-3">
               <View className="gap-1.5">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
+                <Text className="text-2xs font-t3-medium text-foreground-muted">
                   {t("WDA Bridge URL")}
                 </Text>
                 <AppTextInput
                   value={effectiveWdaUrl}
                   onChangeText={(value) => {
-                    setWdaTestNotice(null);
+                    setWdaFeedback(null);
                     props.onChangeWdaDraft(value);
                   }}
                   onBlur={props.onCommitWdaUrl}
@@ -672,167 +1254,154 @@ export function PhoneLocalDiagnosticsCard(props: {
                   autoCorrect={false}
                   keyboardType="url"
                   placeholder={DEFAULT_IOS_WDA_URL}
-                  className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
+                  className="min-h-10 rounded-xl border border-border-subtle bg-grouped-card px-3 py-2 font-mono text-xs text-foreground"
                 />
               </View>
 
-              <View className="flex-row items-center gap-2">
+              <View className="flex-row flex-wrap items-center gap-2">
                 <Button
                   label={checkingDiagnostics ? t("Testing…") : t("Test WDA Connection")}
                   icon="stethoscope"
                   tone="secondary"
                   size="compact"
                   loading={checkingDiagnostics}
-                  onPress={() => void handleTestWdaOrDiagnostics()}
+                  onPress={() => void handleTestWdaConnection()}
                 />
               </View>
 
-              {wdaTestNotice ? (
+              {wdaFeedback ? (
                 <View
                   className={cn(
                     "rounded-xl border px-3 py-2",
-                    wdaTestNotice.tone === "ok"
+                    wdaFeedback.tone === "ok"
                       ? "border-primary/25 bg-primary/10"
-                      : "border-border-subtle bg-subtle/60",
+                      : "border-border-subtle bg-grouped-card",
                   )}
                   style={{ borderWidth: StyleSheet.hairlineWidth }}
                 >
                   <Text
                     className={cn(
-                      "text-xs leading-relaxed",
-                      wdaTestNotice.tone === "ok" ? "text-primary-text" : "text-foreground-muted",
+                      "text-2xs leading-relaxed",
+                      wdaFeedback.tone === "ok" ? "text-primary-text" : "text-foreground-muted",
                     )}
                   >
-                    {wdaTestNotice.text}
+                    {wdaFeedback.text}
                   </Text>
                 </View>
               ) : null}
-            </View>
-          )}
 
-          {diagnostics ? (
-            <View className="gap-2.5 border-t border-border-subtle pt-3">
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("Control Mode")}
+              <View className="gap-2 border-t border-border-subtle pt-2.5">
+                <Text className="text-2xs font-t3-medium text-foreground-muted">
+                  {t("Apple Shortcuts (Compatibility)")}
                 </Text>
-                <Text className="text-xs font-t3-semibold text-foreground">
-                  {t(CONTROL_MODE_COPY_KEYS[diagnostics.controlMode])}
-                </Text>
-              </View>
-
-              {diagnostics.capabilities.length > 0 ? (
-                <View className="gap-1.5">
-                  <Text className="text-xs font-t3-medium text-foreground-muted">
-                    {t("Supported Capabilities")}
-                  </Text>
-                  <View className="flex-row flex-wrap gap-1.5">
-                    {diagnostics.capabilities.map((cap) => (
-                      <View key={cap} className="rounded-lg bg-subtle px-2.5 py-1">
-                        <Text className="text-2xs font-t3-medium text-foreground">
-                          {t(PHONE_CONTROL_CAPABILITY_COPY_KEYS[cap])}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-
-              {visibleIssues.length > 0 ? (
-                <View className="gap-1">
+                <Button
+                  label={t("Test Shortcuts")}
+                  icon="play"
+                  tone="secondary"
+                  size="compact"
+                  loading={testingShortcuts}
+                  onPress={() => void handleTestShortcuts()}
+                />
+                {shortcutFeedback ? (
                   <Text
                     className={cn(
-                      "text-xs font-t3-medium",
-                      isAndroid ? "text-danger-foreground" : "text-foreground-muted",
+                      "text-2xs leading-relaxed",
+                      shortcutFeedback.tone === "ok"
+                        ? "text-primary-text"
+                        : "text-danger-foreground",
                     )}
                   >
-                    {t("Issues")}
+                    {shortcutFeedback.text}
                   </Text>
-                  {visibleIssues.map((issue) => (
-                    <Text
-                      key={issue}
-                      className={cn(
-                        "text-xs leading-relaxed",
-                        isAndroid ? "text-danger-foreground" : "text-foreground-muted",
-                      )}
-                    >
-                      • {issue}
-                    </Text>
-                  ))}
-                </View>
-              ) : null}
+                ) : null}
+              </View>
 
-              {visibleGuidance.length > 0 ? (
-                <View className="gap-1">
-                  <Text className="text-xs font-t3-medium text-foreground-muted">
-                    {t("Guidance")}
-                  </Text>
-                  {visibleGuidance.map((step, idx) => (
-                    <Text key={step} className="text-xs leading-relaxed text-foreground">
-                      {idx + 1}. {step}
-                    </Text>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          {!isAndroid ? (
-            <View className="border-t border-border-subtle pt-2.5">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: guideExpanded }}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setGuideExpanded((current) => !current);
-                }}
-                className="flex-row items-center justify-between gap-2 py-1 active:opacity-75"
-              >
-                <View className="flex-row items-center gap-1.5">
-                  <SymbolView
-                    name="info.circle"
-                    size={14}
-                    tintColorClassName="accent-icon-muted"
-                    type="monochrome"
-                  />
-                  <Text className="text-xs font-t3-medium text-foreground-muted">
-                    {t("New iPhone Pairing & Image Guide")}
-                  </Text>
-                </View>
-                <SymbolView
-                  name={guideExpanded ? "chevron.up" : "chevron.down"}
-                  size={13}
-                  tintColorClassName="accent-icon-muted"
-                  type="monochrome"
+              {diagnostics ? (
+                <DiagnosticsDetailsSection
+                  t={t}
+                  diagnostics={diagnostics}
+                  issues={visibleIssues}
+                  guidance={visibleGuidance}
+                  highlightIssuesAsDanger={false}
                 />
-              </Pressable>
-              {guideExpanded ? (
-                <View className="gap-1.5 pt-2">
-                  <Text className="text-2xs leading-relaxed text-foreground-muted">
-                    1.{" "}
-                    {t(
-                      "Basic shortcuts and app launches work immediately without configuring WDA.",
-                    )}
-                  </Text>
-                  <Text className="text-2xs leading-relaxed text-foreground-muted">
-                    2.{" "}
-                    {t(
-                      "Only set up WDA when you need full-screen UI inspection, tap/swipe gestures, or screenshots.",
-                    )}
-                  </Text>
-                  <Text className="text-2xs leading-relaxed text-foreground-muted">
-                    3.{" "}
-                    {t(
-                      "For newer iPhones, use the latest Xcode developer image or a computer-mounted WDA URL; local 127.0.0.1 loopback requires USB pairing and LocalDevVPN.",
-                    )}
-                  </Text>
-                </View>
               ) : null}
             </View>
           ) : null}
         </View>
-      ) : null}
+      </View>
     </SettingsSection>
+  );
+}
+
+function DiagnosticsDetailsSection(props: {
+  readonly t: PhoneControlTranslator;
+  readonly diagnostics: PhoneControlDiagnostics;
+  readonly issues: ReadonlyArray<string>;
+  readonly guidance: ReadonlyArray<string>;
+  readonly highlightIssuesAsDanger: boolean;
+}) {
+  const { t, diagnostics, issues, guidance, highlightIssuesAsDanger } = props;
+  return (
+    <View className="gap-2.5 border-t border-border-subtle pt-3">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-xs font-t3-medium text-foreground-muted">{t("Control Mode")}</Text>
+        <Text className="text-xs font-t3-semibold text-foreground">
+          {t(CONTROL_MODE_COPY_KEYS[diagnostics.controlMode])}
+        </Text>
+      </View>
+
+      {diagnostics.capabilities.length > 0 ? (
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            {t("Supported Capabilities")}
+          </Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            {diagnostics.capabilities.map((cap) => (
+              <View key={cap} className="rounded-lg bg-grouped-card px-2.5 py-1">
+                <Text className="text-2xs font-t3-medium text-foreground">
+                  {t(PHONE_CONTROL_CAPABILITY_COPY_KEYS[cap])}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {issues.length > 0 ? (
+        <View className="gap-1">
+          <Text
+            className={cn(
+              "text-xs font-t3-medium",
+              highlightIssuesAsDanger ? "text-danger-foreground" : "text-foreground-muted",
+            )}
+          >
+            {t("Issues")}
+          </Text>
+          {issues.map((issue) => (
+            <Text
+              key={issue}
+              className={cn(
+                "text-xs leading-relaxed",
+                highlightIssuesAsDanger ? "text-danger-foreground" : "text-foreground-muted",
+              )}
+            >
+              • {issue}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
+      {guidance.length > 0 ? (
+        <View className="gap-1">
+          <Text className="text-xs font-t3-medium text-foreground-muted">{t("Guidance")}</Text>
+          {guidance.map((step, idx) => (
+            <Text key={step} className="text-xs leading-relaxed text-foreground">
+              {idx + 1}. {step}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -846,10 +1415,48 @@ export function PhoneLocalSafetyCard(props: {
   const { t, settings } = props;
   const effectiveDeviceLabel = props.labelDraft ?? settings.deviceLabel;
   const history = usePhoneControlActionHistory();
+  const taskGrant = usePhoneControlTaskGrant();
   const [historyExpanded, setHistoryExpanded] = useState(false);
+
+  const taskGrantText =
+    taskGrant && taskGrant.active
+      ? taskGrant.remainingMs < 60_000
+        ? t("Task grant active · <1 min left · Sensitive & privacy actions still ask")
+        : t("Task grant active · {minutes} min left · Sensitive & privacy actions still ask", {
+            minutes: Math.max(1, Math.ceil(taskGrant.remainingMs / 60_000)),
+          })
+      : null;
 
   return (
     <SettingsSection title={t("Safety Guard & Device Settings")}>
+      {taskGrantText ? (
+        <View className="gap-2.5 border-b border-border-subtle bg-primary/10 px-4 py-3">
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="min-w-0 flex-1 flex-row items-start gap-2">
+              <View className="pt-0.5">
+                <SymbolView
+                  name="timer"
+                  size={15}
+                  tintColorClassName="accent-primary"
+                  type="monochrome"
+                />
+              </View>
+              <Text className="min-w-0 flex-1 text-xs leading-relaxed font-t3-medium text-foreground">
+                {taskGrantText}
+              </Text>
+            </View>
+            <Button
+              label={t("Revoke Now")}
+              tone="secondary"
+              size="compact"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                revokePhoneControlTaskSession();
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
       <View className="gap-2.5 px-4 py-3.5">
         <Text className="text-sm font-t3-medium text-foreground">{t("Confirmation Policy")}</Text>
         <View className="flex-row gap-1.5 rounded-2xl bg-subtle p-1">

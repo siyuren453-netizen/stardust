@@ -524,7 +524,11 @@ it.live(
       expect(result.requestId).toBe(command.requestId);
 
       const timedOutFiber = yield* broker
-        .invoke({ payload: { action: "tap", x: 10, y: 20 }, timeoutMs: 80 })
+        .invoke({
+          payload: { action: "tap", x: 10, y: 20 },
+          taskId: "thread-isolated-99",
+          timeoutMs: 80,
+        })
         .pipe(Effect.forkChild);
 
       const tapCmdFrame = decoder.decode((yield* Effect.promise(() => reader.read())).value);
@@ -535,6 +539,7 @@ it.live(
           .find((line) => line.startsWith("data: "))!
           .slice("data: ".length),
       ) as PhoneControlCommandRequest;
+      expect(tapCmd.taskId).toBe("thread-isolated-99");
 
       const cancelFrame = decoder.decode((yield* Effect.promise(() => reader.read())).value);
       expect(cancelFrame).toContain("event: cancel\n");

@@ -25,17 +25,27 @@ import {
   getPhoneControlActionHistory,
 } from "./phoneControlExecutor";
 import {
+  PHONE_CONTROL_TASK_GRANT_MS,
   __resetPhoneControlGuardForTests,
   classifyPhoneControlRisk,
+  describePhoneControlAction,
+  evaluatePhoneControlPolicy,
   getPendingPhoneControlApprovals,
+  getPhoneControlTaskGrant,
+  grantPhoneControlTaskSession,
   inspectUiTreeForAction,
+  isTaskGrantActiveFor,
   needsUserApproval,
   requestPhoneControlApproval,
   resolvePhoneControlApproval,
+  revokePhoneControlTaskSession,
+  subscribePhoneControlTaskGrant,
 } from "./phoneControlGuard";
 import {
+  DEFAULT_IOS_TUNNEL_ADDRESS,
   __resetPhoneControlSettingsForTests,
   clearPhoneControlEmergencyStop,
+  getPhoneControlSettings,
   triggerPhoneControlEmergencyStop,
   updatePhoneControlSettings,
 } from "./phoneControlSettings";
@@ -620,5 +630,345 @@ describe("phoneControlCallbacks deep link handling", () => {
       status: "error",
       errorMessage: "Permission denied",
     });
+  });
+});
+
+describe("30-minute task grant, native system tools, and iosTunnelAddress", () => {
+  it("persists and sanitizes iosTunnelAddress with 10.7.0.1 default and forwards it to native calls", async () => {
+    expect(getPhoneControlSettings().iosTunnelAddress).toBe(DEFAULT_IOS_TUNNEL_ADDRESS);
+    expect(DEFAULT_IOS_TUNNEL_ADDRESS).toBe("10.7.0.1");
+
+    updatePhoneControlSettings({ iosTunnelAddress: "  10.7.0.9  " });
+    expect(getPhoneControlSettings().iosTunnelAddress).toBe("10.7.0.9");
+
+    nativeMocks.getDiagnostics.mockResolvedValueOnce({
+      platform: "ios",
+      ready: true,
+      controlMode: "ios_coredevice",
+      capabilities: ["ui_tree", "reminders"],
+      guardMode: "sensitive",
+      emergencyStopped: false,
+      issues: [],
+      guidance: [],
+    });
+    const diagRes = await executePhoneControlCommand({
+      payload: { action: "diagnostics" },
+      callerLabel: "手机本机智能体",
+    });
+    expect(diagRes.ok).toBe(true);
+    expect(nativeMocks.getDiagnostics).toHaveBeenCalledWith(
+      expect.objectContaining({ iosTunnelAddress: "10.7.0.9" }),
+    );
+
+    nativeMocks.executeAction.mockResolvedValueOnce({ ok: true, data: { nodes: [] } });
+    await executePhoneControlCommand({
+      payload: { action: "ui_tree" },
+      callerLabel: "手机本机智能体",
+    });
+    expect(nativeMocks.executeAction).toHaveBeenCalledWith(
+      { action: "ui_tree" },
+      expect.objectContaining({ iosTunnelAddress: "10.7.0.9" }),
+    );
+
+    updatePhoneControlSettings({ iosTunnelAddress: "   " });
+    expect(getPhoneControlSettings().iosTunnelAddress).toBe(DEFAULT_IOS_TUNNEL_ADDRESS);
+  });
+
+  it("classifies and describes all 9 new native tool actions with clear Chinese summaries", () => {
+    expect(classifyPhoneControlRisk({ action: "ocr_image", filePath: "/tmp/a.png" })).toBe("read");
+    expect(
+      classifyPhoneControlRisk({
+        action: "open_navigation",
+        destination: "北京南站",
+        mode: "transit",
+      }),
+    ).toBe("interactive");
+    expect(classifyPhoneControlRisk({ action: "reminders_list" })).toBe("sensitive");
+    expect(classifyPhoneControlRisk({ action: "reminders_create", title: "买牛奶" })).toBe(
+      "sensitive",
+    );
+    expect(classifyPhoneControlRisk({ action: "reminders_complete", title: "买牛奶" })).toBe(
+      "sensitive",
+    );
+    expect(classifyPhoneControlRisk({ action: "calendar_list" })).toBe("sensitive");
+    expect(
+      classifyPhoneControlRisk({
+        action: "calendar_create",
+        title: "组会",
+        startIso: "2026-12-09T10:00:00Z",
+      }),
+    ).toBe("sensitive");
+    expect(classifyPhoneControlRisk({ action: "contacts_search", query: "妈妈" })).toBe(
+      "sensitive",
+    );
+    expect(
+      classifyPhoneControlRisk({
+        action: "sms_draft",
+        recipients: ["13800138000"],
+        body: "我快到了",
+      }),
+    ).toBe("sensitive");
+
+    expect(
+      describePhoneControlAction({ action: "reminders_create", title: "买牛奶" }).summary,
+    ).toBe("新建提醒事项");
+    expect(describePhoneControlAction({ action: "contacts_search", query: "妈妈" })).toEqual({
+      summary: "查询联系人",
+      detail: "关键词：妈妈",
+    });
+    expect(
+      describePhoneControlAction({
+        action: "sms_draft",
+        recipients: ["妈妈"],
+        body: "晚上回家吃饭",
+      }),
+    ).toEqual({
+      summary: "生成短信草稿",
+      detail: "收件人：妈妈 · 内容：晚上回家吃饭",
+    });
+    expect(
+      describePhoneControlAction({
+        action: "open_navigation",
+        destination: "天安门",
+        mode: "driving",
+      }),
+    ).toEqual({
+      summary: "发起地图导航",
+      detail: "天安门 · 驾车",
+    });
+    expect(describePhoneControlAction({ action: "ocr_image" }).summary).toBe("识别图片文字");
+  });
+
+  it("auto-allows ordinary screen/app actions for 30 minutes after task grant, while still prompting on sensitive and privacy tools", async () => {
+    vi.useFakeTimers();
+    const t0 = 1_750_000_000_000;
+    vi.setSystemTime(t0);
+    updatePhoneControlSettings({ guardMode: "always", remoteControlEnabled: true });
+    nativeMocks.executeAction.mockResolvedValue({ ok: true, data: { ok: true } });
+
+    const firstTap = executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-alpha",
+      payload: { action: "tap", x: 120, y: 300, label: "下一页" },
+      callerLabel: "手机本机智能体",
+    });
+    await Promise.resolve();
+    const pending = getPendingPhoneControlApprovals();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.allowTaskGrant).toBe(true);
+    expect(pending[0]?.taskId).toBe("thread-alpha");
+
+    resolvePhoneControlApproval(pending[0]!.id, "approved", { grantTask30m: true });
+    expect((await firstTap).ok).toBe(true);
+
+    const activeGrant = getPhoneControlTaskGrant();
+    expect(activeGrant).not.toBeNull();
+    expect(activeGrant?.active).toBe(true);
+    expect(activeGrant?.source).toBe("local");
+    expect(activeGrant?.taskId).toBe("thread-alpha");
+    expect(activeGrant?.remainingMs).toBe(PHONE_CONTROL_TASK_GRANT_MS);
+    expect(
+      isTaskGrantActiveFor("local", "interactive", undefined, undefined, undefined, "thread-alpha"),
+    ).toBe(true);
+    // Another task on the same source MUST NOT reuse thread-alpha's grant.
+    expect(
+      isTaskGrantActiveFor("local", "interactive", undefined, undefined, undefined, "thread-beta"),
+    ).toBe(false);
+    expect(isTaskGrantActiveFor("local", "interactive")).toBe(false);
+    expect(
+      isTaskGrantActiveFor(
+        "remote",
+        "interactive",
+        undefined,
+        undefined,
+        undefined,
+        "thread-alpha",
+      ),
+    ).toBe(false);
+
+    // A different task (thread-beta) must still prompt even during thread-alpha's active 30m grant.
+    const otherTaskTap = executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-beta",
+      payload: { action: "tap", x: 150, y: 250, label: "另一会话操作" },
+      callerLabel: "手机本机智能体",
+    });
+    await Promise.resolve();
+    const otherTaskPending = getPendingPhoneControlApprovals();
+    expect(otherTaskPending).toHaveLength(1);
+    expect(otherTaskPending[0]?.taskId).toBe("thread-beta");
+    resolvePhoneControlApproval(otherTaskPending[0]!.id, "denied");
+    expect((await otherTaskTap).errorCode).toBe("USER_DENIED");
+
+    // Ordinary tap, open_app (non-sensitive), and open_navigation in the SAME task auto-pass without prompting.
+    const autoTap = await executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-alpha",
+      payload: { action: "tap", x: 200, y: 400, label: "刷新" },
+      callerLabel: "手机本机智能体",
+    });
+    expect(autoTap.ok).toBe(true);
+    expect(autoTap.approvalStatus).toBe("approved");
+
+    const autoOpenApp = await executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-alpha",
+      payload: { action: "open_app", target: "com.android.chrome" },
+      callerLabel: "手机本机智能体",
+    });
+    expect(autoOpenApp.ok).toBe(true);
+    expect(autoOpenApp.approvalStatus).toBe("approved");
+
+    const autoNav = await executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-alpha",
+      payload: { action: "open_navigation", destination: "国贸" },
+      callerLabel: "手机本机智能体",
+    });
+    expect(autoNav.ok).toBe(true);
+    expect(autoNav.approvalStatus).toBe("approved");
+    expect(getPendingPhoneControlApprovals()).toHaveLength(0);
+
+    // Personal privacy tools and high-risk actions MUST still require confirmation with allowTaskGrant=false.
+    const mustPromptPayloads = [
+      { action: "contacts_search", query: "妈妈" } as const,
+      { action: "sms_draft", recipients: ["13800138000"], body: "秘密短信内容" } as const,
+      { action: "reminders_create", title: "续费房租" } as const,
+      { action: "reminders_complete", title: "续费房租" } as const,
+      { action: "calendar_create", title: "面试", startIso: "2026-12-10T09:00:00Z" } as const,
+      { action: "tap", x: 500, y: 900, label: "确认支付 ¥99" } as const,
+      { action: "open_app", target: "com.android.settings" } as const,
+    ];
+
+    for (const payload of mustPromptPayloads) {
+      const policy = evaluatePhoneControlPolicy({
+        source: "local",
+        taskId: "thread-alpha",
+        payload,
+        guardMode: "always",
+      });
+      expect(policy.requiresApproval).toBe(true);
+      expect(policy.allowTaskGrant).toBe(false);
+      expect(policy.bypassedByTaskGrant).toBe(false);
+
+      const cmdPromise = executePhoneControlCommand({
+        source: "local",
+        taskId: "thread-alpha",
+        payload,
+        callerLabel: "手机本机智能体",
+      });
+      await Promise.resolve();
+      const queued = getPendingPhoneControlApprovals();
+      expect(queued).toHaveLength(1);
+      expect(queued[0]?.allowTaskGrant).toBe(false);
+      resolvePhoneControlApproval(queued[0]!.id, "denied");
+      const res = await cmdPromise;
+      expect(res.ok).toBe(false);
+      expect(res.errorCode).toBe("USER_DENIED");
+    }
+
+    // After 30 minutes elapse, the task grant expires and ordinary taps prompt again.
+    await vi.advanceTimersByTimeAsync(PHONE_CONTROL_TASK_GRANT_MS + 1);
+    expect(getPhoneControlTaskGrant()).toBeNull();
+
+    const afterExpiry = executePhoneControlCommand({
+      source: "local",
+      taskId: "thread-alpha",
+      payload: { action: "tap", x: 100, y: 120, label: "继续" },
+      callerLabel: "手机本机智能体",
+    });
+    await Promise.resolve();
+    const expiredPending = getPendingPhoneControlApprovals();
+    expect(expiredPending).toHaveLength(1);
+    resolvePhoneControlApproval(expiredPending[0]!.id, "denied");
+    expect((await afterExpiry).errorCode).toBe("USER_DENIED");
+  });
+
+  it("never activates 30-minute task grant from a privacy action and revokes immediately on emergency stop or manual revoke", async () => {
+    const listener = vi.fn();
+    const unsub = subscribePhoneControlTaskGrant(listener);
+
+    const privacyReq = requestPhoneControlApproval({
+      source: "local",
+      callerLabel: "手机本机智能体",
+      payload: { action: "contacts_search", query: "爸爸" },
+      risk: "sensitive",
+    });
+    const pending = getPendingPhoneControlApprovals()[0]!;
+    expect(pending.allowTaskGrant).toBe(false);
+    resolvePhoneControlApproval(pending.id, "approved", { grantTask30m: true });
+    await expect(privacyReq).resolves.toBe("approved");
+    expect(getPhoneControlTaskGrant()).toBeNull();
+
+    grantPhoneControlTaskSession(PHONE_CONTROL_TASK_GRANT_MS, "local", "task-1");
+    expect(getPhoneControlTaskGrant()?.active).toBe(true);
+    expect(getPhoneControlTaskGrant()?.taskId).toBe("task-1");
+    expect(listener).toHaveBeenCalled();
+
+    triggerPhoneControlEmergencyStop();
+    expect(getPhoneControlTaskGrant()).toBeNull();
+
+    clearPhoneControlEmergencyStop();
+    grantPhoneControlTaskSession(PHONE_CONTROL_TASK_GRANT_MS, "all", "task-2");
+    expect(getPhoneControlTaskGrant()?.source).toBe("all");
+    expect(getPhoneControlTaskGrant()?.taskId).toBe("task-2");
+    revokePhoneControlTaskSession();
+    expect(getPhoneControlTaskGrant()).toBeNull();
+    unsub();
+  });
+
+  it("records privacy-safe history summaries for SMS drafts, contact lookups, and OCR without leaking content", async () => {
+    updatePhoneControlSettings({ guardMode: "trusted" });
+    nativeMocks.executeAction.mockResolvedValue({ ok: true, data: { ok: true } });
+
+    await executePhoneControlCommand({
+      payload: { action: "contacts_search", query: "张伟 13800138000" },
+      callerLabel: "手机本机智能体",
+    });
+    await executePhoneControlCommand({
+      payload: {
+        action: "sms_draft",
+        recipients: ["13800138000", "13900139000"],
+        body: "秘密银行卡密码 889900",
+      },
+      callerLabel: "手机本机智能体",
+    });
+    await executePhoneControlCommand({
+      payload: { action: "ocr_image", base64: "RAW_PRIVATE_PHOTO_BASE64" },
+      callerLabel: "手机本机智能体",
+    });
+    await executePhoneControlCommand({
+      payload: { action: "open_navigation", destination: "清华大学" },
+      callerLabel: "手机本机智能体",
+    });
+
+    const history = getPhoneControlActionHistory();
+    const serialized = JSON.stringify(history);
+    expect(serialized).not.toContain("张伟");
+    expect(serialized).not.toContain("13800138000");
+    expect(serialized).not.toContain("13900139000");
+    expect(serialized).not.toContain("秘密银行卡密码");
+    expect(serialized).not.toContain("889900");
+    expect(serialized).not.toContain("RAW_PRIVATE_PHOTO_BASE64");
+    expect(history[0]?.target).toBe("清华大学");
+    expect(history[2]?.target).toBe("2 位收件人");
+  });
+
+  it("blocks open_app targeting Settings or 设置 from bypassing approval during a 30-minute task grant", () => {
+    updatePhoneControlSettings({ guardMode: "sensitive" });
+    grantPhoneControlTaskSession(PHONE_CONTROL_TASK_GRANT_MS, "local", "thread-settings-check");
+
+    for (const target of ["设置", "Settings", "系统设置", "Apple Settings"]) {
+      const payload = { action: "open_app" as const, target };
+      const policy = evaluatePhoneControlPolicy({
+        source: "local",
+        taskId: "thread-settings-check",
+        payload,
+        guardMode: "sensitive",
+      });
+      expect(policy.requiresApproval).toBe(true);
+      expect(policy.allowTaskGrant).toBe(false);
+      expect(policy.bypassedByTaskGrant).toBe(false);
+    }
   });
 });

@@ -10,9 +10,15 @@ import {
   type LocalChatMessage,
   type LocalChatToolCall,
 } from "./phoneLocalProtocolMessages";
+import {
+  DEFAULT_ANTHROPIC_MAX_TOKENS,
+  buildReasoningPayloadFields,
+  normalizeReasoningEffort,
+  type ReasoningParamTier,
+} from "./phoneLocalReasoningParams";
 import type { PhoneLocalToolDefinition } from "./phoneLocalTools";
 
-export type { LocalChatAttachmentPart, LocalChatMessage, LocalChatToolCall };
+export type { LocalChatAttachmentPart, LocalChatMessage, LocalChatToolCall, ReasoningParamTier };
 
 export interface LocalProviderEndpointConfig {
   readonly protocol: PhoneLocalProviderProtocol;
@@ -31,6 +37,8 @@ export interface StreamCompletionResult {
   readonly sawReasoningContent?: boolean | undefined;
   readonly toolCalls: ReadonlyArray<LocalChatToolCall>;
   readonly rawGeminiParts?: ReadonlyArray<Record<string, unknown>> | undefined;
+  readonly rawAnthropicThinkingBlocks?: ReadonlyArray<Record<string, unknown>> | undefined;
+  readonly resolvedReasoningTier?: ReasoningParamTier | undefined;
 }
 
 export interface RunAgentTurnCallbacks extends StreamCompletionCallbacks {
@@ -52,9 +60,16 @@ export const MAX_AGENT_TOOL_ROUNDS = 12;
 
 const DEFAULT_SYSTEM_PROMPT = [
   "你是运行在用户手机本地的微光智能体（Glimmer On-Device Agent）。",
-  "你可以直接使用本机沙盒文件工具、网页抓取工具以及手机操控工具来帮助用户完成任务。",
-  "在操控手机前，优先通过 phone_diagnostics 或 phone_ui_tree 了解当前状态；执行关键或涉及隐私的操作时在 reason 字段写清目的。",
+  "你拥有本机沙盒文件、网页读取，以及手机原生能力（读屏与点按、提醒事项、日历、联系人、短信草稿、地图导航、识图读字、打开应用）。",
+  "处理提醒事项、日历、联系人、短信草稿和地图导航时，优先使用原生系统工具；操控屏幕前优先通过 phone_diagnostics 或 phone_ui_tree 了解当前状态；涉及敏感或隐私操作时在 reason 字段写清原因。",
 ].join("\n");
+
+function formatFunctionTools(tools: ReadonlyArray<PhoneLocalToolDefinition>) {
+  return tools.map((tool) => ({
+    type: "function",
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+  }));
+}
 
 async function resolveFetchImpl(
   fetchImpl?: typeof globalThis.fetch,
@@ -201,12 +216,108 @@ async function readErrorBody(response: Response): Promise<string> {
   }
 }
 
+function buildProviderChatPayload(input: {
+  readonly config: LocalProviderEndpointConfig;
+  readonly model: string;
+  readonly messages: ReadonlyArray<LocalChatMessage>;
+  readonly tools: ReadonlyArray<PhoneLocalToolDefinition>;
+  readonly systemPrompt: string;
+  readonly normalizedEffort: string | undefined;
+  readonly tier: ReasoningParamTier;
+}): {
+  readonly body: Record<string, unknown>;
+  readonly hasReasoningParam: boolean;
+  readonly nextFallbackTier: ReasoningParamTier | null;
+} {
+  const { config, model, messages, tools, systemPrompt, normalizedEffort, tier } = input;
+  const reasoningFields = buildReasoningPayloadFields({
+    protocol: config.protocol,
+    baseUrl: config.baseUrl,
+    model,
+    normalizedEffort,
+    tier,
+  });
+  switch (config.protocol) {
+    case "openai-compatible":
+      return {
+        hasReasoningParam: reasoningFields.hasReasoningParam,
+        nextFallbackTier: reasoningFields.nextFallbackTier,
+        body: {
+          model,
+          stream: true,
+          messages: buildOpenAiMessages(systemPrompt, messages),
+          ...reasoningFields.extraBody,
+          ...(tools.length > 0 ? { tools: formatFunctionTools(tools) } : {}),
+        },
+      };
+    case "anthropic-compatible":
+      return {
+        hasReasoningParam: reasoningFields.hasReasoningParam,
+        nextFallbackTier: reasoningFields.nextFallbackTier,
+        body: {
+          model,
+          max_tokens: reasoningFields.anthropicMaxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS,
+          stream: true,
+          system: systemPrompt,
+          messages: buildAnthropicMessages(messages),
+          ...reasoningFields.extraBody,
+          ...(tools.length > 0
+            ? {
+                tools: tools.map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  input_schema: tool.inputSchema,
+                })),
+              }
+            : {}),
+        },
+      };
+    case "gemini":
+      return {
+        hasReasoningParam: reasoningFields.hasReasoningParam,
+        nextFallbackTier: reasoningFields.nextFallbackTier,
+        body: {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: buildGeminiContents(messages),
+          ...reasoningFields.extraBody,
+          ...(tools.length > 0
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: tools.map((tool) => ({
+                      name: tool.name,
+                      description: tool.description,
+                      parameters: tool.inputSchema,
+                    })),
+                  },
+                ],
+              }
+            : {}),
+        },
+      };
+    case "ollama":
+      return {
+        hasReasoningParam: reasoningFields.hasReasoningParam,
+        nextFallbackTier: reasoningFields.nextFallbackTier,
+        body: {
+          model,
+          stream: true,
+          messages: buildOllamaMessages(systemPrompt, messages),
+          ...reasoningFields.extraBody,
+          ...(tools.length > 0 ? { tools: formatFunctionTools(tools) } : {}),
+        },
+      };
+  }
+}
+
 export async function streamLocalProviderCompletion(input: {
   readonly config: LocalProviderEndpointConfig;
   readonly model: string;
   readonly messages: ReadonlyArray<LocalChatMessage>;
   readonly tools?: ReadonlyArray<PhoneLocalToolDefinition> | undefined;
   readonly systemPrompt?: string | undefined;
+  readonly reasoningEffort?: string | undefined;
+  readonly initialReasoningTier?: ReasoningParamTier | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof globalThis.fetch | undefined;
   readonly callbacks?: StreamCompletionCallbacks | undefined;
@@ -216,109 +327,71 @@ export async function streamLocalProviderCompletion(input: {
   const tools = input.tools ?? [];
   const apiKey = input.config.apiKey?.trim() || "";
   const url = buildProviderEndpointUrl(input.config, "chat", input.model);
+  const normalizedEffort = normalizeReasoningEffort(input.reasoningEffort);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  let body: Record<string, unknown>;
-
   switch (input.config.protocol) {
-    case "openai-compatible": {
+    case "openai-compatible":
       headers.Accept = "text/event-stream";
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      body = {
-        model: input.model,
-        stream: true,
-        messages: buildOpenAiMessages(systemPrompt, input.messages),
-        ...(tools.length > 0
-          ? {
-              tools: tools.map((tool) => ({
-                type: "function",
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.inputSchema,
-                },
-              })),
-            }
-          : {}),
-      };
       break;
-    }
-    case "anthropic-compatible": {
+    case "anthropic-compatible":
       headers.Accept = "text/event-stream";
       headers["anthropic-version"] = "2023-06-01";
       if (apiKey) headers["x-api-key"] = apiKey;
-      body = {
-        model: input.model,
-        max_tokens: 4096,
-        stream: true,
-        system: systemPrompt,
-        messages: buildAnthropicMessages(input.messages),
-        ...(tools.length > 0
-          ? {
-              tools: tools.map((tool) => ({
-                name: tool.name,
-                description: tool.description,
-                input_schema: tool.inputSchema,
-              })),
-            }
-          : {}),
-      };
       break;
-    }
-    case "gemini": {
+    case "gemini":
       headers.Accept = "text/event-stream";
       if (apiKey) headers["x-goog-api-key"] = apiKey;
-      body = {
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: buildGeminiContents(input.messages),
-        ...(tools.length > 0
-          ? {
-              tools: [
-                {
-                  functionDeclarations: tools.map((tool) => ({
-                    name: tool.name,
-                    description: tool.description,
-                    parameters: tool.inputSchema,
-                  })),
-                },
-              ],
-            }
-          : {}),
-      };
       break;
-    }
-    case "ollama": {
+    case "ollama":
       headers.Accept = "application/x-ndjson, application/json";
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      body = {
-        model: input.model,
-        stream: true,
-        messages: buildOllamaMessages(systemPrompt, input.messages),
-        ...(tools.length > 0
-          ? {
-              tools: tools.map((tool) => ({
-                type: "function",
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.inputSchema,
-                },
-              })),
-            }
-          : {}),
-      };
       break;
-    }
   }
 
-  const response = await send(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    ...(input.signal ? { signal: input.signal } : {}),
+  const postBody = (body: Record<string, unknown>) =>
+    send(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+
+  let currentTier: ReasoningParamTier = input.initialReasoningTier ?? 0;
+  let currentPayload = buildProviderChatPayload({
+    config: input.config,
+    model: input.model,
+    messages: input.messages,
+    tools,
+    systemPrompt,
+    normalizedEffort,
+    tier: currentTier,
   });
+
+  let response = await postBody(currentPayload.body);
+  while (
+    !response.ok &&
+    currentPayload.hasReasoningParam &&
+    currentPayload.nextFallbackTier !== null &&
+    (response.status === 400 || response.status === 422) &&
+    !input.signal?.aborted
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    currentTier = currentPayload.nextFallbackTier;
+    currentPayload = buildProviderChatPayload({
+      config: input.config,
+      model: input.model,
+      messages: input.messages,
+      tools,
+      systemPrompt,
+      normalizedEffort,
+      tier: currentTier,
+    });
+    response = await postBody(currentPayload.body);
+  }
   if (!response.ok) {
     throw new Error(await readErrorBody(response));
   }
@@ -328,6 +401,7 @@ export async function streamLocalProviderCompletion(input: {
   let sawReasoningContent = false;
   const completedToolCalls: LocalChatToolCall[] = [];
   const rawGeminiParts: Array<Record<string, unknown>> = [];
+  const rawAnthropicThinkingBlocks: Array<Record<string, unknown>> = [];
   let syntheticToolCallCounter = 0;
 
   const emitText = (delta: string) => {
@@ -408,6 +482,11 @@ export async function streamLocalProviderCompletion(input: {
     }
   } else if (input.config.protocol === "anthropic-compatible") {
     const toolBlocks = new Map<number, { id: string; name: string; argumentsJson: string }>();
+    const thinkingBlocks = new Map<
+      number,
+      | { readonly type: "thinking"; thinking: string; signature: string }
+      | { readonly type: "redacted_thinking"; readonly data: string }
+    >();
     await readLineStream(response, input.signal, (rawLine) => {
       const line = rawLine.trim();
       if (!line.startsWith("data:")) return;
@@ -422,11 +501,14 @@ export async function streamLocalProviderCompletion(input: {
           readonly name?: string;
           readonly text?: string;
           readonly thinking?: string;
+          readonly signature?: string;
+          readonly data?: string;
         };
         readonly delta?: {
           readonly type?: string;
           readonly text?: string;
           readonly thinking?: string;
+          readonly signature?: string;
           readonly partial_json?: string;
         };
         readonly error?: { readonly message?: string };
@@ -441,7 +523,8 @@ export async function streamLocalProviderCompletion(input: {
       }
       if (event.type === "content_block_start" && event.content_block) {
         const block = event.content_block;
-        const index = typeof event.index === "number" ? event.index : toolBlocks.size;
+        const index =
+          typeof event.index === "number" ? event.index : toolBlocks.size + thinkingBlocks.size;
         if (block.type === "tool_use" && block.name) {
           toolBlocks.set(index, {
             id: block.id || `toolu_${++syntheticToolCallCounter}`,
@@ -450,8 +533,15 @@ export async function streamLocalProviderCompletion(input: {
           });
         } else if (block.type === "text" && block.text) {
           emitText(block.text);
-        } else if (block.type === "thinking" && block.thinking) {
-          emitReasoning(block.thinking);
+        } else if (block.type === "thinking") {
+          thinkingBlocks.set(index, {
+            type: "thinking",
+            thinking: typeof block.thinking === "string" ? block.thinking : "",
+            signature: typeof block.signature === "string" ? block.signature : "",
+          });
+          if (block.thinking) emitReasoning(block.thinking);
+        } else if (block.type === "redacted_thinking" && typeof block.data === "string") {
+          thinkingBlocks.set(index, { type: "redacted_thinking", data: block.data });
         }
       } else if (event.type === "content_block_delta" && event.delta) {
         const delta = event.delta;
@@ -459,6 +549,17 @@ export async function streamLocalProviderCompletion(input: {
           emitText(delta.text);
         } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
           emitReasoning(delta.thinking);
+          if (typeof event.index === "number") {
+            const tb = thinkingBlocks.get(event.index);
+            if (tb && tb.type === "thinking") tb.thinking += delta.thinking;
+          }
+        } else if (
+          delta.type === "signature_delta" &&
+          typeof delta.signature === "string" &&
+          typeof event.index === "number"
+        ) {
+          const tb = thinkingBlocks.get(event.index);
+          if (tb && tb.type === "thinking") tb.signature += delta.signature;
         } else if (
           delta.type === "input_json_delta" &&
           typeof delta.partial_json === "string" &&
@@ -471,6 +572,17 @@ export async function streamLocalProviderCompletion(input: {
         }
       }
     });
+    for (const [, tb] of [...thinkingBlocks.entries()].sort((a, b) => a[0] - b[0])) {
+      if (tb.type === "redacted_thinking") {
+        rawAnthropicThinkingBlocks.push({ type: "redacted_thinking", data: tb.data });
+      } else if (tb.signature.length > 0 || tb.thinking.length > 0) {
+        rawAnthropicThinkingBlocks.push({
+          type: "thinking",
+          thinking: tb.thinking,
+          ...(tb.signature.length > 0 ? { signature: tb.signature } : {}),
+        });
+      }
+    }
     for (const [, block] of [...toolBlocks.entries()].sort((a, b) => a[0] - b[0])) {
       const parsedArgs = parseToolCallArguments(block.argumentsJson);
       completedToolCalls.push({
@@ -601,6 +713,8 @@ export async function streamLocalProviderCompletion(input: {
     ...(sawReasoningContent ? { sawReasoningContent: true } : {}),
     toolCalls: completedToolCalls,
     ...(rawGeminiParts.length > 0 ? { rawGeminiParts } : {}),
+    ...(rawAnthropicThinkingBlocks.length > 0 ? { rawAnthropicThinkingBlocks } : {}),
+    resolvedReasoningTier: currentTier,
   };
 }
 
@@ -615,6 +729,7 @@ export async function runPhoneLocalAgentTurn(input: {
   ) => Promise<{ readonly ok: boolean; readonly result: unknown }>;
   readonly beforeRound?: ((round: number) => Promise<void> | void) | undefined;
   readonly systemPrompt?: string | undefined;
+  readonly reasoningEffort?: string | undefined;
   readonly maxRounds?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof globalThis.fetch | undefined;
@@ -629,6 +744,7 @@ export async function runPhoneLocalAgentTurn(input: {
   let combinedReasoning = "";
   let rounds = 0;
   let reachedMaxRounds = false;
+  let currentReasoningTier: ReasoningParamTier = 0;
 
   for (let round = 0; round < maxRounds; round += 1) {
     if (input.signal?.aborted) break;
@@ -641,6 +757,8 @@ export async function runPhoneLocalAgentTurn(input: {
       messages,
       tools: input.tools,
       systemPrompt: input.systemPrompt,
+      reasoningEffort: input.reasoningEffort,
+      initialReasoningTier: currentReasoningTier,
       signal: input.signal,
       fetchImpl: input.fetchImpl,
       callbacks: {
@@ -654,6 +772,9 @@ export async function runPhoneLocalAgentTurn(input: {
         },
       },
     });
+    if (completion.resolvedReasoningTier !== undefined) {
+      currentReasoningTier = completion.resolvedReasoningTier;
+    }
 
     if (input.signal?.aborted) break;
 
@@ -672,6 +793,9 @@ export async function runPhoneLocalAgentTurn(input: {
         : {}),
       toolCalls: completion.toolCalls,
       ...(completion.rawGeminiParts ? { rawGeminiParts: completion.rawGeminiParts } : {}),
+      ...(completion.rawAnthropicThinkingBlocks
+        ? { rawAnthropicThinkingBlocks: completion.rawAnthropicThinkingBlocks }
+        : {}),
     });
 
     for (const call of completion.toolCalls) {

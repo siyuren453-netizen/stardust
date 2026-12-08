@@ -6,6 +6,7 @@ const SETTINGS_KV_KEY = "phoneControl.settings.v1";
 const DEVICE_ID_KV_KEY = "phoneControl.deviceId.v1";
 
 export const DEFAULT_IOS_WDA_URL = "http://127.0.0.1:8100";
+export const DEFAULT_IOS_TUNNEL_ADDRESS = "10.7.0.1";
 export const DEFAULT_PHONE_DEVICE_LABEL = "我的手机";
 
 export function isDefaultIosWdaUrl(rawUrl: string | null | undefined): boolean {
@@ -19,6 +20,7 @@ export interface PhoneControlSettings {
   readonly guardMode: PhoneControlGuardMode;
   readonly emergencyStopped: boolean;
   readonly iosWdaUrl: string;
+  readonly iosTunnelAddress: string;
   readonly deviceLabel: string;
 }
 
@@ -37,6 +39,7 @@ function defaultSettings(): PhoneControlSettings {
     guardMode: "sensitive",
     emergencyStopped: false,
     iosWdaUrl: DEFAULT_IOS_WDA_URL,
+    iosTunnelAddress: DEFAULT_IOS_TUNNEL_ADDRESS,
     deviceLabel: DEFAULT_PHONE_DEVICE_LABEL,
   });
 }
@@ -74,6 +77,10 @@ function mergeSettings(
       typeof patch.iosWdaUrl === "string"
         ? patch.iosWdaUrl.trim() || DEFAULT_IOS_WDA_URL
         : base.iosWdaUrl,
+    iosTunnelAddress:
+      typeof patch.iosTunnelAddress === "string"
+        ? patch.iosTunnelAddress.trim() || DEFAULT_IOS_TUNNEL_ADDRESS
+        : base.iosTunnelAddress,
     deviceLabel:
       typeof patch.deviceLabel === "string"
         ? patch.deviceLabel.trim() || DEFAULT_PHONE_DEVICE_LABEL
@@ -89,6 +96,7 @@ function settingsEqual(left: PhoneControlSettings, right: PhoneControlSettings):
     left.guardMode === right.guardMode &&
     left.emergencyStopped === right.emergencyStopped &&
     left.iosWdaUrl === right.iosWdaUrl &&
+    left.iosTunnelAddress === right.iosTunnelAddress &&
     left.deviceLabel === right.deviceLabel
   );
 }

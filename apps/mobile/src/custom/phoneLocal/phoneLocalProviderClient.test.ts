@@ -203,6 +203,312 @@ describe("streamLocalProviderCompletion", () => {
       { id: "ol_1", name: "local_list_files", arguments: { path: "" } },
     ]);
   });
+
+  it("maps reasoningEffort across OpenAI, DeepSeek, Anthropic, Gemini, and Ollama protocols", async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    const makeFetch =
+      (chunks: ReadonlyArray<string>): typeof globalThis.fetch =>
+      async (_url, init) => {
+        captured.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return sseResponse(chunks);
+      };
+
+    const openAiChunks = ['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', "data: [DONE]\n"];
+    const anthropicChunks = [
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+    ];
+    const geminiChunks = ['data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n'];
+    const ollamaChunks = ['{"message":{"content":"ok"}}\n', '{"done":true}\n'];
+
+    // OpenAI-compatible (non-DeepSeek): low/medium/high verbatim, max -> high, off -> omitted
+    for (const effort of ["low", "medium", "high", "max", "off"]) {
+      await streamLocalProviderCompletion({
+        config: {
+          protocol: "openai-compatible",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-test",
+        },
+        model: "o3-mini",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: effort,
+        fetchImpl: makeFetch(openAiChunks),
+      });
+    }
+    expect(captured[0]?.reasoning_effort).toBe("low");
+    expect(captured[1]?.reasoning_effort).toBe("medium");
+    expect(captured[2]?.reasoning_effort).toBe("high");
+    expect(captured[3]?.reasoning_effort).toBe("high");
+    expect(captured[4]?.reasoning_effort).toBe("none");
+    expect(captured[4]?.thinking).toBeUndefined();
+
+    // DeepSeek (matched by baseUrl or model): off -> disabled, low..max -> enabled
+    captured.length = 0;
+    await streamLocalProviderCompletion({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.deepseek.com/v1",
+        apiKey: "sk-ds",
+      },
+      model: "deepseek-chat",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "off",
+      fetchImpl: makeFetch(openAiChunks),
+    });
+    await streamLocalProviderCompletion({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-ds",
+      },
+      model: "deepseek-v4",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "high",
+      fetchImpl: makeFetch(openAiChunks),
+    });
+    expect(captured[0]?.thinking).toEqual({ type: "disabled" });
+    expect(captured[0]?.reasoning_effort).toBeUndefined();
+    expect(captured[1]?.thinking).toEqual({ type: "enabled" });
+    expect(captured[1]?.reasoning_effort).toBeUndefined();
+
+    // Anthropic (Tier 0 modern): off -> disabled, low/medium/high/max -> adaptive + output_config.effort
+    captured.length = 0;
+    for (const effort of ["off", "low", "medium", "high", "max"]) {
+      await streamLocalProviderCompletion({
+        config: {
+          protocol: "anthropic-compatible",
+          baseUrl: "https://api.anthropic.com",
+          apiKey: "sk-ant",
+        },
+        model: "claude-sonnet-5-5",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: effort,
+        fetchImpl: makeFetch(anthropicChunks),
+      });
+    }
+    expect(captured[0]?.thinking).toEqual({ type: "disabled" });
+    expect(captured[0]?.output_config).toBeUndefined();
+    expect(captured[0]?.max_tokens).toBe(8_192);
+    expect(captured[1]?.thinking).toEqual({ type: "adaptive" });
+    expect(captured[1]?.output_config).toEqual({ effort: "low" });
+    expect(captured[1]?.max_tokens).toBe(16_384);
+    expect(captured[2]?.thinking).toEqual({ type: "adaptive" });
+    expect(captured[2]?.output_config).toEqual({ effort: "medium" });
+    expect(captured[3]?.thinking).toEqual({ type: "adaptive" });
+    expect(captured[3]?.output_config).toEqual({ effort: "high" });
+    expect(captured[4]?.thinking).toEqual({ type: "adaptive" });
+    expect(captured[4]?.output_config).toEqual({ effort: "max" });
+
+    // Gemini (Tier 0 modern): off -> MINIMAL, low -> LOW, medium -> MEDIUM, high/max -> HIGH
+    captured.length = 0;
+    for (const effort of ["off", "low", "medium", "high", "max"]) {
+      await streamLocalProviderCompletion({
+        config: {
+          protocol: "gemini",
+          baseUrl: "https://generativelanguage.googleapis.com",
+          apiKey: "AIza-test",
+        },
+        model: "gemini-4-neon",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: effort,
+        fetchImpl: makeFetch(geminiChunks),
+      });
+    }
+    expect(captured.map((body) => body.generationConfig)).toEqual([
+      { thinkingConfig: { thinkingLevel: "MINIMAL" } },
+      { thinkingConfig: { thinkingLevel: "LOW" } },
+      { thinkingConfig: { thinkingLevel: "MEDIUM" } },
+      { thinkingConfig: { thinkingLevel: "HIGH" } },
+      { thinkingConfig: { thinkingLevel: "HIGH" } },
+    ]);
+
+    // Ollama: off -> false, high -> true
+    captured.length = 0;
+    for (const effort of ["off", "high"]) {
+      await streamLocalProviderCompletion({
+        config: { protocol: "ollama", baseUrl: "http://127.0.0.1:11434" },
+        model: "qwen3:8b",
+        messages: [{ role: "user", content: "hi" }],
+        reasoningEffort: effort,
+        fetchImpl: makeFetch(ollamaChunks),
+      });
+    }
+    expect(captured[0]?.think).toBe(false);
+    expect(captured[1]?.think).toBe(true);
+  });
+
+  it("drops reasoning params and retries once on HTTP 400/422, without retrying 401/403", async () => {
+    // 1. OpenAI 400 downgrade retry
+    const openAiBodies: Array<Record<string, unknown>> = [];
+    const openAiResult = await streamLocalProviderCompletion({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.relay.test/v1",
+        apiKey: "sk-test",
+      },
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "high",
+      fetchImpl: async (_url, init) => {
+        openAiBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (openAiBodies.length === 1) {
+          return new Response(JSON.stringify({ error: { message: "Unknown param" } }), {
+            status: 400,
+          });
+        }
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"降级成功"}}]}\n\n',
+          "data: [DONE]\n",
+        ]);
+      },
+    });
+    expect(openAiResult.text).toBe("降级成功");
+    expect(openAiBodies).toHaveLength(2);
+    expect(openAiBodies[0]?.reasoning_effort).toBe("high");
+    expect(openAiBodies[1]?.reasoning_effort).toBeUndefined();
+
+    // 1b. OpenAI off degrades through "none" -> "low" -> omitted
+    const openAiOffBodies: Array<Record<string, unknown>> = [];
+    const openAiOffResult = await streamLocalProviderCompletion({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+      },
+      model: "o3-mini",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "off",
+      fetchImpl: async (_url, init) => {
+        openAiOffBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (openAiOffBodies.length === 1) {
+          return new Response("none not supported", { status: 400 });
+        }
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"low fallback ok"}}]}\n\n',
+          "data: [DONE]\n",
+        ]);
+      },
+    });
+    expect(openAiOffResult.text).toBe("low fallback ok");
+    expect(openAiOffResult.resolvedReasoningTier).toBe(1);
+    expect(openAiOffBodies).toHaveLength(2);
+    expect(openAiOffBodies[0]?.reasoning_effort).toBe("none");
+    expect(openAiOffBodies[1]?.reasoning_effort).toBe("low");
+
+    // 2. DeepSeek 422 downgrade retry
+    const deepSeekBodies: Array<Record<string, unknown>> = [];
+    const deepSeekResult = await streamLocalProviderCompletion({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.deepseek.com/v1",
+        apiKey: "sk-ds",
+      },
+      model: "deepseek-chat",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "off",
+      fetchImpl: async (_url, init) => {
+        deepSeekBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (deepSeekBodies.length === 1) {
+          return new Response("Unprocessable thinking param", { status: 422 });
+        }
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"ds ok"}}]}\n\n',
+          "data: [DONE]\n",
+        ]);
+      },
+    });
+    expect(deepSeekResult.text).toBe("ds ok");
+    expect(deepSeekBodies).toHaveLength(2);
+    expect(deepSeekBodies[0]?.thinking).toEqual({ type: "disabled" });
+    expect(deepSeekBodies[1]?.thinking).toBeUndefined();
+
+    // 3. Anthropic 3-tier downgrade: adaptive -> legacy budget_tokens (clamped <= 32768) -> stripped
+    const anthropicBodies: Array<Record<string, unknown>> = [];
+    const anthropicResult = await streamLocalProviderCompletion({
+      config: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant",
+      },
+      model: "claude-3-5-haiku",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "max",
+      fetchImpl: async (_url, init) => {
+        anthropicBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (anthropicBodies.length <= 2) {
+          return new Response("thinking not supported", { status: 400 });
+        }
+        return sseResponse([
+          'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ant ok"}}\n\n',
+        ]);
+      },
+    });
+    expect(anthropicResult.text).toBe("ant ok");
+    expect(anthropicResult.resolvedReasoningTier).toBe(2);
+    expect(anthropicBodies).toHaveLength(3);
+    expect(anthropicBodies[0]?.thinking).toEqual({ type: "adaptive" });
+    expect(anthropicBodies[0]?.output_config).toEqual({ effort: "max" });
+    expect(anthropicBodies[0]?.max_tokens).toBe(16_384);
+    expect(anthropicBodies[1]?.thinking).toEqual({ type: "enabled", budget_tokens: 24_576 });
+    expect(anthropicBodies[1]?.output_config).toBeUndefined();
+    expect(Number(anthropicBodies[1]?.max_tokens)).toBeLessThanOrEqual(32_768);
+    expect(anthropicBodies[2]?.thinking).toBeUndefined();
+    expect(anthropicBodies[2]?.output_config).toBeUndefined();
+    expect(anthropicBodies[2]?.max_tokens).toBe(8_192);
+
+    // 4. Gemini 3-tier downgrade: thinkingLevel -> thinkingBudget -> stripped
+    const geminiBodies: Array<Record<string, unknown>> = [];
+    const geminiResult = await streamLocalProviderCompletion({
+      config: {
+        protocol: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com",
+        apiKey: "AIza-test",
+      },
+      model: "gemini-2.0-flash",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: "medium",
+      fetchImpl: async (_url, init) => {
+        geminiBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (geminiBodies.length <= 2) {
+          return new Response("thinkingConfig unsupported", { status: 400 });
+        }
+        return sseResponse([
+          'data: {"candidates":[{"content":{"parts":[{"text":"gem ok"}]}}]}\n\n',
+        ]);
+      },
+    });
+    expect(geminiResult.text).toBe("gem ok");
+    expect(geminiResult.resolvedReasoningTier).toBe(2);
+    expect(geminiBodies).toHaveLength(3);
+    expect(geminiBodies[0]?.generationConfig).toEqual({
+      thinkingConfig: { thinkingLevel: "MEDIUM" },
+    });
+    expect(geminiBodies[1]?.generationConfig).toEqual({
+      thinkingConfig: { thinkingBudget: 8_192 },
+    });
+    expect(geminiBodies[2]?.generationConfig).toBeUndefined();
+
+    // 5. Auth errors (401/403) must NOT retry
+    for (const status of [401, 403]) {
+      let calls = 0;
+      await expect(
+        streamLocalProviderCompletion({
+          config: {
+            protocol: "openai-compatible",
+            baseUrl: "https://api.openai.com/v1",
+            apiKey: "sk-bad",
+          },
+          model: "o3-mini",
+          messages: [{ role: "user", content: "hi" }],
+          reasoningEffort: "high",
+          fetchImpl: async () => {
+            calls += 1;
+            return new Response(JSON.stringify({ error: { message: "Auth failed" } }), { status });
+          },
+        }),
+      ).rejects.toThrow(/Auth failed/iu);
+      expect(calls).toBe(1);
+    }
+  });
 });
 
 describe("runPhoneLocalAgentTurn", () => {
@@ -346,6 +652,98 @@ describe("runPhoneLocalAgentTurn", () => {
       (entry) => entry.role === "assistant" && Array.isArray(entry.tool_calls),
     );
     expect(assistantToolMsg?.reasoning_content).toBe("先检查待办文件再回答");
+  });
+
+  it("preserves Anthropic thinking blocks with signature and redacted_thinking verbatim across tool-use rounds", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchImpl: typeof globalThis.fetch = async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      if (capturedBodies.length === 1) {
+        return sseResponse([
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"先查提醒事项"}}\n\n',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_part_1"}}\n\n',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"_part_2"}}\n\n',
+          'data: {"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque_redacted_blob"}}\n\n',
+          'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_rem_1","name":"phone_reminders_list"}}\n\n',
+          'data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{}"}}\n\n',
+        ]);
+      }
+      return sseResponse([
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"今天有 1 条提醒。"}}\n\n',
+      ]);
+    };
+
+    const turn = await runPhoneLocalAgentTurn({
+      config: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant-test",
+      },
+      model: "claude-sonnet-5-5",
+      reasoningEffort: "high",
+      history: [{ role: "user", content: "看看我的提醒" }],
+      tools: [],
+      executeTool: async () => ({ ok: true, result: { reminders: [{ title: "交作业" }] } }),
+      fetchImpl,
+    });
+
+    expect(turn.rounds).toBe(2);
+    expect(turn.text).toBe("今天有 1 条提醒。");
+    expect(capturedBodies).toHaveLength(2);
+    const secondMessages = capturedBodies[1]?.messages as Array<{
+      readonly role: string;
+      readonly content: ReadonlyArray<Record<string, unknown>>;
+    }>;
+    const assistantMsg = secondMessages.find((entry) => entry.role === "assistant");
+    expect(assistantMsg?.content).toEqual([
+      { type: "thinking", thinking: "先查提醒事项", signature: "sig_part_1_part_2" },
+      { type: "redacted_thinking", data: "opaque_redacted_blob" },
+      { type: "tool_use", id: "toolu_rem_1", name: "phone_reminders_list", input: {} },
+    ]);
+  });
+
+  it("remembers the working reasoning tier across multi-round tool calls without repeating 400 retries", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchImpl: typeof globalThis.fetch = async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      capturedBodies.push(parsed);
+      const thinking = parsed.thinking as { type?: string } | undefined;
+      if (thinking?.type === "adaptive") {
+        return new Response("adaptive thinking unsupported on legacy model", { status: 400 });
+      }
+      if (capturedBodies.length === 2) {
+        return sseResponse([
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"local_list_files"}}\n\n',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}\n\n',
+        ]);
+      }
+      return sseResponse([
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"已完成检查。"}}\n\n',
+      ]);
+    };
+
+    const turn = await runPhoneLocalAgentTurn({
+      config: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant-legacy",
+      },
+      model: "claude-sonnet-4-5",
+      reasoningEffort: "high",
+      history: [{ role: "user", content: "列出工作区" }],
+      tools: [],
+      executeTool: async () => ({ ok: true, result: { entries: [] } }),
+      fetchImpl,
+    });
+
+    expect(turn.rounds).toBe(2);
+    expect(turn.text).toBe("已完成检查。");
+    // Round 1 tried adaptive (400) -> budget_tokens (200); Round 2 went straight to budget_tokens (total 3 HTTP calls, not 4).
+    expect(capturedBodies).toHaveLength(3);
+    expect(capturedBodies[0]?.thinking).toEqual({ type: "adaptive" });
+    expect(capturedBodies[1]?.thinking).toEqual({ type: "enabled", budget_tokens: 16_384 });
+    expect(capturedBodies[2]?.thinking).toEqual({ type: "enabled", budget_tokens: 16_384 });
   });
 
   it("rejects malformed or truncated JSON tool call arguments instead of executing with empty objects (P1-1)", async () => {
