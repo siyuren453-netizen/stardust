@@ -292,6 +292,7 @@ import {
   ThreadSwarmPill,
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { STEPS_BUTTON_BOTTOM_GAP, resolveThreadFeedOverlayCoverage } from "./thread-feed-item-size";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ThreadSubagentsBar, useThreadSubagentsController } from "./ThreadSubagentsBar";
@@ -1038,6 +1039,14 @@ function ThreadDetailBody(
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
+  const steps = useMemo(
+    () =>
+      selectedThreadFeed.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      ),
+    [selectedThreadFeed],
+  );
+  const stepCount = steps.length;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
@@ -1167,11 +1176,6 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
-  const stepsButtonAnimatedStyle = useAnimatedStyle(() => ({
-    position: "absolute",
-    right: 16,
-    bottom: contentInsetEndAdjustment.value + 8,
-  }));
   const onComposerLayout = useCallback(
     (event: LayoutChangeEvent) => {
       // The composer already animates its measured height on each layout.
@@ -1283,7 +1287,17 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
+  const showStepsButton =
+    stepCount > 0 &&
+    !isKeyboardVisible &&
+    !showFloatingStatus &&
+    !questionInFlow &&
+    !composerSlotHidden;
+  const floatingCoverageTarget = resolveThreadFeedOverlayCoverage({
+    showFloatingStatus,
+    floatingStatusCoverage: FLOATING_WORKING_CONTROL_COVERAGE,
+    showStepsButton,
+  });
   const floatingControlCoverage = useDerivedValue(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
     [floatingCoverageTarget],
@@ -1324,6 +1338,15 @@ function ThreadDetailBody(
       ),
     [userInputCoverageApplies],
   );
+  const stepsButtonAnimatedStyle = useAnimatedStyle(() => ({
+    position: "absolute",
+    right: controlInsets.right + 16,
+    bottom:
+      controlInsets.bottom +
+      contentInsetEndAdjustment.value +
+      floatingControlLift.value +
+      STEPS_BUTTON_BOTTOM_GAP,
+  }));
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
@@ -1807,14 +1830,6 @@ function ThreadDetailBody(
     Keyboard.dismiss();
     setQuickPromptsOpen(true);
   };
-  const steps = useMemo(
-    () =>
-      selectedThreadFeed.flatMap((entry) =>
-        entry.type === "activity-group" ? entry.activities : [],
-      ),
-    [selectedThreadFeed],
-  );
-  const stepCount = steps.length;
   const handleJumpToOutlineMessage = (messageId: MessageId) => {
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
@@ -1995,8 +2010,7 @@ function ThreadDetailBody(
                   contentBottomInset={
                     questionInFlow
                       ? 0
-                      : estimatedOverlayHeight +
-                        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                      : estimatedOverlayHeight + Math.max(FEED_END_GAP, floatingCoverageTarget)
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
@@ -2014,7 +2028,7 @@ function ThreadDetailBody(
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
-          {stepCount > 0 && !isKeyboardVisible && !showFloatingStatus && !questionInFlow ? (
+          {showStepsButton ? (
             <Animated.View style={stepsButtonAnimatedStyle}>
               <Pressable
                 accessibilityRole="button"
