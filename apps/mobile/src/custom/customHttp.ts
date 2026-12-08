@@ -8,7 +8,7 @@ import {
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PHONE_LOCAL_HTTP_ORIGIN } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -852,6 +852,20 @@ export async function fetchCustomApi(input: {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly nowMs?: (() => number) | undefined;
 }): Promise<Response & { readonly diagnostics?: CustomHttpError }> {
+  const resolvedLocalUrl = buildCustomApiUrl(input.connection.httpBaseUrl, input.pathname);
+  if (
+    resolvedLocalUrl !== null &&
+    (resolvedLocalUrl === PHONE_LOCAL_HTTP_ORIGIN ||
+      resolvedLocalUrl.startsWith(`${PHONE_LOCAL_HTTP_ORIGIN}/`))
+  ) {
+    const { handlePhoneLocalHttpRequest } = await import("./phoneLocal/phoneLocalHttpBridge");
+    return handlePhoneLocalHttpRequest(resolvedLocalUrl, {
+      method: input.method,
+      ...(input.headers === undefined ? {} : { headers: input.headers }),
+      ...(input.body === undefined ? {} : { body: input.body }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+  }
   const send = input.fetchImpl ?? globalThis.fetch;
   let failedResponse: Response | undefined;
   const client = await makeMobileCustomClient(

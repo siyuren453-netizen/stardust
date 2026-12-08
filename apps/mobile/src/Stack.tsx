@@ -111,6 +111,7 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsQuotaPoolRouteScreen } from "./features/settings/SettingsQuotaPoolRouteScreen";
+import { PhoneLocalControlRouteScreen } from "./features/settings/PhoneLocalControlRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -225,6 +226,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   FileTransfer: msg("File Transfer"),
   SystemMetrics: msg("System Metrics"),
   SettingsQuotaPool: msg("Smart Quota Pool & Fallback"),
+  SettingsPhoneLocalControl: msg("On-Device & Phone Control"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),
   NewTaskBranch: msg("Branch"),
@@ -312,6 +314,11 @@ const SETTINGS_SCREENS = {
   SettingsQuotaPool: createNativeStackScreen({
     screen: SettingsQuotaPoolRouteScreen,
     linking: "settings/quota-pool",
+    options: settingsPage(),
+  }),
+  SettingsPhoneLocalControl: createNativeStackScreen({
+    screen: PhoneLocalControlRouteScreen,
+    linking: "settings/phone-local-control",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

@@ -20,6 +20,7 @@ import * as Network from "expo-network";
 import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
+import { phoneLocalPlatformRegistrationsStream } from "../custom/phoneLocal/phoneLocalPlatform";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -257,7 +258,7 @@ const layerCapabilities = Layer.effectContext(
 const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource,
   PlatformConnectionSource.PlatformConnectionSource.of({
-    registrations: Stream.empty,
+    registrations: phoneLocalPlatformRegistrationsStream(),
   }),
 );
 

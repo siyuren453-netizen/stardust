@@ -112,6 +112,12 @@ import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installMobileReleaseNotes } from "./features/updates/mobileReleaseNotes";
 import { ReleaseNotesSheetHost } from "./features/updates/ReleaseNotesSheetHost";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { PhoneControlApprovalModal } from "./custom/phoneControl/PhoneControlApprovalModal";
+import {
+  installIosAssistantPromptConsumer,
+  installPhoneControlBridge,
+} from "./custom/phoneControl/phoneControlBridge";
+import { handlePhoneControlDeepLink } from "./custom/phoneControl/phoneControlCallbacks";
 
 import "../global.css";
 
@@ -149,7 +155,12 @@ const appLinking = {
     "t3code-preview://",
   ],
   config: { initialRouteName: "Home" },
-  filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
+  filter: (url: string) => {
+    if (handlePhoneControlDeepLink(url)) {
+      return false;
+    }
+    return shouldHandleAppLink(url, hasCloudPublicConfig());
+  },
   getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
@@ -220,6 +231,8 @@ const appServiceDisposers = [
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installMobileReleaseNotes(),
+  installPhoneControlBridge(),
+  installIosAssistantPromptConsumer(linkToAppPath),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -335,6 +348,7 @@ function AppContent() {
                 />
                 <IncomingShareDestinationHost />
                 <Dialog.Host />
+                <PhoneControlApprovalModal />
                 <ThreadArrangementHost />
                 <ReleaseNotesSheetHost />
                 <ProjectChipIconRasterizer />

@@ -10,6 +10,7 @@ import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
+import { phoneLocalWebSocketLayer } from "../custom/phoneLocal/phoneLocalRpcSession";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
@@ -42,7 +43,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
       providerStatusDeltas: true,
-    }),
+    }).pipe(Layer.provide(phoneLocalWebSocketLayer)),
   ),
   Layer.provideMerge(
     Layer.mergeAll(

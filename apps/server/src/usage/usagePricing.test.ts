@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { cursorRateModel } from "@t3tools/provider-cursor/server/accountUsage";
 import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
+import { BUILTIN_FALLBACK_RATE_DOCUMENT } from "./builtinModelRates.ts";
 import {
   cacheSavingsUsd,
   createOverrideRateTable,
@@ -426,5 +427,143 @@ describe("usage pricing", () => {
     });
 
     expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
+  it("parses built-in fallback rates for mainstream 2026 models, 1h cache writes, fast tiers, and long-context tiers", () => {
+    const table = parseRateTable(BUILTIN_FALLBACK_RATE_DOCUMENT);
+
+    expect(lookupRate(table, "claude-opus-5-5")).toMatchObject({
+      inputCostPerToken: 4e-6,
+      outputCostPerToken: 2e-5,
+      cacheReadCostPerToken: 2e-7,
+      cacheCreationCostPerToken: 5e-6,
+      cacheCreation1hCostPerToken: 8e-6,
+      fast: {
+        inputCostPerToken: 8e-6,
+        outputCostPerToken: 4e-5,
+        cacheReadCostPerToken: 4e-7,
+        cacheCreationCostPerToken: 1e-5,
+        cacheCreation1hCostPerToken: 1.6e-5,
+      },
+    });
+    expect(lookupRate(table, "gpt-6.2-sol")).toMatchObject({
+      inputCostPerToken: 2e-6,
+      outputCostPerToken: 1e-5,
+      cacheReadCostPerToken: 1e-7,
+      cacheCreationCostPerToken: 2.5e-6,
+    });
+    expect(lookupRate(table, "gemini-4-neon")).toMatchObject({
+      inputCostPerToken: 3e-6,
+      outputCostPerToken: 1.5e-5,
+      cacheReadCostPerToken: 1.5e-7,
+      fast: {
+        inputCostPerToken: 5.4e-6,
+        outputCostPerToken: 2.7e-5,
+        cacheReadCostPerToken: 2.7e-7,
+      },
+    });
+    expect(lookupRate(table, "deepseek-v4-pro")).toMatchObject({
+      inputCostPerToken: 1.32e-6,
+      outputCostPerToken: 3.96e-6,
+      cacheReadCostPerToken: 4.4e-8,
+      cacheCreationCostPerToken: 0,
+    });
+    expect(lookupRate(table, "kimi-k3.1-pro")).toMatchObject({
+      inputCostPerToken: 2e-6,
+      outputCostPerToken: 1e-5,
+      cacheReadCostPerToken: 2e-7,
+      cacheCreationCostPerToken: 2e-6,
+      cacheCreation1hCostPerToken: 4e-6,
+    });
+    expect(lookupRate(table, "doubao-seed-2-1-pro-260915")).toMatchObject({
+      inputCostPerToken: 8.625e-7,
+      outputCostPerToken: 4.3125e-6,
+      cacheReadCostPerToken: 1.725e-7,
+    });
+
+    const opus1hCost = priceUsage(table, {
+      model: "claude-opus-5-5",
+      speed: "standard",
+      reportedCostUsd: null,
+      cacheCreation1hTokens: 500_000,
+      totals: {
+        uncachedInputTokens: 100_000,
+        cachedInputTokens: 200_000,
+        cacheCreationTokens: 1_000_000,
+        outputTokens: 50_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(opus1hCost.costUsd).toBeCloseTo(
+      100_000 * 4e-6 + 200_000 * 2e-7 + 500_000 * 5e-6 + 500_000 * 8e-6 + 50_000 * 2e-5,
+      12,
+    );
+
+    const opusFast1hCost = priceUsage(table, {
+      model: "claude-opus-5-5",
+      speed: "fast",
+      reportedCostUsd: null,
+      cacheCreation1hTokens: 500_000,
+      totals: {
+        uncachedInputTokens: 100_000,
+        cachedInputTokens: 200_000,
+        cacheCreationTokens: 1_000_000,
+        outputTokens: 50_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(opusFast1hCost.costUsd).toBeCloseTo(2 * opus1hCost.costUsd, 12);
+
+    const astraLongStandard = priceUsage(table, {
+      model: "gpt-6.2-astra",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 20_000,
+        cachedInputTokens: 280_000,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(astraLongStandard.costUsd).toBeCloseTo(
+      20_000 * 1.6e-5 + 280_000 * 8e-7 + 1_000 * 6e-5,
+      12,
+    );
+
+    const astraLongUltrafast = priceUsage(table, {
+      model: "gpt-6.2-astra",
+      speed: "ultrafast",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 20_000,
+        cachedInputTokens: 280_000,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(astraLongUltrafast.costUsd).toBeCloseTo(
+      20_000 * 4.8e-5 + 280_000 * 2.4e-6 + 1_000 * 1.8e-4,
+      12,
+    );
+
+    const haikuLong1h = priceUsage(table, {
+      model: "claude-haiku-5-5",
+      speed: "standard",
+      reportedCostUsd: null,
+      cacheCreation1hTokens: 10_000,
+      totals: {
+        uncachedInputTokens: 10_000,
+        cachedInputTokens: 100_000,
+        cacheCreationTokens: 10_000,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(haikuLong1h.costUsd).toBeCloseTo(
+      10_000 * 5e-7 + 100_000 * 5e-8 + 10_000 * 1e-6 + 1_000 * 2.5e-6,
+      12,
+    );
   });
 });

@@ -415,6 +415,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       title: gt("Agents"),
       rows: [
+        page("SettingsPhoneLocalControl", "iphone", gt("On-Device & Phone Control")),
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage(
           "SettingsQuotaPool",

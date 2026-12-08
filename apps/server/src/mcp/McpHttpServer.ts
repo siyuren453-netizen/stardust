@@ -38,6 +38,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as PhoneControlBroker from "../custom/phoneControlBrokerService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -47,6 +48,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as BotHomeMcpTools from "./BotHomeMcpTools.ts";
+import * as PhoneControlMcpTools from "./PhoneControlMcpTools.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1017,6 +1019,75 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
+const registerPhoneScreenshot = Effect.fn("McpHttpServer.registerPhoneScreenshot")(function* () {
+  const server = yield* McpServer.McpServer;
+  const broker = yield* PhoneControlBroker.PhoneControlBrokerService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(PhoneControlMcpTools.PhoneControlScreenshotToolkit);
+  const tool = PhoneControlMcpTools.PhoneScreenshotTool;
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: tool.name,
+      description: Tool.getDescription(tool),
+      inputSchema: advertisedJsonSchema(tool),
+      annotations: {
+        ...Context.getOption(tool.annotations, Tool.Title).pipe(
+          Option.map((title) => ({ title })),
+          Option.getOrUndefined,
+        ),
+        readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+        destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+        idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+        openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+      },
+    }),
+    annotations: tool.annotations,
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const invocation = Context.getUnsafe(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        );
+        return built.handle("phone_screenshot", payload).pipe(
+          Stream.unwrap,
+          Stream.run(Sink.last()),
+          Effect.flatMap(Effect.fromOption),
+          Effect.provideService(PhoneControlBroker.PhoneControlBrokerService, broker),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.matchCauseEffect({
+            onFailure: imageToolFailure(tool.name, "screenshot", (error) =>
+              isOrchestratorMcpFailure(error)
+                ? error.message
+                : (parameterValidationMessage(error) ?? "Phone screenshot failed."),
+            ),
+            onSuccess: ({ encodedResult }) => {
+              const extracted = PhoneControlMcpTools.extractScreenshotImage(encodedResult);
+              return Effect.succeed(
+                new McpSchema.CallToolResult({
+                  isError: false,
+                  structuredContent: extracted.metadata,
+                  content: [
+                    { type: "text", text: JSON.stringify(extracted.metadata) },
+                    ...(extracted.image === undefined
+                      ? []
+                      : [
+                          {
+                            type: "image" as const,
+                            data: extracted.image.data,
+                            mimeType: extracted.image.mimeType,
+                          },
+                        ]),
+                  ],
+                }),
+              );
+            },
+          }),
+        );
+      }),
+  });
+});
+
 /**
  * ACP runtimes and Code Mode wrappers can drop or replace structured MCP tool results on
  * completion. Recording each thread-scoped call's compact result before returning lets adapters
@@ -1362,6 +1433,21 @@ export const layerBotHomeToolkit = toolkitRegistration(
   BotHomeMcpTools.layer,
 );
 
+const layerPhoneControlStandardToolkitRegistration = toolkitRegistration(
+  PhoneControlMcpTools.PhoneControlStandardToolkit,
+  PhoneControlMcpTools.layerStandard,
+);
+
+const layerPhoneControlScreenshotRegistration = imageToolRegistration(
+  registerPhoneScreenshot(),
+  PhoneControlMcpTools.layerScreenshot,
+);
+
+export const layerPhoneControlToolkit = Layer.mergeAll(
+  layerPhoneControlStandardToolkitRegistration,
+  layerPhoneControlScreenshotRegistration,
+);
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -1472,5 +1558,11 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerBotHomeToolkit, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(
+    layerTools,
+    layerBotHomeToolkit,
+    layerPhoneControlToolkit,
+    layerToolSearch,
+    layerMilestoneEvents,
+  ),
 ).pipe(Layer.provide(ArtifactWall.layer));

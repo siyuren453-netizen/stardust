@@ -53,6 +53,7 @@ import {
   usageTimestampFilter,
   UsageAggregator,
 } from "./usageAggregation.ts";
+import { BUILTIN_FALLBACK_RATE_DOCUMENT } from "./builtinModelRates.ts";
 import {
   createOverrideRateTable,
   isUnlistedModel,
@@ -128,6 +129,15 @@ const MODEL_UNIT_PRICE_PREFIXES = [
   "meta/",
   "openrouter/",
 ] as const;
+
+const builtinFallbackRates = parseRateTable(BUILTIN_FALLBACK_RATE_DOCUMENT);
+
+function mergeFallbackRates(primary: RateTable): RateTable {
+  if (primary.size === 0) return builtinFallbackRates;
+  const merged = new Map(builtinFallbackRates);
+  for (const [key, rate] of primary) merged.set(key, rate);
+  return merged;
+}
 
 function isPublishableUnitPriceKey(key: string): boolean {
   if (!key.includes("/")) return true;
@@ -322,6 +332,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
       Effect.orElseSucceed(() => hostname),
     ));
   let rates: RateTable = new Map();
+  let effectiveRates: RateTable = builtinFallbackRates;
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
@@ -329,7 +340,8 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
 
   const pricing = (overrides?: RateTable, extraModels?: ReadonlySet<string>): UsagePricing => {
     const modelUnitPrices: Record<string, number> = {};
-    for (const [key, rate] of rates) {
+    const publishedRates = rates.size > 0 ? rates : effectiveRates;
+    for (const [key, rate] of publishedRates) {
       if (!isPublishableUnitPriceKey(key)) continue;
       const combined = rate.inputCostPerToken + rate.outputCostPerToken;
       if (Number.isFinite(combined) && combined >= 0) modelUnitPrices[key] = combined;
@@ -338,7 +350,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
       for (const model of extraModels) {
         const key = model.trim().toLowerCase();
         if (key.length === 0 || Object.hasOwn(modelUnitPrices, key)) continue;
-        const rate = lookupRate(rates, model);
+        const rate = lookupRate(effectiveRates, model);
         if (rate === null) continue;
         const combined = rate.inputCostPerToken + rate.outputCostPerToken;
         if (Number.isFinite(combined) && combined >= 0) modelUnitPrices[key] = combined;
@@ -385,6 +397,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
         const parsed = parseRateTable(saved.document);
         if (parsed.size === 0) return;
         rates = parsed;
+        effectiveRates = mergeFallbackRates(parsed);
         ratesFetchedAtMs = saved.fetchedAtMs;
         ratesStatus = "cached";
       }),
@@ -411,6 +424,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
     }
 
     rates = fetched.parsed;
+    effectiveRates = mergeFallbackRates(fetched.parsed);
     ratesFetchedAtMs = now;
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
@@ -1168,7 +1182,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
       untilDay: input.untilDay,
       resolution: input.resolution ?? "day",
       ...hourlyWindow,
-      rates,
+      rates: effectiveRates,
       priceOverrides,
       modelAliases,
       rateModel: (provider, model) => providerRateModels.get(provider)?.(model),
@@ -1488,7 +1502,7 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
     const overrides = createOverrideRateTable(settings?.usagePriceOverrides ?? {});
     return new Map(
       models.flatMap((model) => {
-        const rate = lookupRate(overrides, model) ?? lookupRate(rates, model);
+        const rate = lookupRate(overrides, model) ?? lookupRate(effectiveRates, model);
         return rate ? [[model, rate.inputCostPerToken + rate.outputCostPerToken] as const] : [];
       }),
     );

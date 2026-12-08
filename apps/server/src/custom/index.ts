@@ -27,6 +27,8 @@ import * as PeerThreadDispatchRoute from "./peerThreadDispatchRoute.ts";
 import * as PeerThreadDispatchService from "./peerThreadDispatchService.ts";
 import * as PersonalSyncRoute from "./personalSyncRoute.ts";
 import * as PersonalSyncService from "./personalSyncService.ts";
+import * as PhoneControlBrokerService from "./phoneControlBrokerService.ts";
+import * as PhoneControlRoute from "./phoneControlRoute.ts";
 import * as ProfileSubRoute from "./profileSubRoute.ts";
 import * as SessionDataRoute from "./sessionDataRoute.ts";
 import * as SystemMetricsRoute from "./systemMetricsRoute.ts";
@@ -60,6 +62,7 @@ export const customRoutes = Layer.mergeAll(
   HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
   PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
   PersonalSyncRoute.layerPersonalSyncRoute,
+  PhoneControlRoute.layerPhoneControlRoute,
   ProfileSubRoute.layerProfileSubRoute,
   SystemMetricsRoute.layerSystemMetricsRoute,
 ).pipe(Layer.provide(CustomJsonBodyLimit.layer));
@@ -71,6 +74,7 @@ export const customServicesLayer = Layer.mergeAll(
   GroupRoomsService.layer,
   HeavyLoadQueueService.layer,
   PersonalSyncService.layer,
+  PhoneControlBrokerService.PhoneControlBrokerServiceLive,
   SystemMetricsService.layer,
   BotImportService.layer.pipe(Layer.provideMerge(BotHomeService.layer)),
 ).pipe(Layer.provideMerge(BarkPushService.layer));

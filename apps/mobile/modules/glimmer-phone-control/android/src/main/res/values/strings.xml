@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glimmer_accessibility_service_description">用于微光本地与授权远程助手读取当前屏幕界面并执行点击、滑动、输入和截图操作。</string>
+</resources>

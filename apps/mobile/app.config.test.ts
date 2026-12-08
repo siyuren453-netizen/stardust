@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ExpoConfig } from "expo/config";
 import { withPlugins, type ExportedConfig, type StaticPlugin } from "expo/config-plugins";
@@ -8,6 +9,7 @@ import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import releaseConfig from "../../stardust.version.json";
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
+import withGlimmerPhoneControl from "./plugins/withGlimmerPhoneControl.cjs";
 import withoutIosPersonalTeamCapabilities from "./plugins/withoutIosPersonalTeamCapabilities.cjs";
 
 const glimmerIosIcon = `../../${BRAND_ASSET_PATHS.productionIosIconPng}`;
@@ -486,4 +488,180 @@ it("keeps all required iOS Info.plist privacy descriptions after executing permi
   ).toContain("微光");
   expect(resolved.modResults.NSLocalNetworkUsageDescription).toContain("微光");
   expect(resolved.modResults.PHPhotoLibraryPreventAutomaticLimitedAccessAlert).toBe(true);
+});
+
+it("registers Glimmer phone control plugin and ProGuard keep rules across variants", async () => {
+  const production = await loadConfig({ APP_VARIANT: "production" });
+  expect(findPluginEntry(production.plugins, "./plugins/withGlimmerPhoneControl.cjs")).toBe(
+    "./plugins/withGlimmerPhoneControl.cjs",
+  );
+  const buildProps = findPluginEntry(production.plugins, "expo-build-properties");
+  const proguardRules = Array.isArray(buildProps)
+    ? (buildProps[1] as { android?: { extraProguardRules?: string } }).android?.extraProguardRules
+    : undefined;
+  expect(proguardRules).toContain("-keep class expo.modules.glimmerphonecontrol.** { *; }");
+
+  const personalTeam = await loadConfig({
+    APP_VARIANT: "production",
+    T3CODE_IOS_PERSONAL_TEAM: "1",
+    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.siyu.glimmer",
+  });
+  expect(findPluginEntry(personalTeam.plugins, "./plugins/withGlimmerPhoneControl.cjs")).toBe(
+    "./plugins/withGlimmerPhoneControl.cjs",
+  );
+});
+
+it("merges Android launcher queries and iOS query schemes idempotently via withGlimmerPhoneControl", async () => {
+  const withMods = withGlimmerPhoneControl({
+    name: "Glimmer",
+    slug: "t3-code",
+  }) as ExpoConfig & {
+    mods?: {
+      android?: {
+        manifest?: (config: {
+          modResults: {
+            manifest: {
+              queries?: Array<{
+                intent?: Array<{
+                  action?: Array<{ $: Record<string, string> }>;
+                  category?: Array<{ $: Record<string, string> }>;
+                  data?: Array<{ $: Record<string, string> }>;
+                }>;
+              }>;
+            };
+          };
+        }) => Promise<{
+          modResults: {
+            manifest: {
+              queries?: Array<{
+                intent?: Array<{
+                  action?: Array<{ $: Record<string, string> }>;
+                  category?: Array<{ $: Record<string, string> }>;
+                  data?: Array<{ $: Record<string, string> }>;
+                }>;
+              }>;
+            };
+          };
+        }>;
+      };
+      ios?: {
+        infoPlist?: (config: { modResults: Record<string, unknown> }) => Promise<{
+          modResults: Record<string, unknown>;
+        }>;
+        xcodeproj?: (config: {
+          modRequest: {
+            projectRoot: string;
+            platformProjectRoot: string;
+            projectName: string;
+          };
+          modResults: Record<string, unknown>;
+        }) => Promise<{ modResults: Record<string, unknown> }>;
+        entitlements?: unknown;
+      };
+    };
+  };
+
+  expect(withMods.mods?.ios?.entitlements).toBeUndefined();
+
+  const manifestMod = withMods.mods?.android?.manifest;
+  expect(typeof manifestMod).toBe("function");
+  const existingManifest = {
+    manifest: {
+      queries: [
+        {
+          intent: [
+            {
+              action: [{ $: { "android:name": "android.intent.action.VIEW" } }],
+              data: [{ $: { "android:mimeType": "*/*" } }],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const once = await manifestMod!({ modResults: existingManifest });
+  const twice = await manifestMod!({ modResults: once.modResults });
+  const intents = twice.modResults.manifest.queries?.[0]?.intent ?? [];
+  expect(intents).toHaveLength(2);
+  expect(intents[0]?.action?.[0]?.$["android:name"]).toBe("android.intent.action.VIEW");
+  expect(intents[1]).toEqual({
+    action: [{ $: { "android:name": "android.intent.action.MAIN" } }],
+    category: [{ $: { "android:name": "android.intent.category.LAUNCHER" } }],
+  });
+
+  const infoPlistMod = withMods.mods?.ios?.infoPlist;
+  expect(typeof infoPlistMod).toBe("function");
+  const firstPlist = await infoPlistMod!({
+    modResults: {
+      LSApplicationQueriesSchemes: ["weixin", "customscheme"],
+    },
+  });
+  const secondPlist = await infoPlistMod!({ modResults: firstPlist.modResults });
+  const schemes = secondPlist.modResults.LSApplicationQueriesSchemes as string[];
+  expect(schemes).toEqual([
+    "weixin",
+    "customscheme",
+    "shortcuts",
+    "alipay",
+    "iosamap",
+    "imeituan",
+    "xhsdiscover",
+    "bilibili",
+    "tg",
+    "mobilenotes",
+    "calshow",
+    "photos-redirect",
+  ]);
+
+  const xcodeMod = withMods.mods?.ios?.xcodeproj;
+  expect(typeof xcodeMod).toBe("function");
+  const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "glimmer-phone-control-"));
+  try {
+    const addedFiles: string[] = [];
+    const appGroup = {
+      name: "Glimmer",
+      children: [] as Array<{ value: string; comment: string }>,
+    };
+    const mainGroup = {
+      children: [{ value: "APP_GROUP_KEY", comment: "Glimmer" }],
+    };
+    const fakeProject = {
+      hasFile: (filePath: string) => addedFiles.includes(filePath),
+      getFirstProject: () => ({ firstProject: { mainGroup: "MAIN_GROUP_KEY" } }),
+      getPBXGroupByKey: (key: string) => {
+        if (key === "MAIN_GROUP_KEY") return mainGroup;
+        if (key === "APP_GROUP_KEY") return appGroup;
+        return null;
+      },
+      getTarget: () => ({ uuid: "APP_TARGET_UUID" }),
+      generateUuid: () => `UUID_${addedFiles.length + 1}`,
+      addToPbxFileReferenceSection: (file: { path: string }) => {
+        addedFiles.push(file.path);
+      },
+      addToPbxBuildFileSection: () => {},
+      addToPbxSourcesBuildPhase: () => {},
+    };
+    const modRequest = {
+      projectRoot: tempRoot,
+      platformProjectRoot: NodePath.join(tempRoot, "ios"),
+      projectName: "Glimmer",
+    };
+    await xcodeMod!({ modRequest, modResults: fakeProject });
+    await xcodeMod!({ modRequest, modResults: fakeProject });
+
+    const bridgePath = NodePath.join(
+      tempRoot,
+      "ios",
+      "Glimmer",
+      "GlimmerPhoneControlAppIntentsBridge.swift",
+    );
+    expect(NodeFS.existsSync(bridgePath)).toBe(true);
+    const bridgeSource = NodeFS.readFileSync(bridgePath, "utf8");
+    expect(bridgeSource).toContain("GlimmerPhoneControlAppIntentsPackage.self");
+    expect(addedFiles).toEqual(["Glimmer/GlimmerPhoneControlAppIntentsBridge.swift"]);
+    expect(appGroup.children).toHaveLength(1);
+    expect(appGroup.children[0]?.comment).toBe("GlimmerPhoneControlAppIntentsBridge.swift");
+  } finally {
+    NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

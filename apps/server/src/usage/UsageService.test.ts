@@ -4784,4 +4784,68 @@ describe("UsageService", () => {
         );
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "falls back to built-in model rates when remote pricing fails or omits a mainstream model",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, "claude-opus-5-5") + claudeLine(2, 5, "unlisted-custom-model"),
+          ),
+        );
+
+        const offlineSummary = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          return yield* service.readSummary(WINDOW);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-builtin-offline-test",
+              home,
+              settings,
+              ratesStatus: () => 503,
+            }),
+          ),
+        );
+        assert.strictEqual(offlineSummary.pricing.status, "unavailable");
+        assert.strictEqual(offlineSummary.pricing.knownModels, 0);
+        const offlineOpus = offlineSummary.buckets.find((b) => b.model === "claude-opus-5-5");
+        assert.strictEqual(offlineOpus?.costSource, "modelPriced");
+        assert.closeTo(offlineOpus?.costUsd ?? -1, 10 * 4e-6 + 5 * 2e-5, 1e-12);
+        const offlineUnlisted = offlineSummary.buckets.find(
+          (b) => b.model === "unlisted-custom-model",
+        );
+        assert.strictEqual(offlineUnlisted?.costSource, "unpriced");
+
+        const partialRemoteSummary = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          return yield* service.readSummary(WINDOW);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-builtin-partial-test",
+              home,
+              settings,
+              ratesDocument: {
+                "other-remote-model": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
+              },
+            }),
+          ),
+        );
+        assert.strictEqual(partialRemoteSummary.pricing.status, "fresh");
+        assert.strictEqual(partialRemoteSummary.pricing.knownModels, 1);
+        const partialOpus = partialRemoteSummary.buckets.find((b) => b.model === "claude-opus-5-5");
+        assert.strictEqual(partialOpus?.costSource, "modelPriced");
+        assert.closeTo(partialOpus?.costUsd ?? -1, 10 * 4e-6 + 5 * 2e-5, 1e-12);
+        assert.strictEqual(
+          partialRemoteSummary.pricing.modelUnitPrices?.["claude-opus-5-5"],
+          4e-6 + 2e-5,
+        );
+      }).pipe(Effect.scoped),
+  );
 });

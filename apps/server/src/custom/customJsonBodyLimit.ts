@@ -12,12 +12,14 @@ import { requestUrl } from "../requestUrl.ts";
 export const MAX_HOST_FS_JSON_BODY_BYTES = 16 * 1024;
 export const MAX_CLEAR_JSON_BODY_BYTES = 16 * 1024;
 export const MAX_TICKET_JSON_BODY_BYTES = 16 * 1024;
+export const MAX_PHONE_CONTROL_RESPOND_BODY_BYTES = 8 * 1024 * 1024;
 
 const bodyLimits = new Map([
   ["/api/custom/file-transfer/download-ticket", MAX_TICKET_JSON_BODY_BYTES],
   ["/api/custom/file-transfer/clear", MAX_CLEAR_JSON_BODY_BYTES],
   ["/api/custom/file-transfer/host-fs/mkdir", MAX_HOST_FS_JSON_BODY_BYTES],
   ["/api/custom/file-transfer/host-fs/rename", MAX_HOST_FS_JSON_BODY_BYTES],
+  ["/api/custom/phone-control/respond", MAX_PHONE_CONTROL_RESPOND_BODY_BYTES],
 ]);
 
 const largeBodyRoutes = new Set([
