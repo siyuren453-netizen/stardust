@@ -657,6 +657,8 @@ it("merges Android launcher queries and iOS query schemes idempotently via withG
     );
     expect(NodeFS.existsSync(bridgePath)).toBe(true);
     const bridgeSource = NodeFS.readFileSync(bridgePath, "utf8");
+    expect(bridgeSource).toContain("internal import GlimmerPhoneControl");
+    expect(bridgeSource).not.toMatch(/^import GlimmerPhoneControl$/m);
     expect(bridgeSource).toContain("GlimmerPhoneControlAppIntentsPackage.self");
     expect(addedFiles).toEqual(["Glimmer/GlimmerPhoneControlAppIntentsBridge.swift"]);
     expect(appGroup.children).toHaveLength(1);

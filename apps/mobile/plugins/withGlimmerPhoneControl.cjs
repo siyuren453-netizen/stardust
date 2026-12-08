@@ -12,7 +12,8 @@ const LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER";
 const APP_INTENTS_BRIDGE_FILE = "GlimmerPhoneControlAppIntentsBridge.swift";
 
 const APP_INTENTS_BRIDGE_SOURCE = `import AppIntents
-import GlimmerPhoneControl
+// ExpoModulesProvider.swift imports Expo modules as \`internal import\`; Swift 6 rejects a bare import in the same target.
+internal import GlimmerPhoneControl
 
 struct GlimmerAppIntentsRegistration: AppIntentsPackage {
   static var includedPackages: [any AppIntentsPackage.Type] {
