@@ -24,6 +24,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   TextInput: ({ placeholder }: { placeholder?: string }) => <input placeholder={placeholder} />,
@@ -65,6 +66,7 @@ import type { ThreadListV2ListItem } from "../threads/threadListV2";
 import {
   buildHomeDisplayListItems,
   formatHomeHeroElapsed,
+  resolveCompactQuotaShortCode,
   resolveHomeGlimmerHeroSubtitle,
   resolveHomeHeroPreviewText,
   resolveHomeQuotaThemeColors,
@@ -300,11 +302,13 @@ describe("HomeGlimmerHeroSection, glimmerHomeHero & quota theme colors", () => {
 
     expect(activeHtml).toContain("寻找更多优化机会");
     expect(activeHtml).toContain("正在打磨手机端会话首页的主视觉与信息层级。");
-    expect(activeHtml).toContain("Add a quick note, or tap to open…");
+    expect(activeHtml).toContain("Open conversation");
+    expect(activeHtml).toContain("Add a note");
     expect(activeHtml).toContain("stardust");
 
     harness.pressHandlers = [];
     const onStartNewTask = vi.fn();
+    const onOpenAssistants = vi.fn();
     const idleHtml = renderToStaticMarkup(
       <HomeGlimmerHeroSection
         appearance="light"
@@ -315,19 +319,35 @@ describe("HomeGlimmerHeroSection, glimmerHomeHero & quota theme colors", () => {
         hostOnline
         onSelectThread={onSelectThread}
         onStartNewTask={onStartNewTask}
+        onOpenAssistants={onOpenAssistants}
       />,
     );
 
     expect(idleHtml).toContain("Host ready");
     expect(idleHtml).toContain("Ready for what&#x27;s next");
-    expect(idleHtml).toContain("Type an idea to start a new session…");
+    expect(idleHtml).toContain("New session");
+    expect(idleHtml).toContain("View Assistants");
     expect(idleHtml).toContain("stardust");
-    expect(harness.pressHandlers).toHaveLength(1);
+    expect(harness.pressHandlers).toHaveLength(2);
     harness.pressHandlers[0]!();
+    harness.pressHandlers[1]!();
     expect(onStartNewTask).toHaveBeenCalledTimes(1);
+    expect(onOpenAssistants).toHaveBeenCalledTimes(1);
   });
 
-  it("extracts latest preview prose, formats elapsed clocks, picks compact quota alerts, and computes Apple grouped row positions", () => {
+  it("extracts latest preview prose, formats elapsed clocks, maps compact ring codes, and computes Apple grouped row positions", () => {
+    expect(
+      resolveCompactQuotaShortCode({ id: "c", kind: "claude", label: "Claude", percent: 10 }),
+    ).toBe("C");
+    expect(
+      resolveCompactQuotaShortCode({ id: "x", kind: "codex", label: "Codex", percent: 44 }),
+    ).toBe("X");
+    expect(
+      resolveCompactQuotaShortCode({ id: "g", kind: "gemini", label: "Gemini", percent: 85 }),
+    ).toBe("G");
+    expect(
+      resolveCompactQuotaShortCode({ id: "o", kind: "other", label: "Kiro", percent: 50 }),
+    ).toBe("K");
     expect(
       resolveHomeHeroPreviewText({
         assistantReply: {

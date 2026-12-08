@@ -999,7 +999,15 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                   {(THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false) ||
                   props.groupPosition === "first" ||
                   props.groupPosition === "middle" ? (
-                    <View className="ml-4 h-px bg-border-subtle" />
+                    <View
+                      style={{
+                        marginLeft: 56,
+                        height: 0.5,
+                        backgroundColor: isDark
+                          ? "rgba(255, 255, 255, 0.065)"
+                          : "rgba(17, 19, 24, 0.06)",
+                      }}
+                    />
                   ) : null}
                 </View>
               )}
@@ -2019,7 +2027,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             {(THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false) ||
             props.groupPosition === "first" ||
             props.groupPosition === "middle" ? (
-              <View className="ml-4 h-px bg-border-subtle" />
+              <View
+                style={{
+                  marginLeft: 56,
+                  height: 0.5,
+                  backgroundColor:
+                    themeAppearance === "dark"
+                      ? "rgba(255, 255, 255, 0.065)"
+                      : "rgba(17, 19, 24, 0.06)",
+                }}
+              />
             ) : null}
           </View>
         )}
@@ -2107,7 +2124,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           </View>
           {!sidebarPane && (props.groupPosition === "first" || props.groupPosition === "middle") ? (
-            <View className="ml-4 h-px bg-border-subtle" />
+            <View
+              style={{
+                marginLeft: 50,
+                height: 0.5,
+                backgroundColor:
+                  themeAppearance === "dark"
+                    ? "rgba(255, 255, 255, 0.065)"
+                    : "rgba(17, 19, 24, 0.06)",
+              }}
+            />
           ) : null}
         </View>
       </RowPressable>

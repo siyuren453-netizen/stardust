@@ -200,8 +200,17 @@ export function resolveHomeQuotaThemeColors(input: {
 
 export interface CompactHomeQuotaRingLike {
   readonly id: string;
+  readonly kind?: "claude" | "codex" | "gemini" | "other";
   readonly label: string;
   readonly percent: number | null;
+}
+
+export function resolveCompactQuotaShortCode(item: CompactHomeQuotaRingLike): string {
+  if (item.kind === "claude") return "C";
+  if (item.kind === "codex") return "X";
+  if (item.kind === "gemini") return "G";
+  const trimmed = item.label.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 1).toUpperCase() : "?";
 }
 
 const COMPACT_QUOTA_ALERT_THRESHOLD = 25;

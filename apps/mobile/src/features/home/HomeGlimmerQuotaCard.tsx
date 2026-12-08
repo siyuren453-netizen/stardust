@@ -11,6 +11,7 @@ import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, Text as RNText, View } from "react-native";
+import Svg, { Circle } from "react-native-svg";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { isChineseLocale, useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
@@ -23,6 +24,7 @@ import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
+  resolveCompactQuotaShortCode,
   resolveHomeQuotaThemeColors,
   selectCompactHomeQuotaRing,
   type HomeQuotaThemeColors,
@@ -128,11 +130,47 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly expanded?: boolean;
   readonly accounts?: boolean;
   readonly compactAlert?: boolean;
+  readonly ringBar?: boolean;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly onOpenUsage?: (() => void) | undefined;
+}
+
+const MINI_RING_RADIUS = 5.5;
+const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
+
+function MiniQuotaProgressRing(props: {
+  readonly percent: number;
+  readonly color: string;
+  readonly trackColor: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, props.percent));
+  const filled = (clamped / 100) * MINI_RING_CIRCUMFERENCE;
+  return (
+    <Svg width={14} height={14} viewBox="0 0 16 16" pointerEvents="none">
+      <Circle
+        cx={8}
+        cy={8}
+        r={MINI_RING_RADIUS}
+        fill="none"
+        stroke={props.trackColor}
+        strokeWidth={2.2}
+      />
+      <Circle
+        cx={8}
+        cy={8}
+        r={MINI_RING_RADIUS}
+        fill="none"
+        stroke={props.color}
+        strokeWidth={2.2}
+        strokeDasharray={`${filled.toFixed(2)} ${MINI_RING_CIRCUMFERENCE.toFixed(2)}`}
+        strokeLinecap="round"
+        transform="rotate(-90 8 8)"
+      />
+    </Svg>
+  );
 }
 
 export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
@@ -606,6 +644,64 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             })}
           </View>
         ) : null}
+      </Pressable>
+    );
+  }
+  if (props.ringBar) {
+    const isDark = props.appearance === "dark";
+    const trackColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(17, 19, 24, 0.11)";
+    const resolveMiniArcColor = (item: HomeQuotaRingItem) => {
+      if (item.percent === null) return tokens.mutedDot;
+      if (item.percent <= 15) return tokens.bad;
+      if (item.percent <= 25) return tokens.warn;
+      if (item.kind === "codex") return isDark ? "#2DD4BF" : "#0EA5A4";
+      if (item.kind === "gemini") return isDark ? "#60A5FA" : "#3B82F6";
+      return tokens.accent;
+    };
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          label,
+          ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
+        ].join(", ")}
+        disabled={props.onOpenUsage === undefined}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onOpenUsage?.();
+        }}
+        className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-2 active:opacity-70"
+      >
+        {summaryRings.length > 0 ? (
+          summaryRings.map((item) => {
+            const percent = item.percent ?? 0;
+            const isLow = percent <= 25;
+            const arcColor = resolveMiniArcColor(item);
+            return (
+              <View key={item.id} className="shrink-0 flex-row items-center gap-[3.5px]">
+                <MiniQuotaProgressRing percent={percent} color={arcColor} trackColor={trackColor} />
+                <RNText
+                  numberOfLines={1}
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 11,
+                      fontWeight: "600",
+                      color: isLow ? resolveRingValueColor(item, tokens) : tokens.t2,
+                    },
+                  ]}
+                >
+                  {resolveCompactQuotaShortCode(item)} {percent}%
+                </RNText>
+              </View>
+            );
+          })
+        ) : (
+          <RNText numberOfLines={1} style={{ fontSize: 12, color: tokens.t2 }}>
+            {balanceSummary.displayLabel ?? label}
+          </RNText>
+        )}
+        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
       </Pressable>
     );
   }

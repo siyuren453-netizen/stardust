@@ -88,14 +88,24 @@ function groupedContainerStyle(
 }
 
 function groupedBorderWidths(groupPosition: ThreadListV2RowGroupPosition): ViewStyle {
-  if (groupPosition === "solo") return { borderWidth: 1 };
+  if (groupPosition === "solo") return { borderWidth: 0.5 };
   if (groupPosition === "first") {
-    return { borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 0 };
+    return {
+      borderTopWidth: 0.5,
+      borderLeftWidth: 0.5,
+      borderRightWidth: 0.5,
+      borderBottomWidth: 0,
+    };
   }
   if (groupPosition === "last") {
-    return { borderTopWidth: 0, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 1 };
+    return {
+      borderTopWidth: 0,
+      borderLeftWidth: 0.5,
+      borderRightWidth: 0.5,
+      borderBottomWidth: 0.5,
+    };
   }
-  return { borderTopWidth: 0, borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 0 };
+  return { borderTopWidth: 0, borderLeftWidth: 0.5, borderRightWidth: 0.5, borderBottomWidth: 0 };
 }
 
 export function getThreadListV2NewBranchMenuTitle(_branch: string, resolve: MessageResolver = m) {
@@ -154,6 +164,8 @@ export function getThreadListV2RowAppearance(
     ? groupedRowRadii(groupPosition, borderRadius)
     : { borderRadius };
   const groupedBorders = groupPosition ? groupedBorderWidths(groupPosition) : { borderWidth: 1 };
+  const groupedHairlineColor =
+    appearance === "dark" ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 19, 24, 0.06)";
   const surfaceStyle: ViewStyle = selected
     ? {
         backgroundColor: selectedBackgroundColor,
@@ -163,10 +175,12 @@ export function getThreadListV2RowAppearance(
       }
     : {
         backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
-        borderColor: isWorking
-          ? glimmerTokens.activeCardSubtleBorder
-          : glimmerTokens.groupCardSubtleBorder,
-        ...(groupPosition === undefined || groupPosition === "solo" || groupPosition === "first"
+        borderColor: groupPosition
+          ? groupedHairlineColor
+          : isWorking
+            ? glimmerTokens.activeCardSubtleBorder
+            : glimmerTokens.groupCardSubtleBorder,
+        ...(groupPosition === undefined
           ? {
               borderTopColor: isWorking
                 ? glimmerTokens.activeCardTopHighlight

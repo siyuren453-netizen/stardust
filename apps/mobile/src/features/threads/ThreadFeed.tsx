@@ -287,7 +287,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import { hasVariableRunFoldContent, resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -2050,7 +2050,7 @@ function RunFoldButton({
         accessibilityState={{ expanded: entry.expanded, busy: loading }}
         onPress={toggle}
         hitSlop={4}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
+        className="min-h-11 min-w-0 flex-row items-center gap-2"
         style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
       >
         {entry.workingSince ? (
@@ -2077,9 +2077,11 @@ function RunFoldButton({
         />
       </Pressable>
       {!entry.expanded && entry.preview ? (
-        <Text numberOfLines={2} className="pb-2.5 text-xs leading-5 text-foreground-muted">
-          {entry.preview}
-        </Text>
+        <Pressable accessibilityRole="button" onPress={toggle} className="pb-2.5 active:opacity-70">
+          <Text numberOfLines={2} className="text-xs leading-5 text-foreground-muted">
+            {entry.preview}
+          </Text>
+        </Pressable>
       ) : null}
       {loading ? (
         <View
@@ -4377,7 +4379,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        return resolveThreadFeedFixedItemSize(entry.type);
+        return resolveThreadFeedFixedItemSize(entry.type, {
+          hasVariableContent: hasVariableRunFoldContent(entry),
+        });
       case "work-toggle":
         return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
@@ -4581,6 +4585,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             getItemType={(entry) => {
               // Same container as the live fold that replaces it.
               if (entry.type === "pending-fold") return "run-fold";
+              if (entry.type === "run-fold" && hasVariableRunFoldContent(entry)) {
+                return "run-fold:variable";
+              }
               if (entry.type !== "message") return entry.type;
               if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
               if (

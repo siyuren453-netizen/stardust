@@ -161,5 +161,13 @@ describe("HomeGlimmerStatusBar", () => {
     ];
     await act(async () => root.render(<HomeGlimmerStatusBar selectedEnvironmentId={null} />));
     expect(container.textContent).toContain("All 2 hosts offline");
+
+    harness.environments = [
+      { environmentId: macId, label: "Mac Studio", connection: { phase: "connected" } },
+    ];
+    await act(async () =>
+      root.render(<HomeGlimmerStatusBar compact selectedEnvironmentId={null} />),
+    );
+    expect(container.textContent).toContain("Online");
   });
 });

@@ -14,6 +14,7 @@ import { resolveHomeGlimmerStatusEnvironment } from "./homeThreadList";
 
 export function HomeGlimmerStatusBar(props: {
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly compact?: boolean | undefined;
   readonly onOpenSystemMetrics?: (() => void) | undefined;
   readonly onOpenEnvironments?: (() => void) | undefined;
 }) {
@@ -33,23 +34,35 @@ export function HomeGlimmerStatusBar(props: {
   const selectedHostLabel = selectedEnvironment?.label?.trim() ?? "";
 
   const label = !hasMultipleEnvironments
-    ? online
-      ? gt("Host online")
-      : gt("Host offline")
+    ? props.compact
+      ? online
+        ? gt("Online", { $context: "compact host status" })
+        : gt("Offline", { $context: "compact host status" })
+      : online
+        ? gt("Host online")
+        : gt("Host offline")
     : selectedEnvironment !== null
       ? selectedHostLabel.length > 0
         ? online
           ? gt("{host} online", { host: selectedHostLabel })
           : gt("{host} offline", { host: selectedHostLabel })
-        : online
-          ? gt("Host online")
-          : gt("Host offline")
+        : props.compact
+          ? online
+            ? gt("Online", { $context: "compact host status" })
+            : gt("Offline", { $context: "compact host status" })
+          : online
+            ? gt("Host online")
+            : gt("Host offline")
       : onlineCount > 0
-        ? gt("{online}/{total} hosts online", {
-            online: onlineCount,
-            total: environments.length,
-          })
-        : gt("All {count} hosts offline", { count: environments.length });
+        ? props.compact
+          ? `${onlineCount}/${environments.length}`
+          : gt("{online}/{total} hosts online", {
+              online: onlineCount,
+              total: environments.length,
+            })
+        : props.compact
+          ? gt("Offline", { $context: "compact host status" })
+          : gt("All {count} hosts offline", { count: environments.length });
 
   return (
     <Pressable

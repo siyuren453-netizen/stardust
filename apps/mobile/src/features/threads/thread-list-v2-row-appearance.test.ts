@@ -124,7 +124,7 @@ describe("getThreadListV2RowAppearance", () => {
       borderBottomRightRadius: 0,
       marginBottom: 0,
     });
-    expect(first.cardStyle).toMatchObject({ borderTopWidth: 1, borderBottomWidth: 0 });
+    expect(first.cardStyle).toMatchObject({ borderTopWidth: 0.5, borderBottomWidth: 0 });
     expect(middle.cardStyle).toMatchObject({
       borderRadius: 0,
       borderTopWidth: 0,
@@ -137,6 +137,6 @@ describe("getThreadListV2RowAppearance", () => {
       borderBottomRightRadius: 20,
       marginTop: 0,
     });
-    expect(last.cardStyle).toMatchObject({ borderTopWidth: 0, borderBottomWidth: 1 });
+    expect(last.cardStyle).toMatchObject({ borderTopWidth: 0, borderBottomWidth: 0.5 });
   });
 });

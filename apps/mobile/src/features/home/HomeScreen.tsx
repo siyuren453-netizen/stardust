@@ -385,17 +385,20 @@ function HomeGlimmerThreadsSectionHeader(
   return (
     <View
       style={{
-        marginTop: 6,
+        marginTop: 12,
         marginBottom: 4,
-        paddingHorizontal: 16,
-        minHeight: 44,
+        paddingHorizontal: 20,
+        minHeight: 34,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
         gap: 12,
       }}
     >
-      <AppText textRole="body" className="shrink font-t3-semibold text-foreground">
+      <AppText
+        textRole="micro"
+        className="shrink text-[13px] font-t3-semibold text-foreground-muted"
+      >
         {gt("Recent conversations")}
       </AppText>
       {showFilterMenu ? (
@@ -1203,18 +1206,24 @@ export function HomeScreen(props: HomeScreenProps) {
     props.onProjectChange(null);
   };
 
+  const homeGroupedLightCanvasStyle =
+    !sidebarSurface && !isRainyWindow && themeAppearance === "light"
+      ? { backgroundColor: "#F2F2F7" }
+      : undefined;
+
   const v2ListHeader = (
     <>
       {listHeader}
       {!sidebarSurface && !hasSearchQuery ? (
         <View className="mx-4 flex-row flex-nowrap items-center justify-between gap-2">
           <HomeGlimmerStatusBar
+            compact
             selectedEnvironmentId={props.selectedEnvironmentId}
             onOpenSystemMetrics={props.onOpenSystemMetrics}
             onOpenEnvironments={props.onOpenEnvironments}
           />
           <HomeGlimmerQuotaSummary
-            compactAlert
+            ringBar
             visible={props.visible}
             appearance={themeAppearance}
             isRainyWindow={isRainyWindow}
@@ -1239,6 +1248,7 @@ export function HomeScreen(props: HomeScreenProps) {
           onQuickReplyThread={props.onQuickReplyThread}
           onQuickStartTask={props.onQuickStartTask}
           onStartNewTask={props.onStartNewTask}
+          onOpenAssistants={props.onOpenAssistants}
         />
       ) : null}
       <HomeGlimmerThreadsSectionHeader
@@ -1348,10 +1358,11 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   return (
-    <View className={containerClassName}>
+    <View className={containerClassName} style={homeGroupedLightCanvasStyle}>
       <ScreenContent surface="screen">
         <View
           className={cn("flex-1", !isRainyWindow && Platform.OS !== "android" && contentBackground)}
+          style={homeGroupedLightCanvasStyle}
         >
           {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
