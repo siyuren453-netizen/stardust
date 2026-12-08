@@ -105,7 +105,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: apps/mobile/modules/glimmer-phone-control/ios/Frameworks/IDevice.xcframework
-          key: idevice-xcframework-v0.1.68
+          key: idevice-xcframework-v0.1.68-ios-v2
 
       - name: Prepare IDevice.xcframework (MIT)
         if: steps.cache-idevice-xcframework.outputs.cache-hit != 'true'
@@ -131,14 +131,24 @@ jobs:
           fi
           mkdir -p "$extract_dir" "$(dirname "$target_dir")"
           unzip -q "$zip_path" -d "$extract_dir"
-          if [[ ! -d "$extract_dir/swift/IDevice.xcframework" ]]; then
-            echo "::error::Missing swift/IDevice.xcframework in downloaded archive"
+          raw_xcfw="$extract_dir/swift/IDevice.xcframework"
+          if [[ ! -d "$raw_xcfw/ios-arm64" || ! -d "$raw_xcfw/ios-arm64_x86_64-simulator" ]]; then
+            echo "::error::Missing iOS slices in swift/IDevice.xcframework"
             exit 1
           fi
-          mv "$extract_dir/swift/IDevice.xcframework" "$target_dir"
+          # CocoaPods requires every slice inside a static-library xcframework to share one binary name.
+          mv "$raw_xcfw/ios-arm64_x86_64-simulator/idevice-ios-sim.a" \
+             "$raw_xcfw/ios-arm64_x86_64-simulator/libidevice_ffi.a"
+          xcodebuild -create-xcframework \
+            -library "$raw_xcfw/ios-arm64/libidevice_ffi.a" \
+            -headers "$raw_xcfw/ios-arm64/Headers" \
+            -library "$raw_xcfw/ios-arm64_x86_64-simulator/libidevice_ffi.a" \
+            -headers "$raw_xcfw/ios-arm64_x86_64-simulator/Headers" \
+            -output "$target_dir"
           rm -rf "$zip_path" "$extract_dir"
           test -f "$target_dir/Info.plist"
-          echo "Prepared IDevice.xcframework at $target_dir"
+          test -f "$target_dir/ios-arm64/Headers/module.modulemap"
+          echo "Prepared normalized iOS IDevice.xcframework at $target_dir"
 
       - name: Install CocoaPods dependencies
         working-directory: apps/mobile/ios

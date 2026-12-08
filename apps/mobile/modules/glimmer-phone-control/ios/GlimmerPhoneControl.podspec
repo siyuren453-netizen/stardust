@@ -12,14 +12,16 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  s.pod_target_xcconfig = {
-    'DEFINES_MODULE' => 'YES',
-  }
   s.source_files = '**/*.swift'
   s.frameworks = 'UIKit', 'AppIntents', 'EventKit', 'Contacts', 'MessageUI', 'Vision', 'Security', 'SystemConfiguration', 'CFNetwork'
   s.libraries = 'c++', 'resolv', 'z'
 
+  pod_xcconfig = {
+    'DEFINES_MODULE' => 'YES',
+  }
   if File.exist?(File.join(__dir__, 'Frameworks', 'IDevice.xcframework'))
     s.vendored_frameworks = 'Frameworks/IDevice.xcframework'
+    pod_xcconfig['SWIFT_INCLUDE_PATHS'] = '$(inherited) "$(PODS_XCFRAMEWORKS_BUILD_DIR)/GlimmerPhoneControl" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/GlimmerPhoneControl/Headers" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/GlimmerPhoneControl/IDevice/Headers"'
   end
+  s.pod_target_xcconfig = pod_xcconfig
 end
