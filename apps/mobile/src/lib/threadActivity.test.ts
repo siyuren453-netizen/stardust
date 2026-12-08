@@ -1166,6 +1166,49 @@ describe("buildThreadFeed", () => {
     );
   });
 
+  it("keeps only the trailing steer segment active while a turn is still working", () => {
+    const steer1 = {
+      ...userMessage("2026-06-20T00:00:05.000Z"),
+      id: TurnItemId.make("item-steer-1"),
+      messageId: MessageId.make("message-steer-1"),
+      inputIntent: "steer" as const,
+    };
+    const steer2 = {
+      ...userMessage("2026-06-20T00:00:10.000Z"),
+      id: TurnItemId.make("item-steer-2"),
+      messageId: MessageId.make("message-steer-2"),
+      inputIntent: "steer" as const,
+    };
+    const work1 = { ...command("2026-06-20T00:00:02.000Z"), id: TurnItemId.make("item-work-1") };
+    const work2 = { ...command("2026-06-20T00:00:07.000Z"), id: TurnItemId.make("item-work-2") };
+    const work3 = { ...command("2026-06-20T00:00:12.000Z"), id: TurnItemId.make("item-work-3") };
+    const feed = buildThreadFeed(
+      [userMessage(), work1, steer1, work2, steer2, work3].map((item, position) =>
+        projected(item, position),
+      ),
+    );
+    const activeRun = {
+      runId: RunId.make("run-1"),
+      status: "running" as const,
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: null,
+    };
+    const rows = deriveThreadFeedPresentation(
+      feed,
+      activeRun,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:00.000Z",
+    );
+    const folds = rows.filter(
+      (entry): entry is Extract<typeof entry, { type: "run-fold" }> => entry.type === "run-fold",
+    );
+    expect(folds).toHaveLength(3);
+    expect(folds[0]?.workingSince).toBeUndefined();
+    expect(folds[1]?.workingSince).toBeUndefined();
+    expect(folds[2]?.workingSince).toBe("2026-06-20T00:00:10.000Z");
+  });
+
   it("folds subagents while keeping created-thread and fork cards visible", () => {
     const { providerThreadId: _providerThreadId, ...forkBase } = base(
       "item-fork",

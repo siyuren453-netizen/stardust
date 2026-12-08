@@ -21,6 +21,7 @@ export { shouldHighlightCompactAction };
 export interface ContextUsagePillProps {
   readonly state: MobileContextLiquidState;
   readonly appearance: MobileThemeAppearance;
+  readonly inlineComposer?: boolean | undefined;
   readonly canCompact?: boolean | undefined;
   readonly isCompacting?: boolean | undefined;
   readonly onCompact?: (() => void | Promise<unknown>) | undefined;
@@ -67,77 +68,153 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
 
   return (
     <>
-      <View className="shrink-0 flex-row items-center gap-1.5">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Context usage {label}, tap for details", {
-            label: props.state.compactLabel,
-          })}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setSheetOpen(true);
-          }}
-          hitSlop={4}
-          className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
-          style={{
-            backgroundColor: palette.background,
-            borderColor: palette.border,
-            borderWidth: StyleSheet.hairlineWidth,
-          }}
-        >
-          <View
-            style={{
-              width: 18,
-              height: 5,
-              borderRadius: 999,
-              backgroundColor: palette.track,
-              overflow: "hidden",
+      {props.inlineComposer ? (
+        <View className="shrink-0 flex-row items-center gap-1 pr-1">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Context usage {label}, tap for details", {
+              label: props.state.compactLabel,
+            })}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setSheetOpen(true);
             }}
+            hitSlop={6}
+            className="h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-1.5 active:opacity-65"
           >
             <View
               style={{
-                width: fillWidthPercent,
-                height: "100%",
+                width: 18,
+                height: 4,
                 borderRadius: 999,
-                backgroundColor: palette.accent,
+                backgroundColor: palette.track,
+                overflow: "hidden",
               }}
-            />
-          </View>
-          <AppText
-            textRole="micro"
-            className="font-t3-semibold tabular-nums"
-            style={{ color: palette.text }}
-          >
-            {props.state.compactLabel}
-          </AppText>
-        </Pressable>
-
-        {compactAlert && compactAvailable ? (
+            >
+              <View
+                style={{
+                  width: fillWidthPercent,
+                  height: "100%",
+                  borderRadius: 999,
+                  backgroundColor: palette.accent,
+                }}
+              />
+            </View>
+            <AppText
+              textRole="micro"
+              className="font-t3-medium tabular-nums"
+              style={{
+                color:
+                  props.state.level === "normal"
+                    ? props.appearance === "dark"
+                      ? "#8E8E93"
+                      : "#6E6E73"
+                    : palette.text,
+              }}
+            >
+              {props.state.compactLabel}
+            </AppText>
+          </Pressable>
+          {compactAlert && compactAvailable ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Send /compact to compact context")}
+              onPress={() => {
+                void triggerCompact();
+              }}
+              hitSlop={4}
+              className="h-6 shrink-0 flex-row items-center rounded-full px-1.5 active:opacity-75"
+              style={{
+                backgroundColor: palette.background,
+                borderColor: palette.border,
+                borderWidth: StyleSheet.hairlineWidth,
+              }}
+            >
+              <SymbolView
+                name="arrow.down.right.and.arrow.up.left"
+                size={10}
+                tintColor={palette.text}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : (
+        <View className="shrink-0 flex-row items-center gap-1.5">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Send /compact to compact context")}
+            accessibilityLabel={gt("Context usage {label}, tap for details", {
+              label: props.state.compactLabel,
+            })}
             onPress={() => {
-              void triggerCompact();
+              void Haptics.selectionAsync();
+              setSheetOpen(true);
             }}
             hitSlop={4}
-            className="h-[30px] shrink-0 flex-row items-center gap-1 rounded-full px-2.5 active:opacity-75"
+            className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
             style={{
               backgroundColor: palette.background,
               borderColor: palette.border,
               borderWidth: StyleSheet.hairlineWidth,
             }}
           >
-            <SymbolView
-              name="arrow.down.right.and.arrow.up.left"
-              size={11}
-              tintColor={palette.text}
-            />
-            <AppText textRole="micro" className="font-t3-semibold" style={{ color: palette.text }}>
-              /compact
+            <View
+              style={{
+                width: 18,
+                height: 5,
+                borderRadius: 999,
+                backgroundColor: palette.track,
+                overflow: "hidden",
+              }}
+            >
+              <View
+                style={{
+                  width: fillWidthPercent,
+                  height: "100%",
+                  borderRadius: 999,
+                  backgroundColor: palette.accent,
+                }}
+              />
+            </View>
+            <AppText
+              textRole="micro"
+              className="font-t3-semibold tabular-nums"
+              style={{ color: palette.text }}
+            >
+              {props.state.compactLabel}
             </AppText>
           </Pressable>
-        ) : null}
-      </View>
+
+          {compactAlert && compactAvailable ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Send /compact to compact context")}
+              onPress={() => {
+                void triggerCompact();
+              }}
+              hitSlop={4}
+              className="h-[30px] shrink-0 flex-row items-center gap-1 rounded-full px-2.5 active:opacity-75"
+              style={{
+                backgroundColor: palette.background,
+                borderColor: palette.border,
+                borderWidth: StyleSheet.hairlineWidth,
+              }}
+            >
+              <SymbolView
+                name="arrow.down.right.and.arrow.up.left"
+                size={11}
+                tintColor={palette.text}
+              />
+              <AppText
+                textRole="micro"
+                className="font-t3-semibold"
+                style={{ color: palette.text }}
+              >
+                /compact
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
 
       {sheetOpen ? (
         <Sheet title={gt("Context usage")} onClose={() => setSheetOpen(false)}>

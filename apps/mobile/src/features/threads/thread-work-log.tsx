@@ -1135,6 +1135,102 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
+  const isAnsweredQuestionCard =
+    Boolean(row.workEntry.questionAnswer) &&
+    hasQuestionAnswer(row.workEntry.questionAnswer!) &&
+    !row.live;
+  const isDarkAppearance = props.themeAppearance === "dark";
+
+  if (isAnsweredQuestionCard) {
+    return (
+      <Animated.View
+        layout={WORK_LOG_LAYOUT_TRANSITION}
+        className="my-1.5 overflow-hidden rounded-[15px] border border-border-subtle bg-card px-3.5 py-2.5"
+        style={{
+          borderWidth: StyleSheet.hairlineWidth,
+          ...(isDarkAppearance
+            ? null
+            : {
+                shadowColor: "#000000",
+                shadowOpacity: 0.04,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+              }),
+        }}
+        {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
+      >
+        <Pressable
+          accessibilityRole={canExpand ? "button" : undefined}
+          accessibilityLabel={accessiblePreview}
+          accessibilityState={canExpand ? { expanded } : undefined}
+          onPress={() => {
+            if (canExpand) {
+              void Haptics.selectionAsync();
+              props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
+            }
+          }}
+          onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+          className="active:opacity-80"
+        >
+          <View className="flex-row items-start justify-between gap-2">
+            <Text
+              numberOfLines={expanded ? undefined : 2}
+              className="min-w-0 flex-1 text-xs leading-[17px] text-foreground-muted"
+            >
+              {displayText}
+            </Text>
+            <View className="shrink-0 flex-row items-center gap-1.5">
+              <View
+                className="rounded-full px-2 py-0.5"
+                style={{
+                  backgroundColor: isDarkAppearance
+                    ? "rgba(52, 211, 153, 0.14)"
+                    : "rgba(22, 163, 74, 0.10)",
+                }}
+              >
+                <Text
+                  className="font-t3-semibold text-3xs"
+                  style={{ color: isDarkAppearance ? "#34D399" : "#16A34A" }}
+                >
+                  <T>Answered</T>
+                </Text>
+              </View>
+              {canExpand ? (
+                <ThreadDisclosureChevron
+                  expanded={expanded}
+                  collapsedDirection="down"
+                  size={11}
+                  tintColor={props.iconSubtleColor}
+                />
+              ) : null}
+            </View>
+          </View>
+          {answerPreview ? (
+            <Text
+              numberOfLines={expanded ? undefined : 3}
+              className="mt-1 font-t3-semibold text-sm leading-5 text-foreground"
+            >
+              {answerPreview}
+            </Text>
+          ) : null}
+        </Pressable>
+        {expanded && row.workEntry.questionAnswer ? (
+          <Animated.View
+            entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
+            exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
+            layout={WORK_LOG_LAYOUT_TRANSITION}
+            className="mt-2.5 border-t border-border-subtle pt-2.5"
+          >
+            <QuestionAnswerHistory
+              environmentId={props.environmentId}
+              answer={row.workEntry.questionAnswer}
+            />
+          </Animated.View>
+        ) : null}
+      </Animated.View>
+    );
+  }
+
   return (
     <Animated.View
       layout={WORK_LOG_LAYOUT_TRANSITION}

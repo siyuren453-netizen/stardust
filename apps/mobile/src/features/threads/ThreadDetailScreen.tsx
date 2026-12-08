@@ -2,7 +2,6 @@ import { ThreadBotActions } from "../assistants/ThreadBotActions";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
   isReasoningEffortDescriptor,
-  localizeReasoningDescriptorLabel,
   localizeReasoningEffortLabel,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
@@ -143,7 +142,6 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -292,7 +290,7 @@ import {
   ThreadSwarmPill,
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
-import { STEPS_BUTTON_BOTTOM_GAP, resolveThreadFeedOverlayCoverage } from "./thread-feed-item-size";
+import { resolveThreadFeedOverlayCoverage } from "./thread-feed-item-size";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ThreadSubagentsBar, useThreadSubagentsController } from "./ThreadSubagentsBar";
@@ -1287,16 +1285,10 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const showStepsButton =
-    stepCount > 0 &&
-    !isKeyboardVisible &&
-    !showFloatingStatus &&
-    !questionInFlow &&
-    !composerSlotHidden;
   const floatingCoverageTarget = resolveThreadFeedOverlayCoverage({
     showFloatingStatus,
     floatingStatusCoverage: FLOATING_WORKING_CONTROL_COVERAGE,
-    showStepsButton,
+    showStepsButton: false,
   });
   const floatingControlCoverage = useDerivedValue(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
@@ -1338,15 +1330,6 @@ function ThreadDetailBody(
       ),
     [userInputCoverageApplies],
   );
-  const stepsButtonAnimatedStyle = useAnimatedStyle(() => ({
-    position: "absolute",
-    right: controlInsets.right + 16,
-    bottom:
-      controlInsets.bottom +
-      contentInsetEndAdjustment.value +
-      floatingControlLift.value +
-      STEPS_BUTTON_BOTTOM_GAP,
-  }));
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
@@ -1834,13 +1817,29 @@ function ThreadDetailBody(
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
   };
-  const toolPillStyle = isRainyWindow
+  const railProjectName = (() => {
+    const raw = (props.threadCwd ?? props.projectWorkspaceRoot ?? "").trim();
+    if (!raw) return null;
+    const segments = raw.split(/[\\/]+/).filter(Boolean);
+    return segments[segments.length - 1] ?? null;
+  })();
+  const railCardStyle = isRainyWindow
     ? {
         backgroundColor: isDarkMode ? "#191C22" : "#FFFFFF",
         borderColor: isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 36, 0.08)",
         borderWidth: StyleSheet.hairlineWidth,
       }
-    : { borderWidth: StyleSheet.hairlineWidth };
+    : {
+        borderWidth: StyleSheet.hairlineWidth,
+        ...(isDarkMode
+          ? null
+          : {
+              shadowColor: "#000000",
+              shadowOpacity: 0.04,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 2 },
+            }),
+      };
   const activeThreadProvider =
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
@@ -1932,6 +1931,11 @@ function ThreadDetailBody(
                 ? "absolute inset-0 bg-thread-canvas"
                 : "absolute inset-0 bg-screen"
             }
+            style={
+              !isRainyWindow && themeAppearance === "light"
+                ? { backgroundColor: "#F2F2F7" }
+                : undefined
+            }
           />
           {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
         </>
@@ -2022,28 +2026,14 @@ function ThreadDetailBody(
                   skills={selectedProviderSkills}
                   onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
+                  stepCount={stepCount}
+                  onOpenSteps={stepCount > 0 ? () => setStepsOpen(true) : undefined}
                   isRainyWindow={isRainyWindow}
                   themeAppearance={themeAppearance}
                 />
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
-          {showStepsButton ? (
-            <Animated.View style={stepsButtonAnimatedStyle}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("{count} steps", { count: stepCount })}
-                hitSlop={6}
-                onPress={() => setStepsOpen(true)}
-                className="min-h-9 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 active:opacity-75"
-              >
-                <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
-                <AppText className="text-xs text-foreground-muted">
-                  {gt("{count} steps", { count: stepCount })}
-                </AppText>
-              </Pressable>
-            </Animated.View>
-          ) : null}
         </View>
       ) : (
         <View className="flex-1" />
@@ -2070,6 +2060,170 @@ function ThreadDetailBody(
             gap: 6,
           }}
         >
+          {!props.draftMode && !isProviderSubagent ? (
+            <View
+              className="min-h-[34px] w-full flex-row items-center justify-between gap-2 self-center rounded-[12px] border border-border-subtle bg-card pl-2.5 pr-1.5"
+              style={[{ maxWidth: contentMaxWidth }, railCardStyle]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Quick switch model: {model}", {
+                  model: activeThreadModelLabel,
+                })}
+                disabled={!props.canOperateThread}
+                onPress={() => handleOpenQuickModelPicker()}
+                hitSlop={4}
+                className="min-h-[32px] min-w-0 flex-1 flex-row items-center gap-1.5 py-1 active:opacity-70"
+              >
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 999,
+                    backgroundColor:
+                      props.connectionStateLabel === "connected"
+                        ? isDarkMode
+                          ? "#34D399"
+                          : "#16A34A"
+                        : isDarkMode
+                          ? "#FBBF24"
+                          : "#D97706",
+                  }}
+                />
+                <ProviderIcon
+                  iconUrl={activeThreadProvider?.iconUrl}
+                  provider={activeThreadProvider?.driver}
+                  size={12}
+                />
+                <AppText
+                  textRole="micro"
+                  numberOfLines={1}
+                  className="shrink font-t3-semibold text-foreground"
+                >
+                  {effortTrait && activeThreadEffortLabel
+                    ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
+                    : activeThreadModelLabel}
+                </AppText>
+                <SymbolView name="chevron.down" size={9} tintColorClassName="accent-icon-muted" />
+                {railProjectName ? (
+                  <AppText
+                    textRole="micro"
+                    numberOfLines={1}
+                    className="min-w-0 shrink text-foreground-muted"
+                  >
+                    {`· ${railProjectName}`}
+                  </AppText>
+                ) : null}
+              </Pressable>
+
+              <View className="shrink-0 flex-row items-center gap-1">
+                <ThreadQuotaPill
+                  compactRail
+                  environmentId={props.environmentId}
+                  serverConfig={props.serverConfig}
+                  activeSelection={props.selectedThread.modelSelection}
+                  activeModelLabel={activeThreadModelLabel}
+                  connected={props.connectionStateLabel === "connected"}
+                  appearance={themeAppearance}
+                  onOpenModelPicker={
+                    props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
+                  }
+                />
+                <View className="h-3.5 w-px bg-border-subtle" />
+                <ThreadSwarmPill
+                  environmentId={props.environmentId}
+                  threadId={props.selectedThread.id}
+                  appearance={themeAppearance}
+                  enabled={showContent}
+                  active={isScreenActive}
+                  subagentRows={subagentsController.allRows}
+                  depthBySubagentId={allSubagents.depthBySubagentId}
+                  canOpenSubagentRow={(row) => subagentsController.resolveRowTarget(row) !== null}
+                  onOpenSubagentRow={subagentsController.openRow}
+                  onStopSubagentRow={(row) => {
+                    void subagentsController.stopRow(row);
+                  }}
+                  isSubagentRowStopping={subagentsController.isRowStopping}
+                  renderTrigger={(openCollaboration) => (
+                    <Menu
+                      title={gt("Conversation tools")}
+                      actions={[
+                        ...(stepCount > 0
+                          ? [
+                              {
+                                id: "steps",
+                                title: gt("{count} steps", { count: stepCount }),
+                                image: "list.bullet",
+                              },
+                            ]
+                          : []),
+                        {
+                          id: "outline",
+                          title: gt("Open conversation outline"),
+                          image: "list.number",
+                        },
+                        {
+                          id: "prompts",
+                          title: gt("Open quick prompts"),
+                          image: "bolt.circle",
+                        },
+                        ...(activeThreadProvider
+                          ? [{ id: "quota", title: gt("Usage limits"), image: "gauge" }]
+                          : []),
+                        {
+                          id: "collaboration",
+                          title: gt("Collaboration"),
+                          image: "person.2",
+                        },
+                      ]}
+                      onPressAction={({ nativeEvent }) => {
+                        Keyboard.dismiss();
+                        switch (nativeEvent.event) {
+                          case "steps":
+                            setStepsOpen(true);
+                            break;
+                          case "outline":
+                            setOutlineOpen(true);
+                            break;
+                          case "prompts":
+                            handleOpenQuickPrompts();
+                            break;
+                          case "quota": {
+                            const report = collectProviderUsageLimits(
+                              props.selectedThread.modelSelection.instanceId,
+                              props.serverConfig?.providers ?? [],
+                              props.serverConfig?.usageLimitSources ?? [],
+                              Date.now(),
+                              props.selectedThread.modelSelection.model,
+                            );
+                            if (report) showUsageLimits(report);
+                            else selectWorkspaceTab("usage");
+                            break;
+                          }
+                          case "collaboration":
+                            openCollaboration();
+                            break;
+                        }
+                      }}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={gt("Conversation tools")}
+                        className="h-7 w-7 items-center justify-center rounded-full active:opacity-65"
+                        hitSlop={6}
+                      >
+                        <SymbolView
+                          name="ellipsis"
+                          size={14}
+                          tintColorClassName="accent-icon-muted"
+                        />
+                      </Pressable>
+                    </Menu>
+                  )}
+                />
+              </View>
+            </View>
+          ) : null}
           {!props.draftMode &&
           (props.selectedThread.assistantProfile ||
             props.selectedThread.assistantConversationOf) ? (
@@ -2552,297 +2706,114 @@ function ThreadDetailBody(
                       />
                     </View>
                   ) : (
-                    <>
-                      {!props.draftMode ? (
-                        <View
-                          className="w-full flex-row items-center gap-1.5 self-center px-3.5 pb-1"
-                          style={{
-                            maxWidth: contentMaxWidth,
-                            display: isKeyboardVisible || composerSlotHidden ? "none" : "flex",
-                          }}
-                        >
-                          <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            keyboardShouldPersistTaps="handled"
-                            className="min-w-0 flex-1"
-                            contentContainerClassName="flex-row items-center gap-2 pr-1"
-                          >
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={gt("Quick switch model: {model}", {
-                                model: activeThreadModelLabel,
-                              })}
-                              disabled={!props.canOperateThread}
-                              onPress={() => handleOpenQuickModelPicker()}
-                              hitSlop={4}
-                              className="h-[30px] max-w-[168px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
-                              style={toolPillStyle}
-                            >
-                              <ProviderIcon
-                                iconUrl={activeThreadProvider?.iconUrl}
-                                provider={activeThreadProvider?.driver}
-                                size={12}
-                              />
-                              <AppText
-                                textRole="micro"
-                                numberOfLines={1}
-                                className="min-w-0 shrink font-t3-semibold text-foreground"
-                              >
-                                {activeThreadModelLabel}
-                              </AppText>
-                              <SymbolView
-                                name="chevron.down"
-                                size={9}
-                                tintColorClassName="accent-icon-muted"
-                              />
-                            </Pressable>
-                            {effortTrait ? (
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={gt("{descriptor}: {value}", {
-                                  descriptor: localizeReasoningDescriptorLabel(
-                                    effortTrait.label,
-                                    messages,
-                                  ),
-                                  value:
-                                    activeThreadEffortLabel ??
-                                    localizeReasoningDescriptorLabel(effortTrait.label, messages),
-                                })}
-                                disabled={!props.canOperateThread}
-                                onPress={() =>
-                                  handleOpenQuickModelPicker({
-                                    id: effortTrait.id,
-                                    title: localizeReasoningDescriptorLabel(
-                                      effortTrait.label,
-                                      messages,
-                                    ),
-                                  })
-                                }
-                                hitSlop={4}
-                                className="min-h-[34px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-75"
-                                style={toolPillStyle}
-                              >
-                                <AppText
-                                  textRole="micro"
-                                  numberOfLines={1}
-                                  className="font-t3-medium text-foreground-secondary"
-                                >
-                                  {activeThreadEffortLabel ??
-                                    localizeReasoningDescriptorLabel(effortTrait.label, messages)}
-                                </AppText>
-                                <SymbolView
-                                  name="chevron.down"
-                                  size={9}
-                                  tintColorClassName="accent-icon-muted"
-                                />
-                              </Pressable>
-                            ) : null}
-                            <ThreadQuotaPill
-                              environmentId={props.environmentId}
-                              serverConfig={props.serverConfig}
-                              activeSelection={props.selectedThread.modelSelection}
-                              activeModelLabel={activeThreadModelLabel}
-                              connected={props.connectionStateLabel === "connected"}
-                              appearance={themeAppearance}
-                              onOpenModelPicker={
-                                props.canOperateThread
-                                  ? () => handleOpenQuickModelPicker()
-                                  : undefined
-                              }
-                            />
-                            <ContextUsagePill
-                              state={contextLiquidState}
-                              appearance={themeAppearance}
-                              canCompact={
-                                props.canOperateThread &&
-                                hasCompactableConversation &&
-                                !props.isCompacting &&
-                                !props.activeThreadBusy
-                              }
-                              isCompacting={props.isCompacting}
-                              onCompact={() => props.onSendCommand("/compact")}
-                            />
-                          </ScrollView>
-                          <View className="shrink-0">
-                            <ThreadSwarmPill
-                              environmentId={props.environmentId}
-                              threadId={props.selectedThread.id}
-                              appearance={themeAppearance}
-                              enabled={showContent}
-                              active={isScreenActive}
-                              subagentRows={subagentsController.allRows}
-                              depthBySubagentId={allSubagents.depthBySubagentId}
-                              canOpenSubagentRow={(row) =>
-                                subagentsController.resolveRowTarget(row) !== null
-                              }
-                              onOpenSubagentRow={subagentsController.openRow}
-                              onStopSubagentRow={(row) => {
-                                void subagentsController.stopRow(row);
-                              }}
-                              isSubagentRowStopping={subagentsController.isRowStopping}
-                              renderTrigger={(openCollaboration) => (
-                                <Menu
-                                  title={gt("Conversation tools")}
-                                  actions={[
-                                    {
-                                      id: "outline",
-                                      title: gt("Open conversation outline"),
-                                      image: "list.number",
-                                    },
-                                    {
-                                      id: "prompts",
-                                      title: gt("Open quick prompts"),
-                                      image: "bolt.circle",
-                                    },
-                                    ...(activeThreadProvider
-                                      ? [{ id: "quota", title: gt("Usage limits"), image: "gauge" }]
-                                      : []),
-                                    {
-                                      id: "collaboration",
-                                      title: gt("Collaboration"),
-                                      image: "person.2",
-                                    },
-                                  ]}
-                                  onPressAction={({ nativeEvent }) => {
-                                    Keyboard.dismiss();
-                                    switch (nativeEvent.event) {
-                                      case "outline":
-                                        setOutlineOpen(true);
-                                        break;
-                                      case "prompts":
-                                        handleOpenQuickPrompts();
-                                        break;
-                                      case "quota": {
-                                        const report = collectProviderUsageLimits(
-                                          props.selectedThread.modelSelection.instanceId,
-                                          props.serverConfig?.providers ?? [],
-                                          props.serverConfig?.usageLimitSources ?? [],
-                                          Date.now(),
-                                          props.selectedThread.modelSelection.model,
-                                        );
-                                        if (report) showUsageLimits(report);
-                                        else selectWorkspaceTab("usage");
-                                        break;
-                                      }
-                                      case "collaboration":
-                                        openCollaboration();
-                                        break;
-                                    }
-                                  }}
-                                >
-                                  <Pressable
-                                    accessibilityRole="button"
-                                    accessibilityLabel={gt("Conversation tools")}
-                                    className="h-[36px] w-[42px] items-center justify-center rounded-full active:opacity-70"
-                                    hitSlop={4}
-                                  >
-                                    <SymbolView
-                                      name="plus"
-                                      size={17}
-                                      tintColorClassName="accent-icon"
-                                    />
-                                  </Pressable>
-                                </Menu>
-                              )}
-                            />
-                          </View>
-                        </View>
-                      ) : null}
-                      <ThreadComposer
-                        isDraft={Boolean(props.draftMode)}
-                        hideCompactModelControl={!props.draftMode}
-                        canOperateThread={props.canOperateThread}
-                        reportedModelSelection={reportedModelSelection}
-                        editorRef={composerEditorRef}
-                        placeholder={
-                          props.activePendingApproval
-                            ? props.activePendingApproval.supportsFeedback
-                              ? gt("Send feedback to decline this request")
-                              : gt("Send a message to decline and redirect the agent")
-                            : gt("Ask anything")
-                        }
-                        contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight, {
-                          onPress: handleOpenQuickPrompts,
-                        })}
-                        connectionState={props.connectionStateLabel}
-                        environmentLabel={props.environmentLabel}
-                        selectedThread={props.selectedThread}
-                        compactBeforeSend={props.compactBeforeSend ?? null}
-                        hasCompactableConversation={
-                          hasCompactableConversation && !props.isCompacting
-                        }
-                        {...(freshSessionAvailable
-                          ? {
-                              onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                    <ThreadComposer
+                      isDraft={Boolean(props.draftMode)}
+                      hideCompactModelControl={!props.draftMode}
+                      inlineTrailingAccessory={
+                        !props.draftMode ? (
+                          <ContextUsagePill
+                            inlineComposer
+                            state={contextLiquidState}
+                            appearance={themeAppearance}
+                            canCompact={
+                              props.canOperateThread &&
+                              hasCompactableConversation &&
+                              !props.isCompacting &&
+                              !props.activeThreadBusy
                             }
-                          : {})}
-                        offersSideChat={
-                          props.offersSideChat &&
-                          !props.draftMode &&
-                          props.canOperateThread &&
-                          props.queuedRunEdit === null &&
-                          props.activePendingApproval === null &&
-                          props.activePendingUserInput === null
-                        }
-                        serverConfig={props.serverConfig}
-                        queueCount={props.selectedThreadQueueCount}
-                        activeThreadBusy={props.activeThreadBusy}
-                        redirectsApproval={
-                          props.activePendingApprovals.length > 0 &&
-                          props.activePendingUserInput === null
-                        }
-                        canStopThread={props.canStopThread}
-                        environmentId={props.environmentId}
-                        projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
-                        // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.
-                        sendBlockedReason={
-                          props.draftMode
-                            ? props.draftMode.sendBlockedReason
-                            : props.creationState?.kind === "preparing" &&
-                                !props.creationState.serverOwned
-                              ? gt("Starting the task…")
-                              : null
-                        }
-                        interactionLocked={props.draftMode?.interactionLocked}
-                        draftKey={props.composerDraftKey ?? undefined}
-                        followUpBehavior={
-                          props.activePendingApprovals.length > 0 &&
-                          props.activePendingUserInput === null
-                            ? "steer"
-                            : props.followUpBehavior
-                        }
-                        canSteerActiveTurn={props.canSteerActiveTurn}
-                        hidden={composerSlotHidden}
-                        queuedEdit={
-                          props.queuedRunEdit === null
-                            ? null
-                            : {
-                                existingAttachments: props.queuedRunEdit.existingAttachments,
-                                saving: props.isSavingQueuedEdit,
-                                onRemoveExistingAttachment: props.onRemoveQueuedEditAttachment,
-                              }
-                        }
-                        bottomInset={composerBottomInset}
-                        onChangeDraftMessage={props.onChangeDraftMessage}
-                        onPickDraftMedia={props.onPickDraftMedia}
-                        onPickDraftVideos={props.onPickDraftVideos}
-                        onAttachRecentPhotos={props.onAttachRecentPhotos}
-                        onTakeDraftPhoto={props.onTakeDraftPhoto}
-                        onPickDraftFiles={props.onPickDraftFiles}
-                        onNativePasteImages={props.onNativePasteImages}
-                        onNativePasteText={props.onNativePasteText}
-                        onRemoveDraftImage={props.onRemoveDraftImage}
-                        onStopThread={props.onStopThread}
-                        onResumeQueue={props.onResumeQueue}
-                        onSendMessage={handleSendMessage}
-                        onShowUsageLimits={showUsageLimits}
-                        canSwitchProvider={props.canSwitchThreadProvider}
-                        onHeightChange={handleComposerHeightChange}
-                        onEditorFocusChange={handleOwnedInputFocusChange}
-                      />
-                    </>
+                            isCompacting={props.isCompacting}
+                            onCompact={() => props.onSendCommand("/compact")}
+                          />
+                        ) : null
+                      }
+                      canOperateThread={props.canOperateThread}
+                      reportedModelSelection={reportedModelSelection}
+                      editorRef={composerEditorRef}
+                      placeholder={
+                        props.activePendingApproval
+                          ? props.activePendingApproval.supportsFeedback
+                            ? gt("Send feedback to decline this request")
+                            : gt("Send a message to decline and redirect the agent")
+                          : gt("Ask anything")
+                      }
+                      contentMaxWidth={contentMaxWidth}
+                      draftControls={props.draftMode?.controls(draftViewportHeight, {
+                        onPress: handleOpenQuickPrompts,
+                      })}
+                      connectionState={props.connectionStateLabel}
+                      environmentLabel={props.environmentLabel}
+                      selectedThread={props.selectedThread}
+                      compactBeforeSend={props.compactBeforeSend ?? null}
+                      hasCompactableConversation={hasCompactableConversation && !props.isCompacting}
+                      {...(freshSessionAvailable
+                        ? {
+                            onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                          }
+                        : {})}
+                      offersSideChat={
+                        props.offersSideChat &&
+                        !props.draftMode &&
+                        props.canOperateThread &&
+                        props.queuedRunEdit === null &&
+                        props.activePendingApproval === null &&
+                        props.activePendingUserInput === null
+                      }
+                      serverConfig={props.serverConfig}
+                      queueCount={props.selectedThreadQueueCount}
+                      activeThreadBusy={props.activeThreadBusy}
+                      redirectsApproval={
+                        props.activePendingApprovals.length > 0 &&
+                        props.activePendingUserInput === null
+                      }
+                      canStopThread={props.canStopThread}
+                      environmentId={props.environmentId}
+                      projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
+                      // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.
+                      sendBlockedReason={
+                        props.draftMode
+                          ? props.draftMode.sendBlockedReason
+                          : props.creationState?.kind === "preparing" &&
+                              !props.creationState.serverOwned
+                            ? gt("Starting the task…")
+                            : null
+                      }
+                      interactionLocked={props.draftMode?.interactionLocked}
+                      draftKey={props.composerDraftKey ?? undefined}
+                      followUpBehavior={
+                        props.activePendingApprovals.length > 0 &&
+                        props.activePendingUserInput === null
+                          ? "steer"
+                          : props.followUpBehavior
+                      }
+                      canSteerActiveTurn={props.canSteerActiveTurn}
+                      hidden={composerSlotHidden}
+                      queuedEdit={
+                        props.queuedRunEdit === null
+                          ? null
+                          : {
+                              existingAttachments: props.queuedRunEdit.existingAttachments,
+                              saving: props.isSavingQueuedEdit,
+                              onRemoveExistingAttachment: props.onRemoveQueuedEditAttachment,
+                            }
+                      }
+                      bottomInset={composerBottomInset}
+                      onChangeDraftMessage={props.onChangeDraftMessage}
+                      onPickDraftMedia={props.onPickDraftMedia}
+                      onPickDraftVideos={props.onPickDraftVideos}
+                      onAttachRecentPhotos={props.onAttachRecentPhotos}
+                      onTakeDraftPhoto={props.onTakeDraftPhoto}
+                      onPickDraftFiles={props.onPickDraftFiles}
+                      onNativePasteImages={props.onNativePasteImages}
+                      onNativePasteText={props.onNativePasteText}
+                      onRemoveDraftImage={props.onRemoveDraftImage}
+                      onStopThread={props.onStopThread}
+                      onResumeQueue={props.onResumeQueue}
+                      onSendMessage={handleSendMessage}
+                      onShowUsageLimits={showUsageLimits}
+                      canSwitchProvider={props.canSwitchThreadProvider}
+                      onHeightChange={handleComposerHeightChange}
+                      onEditorFocusChange={handleOwnedInputFocusChange}
+                    />
                   )}
                 </View>
               </View>

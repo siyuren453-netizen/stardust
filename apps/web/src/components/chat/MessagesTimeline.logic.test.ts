@@ -1678,6 +1678,63 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it("keeps only the trailing steer fold active while a turn is still running", () => {
+    const runId = RunId.make("live-steered-run");
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      second: number,
+      inputIntent: "turn_start" | "steer",
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role: "user",
+        text: id,
+        runId,
+        inputIntent,
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const work = (id: string, second: number): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("prompt", 0, "turn_start"),
+        work("work-1", 4),
+        message("steer-1", 10, "steer"),
+        work("work-2", 14),
+        message("steer-2", 20, "steer"),
+        work("work-3", 24),
+      ],
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: time(0),
+        completedAt: null,
+      },
+      isWorking: true,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const folds = rows.filter(
+      (row): row is Extract<typeof row, { kind: "turn-fold" }> => row.kind === "turn-fold",
+    );
+    expect(folds).toHaveLength(3);
+    expect(folds[0]?.active).toBeUndefined();
+    expect(folds[1]?.active).toBeUndefined();
+    expect(folds[2]?.active).toBe(true);
+  });
+
   it("stacks back-to-back steers as one burst with a single steer label", () => {
     const runId = RunId.make("double-steer-run");
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();

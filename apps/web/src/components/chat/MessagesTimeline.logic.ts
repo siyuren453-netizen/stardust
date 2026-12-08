@@ -1406,9 +1406,9 @@ function deriveTurnFolds(input: {
           ? resolve(msg("Worked for {duration}", { duration }))
           : resolve(msg("Worked"));
 
-    // The top row keeps the whole turn's time, steers included. Work after a
-    // steer folds under its own row below that steer, keyed apart from the run
-    // so each segment opens on its own.
+    // The top row keeps the whole turn's time when settled. While a run is still
+    // active after mid-turn steers, only the trailing visible segment stays active
+    // so earlier pre-steer segments settle instead of showing multiple spinners.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
     const terminalIsLiveCommentary =
@@ -1423,24 +1423,53 @@ function deriveTurnFolds(input: {
     const segmentHasLiveReply = (entries: ReadonlyArray<TimelineEntry>) =>
       terminalIsLiveCommentary && entries.some((entry) => entry.id === group.terminalEntry?.id);
     const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const firstSegmentEnd =
+      firstSegment
+        .filter((entry) => !lateSubagentIds.has(entry.id))
+        .map(timelineEntryEnd)
+        .reduce<string | null>(maxIsoTimestamp, null) ??
+      group.startBoundary ??
+      firstEntry.createdAt;
+    const firstSegmentMs = computeElapsedMs(
+      group.startBoundary ?? firstEntry.createdAt,
+      firstSegmentEnd,
+    );
+    const visibleSteerSegments = group.steerSegments.flatMap(({ startIndex, steer }, index) => {
+      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      const anchorEntry = entries[0];
+      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) return [];
+      return [{ steer, entries, anchorEntry }];
+    });
+    const hasActiveSteerTail = active && visibleSteerSegments.length > 0;
+    const firstSegmentActive = active && !hasActiveSteerTail;
     const firstHiddenIds = segmentHiddenIds(firstSegment);
     const firstPreview = segmentHasLiveReply(firstSegment)
       ? undefined
-      : deriveTurnFoldPreview(firstSegment, firstHiddenIds, active, input.workspaceRoot, resolve);
+      : deriveTurnFoldPreview(
+          firstSegment,
+          firstHiddenIds,
+          firstSegmentActive,
+          input.workspaceRoot,
+          resolve,
+        );
+    const firstSettledLabel =
+      firstSegmentMs !== null
+        ? resolve(
+            msg("Worked for {duration}", { duration: formatDuration(firstSegmentMs, resolve) }),
+          )
+        : resolve(msg("Worked"));
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
       createdAt: group.startBoundary ?? firstEntry.createdAt,
       hiddenEntryIds: firstHiddenIds,
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
-      ...(active ? { active: true } : {}),
+      label: hasActiveSteerTail ? firstSettledLabel : label,
+      ...(firstSegmentActive ? { active: true } : {}),
       ...(firstPreview ? { preview: firstPreview.text, previewEntryId: firstPreview.entryId } : {}),
     });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-      const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
+    for (const [visibleIndex, { steer, entries, anchorEntry }] of visibleSteerSegments.entries()) {
+      const segmentActive = active && visibleIndex === visibleSteerSegments.length - 1;
       const segmentMs = computeElapsedMs(
         steer.createdAt,
         entries
@@ -1451,21 +1480,27 @@ function deriveTurnFolds(input: {
       const steerHiddenIds = segmentHiddenIds(entries);
       const steerPreview = segmentHasLiveReply(entries)
         ? undefined
-        : deriveTurnFoldPreview(entries, steerHiddenIds, active, input.workspaceRoot, resolve);
+        : deriveTurnFoldPreview(
+            entries,
+            steerHiddenIds,
+            segmentActive,
+            input.workspaceRoot,
+            resolve,
+          );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
         hiddenEntryIds: steerHiddenIds,
         entryIds: new Set(entries.map((entry) => entry.id)),
-        label: active
+        label: segmentActive
           ? label
           : segmentMs !== null
             ? resolve(
                 msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
               )
             : resolve(msg("Continued")),
-        ...(active ? { active: true } : {}),
+        ...(segmentActive ? { active: true } : {}),
         ...(steerPreview
           ? { preview: steerPreview.text, previewEntryId: steerPreview.entryId }
           : {}),

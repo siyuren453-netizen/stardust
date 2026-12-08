@@ -288,6 +288,9 @@ import {
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { hasVariableRunFoldContent, resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { usePacedStreamingText } from "./streamingTextPacer";
+import { hasQuestionAnswer } from "@t3tools/client-runtime/work-log/user-input";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -456,6 +459,8 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly stepCount?: number;
+  readonly onOpenSteps?: (() => void) | undefined;
   readonly isRainyWindow?: boolean;
   readonly themeAppearance?: "light" | "dark";
 }
@@ -1373,6 +1378,7 @@ const AssistantMarkdownTextBlock = memo(function AssistantMarkdownTextBlock(prop
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly streaming?: boolean | undefined;
+  readonly reduceMotion?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -1385,13 +1391,18 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 }) {
   const formattingLocale = useFormattingLocale();
   const gt = useGT();
-  const liveMarkdown = useLiveThreadLinkLabels(
+  const resolvedLiveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
     useLinkedEnvironments(
       hasThreadLinks(props.markdown) ? props.environmentId : null,
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
+  );
+  const liveMarkdown = usePacedStreamingText(
+    resolvedLiveMarkdown,
+    Boolean(props.streaming),
+    Boolean(props.reduceMotion),
   );
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
@@ -1655,15 +1666,19 @@ function MarkdownDetailsFold(props: {
   );
 }
 
-function useMarkdownStyles(): MarkdownStyleSets {
+function useMarkdownStyles(options?: {
+  readonly isRainyWindow?: boolean;
+  readonly themeAppearance?: "light" | "dark";
+}): MarkdownStyleSets {
   const { appearance } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
+  const appleLightSurface = options?.isRainyWindow !== true && options?.themeAppearance === "light";
   const markdownBodyColor = theme["--color-md-body"];
   const markdownStrongColor = theme["--color-md-strong"];
   const markdownLinkColor = theme["--color-md-link"];
   const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
-  const markdownCodeBg = theme["--color-md-code-bg"];
+  const markdownCodeBg = appleLightSurface ? "#FFFFFF" : theme["--color-md-code-bg"];
   const markdownCodeText = theme["--color-md-code-text"];
   const markdownInlineCodeText = theme["--color-foreground-secondary"];
   const markdownHrColor = theme["--color-md-hr"];
@@ -2006,6 +2021,8 @@ function RunFoldButton({
   onToggle,
   rowSizing,
   iconColor,
+  themeAppearance,
+  reduceMotion,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
@@ -2013,6 +2030,8 @@ function RunFoldButton({
   onToggle: (runId: RunId) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
+  themeAppearance: "light" | "dark";
+  reduceMotion: boolean;
 }) {
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
@@ -2042,6 +2061,8 @@ function RunFoldButton({
     if (error && entry.expanded) load();
     else onToggle(entry.runId);
   };
+  const isDark = themeAppearance === "dark";
+  const isLive = Boolean(entry.workingSince);
 
   return (
     <View className="min-w-0 flex-1">
@@ -2050,38 +2071,60 @@ function RunFoldButton({
         accessibilityState={{ expanded: entry.expanded, busy: loading }}
         onPress={toggle}
         hitSlop={4}
-        className="min-h-11 min-w-0 flex-row items-center gap-2"
-        style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
+        className="min-w-0 flex-row items-center justify-between gap-2"
+        style={{
+          minHeight: Math.max(isLive ? 38 : 36, rowSizing.estimatedRowHeight),
+        }}
       >
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={environmentId}
-            startedAt={entry.workingSince}
-            rowSizing={rowSizing}
-          />
-        ) : (
-          <Text
-            key={rowSizing.textSizeKey}
-            numberOfLines={1}
-            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-          >
-            {entry.label}
-            {error ? ` · ${error}` : ""}
-          </Text>
-        )}
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
+          {isLive ? (
+            <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
+          ) : (
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 999,
+                backgroundColor: isDark ? "#38BDF8" : "#0A84FF",
+              }}
+            />
+          )}
+          {entry.workingSince ? (
+            <RunFoldWorking
+              environmentId={environmentId}
+              startedAt={entry.workingSince}
+              rowSizing={rowSizing}
+            />
+          ) : (
+            <Text
+              key={rowSizing.textSizeKey}
+              numberOfLines={1}
+              className="shrink font-t3-medium text-xs tabular-nums text-foreground-secondary"
+            >
+              {entry.label}
+              {error ? ` · ${error}` : ""}
+            </Text>
+          )}
+        </View>
         <ThreadDisclosureChevron
           expanded={entry.expanded}
           collapsedDirection="right"
-          size={15}
+          size={13}
           tintColor={iconColor}
         />
       </Pressable>
       {!entry.expanded && entry.preview ? (
-        <Pressable accessibilityRole="button" onPress={toggle} className="pb-2.5 active:opacity-70">
-          <Text numberOfLines={2} className="text-xs leading-5 text-foreground-muted">
-            {entry.preview}
-          </Text>
-        </Pressable>
+        <Animated.View {...(reduceMotion ? {} : { entering: FadeIn.duration(180) })}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={toggle}
+            className="pb-2.5 pt-0.5 active:opacity-70"
+          >
+            <Text numberOfLines={2} className="text-xs leading-5 text-foreground-muted">
+              {entry.preview}
+            </Text>
+          </Pressable>
+        </Animated.View>
       ) : null}
       {loading ? (
         <View
@@ -2154,6 +2197,9 @@ function renderFeedEntry(
     readonly reviewCommentBubbleWidth: number;
     readonly isRainyWindow: boolean;
     readonly themeAppearance: "light" | "dark";
+    readonly reduceMotion: boolean;
+    readonly stepCount?: number;
+    readonly onOpenSteps?: (() => void) | undefined;
     readonly duoColumns: boolean;
     readonly userBubbleMaxWidth: number;
     readonly markdownContentWidth: number;
@@ -2209,14 +2255,42 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
+    const isLiveFold = Boolean(entry.workingSince);
+    const isDark = props.themeAppearance === "dark";
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
+      <View
+        className={
+          isLiveFold
+            ? "my-1.5 flex-row items-center rounded-[14px] border border-border-subtle bg-card px-3.5"
+            : "my-[3px] flex-row items-center rounded-[11px] px-3"
+        }
+        style={
+          isLiveFold
+            ? {
+                borderWidth: StyleSheet.hairlineWidth,
+                ...(isDark
+                  ? null
+                  : {
+                      shadowColor: "#000000",
+                      shadowOpacity: 0.04,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 2 },
+                    }),
+              }
+            : {
+                backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "#E7E7EE",
+              }
+        }
+      >
         {entry.workingSince && entry.livePlaceholder ? (
-          <RunFoldWorking
-            environmentId={props.environmentId}
-            startedAt={entry.workingSince}
-            rowSizing={props.workRowSizing}
-          />
+          <View className="min-w-0 flex-1 flex-row items-center gap-2">
+            <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.8} />
+            <RunFoldWorking
+              environmentId={props.environmentId}
+              startedAt={entry.workingSince}
+              rowSizing={props.workRowSizing}
+            />
+          </View>
         ) : (
           <RunFoldButton
             key={entry.id}
@@ -2226,6 +2300,8 @@ function renderFeedEntry(
             onToggle={props.onToggleTurnFold}
             rowSizing={props.workRowSizing}
             iconColor={iconSubtleColor}
+            themeAppearance={props.themeAppearance}
+            reduceMotion={props.reduceMotion}
           />
         )}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
@@ -2844,6 +2920,7 @@ function renderFeedEntry(
             <AssistantMarkdownContent
               markdown={renderedText}
               streaming={message.streaming}
+              reduceMotion={props.reduceMotion}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
@@ -2892,27 +2969,47 @@ function renderFeedEntry(
         ) : null}
         {assistantContent}
         {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
-              tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            {message.projectedItem ? (
-              <AssistantForkButton
-                environmentId={props.environmentId}
-                iconColor={iconSubtleColor}
+          <View className="mt-1.5 flex-row items-center justify-between gap-2">
+            <View className="flex-row items-center gap-1">
+              <CopyTextButton
+                accessibilityLabel={m(msg("Copy message"))}
+                text={renderedText}
+                tintColor={iconSubtleColor}
                 buttonSize={props.replyActionSize.button}
                 iconSize={props.replyActionSize.icon}
-                projectedItem={message.projectedItem}
-                sourceTitle={props.threadTitle}
               />
-            ) : null}
-            <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-              {timestampLabel}
-            </Text>
+              {message.projectedItem ? (
+                <AssistantForkButton
+                  environmentId={props.environmentId}
+                  iconColor={iconSubtleColor}
+                  buttonSize={props.replyActionSize.button}
+                  iconSize={props.replyActionSize.icon}
+                  projectedItem={message.projectedItem}
+                  sourceTitle={props.threadTitle}
+                />
+              ) : null}
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
+                {timestampLabel}
+              </Text>
+              {props.stepCount &&
+              props.stepCount > 0 &&
+              props.onOpenSteps &&
+              props.terminalAssistantMessageIds.has(message.id) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={m(msg("{count} steps"), { count: props.stepCount })}
+                  hitSlop={6}
+                  onPress={props.onOpenSteps}
+                  className="rounded-md px-1 py-0.5 active:opacity-60"
+                >
+                  <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
+                    {`· ${m(msg("{count} steps"), { count: props.stepCount })}`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         ) : null}
       </Animated.View>
@@ -3454,7 +3551,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : { button: 28, icon: 13 },
     [androidButtonSize, androidIconSize],
   );
-  const screenColor = theme["--color-screen"];
+  const screenColor =
+    !isRainyWindow && themeAppearance === "light" ? "#F2F2F7" : theme["--color-screen"];
   const rainyBubblePalette = isRainyWindow ? RAINY_WINDOW_BUBBLE_PALETTE[themeAppearance] : null;
   const userBubbleColor = rainyBubblePalette?.userBackground ?? theme["--color-user-bubble"];
   const userBubbleBorderColor = rainyBubblePalette?.userBorder ?? null;
@@ -3936,7 +4034,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     ) : null;
   };
-  const markdownStyles = useMarkdownStyles();
+  const markdownStyles = useMarkdownStyles({ isRainyWindow, themeAppearance });
   const renderReasoning = (text: string) => (
     <AssistantMarkdownContent
       markdown={text}
@@ -4400,7 +4498,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return undefined;
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent ||
+            expandedWorkRows[activity.id] ||
+            (Boolean(activity.workEntry.questionAnswer) &&
+              hasQuestionAnswer(activity.workEntry.questionAnswer!)),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);
@@ -4506,6 +4608,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             reviewCommentBubbleWidth,
             isRainyWindow,
             themeAppearance,
+            reduceMotion,
+            stepCount: props.stepCount,
+            onOpenSteps: props.onOpenSteps,
             duoColumns,
             userBubbleMaxWidth,
             markdownContentWidth,

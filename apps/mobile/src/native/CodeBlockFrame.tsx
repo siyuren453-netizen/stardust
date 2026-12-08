@@ -30,7 +30,10 @@ export function CodeBlockFrame(props: {
       <View
         style={[
           styles.header,
-          { borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.2) },
+          {
+            backgroundColor: themeColorWithAlpha(textStyle.codeColor, 0.035),
+            borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.14),
+          },
         ]}
       >
         <Text
@@ -83,14 +86,14 @@ export function CodeBlockHeaderButton(props: {
 
 const styles = StyleSheet.create({
   block: {
-    borderRadius: MOBILE_SHAPE.radius.sm,
+    borderRadius: Math.max(MOBILE_SHAPE.radius.sm, 14),
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
   header: {
-    minHeight: 36,
+    minHeight: 34,
     paddingLeft: 12,
-    paddingRight: 6,
+    paddingRight: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",

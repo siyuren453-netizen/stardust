@@ -42,6 +42,7 @@ export interface ThreadQuotaPillProps {
   readonly activeModelLabel?: string | null | undefined;
   readonly connected?: boolean | undefined;
   readonly appearance: MobileThemeAppearance;
+  readonly compactRail?: boolean | undefined;
   readonly onOpenModelPicker?: (() => void) | undefined;
 }
 
@@ -319,38 +320,64 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
     ? resolveQuotaPalette(activeCard.tone, props.appearance, themeVariables)
     : palette;
 
+  const railLabel =
+    activeCard && activeCard.headlinePercent !== null
+      ? `${activeCard.headlinePercent}%`
+      : overview.pillLabel;
+  const railTextColor = overview.pillTone === "healthy" ? palette.dot : palette.text;
+
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("{label}, tap to view remaining limits across all providers", {
-          label: overview.pillLabel,
-        })}
-        onPress={handleOpenSheet}
-        hitSlop={4}
-        className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
-        style={{
-          backgroundColor: palette.bg,
-          borderColor: palette.border,
-          borderWidth: StyleSheet.hairlineWidth,
-        }}
-      >
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 999,
-            backgroundColor: palette.dot,
-          }}
-        />
-        <AppText
-          textRole="micro"
-          className="font-t3-semibold tabular-nums"
-          style={{ color: palette.text }}
+      {props.compactRail ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("{label}, tap to view remaining limits across all providers", {
+            label: overview.pillLabel,
+          })}
+          onPress={handleOpenSheet}
+          hitSlop={6}
+          className="h-7 shrink-0 flex-row items-center justify-center rounded-full px-1.5 active:opacity-65"
         >
-          {overview.pillLabel}
-        </AppText>
-      </Pressable>
+          <AppText
+            textRole="micro"
+            className="font-t3-semibold tabular-nums"
+            style={{ color: railTextColor }}
+          >
+            {railLabel}
+          </AppText>
+        </Pressable>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("{label}, tap to view remaining limits across all providers", {
+            label: overview.pillLabel,
+          })}
+          onPress={handleOpenSheet}
+          hitSlop={4}
+          className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
+          style={{
+            backgroundColor: palette.bg,
+            borderColor: palette.border,
+            borderWidth: StyleSheet.hairlineWidth,
+          }}
+        >
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              backgroundColor: palette.dot,
+            }}
+          />
+          <AppText
+            textRole="micro"
+            className="font-t3-semibold tabular-nums"
+            style={{ color: palette.text }}
+          >
+            {overview.pillLabel}
+          </AppText>
+        </Pressable>
+      )}
 
       {sheetOpen ? (
         <Sheet

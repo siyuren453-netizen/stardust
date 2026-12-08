@@ -1447,13 +1447,31 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg("Worked for {duration}", { duration }))
         : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time. Work after a steer folds under
-    // its own row below that steer, keyed apart so each segment opens alone.
+    const firstEntries = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const firstSegmentEnd =
+      firstEntries
+        .map((entry) => (entry.type === "message" ? entry.message.updatedAt : entry.createdAt))
+        .reduce<string | null>(maxIsoTimestamp, null) ??
+      group.startBoundary ??
+      firstEntry.createdAt;
+    const firstSegmentMs = computeElapsedMs(
+      group.startBoundary ?? firstEntry.createdAt,
+      firstSegmentEnd,
+    );
+    const firstSettledLabel =
+      firstSegmentMs !== null
+        ? resolve(
+            msg("Worked for {duration}", { duration: formatDuration(firstSegmentMs, resolve) }),
+          )
+        : resolve(msg("Worked"));
+    // The top row keeps the whole turn's time when settled. While a run is still active
+    // after mid-turn steers, only the trailing visible segment stays active.
     const segments = [
       {
         runId,
-        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
-        label,
+        entries: firstEntries,
+        label: active && group.steerSegments.length > 0 ? firstSettledLabel : label,
+        startedAt: activeWorkStartedAt,
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1472,12 +1490,18 @@ function deriveThreadFeedRunFolds(
                   msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
                 )
               : resolve(msg("Continued")),
+          startedAt: steer.createdAt,
         };
       }),
     ];
-    for (const segment of segments) {
+    const visibleSegments = segments.flatMap((segment) => {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
-      if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
+      if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) return [];
+      return [{ ...segment, firstHiddenEntry }];
+    });
+    for (const [visibleIndex, segment] of visibleSegments.entries()) {
+      const segmentActive = active && visibleIndex === visibleSegments.length - 1;
+      const { firstHiddenEntry } = segment;
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
           ? entry.activities.flatMap((activity) =>
@@ -1491,7 +1515,7 @@ function deriveThreadFeedRunFolds(
         segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
       );
       const terminalIsLiveCommentary =
-        active &&
+        segmentActive &&
         terminalEntry?.type === "message" &&
         !(
           terminalEntry.message.projectedItem?.item.type === "assistant_message" &&
@@ -1504,14 +1528,14 @@ function deriveThreadFeedRunFolds(
         segment.entries.some((entry) => entry.id === terminalAssistantId);
       const preview = segmentHasLiveReply
         ? undefined
-        : deriveMobileRunFoldPreview(segment.entries, segmentHiddenIds, active);
+        : deriveMobileRunFoldPreview(segment.entries, segmentHiddenIds, segmentActive);
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         runId: segment.runId,
         createdAt: firstHiddenEntry.createdAt,
         hiddenEntryIds: segmentHiddenIds,
-        label: active ? resolve(msg("Working")) : segment.label,
-        ...(active ? { workingSince: activeWorkStartedAt } : {}),
+        label: segmentActive ? resolve(msg("Working")) : segment.label,
+        ...(segmentActive ? { workingSince: segment.startedAt ?? activeWorkStartedAt } : {}),
         ...(preview ? { preview } : {}),
       });
     }

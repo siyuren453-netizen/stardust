@@ -482,7 +482,8 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     );
 
     expect(detailSource).toContain("{props.draftMode || showContent ? (");
-    expect(detailSource).toContain('isKeyboardVisible || composerSlotHidden ? "none" : "flex"');
+    expect(detailSource).toContain("inlineTrailingAccessory={");
+    expect(detailSource).toContain("compactRail");
     expect(draftSource).toContain(
       'const headingFirstLine = headingBreak < 0 ? "" : headingBefore.slice(0, headingBreak);',
     );

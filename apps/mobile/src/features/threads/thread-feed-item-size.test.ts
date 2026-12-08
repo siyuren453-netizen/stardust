@@ -68,6 +68,8 @@ describe("thread-feed-item-size", () => {
     );
     expect(feedSource).toContain("hasVariableContent: hasVariableRunFoldContent(entry)");
     expect(feedSource).toContain('return "run-fold:variable"');
+    expect(feedSource).toContain("hasQuestionAnswer(activity.workEntry.questionAnswer!)");
+    expect(feedSource).toContain("usePacedStreamingText(");
 
     const detailSource = NodeFS.readFileSync(
       NodePath.resolve(import.meta.dirname, "./ThreadDetailScreen.tsx"),
@@ -75,8 +77,8 @@ describe("thread-feed-item-size", () => {
     );
     expect(detailSource).toContain("resolveThreadFeedOverlayCoverage({");
     expect(detailSource).toContain("Math.max(FEED_END_GAP, floatingCoverageTarget)");
-    expect(detailSource).toContain("!composerSlotHidden");
-    expect(detailSource).toContain("floatingControlLift.value");
-    expect(detailSource).toContain("STEPS_BUTTON_BOTTOM_GAP");
+    expect(detailSource).toContain("inlineTrailingAccessory={");
+    expect(detailSource).toContain("compactRail");
+    expect(detailSource).not.toContain("stepsButtonAnimatedStyle");
   });
 });
