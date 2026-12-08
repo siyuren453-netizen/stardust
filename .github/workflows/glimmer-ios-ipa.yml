@@ -240,11 +240,22 @@ jobs:
             echo "::error::Missing compiled iOS executable at $app_bin" >&2
             exit 1
           fi
-          if ! nm -g "$app_bin" 2>/dev/null | grep -q "idevice_tcp_provider_new"; then
-            echo "::error::Expected IDevice symbol idevice_tcp_provider_new not found in $app_bin (canImport(IDevice) may have compiled false)" >&2
+          phone_control_lib="$GITHUB_WORKSPACE/.build/ios/Build/Products/Release-iphoneos/GlimmerPhoneControl/libGlimmerPhoneControl.a"
+          if [[ ! -f "$phone_control_lib" ]] || ! nm -u "$phone_control_lib" 2>/dev/null | grep -q "idevice_tcp_provider_new"; then
+            echo "::error::Expected IDevice reference idevice_tcp_provider_new not found in $phone_control_lib (canImport(IDevice) may have compiled false)" >&2
             exit 1
           fi
-          echo "Verified IDevice.xcframework symbols linked into $app_bin"
+          dsym_bin="${app}.dSYM/Contents/Resources/DWARF/${app_exec}"
+          if [[ -f "$dsym_bin" ]]; then
+            if ! nm "$dsym_bin" 2>/dev/null | grep -q "idevice_tcp_provider_new"; then
+              echo "::error::Expected linked IDevice symbol idevice_tcp_provider_new not found in $dsym_bin" >&2
+              exit 1
+            fi
+          elif ! nm "$app_bin" 2>/dev/null | grep -q "idevice_tcp_provider_new"; then
+            echo "::error::Expected linked IDevice symbol idevice_tcp_provider_new not found in $app_bin" >&2
+            exit 1
+          fi
+          echo "Verified IDevice.xcframework symbols compiled into $phone_control_lib and linked into $app_exec"
           versioned_ipa_name="Glimmer-iOS-v${RESOLVED_APP_VERSION}.ipa"
           versioned_ipa_path="$GITHUB_WORKSPACE/${versioned_ipa_name}"
           rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$versioned_ipa_path"

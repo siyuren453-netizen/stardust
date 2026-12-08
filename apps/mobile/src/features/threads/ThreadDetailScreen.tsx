@@ -144,6 +144,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  StyleSheet,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -1824,6 +1825,23 @@ function ThreadDetailBody(
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
   };
+  const topRailSurfaceStyle = isRainyWindow
+    ? {
+        backgroundColor: isDarkMode ? "#191C22" : "#FFFFFF",
+        borderColor: isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 36, 0.08)",
+        borderWidth: StyleSheet.hairlineWidth,
+      }
+    : {
+        borderWidth: StyleSheet.hairlineWidth,
+        ...(isDarkMode
+          ? null
+          : {
+              shadowColor: "#000000",
+              shadowOpacity: 0.04,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 2 },
+            }),
+      };
   const activeThreadProvider =
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
@@ -2120,8 +2138,8 @@ function ThreadDetailBody(
         >
           {!props.draftMode && !isProviderSubagent ? (
             <View
-              className="min-h-[28px] w-full flex-row items-center justify-between gap-2 self-center px-0.5"
-              style={{ maxWidth: contentMaxWidth }}
+              className="min-h-[34px] w-full flex-row items-center justify-between gap-2 self-center rounded-xl border border-border bg-card px-3"
+              style={[{ maxWidth: contentMaxWidth }, topRailSurfaceStyle]}
             >
               <Pressable
                 accessibilityRole="button"
@@ -2350,7 +2368,8 @@ function ThreadDetailBody(
                   threadId: props.selectedThread.id,
                 });
               }}
-              className="min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 active:opacity-80"
+              className="min-h-11 w-full flex-row items-center gap-2 self-center rounded-xl border border-border bg-card px-3.5 py-2 active:opacity-80"
+              style={[{ maxWidth: contentMaxWidth }, topRailSurfaceStyle]}
             >
               {allSubagents.liveCount > 0 ? (
                 <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
