@@ -5,6 +5,7 @@ import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import {
   EnvironmentId,
+  isPhoneLocalEnvironmentId,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   type ServerProvider,
@@ -197,7 +198,9 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     screenActive,
   );
-  const limits = useRefreshLimits(selectedEnvironmentIds, screenActive && view === "limits");
+  const effectiveEnvironmentIds =
+    selectedEnvironmentIds ?? new Set(environments.map((environment) => environment.environmentId));
+  const limits = useRefreshLimits(effectiveEnvironmentIds, screenActive && view === "limits");
   const showEnvironmentNames =
     environments.filter((environment) => environment.isConnected).length > 1;
   const sourceMessages = usageSourceMessages(
@@ -400,7 +403,7 @@ function UsageScreen(props: {
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}
-                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  selectedEnvironmentIds={effectiveEnvironmentIds}
                   wide={wide}
                   refreshing={limits.refreshing}
                   lastRefreshedAt={limits.lastRefreshedAt}
@@ -421,7 +424,7 @@ function UsageScreen(props: {
                     </View>
                   )}
                   <View style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}>
-                    <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
+                    <ChatGptUsageSummary selectedEnvironmentIds={effectiveEnvironmentIds} />
                   </View>
                   {merged.duplicateSources.length > 0 ? (
                     <Text
@@ -536,7 +539,7 @@ function UsageScreen(props: {
               )}
             </Animated.View>
             <CustomApiBalancesSection
-              selectedEnvironmentIds={selectedEnvironmentIds}
+              selectedEnvironmentIds={effectiveEnvironmentIds}
               active={screenActive}
             />
           </View>
@@ -743,6 +746,7 @@ function CustomApiBalancesSection(props: {
 
   const members: UsageCustomApiBalanceMember[] = [];
   for (const [environmentId, presentation] of selected) {
+    if (isPhoneLocalEnvironmentId(environmentId)) continue;
     const serverConfig = presentation.serverConfig;
     if (!serverConfig) continue;
     const providerInstances = serverConfig.settings?.providerInstances;
@@ -768,8 +772,9 @@ function CustomApiBalancesSection(props: {
     return left.siteName.localeCompare(right.siteName);
   });
   const showEnvironmentLabel =
-    [...presentations.values()].filter(
-      (presentation) => presentation.connection.phase === "connected",
+    [...presentations.entries()].filter(
+      ([environmentId, presentation]) =>
+        !isPhoneLocalEnvironmentId(environmentId) && presentation.connection.phase === "connected",
     ).length > 1;
 
   const rows = ordered.map((site, index) => (

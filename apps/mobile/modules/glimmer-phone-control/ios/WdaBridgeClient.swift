@@ -198,8 +198,13 @@ actor WdaBridgeClient {
     return trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
   }
 
-  func checkStatus(baseUrl rawUrl: String?) async -> WdaStatusResult {
+  static func isDefaultBaseUrl(_ raw: String?) -> Bool {
+    normalizeBaseUrl(raw) == defaultBaseUrl
+  }
+
+  func checkStatus(baseUrl rawUrl: String?, explicitTest: Bool = false) async -> WdaStatusResult {
     let baseUrl = Self.normalizeBaseUrl(rawUrl)
+    let isDefault = Self.isDefaultBaseUrl(rawUrl)
     guard let statusUrl = buildUrl(baseUrl: baseUrl, path: "/status") else {
       return WdaStatusResult(
         baseUrl: baseUrl,
@@ -207,8 +212,8 @@ actor WdaBridgeClient {
         statusText: "地址格式无效",
         sessionId: nil,
         deviceSummary: nil,
-        issues: ["WebDriverAgent 地址格式无效：\(baseUrl)"],
-        guidance: ["请填写有效的 HTTP 地址（例如 http://127.0.0.1:8100），或留空使用免 WDA 的快捷指令模式。"]
+        issues: ["WDA 地址格式无效：\(baseUrl)"],
+        guidance: ["请填写有效的 http:// 或 https:// 地址，或留空使用默认快捷指令模式。"]
       )
     }
 
@@ -220,17 +225,25 @@ actor WdaBridgeClient {
         session: statusSession
       )
       guard (200..<300).contains(httpCode) else {
+        if isDefault && !explicitTest {
+          return WdaStatusResult(
+            baseUrl: baseUrl,
+            reachable: false,
+            statusText: "基础操控已就绪（快捷指令与应用跳转）",
+            sessionId: nil,
+            deviceSummary: nil,
+            issues: [],
+            guidance: []
+          )
+        }
         return WdaStatusResult(
           baseUrl: baseUrl,
           reachable: false,
-          statusText: "HTTP \(httpCode)",
+          statusText: "WDA 返回 HTTP \(httpCode)",
           sessionId: nil,
           deviceSummary: nil,
-          issues: ["WebDriverAgent 返回异常状态码 HTTP \(httpCode)，可能是开发者磁盘镜像（DDI）版本不匹配当前芯片、尚未挂载或 WDA 会话异常。"],
-          guidance: [
-            "若设备为 iPhone 18 系列等新芯片（如 0x8160），旧版开源镜像库仅收录到 0x8150 会挂载失败；请改用新版 Xcode 官方镜像，或先由电脑插线完成外部挂载后直接复用。",
-            "检查 WebDriverAgent Runner 日志与端口占用，或直接免 WDA 使用原生快捷指令与应用跳转。"
-          ]
+          issues: ["WDA 服务返回状态码 HTTP \(httpCode)，暂未就绪。"],
+          guidance: ["请确认 WDA 服务已启动且端口可访问；不连接 WDA 也可正常使用快捷指令与应用跳转。"]
         )
       }
       let parsed = Self.parseStatusPayload(data)
@@ -239,8 +252,8 @@ actor WdaBridgeClient {
         cachedSessionId = sessionId
       }
       let statusLabel = parsed.deviceSummary.map { summary in
-        "已连接 WebDriverAgent（\(summary)）"
-      } ?? "已连接 WebDriverAgent"
+        "已连接 WDA（\(summary)）"
+      } ?? "已连接 WDA"
       return WdaStatusResult(
         baseUrl: baseUrl,
         reachable: true,
@@ -251,7 +264,12 @@ actor WdaBridgeClient {
         guidance: []
       )
     } catch {
-      return buildUnreachableStatus(baseUrl: baseUrl, error: error)
+      return buildUnreachableStatus(
+        baseUrl: baseUrl,
+        error: error,
+        isDefault: isDefault,
+        explicitTest: explicitTest
+      )
     }
   }
 
@@ -582,10 +600,17 @@ actor WdaBridgeClient {
       return (data, http.statusCode)
     } catch let error as WdaBridgeError {
       throw error
+    } catch let urlError as URLError {
+      switch urlError.code {
+      case .timedOut:
+        throw WdaBridgeError.unreachable("连接 WDA 服务超时（\(url.host ?? "127.0.0.1")）。")
+      case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet:
+        throw WdaBridgeError.unreachable("当前未检测到运行中的 WDA 服务。")
+      default:
+        throw WdaBridgeError.unreachable("暂未连接到 WDA 服务，请检查地址与网络状态。")
+      }
     } catch {
-      throw WdaBridgeError.unreachable(
-        "无法连接 WebDriverAgent（\(url.absoluteString)）：\(error.localizedDescription)"
-      )
+      throw WdaBridgeError.unreachable("暂未连接到 WDA 服务，请检查地址或服务状态。")
     }
   }
 
@@ -599,34 +624,49 @@ actor WdaBridgeClient {
     return URL(string: baseUrl + path)
   }
 
-  private func buildUnreachableStatus(baseUrl: String, error: Error) -> WdaStatusResult {
+  private func buildUnreachableStatus(
+    baseUrl: String,
+    error: Error,
+    isDefault: Bool,
+    explicitTest: Bool
+  ) -> WdaStatusResult {
+    if isDefault && !explicitTest {
+      return WdaStatusResult(
+        baseUrl: baseUrl,
+        reachable: false,
+        statusText: "基础操控已就绪（快捷指令与应用跳转）",
+        sessionId: nil,
+        deviceSummary: nil,
+        issues: [],
+        guidance: []
+      )
+    }
+
     let reason: String
     if let urlError = error as? URLError {
       switch urlError.code {
       case .timedOut:
-        reason = "连接 WebDriverAgent 超时（\(baseUrl)）。"
-      case .cannotConnectToHost, .cannotFindHost:
-        reason = "未检测到运行中的 WebDriverAgent 服务（\(baseUrl)）。"
+        reason = "连接 WDA 服务超时（\(baseUrl)），请确认服务已启动且网络互通。"
+      case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet:
+        reason = "当前未检测到运行中的 WDA 服务（\(baseUrl)）。"
       default:
-        reason = "连接 WebDriverAgent 失败：\(urlError.localizedDescription)"
+        reason = "暂未连接到 WDA 服务（\(baseUrl)），请检查地址或网络状态。"
       }
     } else if let bridgeError = error as? WdaBridgeError {
       reason = bridgeError.localizedMessage
     } else {
-      reason = "无法连接 WebDriverAgent（\(baseUrl)）。"
+      reason = "暂未连接到 WDA 服务（\(baseUrl)）。"
     }
 
     return WdaStatusResult(
       baseUrl: baseUrl,
       reachable: false,
-      statusText: "未连接 WDA（已启用快捷指令模式）",
+      statusText: "未连接 WDA（基础操控可用）",
       sessionId: nil,
       deviceSummary: nil,
       issues: [reason],
       guidance: [
-        "如需完整屏幕读写与点击能力，请在 iPhone 开启“开发者模式”并启动 WebDriverAgent Runner（微光不绑定写死旧镜像，外部已由电脑挂载好的 DDI 可直接复用）。",
-        "使用本机回环（127.0.0.1:8100）需开启 LocalDevVPN；若用 Windows iloader 安装过 SideStore，手机“文件”默认不含 .mobiledevicepairing，需插线导出后存到 iCloud 复用。",
-        "iPhone 18 Pro Max（0x8160）等新机型不可用仅支持到 0x8150 的旧版开源 DDI，请使用新版 Xcode 官方镜像或直接填电脑伴侣 WDA 转发地址；不启 WDA 也可直接使用原生“快捷指令”与打开应用。"
+        "请确认 WDA 服务正在运行；不连接 WDA 时仍可直接使用快捷指令与应用跳转。"
       ]
     )
   }

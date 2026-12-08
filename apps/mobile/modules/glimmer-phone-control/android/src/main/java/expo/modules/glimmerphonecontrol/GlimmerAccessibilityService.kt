@@ -142,15 +142,18 @@ class GlimmerAccessibilityService : AccessibilityService() {
   }
 
   internal fun performType(request: TypeActionRequest): ServiceActionOutcome {
-    val node = GlimmerUiTreeCollector.findTargetEditableNode(this, request.nodeId)
-    return if (node == null) {
-      ServiceActionOutcome(
+    return when (val lookup = GlimmerUiTreeCollector.resolveTargetEditableNode(this, request.nodeId)) {
+      is EditableNodeLookupResult.Found -> applyTypeToNode(lookup.node, request)
+      EditableNodeLookupResult.ElementChanged -> ServiceActionOutcome(
+        ok = false,
+        errorCode = "ELEMENT_CHANGED",
+        errorMessage = "界面已变化，请重新读取屏幕"
+      )
+      EditableNodeLookupResult.NoFocusedInput -> ServiceActionOutcome(
         ok = false,
         errorCode = "TARGET_NODE_NOT_FOUND",
-        errorMessage = "未找到可输入的文本框，请先点击输入框或提供有效节点编号。"
+        errorMessage = "未找到当前聚焦的输入框，请先点击输入框或提供有效节点编号。"
       )
-    } else {
-      applyTypeToNode(node, request)
     }
   }
 

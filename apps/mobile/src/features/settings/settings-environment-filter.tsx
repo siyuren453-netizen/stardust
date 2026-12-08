@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
 import {
@@ -35,7 +35,9 @@ function connectedSettingsTargets(environments: readonly EnvironmentPresentation
   if (!targets) {
     targets = environments.filter(
       (entry): entry is SettingsTarget =>
-        entry.connection.phase === "connected" && entry.serverConfig !== null,
+        !isPhoneLocalEnvironmentId(entry.environmentId) &&
+        entry.connection.phase === "connected" &&
+        entry.serverConfig !== null,
     );
     targetsCache.set(environments, targets);
   }
@@ -131,6 +133,10 @@ export function useSettingsEnvironmentFilter() {
   const locale = useLocale();
   const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
   const availableTargets = connectedSettingsTargets(environments);
+  const remoteEnvironments = useMemo(
+    () => environments.filter((entry) => !isPhoneLocalEnvironmentId(entry.environmentId)),
+    [environments],
+  );
   const selectedTargets = useMemo(
     () =>
       availableTargets.filter(
@@ -160,11 +166,11 @@ export function useSettingsEnvironmentFilter() {
       selectAll: () => setSelectedIds(null),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
-          toggleSettingsEnvironment(current, availableTargets, environmentId, environments),
+          toggleSettingsEnvironment(current, availableTargets, environmentId, remoteEnvironments),
         ),
     }),
     [
-      environments,
+      remoteEnvironments,
       availableTargets,
       selectedTargets,
       selectedIds,

@@ -173,6 +173,71 @@ describe("native phoneControl bridge", () => {
     });
   });
 
+  it("keeps default iOS shortcuts-only diagnostics free of WDA errors and truthfully reports unavailable when neither WDA nor Shortcuts works", async () => {
+    mocks.platformOS = "ios";
+    const getStatus = vi
+      .fn()
+      .mockResolvedValueOnce({
+        platform: "ios",
+        ready: true,
+        controlMode: "ios_shortcuts_only",
+        capabilities: ["open_app", "list_apps", "ios_shortcut", "diagnostics"],
+        iosWdaUrl: "http://127.0.0.1:8100",
+        iosWdaReachable: false,
+        iosWdaStatus: "基础操控已就绪（快捷指令与应用跳转）",
+        iosShortcutsAvailable: true,
+        issues: [],
+        guidance: [],
+      })
+      .mockResolvedValueOnce({
+        platform: "ios",
+        ready: false,
+        controlMode: "unavailable",
+        capabilities: ["diagnostics"],
+        iosWdaUrl: "http://127.0.0.1:8100",
+        iosWdaReachable: false,
+        iosWdaStatus: "基础操控已就绪（快捷指令与应用跳转）",
+        iosShortcutsAvailable: false,
+        issues: ["未检测到系统“快捷指令”应用，请确认未卸载快捷指令。"],
+        guidance: ["可在 App Store 重新安装 Apple 官方“快捷指令”应用以启用基础操控。"],
+      });
+
+    mocks.nativeModule = {
+      getStatus,
+      openAccessibilitySettings: vi.fn(),
+      executeAction: vi.fn(),
+    };
+
+    const shortcutsOnly = await getNativePhoneControlDiagnostics({
+      iosWdaUrl: "http://127.0.0.1:8100",
+      guardMode: "sensitive",
+    });
+    expect(decodeDiagnostics(shortcutsOnly)).toEqual(shortcutsOnly);
+    expect(shortcutsOnly).toMatchObject({
+      platform: "ios",
+      ready: true,
+      controlMode: "ios_shortcuts_only",
+      iosWdaReachable: false,
+      iosShortcutsAvailable: true,
+      issues: [],
+      guidance: [],
+    });
+
+    const unavailable = await getNativePhoneControlDiagnostics({
+      iosWdaUrl: "http://127.0.0.1:8100",
+      guardMode: "sensitive",
+    });
+    expect(decodeDiagnostics(unavailable)).toEqual(unavailable);
+    expect(unavailable).toMatchObject({
+      platform: "ios",
+      ready: false,
+      controlMode: "unavailable",
+      iosWdaReachable: false,
+      iosShortcutsAvailable: false,
+    });
+    expect(unavailable.issues).toHaveLength(1);
+  });
+
   it("delegates actions with options and converts native rejections into structured errors", async () => {
     const executeAction = vi
       .fn()

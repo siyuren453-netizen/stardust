@@ -1,7 +1,14 @@
 import { uiText } from "~/i18n";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 
-import { CloudIcon, LaptopIcon, MonitorIcon, ServerIcon, type LucideProps } from "lucide-react";
+import {
+  CloudIcon,
+  LaptopIcon,
+  MonitorIcon,
+  ServerIcon,
+  SmartphoneIcon,
+  type LucideProps,
+} from "lucide-react";
 import type { FunctionComponent, SVGProps } from "react";
 import { LinuxIcon } from "./Icons";
 
@@ -48,6 +55,7 @@ const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<LucideProps
   laptop: LaptopIcon,
   "mac-mini": MacMiniIcon,
   "mac-studio": MacStudioIcon,
+  phone: SmartphoneIcon,
 };
 
 export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string> = {
@@ -69,6 +77,9 @@ export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, str
   },
   get "mac-studio"() {
     return uiText("Workstation");
+  },
+  get phone() {
+    return uiText("Phone");
   },
 };
 

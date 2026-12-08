@@ -19,6 +19,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
+  isPhoneLocalEnvironmentId,
   ThreadId,
   type AssistantPreset,
   type ScopedThreadRef,
@@ -241,8 +242,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
 
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
-    () => props.initialEnvironmentId ?? null,
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(() =>
+    props.initialEnvironmentId && !isPhoneLocalEnvironmentId(props.initialEnvironmentId)
+      ? props.initialEnvironmentId
+      : null,
   );
   const [botSheet, setBotSheet] = useState<"templates" | "import" | null>(null);
   const [creatingPreset, setCreatingPreset] = useState<AssistantPreset | null>(null);
@@ -270,7 +273,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       themeVariables,
     });
 
-  const activeEnvironment = resolveActiveAssistantEnvironment(environments, selectedEnvironmentId);
+  const hostEnvironments = environments.filter(
+    (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
+  );
+  const activeEnvironment = resolveActiveAssistantEnvironment(
+    hostEnvironments,
+    selectedEnvironmentId,
+  );
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
   const botClient = useMobileBotClient(activeEnvironmentId);
   const bots = useMobileBotDirectory(botClient, screenActive);
@@ -293,7 +302,12 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted assistant read watermarks bidirectionally with /api/custom/personal-sync when focused and connected
   useEffect(() => {
-    if (!screenActive || !activeEnvironmentId || !activeCustomConnectionKey) {
+    if (
+      !screenActive ||
+      !activeEnvironmentId ||
+      isPhoneLocalEnvironmentId(activeEnvironmentId) ||
+      !activeCustomConnectionKey
+    ) {
       return;
     }
     const prepared = Option.getOrNull(
@@ -345,7 +359,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       threadIds,
       new Date().toISOString(),
     );
-    if (Object.keys(changedWatermarks).length === 0) {
+    if (Object.keys(changedWatermarks).length === 0 || isPhoneLocalEnvironmentId(environmentId)) {
       return;
     }
     const targetPrepared = Option.getOrNull(
@@ -774,7 +788,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
           titleHeader={
-            environments.length > 1 ? (
+            hostEnvironments.length > 1 ? (
               <View className="pb-1 pt-1">
                 <ScrollView
                   horizontal
@@ -787,7 +801,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                     paddingVertical: 4,
                   }}
                 >
-                  {environments.map((entry) => (
+                  {hostEnvironments.map((entry) => (
                     <Chip
                       key={entry.environmentId}
                       label={entry.label}

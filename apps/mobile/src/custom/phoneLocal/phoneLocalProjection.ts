@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type AuthSessionState,
@@ -22,9 +23,10 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  type RunId,
+  type ProviderInstanceConfig,
   type ServerConfig,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react-native";
@@ -65,6 +67,7 @@ export interface ThreadRuntimeState {
   activeRunId: RunId | null;
   latestRunId: RunId | null;
   abortController: AbortController | null;
+  userStopped: boolean;
   lastError: string | null;
   sequence: number;
 }
@@ -114,20 +117,22 @@ export function buildServerProviders(
   const enabledProviders = records.filter((record) => record.enabled);
   return enabledProviders.map((record): ServerProvider => {
     const instanceId = toLocalProviderInstanceId(record.id);
-    const models =
-      record.models.length > 0
-        ? record.models.map((slug, index) => ({
-            slug,
-            name: slug,
-            isCustom: true,
-            ...(index === 0 ? { isDefault: true } : {}),
-            capabilities: null,
-          }))
-        : [];
+    const displayName = record.name.trim() || "Local API";
+    const endpoint = record.baseUrl.trim();
+    const cleanedModels = record.models
+      .map((slug) => slug.trim())
+      .filter((slug) => slug.length > 0);
+    const models = cleanedModels.map((slug, index) => ({
+      slug,
+      name: slug,
+      isCustom: true,
+      ...(index === 0 ? { isDefault: true } : {}),
+      capabilities: null,
+    }));
     return {
       instanceId,
       driver: LOCAL_PROVIDER_DRIVER,
-      displayName: record.name,
+      displayName,
       badgeLabel: m(msg("Local")),
       enabled: true,
       installed: true,
@@ -136,8 +141,8 @@ export function buildServerProviders(
       auth: {
         status: record.hasApiKey || record.protocol === "ollama" ? "authenticated" : "unknown",
         type: "customEndpoint",
-        label: record.name,
-        endpoint: record.baseUrl,
+        label: displayName,
+        ...(endpoint.length > 0 ? { endpoint } : {}),
       },
       checkedAt,
       ...(models.length === 0 ? { message: m(msg("Add or scan model IDs in Settings")) } : {}),
@@ -163,15 +168,45 @@ export function resolveDefaultModelSelection(
   return null;
 }
 
+export function buildPhoneLocalServerSettings(
+  records: ReadonlyArray<LocalProviderRecord> = getLocalProvidersSnapshot(),
+): ServerSettings {
+  const providers = buildServerProviders(records);
+  const providerInstances: Record<ProviderInstanceId, ProviderInstanceConfig> = {};
+  const providerOrder: ProviderInstanceId[] = [];
+  for (const record of records) {
+    const instanceId = toLocalProviderInstanceId(record.id);
+    const displayName = record.name.trim();
+    providerInstances[instanceId] = {
+      driver: LOCAL_PROVIDER_DRIVER,
+      ...(displayName.length > 0 ? { displayName } : {}),
+      enabled: record.enabled,
+      config: {
+        enabled: record.enabled,
+        protocol: record.protocol,
+        baseUrl: record.baseUrl,
+        models: [...record.models],
+      },
+    };
+    providerOrder.push(instanceId);
+  }
+  return {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances,
+    providerOrder,
+    defaultModelSelection: resolveDefaultModelSelection(providers),
+  };
+}
+
 export function buildPhoneLocalEnvironmentDescriptor(): ExecutionEnvironmentDescriptor {
   const settings = getPhoneControlSettings();
   return {
     environmentId: PHONE_LOCAL_ENVIRONMENT_ID,
-    label: settings.deviceLabel || m(msg("Phone Local")),
+    label: settings.deviceLabel.trim() || m(msg("Phone Local")),
     platform: {
       os: resolvePlatformOs(),
       arch: "arm64",
-      machine: "laptop",
+      machine: "phone",
     },
     serverVersion: "0.0.0-phone-local",
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
@@ -207,13 +242,15 @@ export function buildPhoneLocalAuthSession(): AuthSessionState {
 }
 
 export function buildPhoneLocalServerConfig(): ServerConfig {
-  const providers = buildServerProviders(getLocalProvidersSnapshot());
+  const records = getLocalProvidersSnapshot();
+  const providers = buildServerProviders(records);
+  const settings = buildPhoneLocalServerSettings(records);
   const nowIso = new Date().toISOString();
   return {
     environment: buildPhoneLocalEnvironmentDescriptor(),
     auth: buildPhoneLocalAuthSession().auth,
     cwd: PHONE_LOCAL_WORKSPACE_ROOT,
-    hostname: getPhoneControlSettings().deviceLabel || m(msg("Phone Local")),
+    hostname: getPhoneControlSettings().deviceLabel.trim() || m(msg("Phone Local")),
     keybindingsConfigPath: `${PHONE_LOCAL_WORKSPACE_ROOT}/keybindings.json`,
     keybindings: [],
     issues: [],
@@ -226,7 +263,7 @@ export function buildPhoneLocalServerConfig(): ServerConfig {
       otlpMetricsEnabled: false,
       otlpLogsEnabled: false,
     },
-    settings: DEFAULT_SERVER_SETTINGS,
+    settings,
     shellResumeCompletionMarker: true,
     threadResumeCompletionMarker: true,
     serverTime: nowIso,
@@ -379,8 +416,8 @@ export function hydrateThreadFromDb(
     title: record.title.trim() || m(msg("Phone Local Chat")),
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
-    runtimeMode: "full-access",
-    interactionMode: "default",
+    runtimeMode: record.runtimeMode ?? "full-access",
+    interactionMode: record.interactionMode ?? "default",
     branch: null,
     worktreePath: null,
     activeProviderThreadId: null,
@@ -400,19 +437,79 @@ export function hydrateThreadFromDb(
     deletedAt: null,
   };
 
+  const runs: OrchestrationV2Run[] = [];
   const messages: OrchestrationV2ConversationMessage[] = [];
   const turnItems: OrchestrationV2TurnItem[] = [];
   let ordinal = 0;
 
+  type SyntheticRun = {
+    readonly id: RunId;
+    readonly ordinal: number;
+    readonly userMessageId: MessageId;
+    readonly requestedAt: DateTime.Utc;
+    readonly startedAt: DateTime.Utc;
+    completedAt: DateTime.Utc;
+  };
+  let currentRun: SyntheticRun | null = null;
+
+  const finalizeCurrentRun = (active: SyntheticRun | null) => {
+    if (!active) return;
+    runs.push({
+      id: active.id,
+      threadId,
+      ordinal: active.ordinal,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: active.userMessageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: active.requestedAt,
+      startedAt: active.startedAt,
+      completedAt: active.completedAt,
+      checkpointId: null,
+      contextHandoffId: null,
+    });
+  };
+
+  const makeSyntheticRun = (userMessageId: MessageId, ts: DateTime.Utc): SyntheticRun => {
+    const runOrdinal = runs.length + 1;
+    return {
+      id: RunId.make(`local_run_${record.id}_${runOrdinal}`),
+      ordinal: runOrdinal,
+      userMessageId,
+      requestedAt: ts,
+      startedAt: ts,
+      completedAt: ts,
+    };
+  };
+
   for (const row of dbMessages) {
     const msgId = MessageId.make(row.id);
     const ts = toUtc(row.createdAt);
+    let rowRunId: RunId | null;
+    if (row.role === "user") {
+      finalizeCurrentRun(currentRun);
+      currentRun = makeSyntheticRun(msgId, ts);
+      rowRunId = currentRun.id;
+    } else if (row.role === "assistant") {
+      if (currentRun === null) {
+        currentRun = makeSyntheticRun(msgId, ts);
+      } else {
+        currentRun.completedAt = ts;
+      }
+      rowRunId = currentRun.id;
+    } else {
+      rowRunId = currentRun?.id ?? null;
+    }
+
     messages.push({
       createdBy: row.role === "user" ? "user" : "agent",
       creationSource: "mobile",
       id: msgId,
       threadId,
-      runId: null,
+      runId: rowRunId,
       nodeId: null,
       role: row.role,
       text: row.text,
@@ -425,7 +522,7 @@ export function hydrateThreadFromDb(
       turnItems.push({
         id: TurnItemId.make(`item_u_${row.id}`),
         threadId,
-        runId: null,
+        runId: rowRunId,
         nodeId: null,
         providerThreadId: null,
         providerTurnId: null,
@@ -450,7 +547,7 @@ export function hydrateThreadFromDb(
         turnItems.push({
           id: TurnItemId.make(`item_r_${row.id}`),
           threadId,
-          runId: null,
+          runId: rowRunId,
           nodeId: null,
           providerThreadId: null,
           providerTurnId: null,
@@ -473,7 +570,7 @@ export function hydrateThreadFromDb(
         turnItems.push({
           id: TurnItemId.make(`item_t_${tc.id}`),
           threadId,
-          runId: null,
+          runId: rowRunId,
           nodeId: null,
           providerThreadId: null,
           providerTurnId: null,
@@ -495,7 +592,7 @@ export function hydrateThreadFromDb(
         turnItems.push({
           id: TurnItemId.make(`item_a_${row.id}`),
           threadId,
-          runId: null,
+          runId: rowRunId,
           nodeId: null,
           providerThreadId: null,
           providerTurnId: null,
@@ -517,17 +614,20 @@ export function hydrateThreadFromDb(
     }
   }
 
+  finalizeCurrentRun(currentRun);
+
   return {
     thread,
-    runs: [],
+    runs,
     messages,
     turnItems,
     queuedDispatches: [],
     nextItemOrdinal: ordinal,
-    nextRunOrdinal: 1,
+    nextRunOrdinal: runs.length + 1,
     activeRunId: null,
-    latestRunId: null,
+    latestRunId: runs.at(-1)?.id ?? null,
     abortController: null,
+    userStopped: false,
     lastError: null,
     sequence,
   };

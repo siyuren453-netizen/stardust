@@ -5,7 +5,7 @@ import {
   buildGeminiContents,
   buildOllamaMessages,
   buildOpenAiMessages,
-  safeJsonParseObject,
+  parseToolCallArguments,
   type LocalChatAttachmentPart,
   type LocalChatMessage,
   type LocalChatToolCall,
@@ -28,6 +28,7 @@ export interface StreamCompletionCallbacks {
 export interface StreamCompletionResult {
   readonly text: string;
   readonly reasoning: string;
+  readonly sawReasoningContent?: boolean | undefined;
   readonly toolCalls: ReadonlyArray<LocalChatToolCall>;
   readonly rawGeminiParts?: ReadonlyArray<Record<string, unknown>> | undefined;
 }
@@ -44,6 +45,7 @@ export interface RunAgentTurnResult {
   readonly text: string;
   readonly reasoning: string;
   readonly rounds: number;
+  readonly reachedMaxRounds: boolean;
 }
 
 export const MAX_AGENT_TOOL_ROUNDS = 12;
@@ -323,6 +325,7 @@ export async function streamLocalProviderCompletion(input: {
 
   let text = "";
   let reasoning = "";
+  let sawReasoningContent = false;
   const completedToolCalls: LocalChatToolCall[] = [];
   const rawGeminiParts: Array<Record<string, unknown>> = [];
   let syntheticToolCallCounter = 0;
@@ -369,8 +372,14 @@ export async function streamLocalProviderCompletion(input: {
       }
       const delta = chunk.choices?.[0]?.delta;
       if (!delta) return;
-      if (typeof delta.reasoning_content === "string") emitReasoning(delta.reasoning_content);
-      if (typeof delta.reasoning === "string") emitReasoning(delta.reasoning);
+      if (typeof delta.reasoning_content === "string") {
+        sawReasoningContent = true;
+        emitReasoning(delta.reasoning_content);
+      }
+      if (typeof delta.reasoning === "string") {
+        sawReasoningContent = true;
+        emitReasoning(delta.reasoning);
+      }
       if (typeof delta.content === "string") emitText(delta.content);
       for (const tc of delta.tool_calls ?? []) {
         const index = typeof tc.index === "number" ? tc.index : partialToolCalls.size;
@@ -387,10 +396,14 @@ export async function streamLocalProviderCompletion(input: {
     });
     for (const [, tc] of [...partialToolCalls.entries()].sort((a, b) => a[0] - b[0])) {
       if (!tc.name) continue;
+      const parsedArgs = parseToolCallArguments(tc.argumentsJson);
       completedToolCalls.push({
         id: tc.id,
         name: tc.name,
-        arguments: safeJsonParseObject(tc.argumentsJson),
+        arguments: parsedArgs.ok ? parsedArgs.value : {},
+        ...(!parsedArgs.ok
+          ? { argumentError: parsedArgs.error, rawArguments: parsedArgs.raw }
+          : {}),
       });
     }
   } else if (input.config.protocol === "anthropic-compatible") {
@@ -459,10 +472,14 @@ export async function streamLocalProviderCompletion(input: {
       }
     });
     for (const [, block] of [...toolBlocks.entries()].sort((a, b) => a[0] - b[0])) {
+      const parsedArgs = parseToolCallArguments(block.argumentsJson);
       completedToolCalls.push({
         id: block.id,
         name: block.name,
-        arguments: safeJsonParseObject(block.argumentsJson),
+        arguments: parsedArgs.ok ? parsedArgs.value : {},
+        ...(!parsedArgs.ok
+          ? { argumentError: parsedArgs.error, rawArguments: parsedArgs.raw }
+          : {}),
       });
     }
   } else if (input.config.protocol === "gemini") {
@@ -481,7 +498,7 @@ export async function streamLocalProviderCompletion(input: {
                 readonly functionCall?: {
                   readonly id?: string;
                   readonly name?: string;
-                  readonly args?: Record<string, unknown>;
+                  readonly args?: unknown;
                 };
               }
             >;
@@ -503,10 +520,17 @@ export async function streamLocalProviderCompletion(input: {
           }
         }
         if (part.functionCall?.name) {
+          const rawArgs = part.functionCall.args;
+          const validObject =
+            rawArgs === undefined ||
+            (rawArgs !== null && typeof rawArgs === "object" && !Array.isArray(rawArgs));
           completedToolCalls.push({
             id: part.functionCall.id || `gemini_call_${++syntheticToolCallCounter}`,
             name: part.functionCall.name,
-            arguments: part.functionCall.args ?? {},
+            arguments: validObject ? ((rawArgs as Record<string, unknown> | undefined) ?? {}) : {},
+            ...(!validObject
+              ? { argumentError: "Tool call arguments must be a valid JSON object." }
+              : {}),
           });
         }
       }
@@ -524,7 +548,7 @@ export async function streamLocalProviderCompletion(input: {
             readonly id?: string;
             readonly function?: {
               readonly name?: string;
-              readonly arguments?: Record<string, unknown> | string;
+              readonly arguments?: unknown;
             };
           }>;
         };
@@ -544,17 +568,29 @@ export async function streamLocalProviderCompletion(input: {
         const fnName = tc.function?.name;
         if (!fnName) continue;
         const rawArgs = tc.function?.arguments;
-        const parsedArgs =
-          typeof rawArgs === "string"
-            ? safeJsonParseObject(rawArgs)
-            : rawArgs && typeof rawArgs === "object"
-              ? rawArgs
-              : {};
-        completedToolCalls.push({
-          id: tc.id || `ollama_call_${++syntheticToolCallCounter}`,
-          name: fnName,
-          arguments: parsedArgs,
-        });
+        if (typeof rawArgs === "string") {
+          const parsedArgs = parseToolCallArguments(rawArgs);
+          completedToolCalls.push({
+            id: tc.id || `ollama_call_${++syntheticToolCallCounter}`,
+            name: fnName,
+            arguments: parsedArgs.ok ? parsedArgs.value : {},
+            ...(!parsedArgs.ok
+              ? { argumentError: parsedArgs.error, rawArguments: parsedArgs.raw }
+              : {}),
+          });
+        } else {
+          const validObject =
+            rawArgs === undefined ||
+            (rawArgs !== null && typeof rawArgs === "object" && !Array.isArray(rawArgs));
+          completedToolCalls.push({
+            id: tc.id || `ollama_call_${++syntheticToolCallCounter}`,
+            name: fnName,
+            arguments: validObject ? ((rawArgs as Record<string, unknown> | undefined) ?? {}) : {},
+            ...(!validObject
+              ? { argumentError: "Tool call arguments must be a valid JSON object." }
+              : {}),
+          });
+        }
       }
     });
   }
@@ -562,6 +598,7 @@ export async function streamLocalProviderCompletion(input: {
   return {
     text,
     reasoning,
+    ...(sawReasoningContent ? { sawReasoningContent: true } : {}),
     toolCalls: completedToolCalls,
     ...(rawGeminiParts.length > 0 ? { rawGeminiParts } : {}),
   };
@@ -576,6 +613,7 @@ export async function runPhoneLocalAgentTurn(input: {
     name: string,
     args: Record<string, unknown>,
   ) => Promise<{ readonly ok: boolean; readonly result: unknown }>;
+  readonly beforeRound?: ((round: number) => Promise<void> | void) | undefined;
   readonly systemPrompt?: string | undefined;
   readonly maxRounds?: number | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -590,8 +628,11 @@ export async function runPhoneLocalAgentTurn(input: {
   let combinedText = "";
   let combinedReasoning = "";
   let rounds = 0;
+  let reachedMaxRounds = false;
 
   for (let round = 0; round < maxRounds; round += 1) {
+    if (input.signal?.aborted) break;
+    await input.beforeRound?.(round + 1);
     if (input.signal?.aborted) break;
     rounds = round + 1;
     const completion = await streamLocalProviderCompletion({
@@ -623,7 +664,12 @@ export async function runPhoneLocalAgentTurn(input: {
     messages.push({
       role: "assistant",
       content: completion.text,
-      reasoning: completion.reasoning,
+      ...(completion.reasoning.length > 0 || completion.sawReasoningContent
+        ? {
+            reasoning: completion.reasoning,
+            ...(completion.sawReasoningContent ? { preserveEmptyReasoning: true } : {}),
+          }
+        : {}),
       toolCalls: completion.toolCalls,
       ...(completion.rawGeminiParts ? { rawGeminiParts: completion.rawGeminiParts } : {}),
     });
@@ -631,7 +677,27 @@ export async function runPhoneLocalAgentTurn(input: {
     for (const call of completion.toolCalls) {
       if (input.signal?.aborted) break;
       input.callbacks?.onToolCallStart?.(call);
-      const outcome = await input.executeTool(call.name, call.arguments);
+      let outcome: { readonly ok: boolean; readonly result: unknown };
+      if (call.argumentError) {
+        outcome = {
+          ok: false,
+          result: {
+            error: call.argumentError,
+            ...(call.rawArguments !== undefined ? { rawArguments: call.rawArguments } : {}),
+          },
+        };
+      } else {
+        try {
+          outcome = await input.executeTool(call.name, call.arguments);
+        } catch (error) {
+          outcome = {
+            ok: false,
+            result: {
+              error: error instanceof Error ? error.message : String(error),
+            },
+          };
+        }
+      }
       input.callbacks?.onToolCallFinish?.(call, outcome);
       const serialized = JSON.stringify(outcome.result);
       messages.push({
@@ -641,12 +707,17 @@ export async function runPhoneLocalAgentTurn(input: {
         content: serialized.length > 24_000 ? `${serialized.slice(0, 24_000)}…` : serialized,
       });
     }
+
+    if (!input.signal?.aborted && round === maxRounds - 1) {
+      reachedMaxRounds = true;
+    }
   }
 
   return {
     text: combinedText,
     reasoning: combinedReasoning,
     rounds,
+    reachedMaxRounds,
   };
 }
 

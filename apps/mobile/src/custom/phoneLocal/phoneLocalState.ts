@@ -21,7 +21,6 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
-  getLocalProvidersSnapshot,
   listLocalMessages,
   listLocalProviders,
   listLocalThreads,
@@ -30,7 +29,7 @@ import {
 } from "./phoneLocalDb";
 import {
   buildPhoneLocalProject,
-  buildServerProviders,
+  buildPhoneLocalServerConfig,
   buildThreadProjection,
   buildThreadShell,
   buildVisibleTurnItems,
@@ -132,6 +131,8 @@ export function persistThreadMetadata(state: ThreadRuntimeState): void {
     id: state.thread.id,
     title: state.thread.title,
     modelSelection: state.thread.modelSelection,
+    runtimeMode: state.thread.runtimeMode,
+    interactionMode: state.thread.interactionMode,
     createdAt: utcToIso(state.thread.createdAt),
     updatedAt: utcToIso(state.thread.updatedAt),
     archivedAt: state.thread.archivedAt ? utcToIso(state.thread.archivedAt) : null,
@@ -169,13 +170,12 @@ export function upsertRun(state: ThreadRuntimeState, run: OrchestrationV2Run): v
   }
 }
 
-// Broadcast provider & default-model updates whenever the user edits local providers in Settings.
+// Broadcast full config snapshot (settings + providers) & project defaults whenever local providers change.
 subscribeLocalProviders(() => {
-  const providers = buildServerProviders(getLocalProvidersSnapshot());
   emitServerConfigEvent({
     version: 1,
-    type: "providerStatuses",
-    payload: { providers },
+    type: "snapshot",
+    config: buildPhoneLocalServerConfig(),
   });
   const sequence = nextSequence();
   emitShellItem({

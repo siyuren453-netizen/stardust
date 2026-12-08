@@ -4,7 +4,6 @@ import {
   AttachmentCreateUploadUrlResult,
   AuthAccessStreamEvent,
   ChatAttachmentId,
-  DEFAULT_SERVER_SETTINGS,
   IssueListResult,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ArchivedShellSnapshot,
@@ -46,6 +45,7 @@ import {
 import {
   buildPhoneLocalEnvironmentDescriptor,
   buildPhoneLocalServerConfig,
+  buildPhoneLocalServerSettings,
   dispatchPhoneLocalCommand,
   ensurePhoneLocalInitialized,
   forceStopPhoneLocalThread,
@@ -271,9 +271,16 @@ export class PhoneLocalWebSocket {
         return;
       }
 
-      case WS_METHODS.serverGetSettings:
+      case WS_METHODS.serverGetSettings: {
+        this.sendSuccess(req.id, encodeServerSettings(buildPhoneLocalServerSettings()));
+        return;
+      }
+
       case WS_METHODS.serverUpdateSettings: {
-        this.sendSuccess(req.id, encodeServerSettings(DEFAULT_SERVER_SETTINGS));
+        this.sendDefect(
+          req.id,
+          new Error("Updating server settings is not supported on phone-local runtime."),
+        );
         return;
       }
 

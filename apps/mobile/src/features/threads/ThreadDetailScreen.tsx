@@ -96,11 +96,13 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import * as DateTime from "effect/DateTime";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   MessageId,
+  PHONE_LOCAL_ENV_ID,
   PROVIDER_DISPLAY_NAMES,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
@@ -142,7 +144,6 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  StyleSheet,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -227,6 +228,7 @@ import type {
   PendingUserInput,
   ThreadFeedEntry,
   ThreadFeedLatestRun,
+  ThreadFeedMessage,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -625,6 +627,7 @@ function ThreadDetailBody(
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
+  const suppressedFeedTouchAtRef = useRef(0);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
@@ -1589,9 +1592,13 @@ function ThreadDetailBody(
   const { themeAppearance, themeId } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const isRainyWindow = themeId === "rainy-window";
+  const isPhoneLocalSession = String(props.environmentId) === PHONE_LOCAL_ENV_ID;
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const [stepsSheetTarget, setStepsSheetTarget] = useState<
+    { readonly kind: "all" } | { readonly kind: "run"; readonly runId: RunId } | null
+  >(null);
+  const [retryingAssistantReply, setRetryingAssistantReply] = useState(false);
   const [topOverlayLayout, setTopOverlayLayout] = useState<{
     readonly threadKey: string;
     readonly height: number;
@@ -1817,29 +1824,6 @@ function ThreadDetailBody(
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
   };
-  const railProjectName = (() => {
-    const raw = (props.threadCwd ?? props.projectWorkspaceRoot ?? "").trim();
-    if (!raw) return null;
-    const segments = raw.split(/[\\/]+/).filter(Boolean);
-    return segments[segments.length - 1] ?? null;
-  })();
-  const railCardStyle = isRainyWindow
-    ? {
-        backgroundColor: isDarkMode ? "#191C22" : "#FFFFFF",
-        borderColor: isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 36, 0.08)",
-        borderWidth: StyleSheet.hairlineWidth,
-      }
-    : {
-        borderWidth: StyleSheet.hairlineWidth,
-        ...(isDarkMode
-          ? null
-          : {
-              shadowColor: "#000000",
-              shadowOpacity: 0.04,
-              shadowRadius: 8,
-              shadowOffset: { width: 0, height: 2 },
-            }),
-      };
   const activeThreadProvider =
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
@@ -1874,6 +1858,59 @@ function ThreadDetailBody(
       }),
     [historicalRuns, historicalProviders, historicalProviderInstances, messages],
   );
+  const runDurationMsByRunId = useMemo(() => {
+    const map = new Map<RunId, number>();
+    for (const run of historicalRuns ?? []) {
+      if (run.completedAt === null) continue;
+      const start = run.workStartedAt ?? run.startedAt;
+      if (start === null) continue;
+      const elapsed = DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(start);
+      if (Number.isFinite(elapsed) && elapsed >= 0) {
+        map.set(run.id, elapsed);
+      }
+    }
+    return map;
+  }, [historicalRuns]);
+  const handleResendUserMessage = async (
+    source: Pick<ThreadFeedMessage, "text" | "attachments" | "context">,
+  ) => {
+    if (!props.canOperateThread || props.activeThreadBusy || retryingAssistantReply) return;
+    setRetryingAssistantReply(true);
+    const result = await startThreadTurn({
+      environmentId: props.environmentId,
+      input: buildMobileFailureRetryTurnInput({
+        threadId: props.selectedThread.id,
+        messageId: MessageId.make(uuidv4()),
+        modelSelection: props.selectedThread.modelSelection,
+        runtimeMode: props.selectedThread.runtimeMode,
+        interactionMode: props.selectedThread.interactionMode,
+        resumableRunId: null,
+        canResume: false,
+        sourceUserMessage: {
+          role: "user",
+          text: source.text,
+          attachments: source.attachments,
+          context: source.context,
+        },
+        fallbackText: gt("Retry the previous step."),
+      }),
+    });
+    setRetryingAssistantReply(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
+    }
+  };
+  const handleRetryLastAssistantReply = () => {
+    if (!retrySourceUserMessage) return;
+    void handleResendUserMessage(retrySourceUserMessage);
+  };
+  const canRetryCompletedReply =
+    !props.draftMode &&
+    !isProviderSubagent &&
+    props.canOperateThread &&
+    !props.activeThreadBusy &&
+    retrySourceUserMessage !== null;
   const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find((d) =>
     isReasoningEffortDescriptor(d),
   );
@@ -1890,7 +1927,15 @@ function ThreadDetailBody(
       } satisfies ExistingThreadSettingsRouteParams),
     );
   };
+  const handleFeedInteractiveTouch = () => {
+    suppressedFeedTouchAtRef.current = Date.now();
+    feedTouchStartRef.current = null;
+  };
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
+    if (!isKeyboardVisible || Date.now() - suppressedFeedTouchAtRef.current < 80) {
+      feedTouchStartRef.current = null;
+      return;
+    }
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
@@ -1910,7 +1955,7 @@ function ThreadDetailBody(
   };
 
   const handleFeedTouchEnd = () => {
-    if (feedTouchStartRef.current) {
+    if (feedTouchStartRef.current && Date.now() - suppressedFeedTouchAtRef.current >= 80) {
       collapseComposer();
     }
     feedTouchStartRef.current = null;
@@ -2026,8 +2071,21 @@ function ThreadDetailBody(
                   skills={selectedProviderSkills}
                   onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
-                  stepCount={stepCount}
-                  onOpenSteps={stepCount > 0 ? () => setStepsOpen(true) : undefined}
+                  runDurationMsByRunId={runDurationMsByRunId}
+                  onOpenRunSteps={(runId) => setStepsSheetTarget({ kind: "run", runId })}
+                  onRetryAssistantReply={
+                    canRetryCompletedReply ? handleRetryLastAssistantReply : undefined
+                  }
+                  retryingAssistantReply={retryingAssistantReply}
+                  onResendUserMessage={
+                    !props.draftMode &&
+                    !isProviderSubagent &&
+                    props.canOperateThread &&
+                    !props.activeThreadBusy
+                      ? (message) => void handleResendUserMessage(message)
+                      : undefined
+                  }
+                  onInteractiveTouch={handleFeedInteractiveTouch}
                   isRainyWindow={isRainyWindow}
                   themeAppearance={themeAppearance}
                 />
@@ -2062,8 +2120,8 @@ function ThreadDetailBody(
         >
           {!props.draftMode && !isProviderSubagent ? (
             <View
-              className="min-h-[34px] w-full flex-row items-center justify-between gap-2 self-center rounded-[12px] border border-border-subtle bg-card pl-2.5 pr-1.5"
-              style={[{ maxWidth: contentMaxWidth }, railCardStyle]}
+              className="min-h-[28px] w-full flex-row items-center justify-between gap-2 self-center px-0.5"
+              style={{ maxWidth: contentMaxWidth }}
             >
               <Pressable
                 accessibilityRole="button"
@@ -2072,24 +2130,9 @@ function ThreadDetailBody(
                 })}
                 disabled={!props.canOperateThread}
                 onPress={() => handleOpenQuickModelPicker()}
-                hitSlop={4}
-                className="min-h-[32px] min-w-0 flex-1 flex-row items-center gap-1.5 py-1 active:opacity-70"
+                hitSlop={6}
+                className="min-h-[28px] min-w-0 shrink flex-row items-center gap-1.5 py-0.5 active:opacity-65"
               >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 999,
-                    backgroundColor:
-                      props.connectionStateLabel === "connected"
-                        ? isDarkMode
-                          ? "#34D399"
-                          : "#16A34A"
-                        : isDarkMode
-                          ? "#FBBF24"
-                          : "#D97706",
-                  }}
-                />
                 <ProviderIcon
                   iconUrl={activeThreadProvider?.iconUrl}
                   provider={activeThreadProvider?.driver}
@@ -2098,129 +2141,177 @@ function ThreadDetailBody(
                 <AppText
                   textRole="micro"
                   numberOfLines={1}
-                  className="shrink font-t3-semibold text-foreground"
+                  className="shrink font-t3-medium text-foreground-muted"
                 >
                   {effortTrait && activeThreadEffortLabel
                     ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
                     : activeThreadModelLabel}
                 </AppText>
                 <SymbolView name="chevron.down" size={9} tintColorClassName="accent-icon-muted" />
-                {railProjectName ? (
-                  <AppText
-                    textRole="micro"
-                    numberOfLines={1}
-                    className="min-w-0 shrink text-foreground-muted"
-                  >
-                    {`· ${railProjectName}`}
-                  </AppText>
-                ) : null}
               </Pressable>
 
               <View className="shrink-0 flex-row items-center gap-1">
-                <ThreadQuotaPill
-                  compactRail
-                  environmentId={props.environmentId}
-                  serverConfig={props.serverConfig}
-                  activeSelection={props.selectedThread.modelSelection}
-                  activeModelLabel={activeThreadModelLabel}
-                  connected={props.connectionStateLabel === "connected"}
-                  appearance={themeAppearance}
-                  onOpenModelPicker={
-                    props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
-                  }
-                />
-                <View className="h-3.5 w-px bg-border-subtle" />
-                <ThreadSwarmPill
-                  environmentId={props.environmentId}
-                  threadId={props.selectedThread.id}
-                  appearance={themeAppearance}
-                  enabled={showContent}
-                  active={isScreenActive}
-                  subagentRows={subagentsController.allRows}
-                  depthBySubagentId={allSubagents.depthBySubagentId}
-                  canOpenSubagentRow={(row) => subagentsController.resolveRowTarget(row) !== null}
-                  onOpenSubagentRow={subagentsController.openRow}
-                  onStopSubagentRow={(row) => {
-                    void subagentsController.stopRow(row);
-                  }}
-                  isSubagentRowStopping={subagentsController.isRowStopping}
-                  renderTrigger={(openCollaboration) => (
-                    <Menu
-                      title={gt("Conversation tools")}
-                      actions={[
-                        ...(stepCount > 0
-                          ? [
-                              {
-                                id: "steps",
-                                title: gt("{count} steps", { count: stepCount }),
-                                image: "list.bullet",
-                              },
-                            ]
-                          : []),
-                        {
-                          id: "outline",
-                          title: gt("Open conversation outline"),
-                          image: "list.number",
-                        },
-                        {
-                          id: "prompts",
-                          title: gt("Open quick prompts"),
-                          image: "bolt.circle",
-                        },
-                        ...(activeThreadProvider
-                          ? [{ id: "quota", title: gt("Usage limits"), image: "gauge" }]
-                          : []),
-                        {
-                          id: "collaboration",
-                          title: gt("Collaboration"),
-                          image: "person.2",
-                        },
-                      ]}
-                      onPressAction={({ nativeEvent }) => {
-                        Keyboard.dismiss();
-                        switch (nativeEvent.event) {
-                          case "steps":
-                            setStepsOpen(true);
-                            break;
-                          case "outline":
-                            setOutlineOpen(true);
-                            break;
-                          case "prompts":
-                            handleOpenQuickPrompts();
-                            break;
-                          case "quota": {
-                            const report = collectProviderUsageLimits(
-                              props.selectedThread.modelSelection.instanceId,
-                              props.serverConfig?.providers ?? [],
-                              props.serverConfig?.usageLimitSources ?? [],
-                              Date.now(),
-                              props.selectedThread.modelSelection.model,
-                            );
-                            if (report) showUsageLimits(report);
-                            else selectWorkspaceTab("usage");
-                            break;
-                          }
-                          case "collaboration":
-                            openCollaboration();
-                            break;
-                        }
+                {!isPhoneLocalSession ? (
+                  <>
+                    <ThreadQuotaPill
+                      compactRail
+                      environmentId={props.environmentId}
+                      serverConfig={props.serverConfig}
+                      activeSelection={props.selectedThread.modelSelection}
+                      activeModelLabel={activeThreadModelLabel}
+                      connected={props.connectionStateLabel === "connected"}
+                      appearance={themeAppearance}
+                      onOpenModelPicker={
+                        props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
+                      }
+                    />
+                    <ThreadSwarmPill
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      appearance={themeAppearance}
+                      enabled={showContent}
+                      active={isScreenActive}
+                      subagentRows={subagentsController.allRows}
+                      depthBySubagentId={allSubagents.depthBySubagentId}
+                      canOpenSubagentRow={(row) =>
+                        subagentsController.resolveRowTarget(row) !== null
+                      }
+                      onOpenSubagentRow={subagentsController.openRow}
+                      onStopSubagentRow={(row) => {
+                        void subagentsController.stopRow(row);
                       }}
+                      isSubagentRowStopping={subagentsController.isRowStopping}
+                      renderTrigger={(openCollaboration) => (
+                        <Menu
+                          title={gt("Conversation tools")}
+                          actions={[
+                            ...(stepCount > 0
+                              ? [
+                                  {
+                                    id: "steps",
+                                    title: gt("{count} steps", { count: stepCount }),
+                                    image: "list.bullet",
+                                  },
+                                ]
+                              : []),
+                            {
+                              id: "outline",
+                              title: gt("Open conversation outline"),
+                              image: "list.number",
+                            },
+                            {
+                              id: "prompts",
+                              title: gt("Open quick prompts"),
+                              image: "bolt.circle",
+                            },
+                            ...(activeThreadProvider
+                              ? [{ id: "quota", title: gt("Usage limits"), image: "gauge" }]
+                              : []),
+                            {
+                              id: "collaboration",
+                              title: gt("Collaboration"),
+                              image: "person.2",
+                            },
+                          ]}
+                          onPressAction={({ nativeEvent }) => {
+                            Keyboard.dismiss();
+                            switch (nativeEvent.event) {
+                              case "steps":
+                                setStepsSheetTarget({ kind: "all" });
+                                break;
+                              case "outline":
+                                setOutlineOpen(true);
+                                break;
+                              case "prompts":
+                                handleOpenQuickPrompts();
+                                break;
+                              case "quota": {
+                                const report = collectProviderUsageLimits(
+                                  props.selectedThread.modelSelection.instanceId,
+                                  props.serverConfig?.providers ?? [],
+                                  props.serverConfig?.usageLimitSources ?? [],
+                                  Date.now(),
+                                  props.selectedThread.modelSelection.model,
+                                );
+                                if (report) showUsageLimits(report);
+                                else selectWorkspaceTab("usage");
+                                break;
+                              }
+                              case "collaboration":
+                                openCollaboration();
+                                break;
+                            }
+                          }}
+                        >
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt("Conversation tools")}
+                            className="h-7 w-7 items-center justify-center rounded-full active:opacity-65"
+                            hitSlop={6}
+                          >
+                            <SymbolView
+                              name="ellipsis"
+                              size={14}
+                              tintColorClassName="accent-icon-muted"
+                            />
+                          </Pressable>
+                        </Menu>
+                      )}
+                    />
+                  </>
+                ) : (
+                  <Menu
+                    title={gt("Conversation tools")}
+                    actions={[
+                      ...(stepCount > 0
+                        ? [
+                            {
+                              id: "steps",
+                              title: gt("{count} steps", { count: stepCount }),
+                              image: "list.bullet",
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "outline",
+                        title: gt("Open conversation outline"),
+                        image: "list.number",
+                      },
+                      {
+                        id: "prompts",
+                        title: gt("Open quick prompts"),
+                        image: "bolt.circle",
+                      },
+                    ]}
+                    onPressAction={({ nativeEvent }) => {
+                      Keyboard.dismiss();
+                      switch (nativeEvent.event) {
+                        case "steps":
+                          setStepsSheetTarget({ kind: "all" });
+                          break;
+                        case "outline":
+                          setOutlineOpen(true);
+                          break;
+                        case "prompts":
+                          handleOpenQuickPrompts();
+                          break;
+                      }
+                    }}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt("Conversation tools")}
+                      className="h-7 w-7 items-center justify-center rounded-full active:opacity-65"
+                      hitSlop={6}
                     >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={gt("Conversation tools")}
-                        className="h-7 w-7 items-center justify-center rounded-full active:opacity-65"
-                        hitSlop={6}
-                      >
-                        <SymbolView
-                          name="ellipsis"
-                          size={14}
-                          tintColorClassName="accent-icon-muted"
-                        />
-                      </Pressable>
-                    </Menu>
-                  )}
-                />
+                      <SymbolView
+                        name="ellipsis"
+                        size={14}
+                        tintColorClassName="accent-icon-muted"
+                      />
+                    </Pressable>
+                  </Menu>
+                )}
               </View>
             </View>
           ) : null}
@@ -2280,7 +2371,7 @@ function ThreadDetailBody(
               <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
             </Pressable>
           ) : null}
-          {!props.draftMode ? (
+          {!props.draftMode && !isPhoneLocalSession ? (
             <BuildProgressBanner
               variant="strip"
               stacked
@@ -2289,7 +2380,7 @@ function ThreadDetailBody(
             />
           ) : null}
 
-          {!props.draftMode ? (
+          {!props.draftMode && !isPhoneLocalSession ? (
             <ActiveWaitsBanner
               variant="strip"
               stacked
@@ -2451,12 +2542,14 @@ function ThreadDetailBody(
                           providers={props.serverConfig?.providers}
                           appearance={themeAppearance}
                         />
-                        <HeavyLoadQueueBanner
-                          environmentId={props.environmentId}
-                          threadId={props.selectedThread.id}
-                          appearance={themeAppearance}
-                          active={isScreenActive}
-                        />
+                        {!isPhoneLocalSession ? (
+                          <HeavyLoadQueueBanner
+                            environmentId={props.environmentId}
+                            threadId={props.selectedThread.id}
+                            appearance={themeAppearance}
+                            active={isScreenActive}
+                          />
+                        ) : null}
                       </>
                     )}
                     {showFailureDiagnosticCard && activeMobileFailure ? (
@@ -2828,30 +2921,49 @@ function ThreadDetailBody(
           onSelectPrompt={handleSelectQuickPrompt}
         />
       ) : null}
-      {stepsOpen ? (
-        <Sheet
-          title={gt("{count} steps", { count: stepCount })}
-          onClose={() => setStepsOpen(false)}
-        >
-          <LegendList
-            renderScrollComponent={NativeScrollView}
-            estimatedItemSize={46}
-            data={steps}
-            keyExtractor={(item) => item.id}
-            contentContainerClassName="px-4 pb-8"
-            renderItem={({ item, index }) => (
-              <View className="flex-row gap-3 border-b border-border px-1 py-3">
-                <AppText className="text-sm tabular-nums text-foreground-muted">
-                  {index + 1}
-                </AppText>
-                <AppText selectable className="flex-1 text-sm text-foreground">
-                  {item.summary}
-                </AppText>
-              </View>
-            )}
-          />
-        </Sheet>
-      ) : null}
+      {stepsSheetTarget !== null
+        ? (() => {
+            const activeSteps =
+              stepsSheetTarget.kind === "run"
+                ? steps.filter((item) => {
+                    if (item.runId !== stepsSheetTarget.runId) return false;
+                    const itemType = item.projectedItem.item.type;
+                    return (
+                      itemType !== "compaction" &&
+                      itemType !== "handoff" &&
+                      itemType !== "fork" &&
+                      itemType !== "thread_created" &&
+                      itemType !== "run_interrupt_request" &&
+                      itemType !== "run_interrupt_result"
+                    );
+                  })
+                : steps;
+            return (
+              <Sheet
+                title={gt("{count} steps", { count: activeSteps.length })}
+                onClose={() => setStepsSheetTarget(null)}
+              >
+                <LegendList
+                  renderScrollComponent={NativeScrollView}
+                  estimatedItemSize={46}
+                  data={activeSteps}
+                  keyExtractor={(item) => item.id}
+                  contentContainerClassName="px-4 pb-8"
+                  renderItem={({ item, index }) => (
+                    <View className="flex-row gap-3 border-b border-border px-1 py-3">
+                      <AppText className="text-sm tabular-nums text-foreground-muted">
+                        {index + 1}
+                      </AppText>
+                      <AppText selectable className="flex-1 text-sm text-foreground">
+                        {item.summary}
+                      </AppText>
+                    </View>
+                  )}
+                />
+              </Sheet>
+            );
+          })()
+        : null}
       {outlineOpen && !props.draftMode ? (
         <ConversationOutlineSheet
           items={outlineItems}

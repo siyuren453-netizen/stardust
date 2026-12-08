@@ -1207,6 +1207,88 @@ describe("buildThreadFeed", () => {
     expect(folds[0]?.workingSince).toBeUndefined();
     expect(folds[1]?.workingSince).toBeUndefined();
     expect(folds[2]?.workingSince).toBe("2026-06-20T00:00:10.000Z");
+
+    // Before the latest steer emits foldable work, earlier segments must already settle.
+    const pendingSteerFeed = buildThreadFeed(
+      [userMessage(), work1, steer1, work2, steer2].map((item, position) =>
+        projected(item, position),
+      ),
+    );
+    const pendingSteerRows = deriveThreadFeedPresentation(
+      pendingSteerFeed,
+      activeRun,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:00.000Z",
+    );
+    const pendingFolds = pendingSteerRows.filter(
+      (entry): entry is Extract<typeof entry, { type: "run-fold" }> => entry.type === "run-fold",
+    );
+    expect(pendingFolds).toHaveLength(3);
+    expect(pendingFolds[0]?.workingSince).toBeUndefined();
+    expect(pendingFolds[1]?.workingSince).toBeUndefined();
+    expect(pendingFolds[2]).toMatchObject({
+      id: "run-fold:run-1:steer:message-steer-2",
+      workingSince: "2026-06-20T00:00:10.000Z",
+      livePlaceholder: true,
+    });
+  });
+
+  it("extracts a clean single-line thought first sentence or live action preview for run-fold", () => {
+    const reasoningItem: OrchestrationV2TurnItem = {
+      ...base("item-reasoning", "2026-06-20T00:00:02.000Z", 1),
+      type: "reasoning",
+      text: "> ### Check `auth.ts` and **login** flow.\nSecond sentence with details.",
+      streaming: false,
+    };
+    const settledFeed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(reasoningItem, 1),
+      projected(command("2026-06-20T00:00:03.000Z"), 2),
+      projected(assistantMessage("2026-06-20T00:00:04.000Z"), 3),
+    ]);
+    const settledRows = deriveThreadFeedPresentation(
+      settledFeed,
+      {
+        runId,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:01.000Z",
+        completedAt: "2026-06-20T00:00:04.000Z",
+      },
+      new Set(),
+    );
+    const settledFold = settledRows.find((entry) => entry.type === "run-fold");
+    expect(settledFold).toMatchObject({
+      type: "run-fold",
+      preview: "Check auth.ts and login flow.",
+      durationLabel: "3s",
+    });
+
+    const liveCommandFeed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(
+        { ...command("2026-06-20T00:00:02.000Z"), status: "running", completedAt: null },
+        1,
+      ),
+    ]);
+    const liveRows = deriveThreadFeedPresentation(
+      liveCommandFeed,
+      {
+        runId,
+        status: "running",
+        startedAt: "2026-06-20T00:00:01.000Z",
+        completedAt: null,
+      },
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+    );
+    const liveFold = liveRows.find((entry) => entry.type === "run-fold");
+    expect(liveFold).toMatchObject({
+      type: "run-fold",
+      preview: "Running vp",
+      workingSince: "2026-06-20T00:00:01.000Z",
+    });
   });
 
   it("folds subagents while keeping created-thread and fork cards visible", () => {
@@ -2051,7 +2133,15 @@ it("settles thinking after a steer and lets each segment disclose its details", 
     expanded: false,
   });
   const afterSteer = rows([first, steer]);
-  expect(afterSteer.map((row) => row.type)).toEqual(["run-fold", "message"]);
+  expect(afterSteer.map((row) => row.type)).toEqual(["run-fold", "message", "run-fold"]);
+  expect(
+    afterSteer[0]?.type === "run-fold" ? afterSteer[0].workingSince : "unexpected",
+  ).toBeUndefined();
+  expect(afterSteer[2]).toMatchObject({
+    type: "run-fold",
+    workingSince: at,
+    livePlaceholder: true,
+  });
   const expanded = rows([first, steer], new Set([runId]));
   expect(expanded.find((row) => row.type === "activity-group")).toMatchObject({
     activities: [{ lifecycleStatus: "completed", workEntry: { toolLifecycleStatus: "completed" } }],

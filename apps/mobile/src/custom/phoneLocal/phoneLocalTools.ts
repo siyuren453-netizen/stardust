@@ -2,11 +2,26 @@ import {
   PHONE_CONTROL_KEY_EVENTS,
   type PhoneControlActionPayload,
   type PhoneControlKeyEvent,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import { executePhoneControlCommand } from "../phoneControl/phoneControlExecutor";
+import {
+  classifyPhoneControlRisk,
+  requestPhoneControlApproval,
+  type PhoneControlApprovalDecision,
+} from "../phoneControl/phoneControlGuard";
+import { getPhoneControlSettings } from "../phoneControl/phoneControlSettings";
+
+export interface PhoneLocalToolApprovalRequest {
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly summary: string;
+  readonly reason?: string | undefined;
+}
 
 export interface PhoneLocalToolDefinition {
   readonly name: string;
@@ -560,15 +575,95 @@ function toPhoneControlPayload(
   }
 }
 
+function formatApprovalDeniedResult(decision: Exclude<PhoneControlApprovalDecision, "approved">): {
+  readonly ok: false;
+  readonly result: Record<string, unknown>;
+} {
+  const errorCode =
+    decision === "emergency_stopped"
+      ? "EMERGENCY_STOPPED"
+      : decision === "remote_disabled"
+        ? "REMOTE_DISABLED"
+        : decision === "cancelled"
+          ? "CANCELLED"
+          : decision === "timeout"
+            ? "TIMEOUT"
+            : "USER_DENIED";
+  const errorMessage =
+    decision === "emergency_stopped"
+      ? m(msg("Phone control is paused by Emergency Stop."))
+      : decision === "remote_disabled"
+        ? m(msg("Remote PC phone control was disabled."))
+        : decision === "cancelled"
+          ? m(msg("Phone control request was cancelled."))
+          : decision === "timeout"
+            ? m(msg("Phone control approval timed out."))
+            : m(msg("User denied this action."));
+  return {
+    ok: false,
+    result: {
+      ok: false,
+      errorCode,
+      error: errorMessage,
+      errorMessage,
+      approvalStatus: "denied",
+    },
+  };
+}
+
+async function resolveToolApproval(input: {
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly summary: string;
+  readonly payload: PhoneControlActionPayload;
+  readonly risk: "interactive" | "sensitive";
+  readonly callerLabel: string;
+  readonly reason?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly confirmToolExecution?:
+    | ((request: PhoneLocalToolApprovalRequest) => Promise<boolean | PhoneControlApprovalDecision>)
+    | undefined;
+}): Promise<PhoneControlApprovalDecision> {
+  if (input.confirmToolExecution) {
+    const decision = await input.confirmToolExecution({
+      toolName: input.toolName,
+      args: input.args,
+      summary: input.summary,
+      reason: input.reason,
+    });
+    if (typeof decision === "boolean") {
+      return decision ? "approved" : "denied";
+    }
+    return decision;
+  }
+  return requestPhoneControlApproval({
+    source: "local",
+    callerLabel: input.callerLabel,
+    payload: input.payload,
+    risk: input.risk,
+    reason: input.reason,
+    signal: input.signal,
+    timeoutMs: 45_000,
+  });
+}
+
 export async function executePhoneLocalTool(
   name: string,
   rawArgs: unknown,
   options?: {
     readonly signal?: AbortSignal | undefined;
     readonly fetchImpl?: typeof globalThis.fetch | undefined;
+    readonly runtimeMode?: RuntimeMode | undefined;
+    readonly interactionMode?: ProviderInteractionMode | undefined;
+    readonly confirmToolExecution?:
+      | ((
+          request: PhoneLocalToolApprovalRequest,
+        ) => Promise<boolean | PhoneControlApprovalDecision>)
+      | undefined;
   },
 ): Promise<{ readonly ok: boolean; readonly result: unknown }> {
   const args = asRecord(rawArgs);
+  const callerLabel = m(msg("On-Device Agent"));
   try {
     switch (name) {
       case "local_list_files": {
@@ -587,7 +682,41 @@ export async function executePhoneLocalTool(
         if (!path || content === undefined) {
           throw new Error("local_write_file requires path and content.");
         }
-        const saved = await writePhoneLocalWorkspaceFile(path, content);
+        const safePath = sanitizeWorkspaceRelativePath(path);
+        if (!safePath) {
+          throw new Error("A relative file path is required.");
+        }
+        if (options?.interactionMode === "plan") {
+          const message = m(msg("Workspace write tools are disabled in plan mode."));
+          return {
+            ok: false,
+            result: {
+              ok: false,
+              errorCode: "PLAN_MODE_READ_ONLY",
+              error: message,
+              errorMessage: message,
+              approvalStatus: "denied",
+            },
+          };
+        }
+        if (options?.runtimeMode === "approval-required") {
+          const writeSummary = m(msg("Write local workspace file: {path}", { path: safePath }));
+          const decision = await resolveToolApproval({
+            toolName: name,
+            args,
+            summary: writeSummary,
+            payload: { action: "type", text: safePath },
+            risk: "sensitive",
+            callerLabel,
+            reason: readString(args, "reason") ?? writeSummary,
+            signal: options.signal,
+            confirmToolExecution: options.confirmToolExecution,
+          });
+          if (decision !== "approved") {
+            return formatApprovalDeniedResult(decision);
+          }
+        }
+        const saved = await writePhoneLocalWorkspaceFile(safePath, content);
         return { ok: true, result: saved };
       }
       case "local_web_fetch": {
@@ -606,11 +735,56 @@ export async function executePhoneLocalTool(
         if (!payload) {
           return { ok: false, result: { error: m(msg("Unknown tool: {name}", { name })) } };
         }
+        const reason = readString(args, "reason");
+        const staticRisk = classifyPhoneControlRisk(payload, { callerLabel, reason });
+        if (staticRisk !== "read") {
+          if (options?.interactionMode === "plan") {
+            const message = m(msg("Phone control write actions are disabled in plan mode."));
+            return {
+              ok: false,
+              result: {
+                ok: false,
+                errorCode: "PLAN_MODE_READ_ONLY",
+                error: message,
+                errorMessage: message,
+                approvalStatus: "denied",
+              },
+            };
+          }
+          const requiresRuntimeApproval =
+            options?.runtimeMode === "approval-required" ||
+            options?.runtimeMode === "auto-accept-edits";
+          if (requiresRuntimeApproval) {
+            const settings = getPhoneControlSettings();
+            if (settings.emergencyStopped) {
+              return formatApprovalDeniedResult("emergency_stopped");
+            }
+            const executorWillAlwaysPrompt =
+              settings.guardMode === "always" ||
+              (settings.guardMode === "sensitive" && staticRisk === "sensitive");
+            if (options?.confirmToolExecution || !executorWillAlwaysPrompt) {
+              const decision = await resolveToolApproval({
+                toolName: name,
+                args,
+                summary: name,
+                payload,
+                risk: staticRisk,
+                callerLabel,
+                reason,
+                signal: options?.signal,
+                confirmToolExecution: options?.confirmToolExecution,
+              });
+              if (decision !== "approved") {
+                return formatApprovalDeniedResult(decision);
+              }
+            }
+          }
+        }
         const response = await executePhoneControlCommand({
           source: "local",
           payload,
-          callerLabel: m(msg("On-Device Agent")),
-          reason: readString(args, "reason"),
+          callerLabel,
+          reason,
           signal: options?.signal,
         });
         return { ok: response.ok, result: response };

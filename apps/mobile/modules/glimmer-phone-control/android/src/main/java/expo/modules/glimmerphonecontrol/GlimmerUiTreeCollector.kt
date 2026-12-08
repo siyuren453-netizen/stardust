@@ -15,16 +15,32 @@ internal data class UiTreeSnapshot(
   val truncated: Boolean
 )
 
+internal sealed class EditableNodeLookupResult {
+  data class Found(val node: AccessibilityNodeInfo) : EditableNodeLookupResult()
+  object ElementChanged : EditableNodeLookupResult()
+  object NoFocusedInput : EditableNodeLookupResult()
+}
+
+private data class CapturedNodeIdentity(
+  val windowId: Int,
+  val packageName: String?,
+  val className: String?,
+  val resourceId: String?
+)
+
 internal object GlimmerUiTreeCollector {
   internal const val DEFAULT_MAX_DEPTH = 14
   internal const val DEFAULT_MAX_NODES = 220
   internal const val MAX_ALLOWED_DEPTH = 64
   internal const val MAX_ALLOWED_NODES = 2000
   private const val PASSWORD_REDACTED_TEXT = "[PASSWORD]"
+  private val identityLock = Any()
+  private var lastCapturedIdentities: Map<String, CapturedNodeIdentity> = emptyMap()
 
   private class TraversalState(
     val options: UiTreeOptions,
     val nodes: MutableList<Map<String, Any?>> = mutableListOf(),
+    val identities: MutableMap<String, CapturedNodeIdentity> = mutableMapOf(),
     var truncated: Boolean = false
   )
 
@@ -43,23 +59,66 @@ internal object GlimmerUiTreeCollector {
         visitNode(root, "w$windowIndex", null, 0, state)
       }
     }
+    synchronized(identityLock) {
+      lastCapturedIdentities = state.identities
+    }
     return UiTreeSnapshot(nodes = state.nodes, truncated = state.truncated)
   }
 
-  fun findTargetEditableNode(
+  fun resolveTargetEditableNode(
     service: AccessibilityService,
     nodeId: String?
-  ): AccessibilityNodeInfo? {
-    val targetById = nodeId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
-      findNodeByPath(service, id)?.let { resolved ->
-        if (isEditableCandidate(resolved)) resolved else findEditableDescendant(resolved) ?: resolved
+  ): EditableNodeLookupResult {
+    val explicitId = nodeId?.trim()?.takeIf { it.isNotEmpty() }
+    if (explicitId != null) {
+      val expectedIdentity = synchronized(identityLock) {
+        lastCapturedIdentities[explicitId]
+      }
+      val resolved = findNodeByPath(service, explicitId)
+        ?: return EditableNodeLookupResult.ElementChanged
+      if (expectedIdentity != null && !matchesCapturedIdentity(resolved, expectedIdentity)) {
+        return EditableNodeLookupResult.ElementChanged
+      }
+      val editable = when {
+        resolved.isVisibleToUser && isEditableCandidate(resolved) -> resolved
+        resolved.isVisibleToUser -> findEditableDescendant(resolved)
+        else -> null
+      }
+      return if (editable != null) {
+        EditableNodeLookupResult.Found(editable)
+      } else {
+        EditableNodeLookupResult.ElementChanged
       }
     }
-    return targetById
-      ?: service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-      ?: service.rootInActiveWindow?.let { root ->
-        findFocusedEditable(root) ?: findEditableDescendant(root)
-      }
+
+    val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+      ?.takeIf { isEditableCandidate(it) }
+      ?: service.rootInActiveWindow?.let { root -> findFocusedEditable(root) }
+    return if (focused != null) {
+      EditableNodeLookupResult.Found(focused)
+    } else {
+      EditableNodeLookupResult.NoFocusedInput
+    }
+  }
+
+  private fun captureIdentity(node: AccessibilityNodeInfo): CapturedNodeIdentity {
+    return CapturedNodeIdentity(
+      windowId = node.windowId,
+      packageName = node.packageName?.toString()?.takeIf { it.isNotEmpty() },
+      className = node.className?.toString()?.takeIf { it.isNotEmpty() },
+      resourceId = node.viewIdResourceName?.takeIf { it.isNotEmpty() }
+    )
+  }
+
+  private fun matchesCapturedIdentity(
+    node: AccessibilityNodeInfo,
+    expected: CapturedNodeIdentity
+  ): Boolean {
+    val actual = captureIdentity(node)
+    return actual.windowId == expected.windowId &&
+      actual.packageName == expected.packageName &&
+      actual.className == expected.className &&
+      actual.resourceId == expected.resourceId
   }
 
   private fun collectRootNodes(service: AccessibilityService): List<AccessibilityNodeInfo> {
@@ -92,6 +151,7 @@ internal object GlimmerUiTreeCollector {
     if (!state.options.includeInvisible && !node.isVisibleToUser) {
       return
     }
+    state.identities[nodeId] = captureIdentity(node)
     state.nodes.add(serializeNode(node, nodeId, parentId, depth))
     if (depth < state.options.maxDepth) {
       visitChildren(node, nodeId, depth, state)

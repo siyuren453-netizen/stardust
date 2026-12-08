@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translator settings card renders concise Chinese UI copy */
+import { isPhoneLocalEnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -90,8 +91,13 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
   const serverHasApiKey = useThoughtTranslatorServerHasApiKey();
   const cacheSize = useThoughtTranslationCacheSize();
   const { environments } = useEnvironments();
+  const hostEnvironments = environments.filter(
+    (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
+  );
   const syncEnvironment =
-    environments.find((entry) => entry.connection.phase === "connected") ?? environments[0] ?? null;
+    hostEnvironments.find((entry) => entry.connection.phase === "connected") ??
+    hostEnvironments[0] ??
+    null;
   const syncEnvironmentId = syncEnvironment?.environmentId ?? null;
   const preparedOption = usePreparedConnection(syncEnvironmentId);
   const syncConnectionKey = Option.match(preparedOption, {

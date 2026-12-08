@@ -2,8 +2,8 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import Svg, { Circle } from "react-native-svg";
 
-import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Sheet } from "../components/ui/Sheet";
@@ -17,6 +17,83 @@ import {
 } from "./contextLiquid";
 
 export { shouldHighlightCompactAction };
+
+const MINI_RING_SIZE = 14;
+const MINI_RING_STROKE_WIDTH = 1.6;
+const MINI_RING_CENTER = MINI_RING_SIZE / 2;
+const MINI_RING_RADIUS = (MINI_RING_SIZE - MINI_RING_STROKE_WIDTH) / 2;
+const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
+
+function resolveMiniRingColors(
+  percent: number | null,
+  appearance: MobileThemeAppearance,
+): { readonly track: string; readonly stroke: string; readonly text: string } {
+  const isDark = appearance === "dark";
+  if (percent !== null && percent >= 92) {
+    const color = isDark ? "#F87171" : "#DC2626";
+    return {
+      track: isDark ? "rgba(248, 113, 113, 0.22)" : "rgba(220, 38, 38, 0.16)",
+      stroke: color,
+      text: color,
+    };
+  }
+  if (percent !== null && percent >= 80) {
+    const color = isDark ? "#FBBF24" : "#D97706";
+    return {
+      track: isDark ? "rgba(251, 191, 36, 0.22)" : "rgba(217, 119, 6, 0.16)",
+      stroke: color,
+      text: color,
+    };
+  }
+  return {
+    track: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 36, 0.14)",
+    stroke: isDark ? "rgba(255, 255, 255, 0.58)" : "rgba(15, 23, 36, 0.52)",
+    text: isDark ? "#8E8E93" : "#6E6E73",
+  };
+}
+
+function MiniContextRing(props: {
+  readonly percent: number | null;
+  readonly fallbackFillPercent: number;
+  readonly trackColor: string;
+  readonly strokeColor: string;
+}) {
+  const rawPercent = props.percent ?? props.fallbackFillPercent;
+  const clamped = Math.min(100, Math.max(0, rawPercent));
+  const fillRatio = clamped <= 0 ? 0 : Math.max(0.05, clamped / 100);
+  const strokeDashoffset = MINI_RING_CIRCUMFERENCE * (1 - fillRatio);
+  return (
+    <Svg
+      width={MINI_RING_SIZE}
+      height={MINI_RING_SIZE}
+      viewBox={`0 0 ${MINI_RING_SIZE} ${MINI_RING_SIZE}`}
+    >
+      <Circle
+        cx={MINI_RING_CENTER}
+        cy={MINI_RING_CENTER}
+        r={MINI_RING_RADIUS}
+        stroke={props.trackColor}
+        strokeWidth={MINI_RING_STROKE_WIDTH}
+        fill="none"
+      />
+      {fillRatio > 0 ? (
+        <Circle
+          cx={MINI_RING_CENTER}
+          cy={MINI_RING_CENTER}
+          r={MINI_RING_RADIUS}
+          stroke={props.strokeColor}
+          strokeWidth={MINI_RING_STROKE_WIDTH}
+          strokeDasharray={`${MINI_RING_CIRCUMFERENCE} ${MINI_RING_CIRCUMFERENCE}`}
+          strokeDashoffset={strokeDashoffset}
+          strokeLinecap="round"
+          origin={`${MINI_RING_CENTER}, ${MINI_RING_CENTER}`}
+          rotation={-90}
+          fill="none"
+        />
+      ) : null}
+    </Svg>
+  );
+}
 
 export interface ContextUsagePillProps {
   readonly state: MobileContextLiquidState;
@@ -37,6 +114,8 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
   }
 
   const palette = getMobileContextPalette(props.state.level, props.appearance);
+  const effectivePercent = props.state.usedPercent ?? props.state.displayPercent;
+  const ringColors = resolveMiniRingColors(effectivePercent, props.appearance);
   const fillWidthPercent = `${props.state.visualFillPercent}%` as const;
   const compactAlert = shouldHighlightCompactAction(props.state);
   const compactBusy = Boolean(props.isCompacting) || submittingCompact;
@@ -68,153 +147,36 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
 
   return (
     <>
-      {props.inlineComposer ? (
-        <View className="shrink-0 flex-row items-center gap-1 pr-1">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Context usage {label}, tap for details", {
-              label: props.state.compactLabel,
-            })}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setSheetOpen(true);
-            }}
-            hitSlop={6}
-            className="h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-1.5 active:opacity-65"
-          >
-            <View
-              style={{
-                width: 18,
-                height: 4,
-                borderRadius: 999,
-                backgroundColor: palette.track,
-                overflow: "hidden",
-              }}
-            >
-              <View
-                style={{
-                  width: fillWidthPercent,
-                  height: "100%",
-                  borderRadius: 999,
-                  backgroundColor: palette.accent,
-                }}
-              />
-            </View>
-            <AppText
-              textRole="micro"
-              className="font-t3-medium tabular-nums"
-              style={{
-                color:
-                  props.state.level === "normal"
-                    ? props.appearance === "dark"
-                      ? "#8E8E93"
-                      : "#6E6E73"
-                    : palette.text,
-              }}
-            >
-              {props.state.compactLabel}
-            </AppText>
-          </Pressable>
-          {compactAlert && compactAvailable ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Send /compact to compact context")}
-              onPress={() => {
-                void triggerCompact();
-              }}
-              hitSlop={4}
-              className="h-6 shrink-0 flex-row items-center rounded-full px-1.5 active:opacity-75"
-              style={{
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                borderWidth: StyleSheet.hairlineWidth,
-              }}
-            >
-              <SymbolView
-                name="arrow.down.right.and.arrow.up.left"
-                size={10}
-                tintColor={palette.text}
-              />
-            </Pressable>
-          ) : null}
-        </View>
-      ) : (
-        <View className="shrink-0 flex-row items-center gap-1.5">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Context usage {label}, tap for details", {
-              label: props.state.compactLabel,
-            })}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setSheetOpen(true);
-            }}
-            hitSlop={4}
-            className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
-            style={{
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              borderWidth: StyleSheet.hairlineWidth,
-            }}
-          >
-            <View
-              style={{
-                width: 18,
-                height: 5,
-                borderRadius: 999,
-                backgroundColor: palette.track,
-                overflow: "hidden",
-              }}
-            >
-              <View
-                style={{
-                  width: fillWidthPercent,
-                  height: "100%",
-                  borderRadius: 999,
-                  backgroundColor: palette.accent,
-                }}
-              />
-            </View>
-            <AppText
-              textRole="micro"
-              className="font-t3-semibold tabular-nums"
-              style={{ color: palette.text }}
-            >
-              {props.state.compactLabel}
-            </AppText>
-          </Pressable>
-
-          {compactAlert && compactAvailable ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Send /compact to compact context")}
-              onPress={() => {
-                void triggerCompact();
-              }}
-              hitSlop={4}
-              className="h-[30px] shrink-0 flex-row items-center gap-1 rounded-full px-2.5 active:opacity-75"
-              style={{
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                borderWidth: StyleSheet.hairlineWidth,
-              }}
-            >
-              <SymbolView
-                name="arrow.down.right.and.arrow.up.left"
-                size={11}
-                tintColor={palette.text}
-              />
-              <AppText
-                textRole="micro"
-                className="font-t3-semibold"
-                style={{ color: palette.text }}
-              >
-                /compact
-              </AppText>
-            </Pressable>
-          ) : null}
-        </View>
-      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Context usage {label}, tap for details", {
+          label: props.state.compactLabel,
+        })}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setSheetOpen(true);
+        }}
+        hitSlop={6}
+        className={
+          props.inlineComposer
+            ? "h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-1.5 active:opacity-65"
+            : "h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-2 active:opacity-65"
+        }
+      >
+        <MiniContextRing
+          percent={effectivePercent}
+          fallbackFillPercent={props.state.visualFillPercent}
+          trackColor={ringColors.track}
+          strokeColor={ringColors.stroke}
+        />
+        <AppText
+          textRole="micro"
+          className="font-t3-medium tabular-nums"
+          style={{ color: ringColors.text }}
+        >
+          {props.state.compactLabel}
+        </AppText>
+      </Pressable>
 
       {sheetOpen ? (
         <Sheet title={gt("Context usage")} onClose={() => setSheetOpen(false)}>

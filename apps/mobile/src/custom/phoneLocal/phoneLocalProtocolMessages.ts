@@ -1,7 +1,45 @@
+import { msg } from "gt-react-native";
+
+import { m } from "../../i18n/messages";
+
 export interface LocalChatToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  readonly argumentError?: string | undefined;
+  readonly rawArguments?: string | undefined;
+}
+
+export type ParsedToolCallArguments =
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly error: string; readonly raw: string };
+
+export function parseToolCallArguments(raw: string): ParsedToolCallArguments {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: true, value: {} };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { ok: true, value: parsed as Record<string, unknown> };
+    }
+    return {
+      ok: false,
+      error: m(msg("Tool call arguments must be a valid JSON object.")),
+      raw: trimmed,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: m(
+        msg("Invalid or incomplete JSON tool arguments: {reason}", {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+      raw: trimmed,
+    };
+  }
 }
 
 export type LocalChatAttachmentPart =
@@ -28,6 +66,7 @@ export type LocalChatMessage =
       readonly role: "assistant";
       readonly content: string;
       readonly reasoning?: string | undefined;
+      readonly preserveEmptyReasoning?: boolean | undefined;
       readonly toolCalls?: ReadonlyArray<LocalChatToolCall> | undefined;
       readonly rawGeminiParts?: ReadonlyArray<Record<string, unknown>> | undefined;
     }
@@ -110,6 +149,12 @@ export function buildOpenAiMessages(
         role: "assistant",
         content: msg.content || null,
       };
+      if (
+        typeof msg.reasoning === "string" &&
+        (msg.reasoning.length > 0 || msg.preserveEmptyReasoning === true)
+      ) {
+        entry.reasoning_content = msg.reasoning;
+      }
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         entry.tool_calls = msg.toolCalls.map((call) => ({
           id: call.id,

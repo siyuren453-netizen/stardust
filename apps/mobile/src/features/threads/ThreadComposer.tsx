@@ -1075,40 +1075,64 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl}
                   {!compactEditor.isExpanded ? props.inlineTrailingAccessory : null}
                 </Animated.View>
-                <ComposerDictationStartAction
-                  size={usesLargeControls ? "large" : "regular"}
-                  state={voiceInput.state}
-                  isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
-                  onStart={voiceInput.start}
-                  onCancel={voiceInput.cancel}
-                />
-                {showStopAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Stop agent")}
-                    icon="stop.fill"
-                    variant="danger"
-                    disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
-                  />
-                ) : showResumeAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Resume thread")}
-                    icon="play"
-                    disabled={!props.canOperateThread || resumingQueue}
-                    onPress={() => void handleResumeQueue()}
-                  />
-                ) : (
-                  <SendActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={sendBlockedReason ?? sendLabel}
-                    presentation={sendPresentation}
-                    disabled={!canSend}
-                    onSend={handleSend}
-                  />
-                )}
+                {(() => {
+                  const showMicAction =
+                    !showStopAction &&
+                    !showResumeAction &&
+                    !hasContent &&
+                    voiceInput.isAvailable &&
+                    !props.activeThreadBusy &&
+                    queuedEdit === null;
+                  const trailingActionKey = showStopAction
+                    ? "stop"
+                    : showResumeAction
+                      ? "resume"
+                      : showMicAction
+                        ? "mic"
+                        : "send";
+                  return (
+                    <Animated.View
+                      key={trailingActionKey}
+                      entering={FadeIn.duration(120).reduceMotion(ReduceMotion.System)}
+                    >
+                      {showStopAction ? (
+                        <ComposerActionButton
+                          size={usesLargeControls ? "large" : "regular"}
+                          accessibilityLabel={gt("Stop agent")}
+                          icon="stop.fill"
+                          variant="danger"
+                          disabled={!props.canOperateThread}
+                          onPress={props.onStopThread}
+                        />
+                      ) : showResumeAction ? (
+                        <ComposerActionButton
+                          size={usesLargeControls ? "large" : "regular"}
+                          accessibilityLabel={gt("Resume thread")}
+                          icon="play"
+                          disabled={!props.canOperateThread || resumingQueue}
+                          onPress={() => void handleResumeQueue()}
+                        />
+                      ) : showMicAction ? (
+                        <ComposerDictationStartAction
+                          size={usesLargeControls ? "large" : "regular"}
+                          state={voiceInput.state}
+                          isAvailable={voiceInput.isAvailable}
+                          disabled={isSubmissionLocked}
+                          onStart={voiceInput.start}
+                          onCancel={voiceInput.cancel}
+                        />
+                      ) : (
+                        <SendActionButton
+                          size={usesLargeControls ? "large" : "regular"}
+                          accessibilityLabel={sendBlockedReason ?? sendLabel}
+                          presentation={sendPresentation}
+                          disabled={!canSend}
+                          onSend={handleSend}
+                        />
+                      )}
+                    </Animated.View>
+                  );
+                })()}
               </View>
             </ComposerDictationDraftContent>
           </View>

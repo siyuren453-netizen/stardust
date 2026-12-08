@@ -317,6 +317,7 @@ export async function getNativePhoneControlDiagnostics(options?: {
   readonly iosWdaUrl?: string | null;
   readonly guardMode?: PhoneControlGuardMode;
   readonly emergencyStopped?: boolean;
+  readonly explicitWdaTest?: boolean;
 }): Promise<PhoneControlDiagnostics> {
   const platform = resolveCurrentPlatform();
   const guardMode = options?.guardMode ?? "sensitive";
@@ -336,7 +337,10 @@ export async function getNativePhoneControlDiagnostics(options?: {
   }
 
   try {
-    const raw = await native.getStatus({ iosWdaUrl: iosWdaUrl ?? null });
+    const raw = await native.getStatus({
+      iosWdaUrl: iosWdaUrl ?? null,
+      ...(options?.explicitWdaTest ? { explicitWdaTest: true } : {}),
+    });
     return normalizeNativeDiagnostics(raw, platform, {
       iosWdaUrl,
       guardMode,

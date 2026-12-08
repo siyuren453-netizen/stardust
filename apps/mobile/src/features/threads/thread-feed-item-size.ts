@@ -3,7 +3,11 @@ import type { ThreadFeedEntry } from "../../lib/threadActivity";
 
 // Content-driven rows must be measured by LegendList: returning a fixed size
 // makes the list skip native measurement entirely.
-const TURN_FOLD_HEIGHT = 42;
+export const TURN_FOLD_ROW_MIN_HEIGHT = THREAD_WORK_ROW_MIN_HEIGHT;
+export const TURN_FOLD_PADDING_TOP = 2;
+export const TURN_FOLD_PADDING_BOTTOM = 4;
+export const TURN_FOLD_HEIGHT =
+  TURN_FOLD_ROW_MIN_HEIGHT + TURN_FOLD_PADDING_TOP + TURN_FOLD_PADDING_BOTTOM;
 const WORK_GROUP_TOGGLE_HEIGHT = THREAD_WORK_ROW_MIN_HEIGHT;
 
 export const STEPS_BUTTON_BOTTOM_GAP = 8;
@@ -15,10 +19,15 @@ export function hasVariableRunFoldContent(
     Extract<ThreadFeedEntry, { type: "run-fold" }>,
     "expanded" | "preview" | "deferredWorkItemIds" | "workingSince"
   >,
+  options?: {
+    readonly loading?: boolean;
+    readonly hasError?: boolean;
+  },
 ): boolean {
   return (
-    Boolean(entry.workingSince) ||
-    (!entry.expanded && Boolean(entry.preview)) ||
+    entry.expanded ||
+    Boolean(options?.loading) ||
+    Boolean(options?.hasError) ||
     (entry.expanded && (entry.deferredWorkItemIds?.length ?? 0) > 0)
   );
 }

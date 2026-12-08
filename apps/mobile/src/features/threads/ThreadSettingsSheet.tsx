@@ -14,7 +14,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { PrismEffortBar } from "./PrismEffortBar";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  isPhoneLocalEnvironmentId,
+} from "@t3tools/contracts";
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -412,6 +416,7 @@ function ThreadSettingsSessionProvider(
   const preferences = useAtomValue(mobilePreferencesAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const config = props.environmentId ? configs.get(props.environmentId) : undefined;
+  const isPhoneLocal = isPhoneLocalEnvironmentId(props.environmentId);
   const settings = config?.settings;
   const connection = useEnvironmentQuery(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
@@ -453,6 +458,7 @@ function ThreadSettingsSessionProvider(
   useEffect(() => {
     if (
       !props.environmentId ||
+      isPhoneLocal ||
       !settings ||
       !AsyncResult.isSuccess(preferences) ||
       connectionGeneration === null ||
@@ -465,6 +471,7 @@ function ThreadSettingsSessionProvider(
     void saveSettings({ environmentId: props.environmentId, input: { patch } });
   }, [
     connectionGeneration,
+    isPhoneLocal,
     legacyFavorites,
     preferences,
     props.environmentId,
@@ -514,7 +521,7 @@ function ThreadSettingsSessionProvider(
   const favoriteKeys = collapsedCodex.pooledFavoriteKeys;
   const toggleFavorite = async (option: ModelOption) => {
     const environmentId = props.environmentId;
-    if (!favoritesLoaded || !environmentId) return;
+    if (isPhoneLocal || !favoritesLoaded || !environmentId) return;
     const currentSettings = registry.get(environmentServerConfigsAtom).get(environmentId)?.settings;
     if (!currentSettings) return;
     const favorites = resolveModelPreferences(currentSettings, {
@@ -583,6 +590,7 @@ function ThreadSettingsSessionProvider(
   };
   const toggleHidden = (option: ModelOption) => {
     if (
+      isPhoneLocal ||
       !settings ||
       !props.environmentId ||
       !option.canHide ||
@@ -635,7 +643,7 @@ function ThreadSettingsSessionProvider(
     null;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimits = useEnvironmentQuery(
-    props.environmentId && props.cwd && displayedModel
+    props.environmentId && !isPhoneLocal && props.cwd && displayedModel
       ? serverEnvironment.providerRuntimeModeLimits({
           environmentId: props.environmentId,
           input: { instanceId: displayedModel.selection.instanceId, cwd: props.cwd },
@@ -1490,6 +1498,7 @@ function ThreadSettingsModelListRow(props: {
   readonly onSelectedAndClose: () => void;
 }) {
   const session = useThreadSettingsSession();
+  const isPhoneLocal = isPhoneLocalEnvironmentId(session.environmentId);
   const onPress = () => {
     if (session.selectModelImmediately(props.option)) {
       props.onSelectedAndClose();
@@ -1503,9 +1512,9 @@ function ThreadSettingsModelListRow(props: {
       onPress={onPress}
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
-      onToggleFavorite={() => session.toggleFavorite(props.option)}
+      onToggleFavorite={isPhoneLocal ? undefined : () => session.toggleFavorite(props.option)}
       onToggleHidden={
-        session.manageHidden && props.option.canHide
+        !isPhoneLocal && session.manageHidden && props.option.canHide
           ? () => session.toggleHidden(props.option)
           : undefined
       }
@@ -1745,6 +1754,9 @@ function ThreadSettingsOptionsItem(props: { readonly bottomInset: number }) {
   const gt = useGT();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
+  if (isPhoneLocalEnvironmentId(session.environmentId)) {
+    return <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }} />;
+  }
   const selectedProvider = session.environmentId
     ? (configs
         .get(session.environmentId)

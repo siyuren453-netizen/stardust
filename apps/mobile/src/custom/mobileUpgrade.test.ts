@@ -549,4 +549,44 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(feedSource).toContain("streaming={message.streaming}");
     expect(feedSource).toContain("splitStreamingMarkdownWithCache");
   });
+
+  it("guards frameless thinking fold, assistant footer actions, mini SVG context ring, single composer action slot, and phone-local banner suppression", () => {
+    const detailSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
+      "utf8",
+    );
+    const feedSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
+      "utf8",
+    );
+    const composerSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadComposer.tsx"),
+      "utf8",
+    );
+    const contextPillSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "custom/ContextUsagePill.tsx"),
+      "utf8",
+    );
+
+    expect(feedSource).not.toContain("#E7E7EE");
+    expect(feedSource).not.toContain("#0A84FF");
+    expect(feedSource).toContain("AssistantShareButton");
+    expect(feedSource).toContain("AssistantRetryButton");
+    expect(feedSource).toContain("Share.share({ message: props.text })");
+    expect(feedSource).toContain("props.runMetricsByRunId.get(message.runId)");
+
+    expect(detailSource).toContain("PHONE_LOCAL_ENV_ID");
+    expect(detailSource).toContain("const isPhoneLocalSession");
+    expect(detailSource).toContain("handleFeedInteractiveTouch");
+    expect(detailSource).toContain("onInteractiveTouch={handleFeedInteractiveTouch}");
+    expect(detailSource).not.toContain("railCardStyle");
+
+    expect(composerSource).toContain("const showMicAction");
+    expect(composerSource).toContain("key={trailingActionKey}");
+
+    expect(contextPillSource).toContain("MiniContextRing");
+    expect(contextPillSource).toContain("react-native-svg");
+    expect(contextPillSource).toContain("percent >= 92");
+    expect(contextPillSource).toContain("percent >= 80");
+  });
 });

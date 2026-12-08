@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, isPhoneLocalEnvironmentId } from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { useMemo, useState } from "react";
@@ -28,23 +28,33 @@ export function SystemMetricsRouteScreen({
   const { themeId, themeAppearance } = useAppearancePreferences();
   const { environments } = useEnvironments();
 
+  const hostEnvironments = useMemo(
+    () => environments.filter((entry) => !isPhoneLocalEnvironmentId(entry.environmentId)),
+    [environments],
+  );
+
   const routeEnvironmentRaw = firstParam(route.params?.environmentId);
-  const initialEnvironmentId = routeEnvironmentRaw ? EnvironmentId.make(routeEnvironmentRaw) : null;
+  const initialEnvironmentId =
+    routeEnvironmentRaw && !isPhoneLocalEnvironmentId(routeEnvironmentRaw)
+      ? EnvironmentId.make(routeEnvironmentRaw)
+      : null;
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
     () => initialEnvironmentId,
   );
 
   const activeEnvironment = useMemo(() => {
-    if (selectedEnvironmentId !== null) {
-      const matched = environments.find((entry) => entry.environmentId === selectedEnvironmentId);
+    if (selectedEnvironmentId !== null && !isPhoneLocalEnvironmentId(selectedEnvironmentId)) {
+      const matched = hostEnvironments.find(
+        (entry) => entry.environmentId === selectedEnvironmentId,
+      );
       if (matched) return matched;
     }
     return (
-      environments.find((entry) => entry.connection.phase === "connected") ??
-      environments[0] ??
+      hostEnvironments.find((entry) => entry.connection.phase === "connected") ??
+      hostEnvironments[0] ??
       null
     );
-  }, [environments, selectedEnvironmentId]);
+  }, [hostEnvironments, selectedEnvironmentId]);
 
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
   const preparedOption = usePreparedConnection(activeEnvironmentId);
@@ -55,12 +65,12 @@ export function SystemMetricsRouteScreen({
 
   const environmentOptions = useMemo<ReadonlyArray<SystemMetricsEnvironmentOption>>(
     () =>
-      environments.map((entry) => ({
+      hostEnvironments.map((entry) => ({
         environmentId: entry.environmentId,
         label: entry.label,
         connected: entry.connection.phase === "connected",
       })),
-    [environments],
+    [hostEnvironments],
   );
 
   const handleBack = () => {
@@ -74,7 +84,7 @@ export function SystemMetricsRouteScreen({
   return (
     <SystemMetricsScreen
       connection={connection}
-      environmentLabel={environments.length > 1 ? activeEnvironment?.label : undefined}
+      environmentLabel={hostEnvironments.length > 1 ? activeEnvironment?.label : undefined}
       environments={environmentOptions}
       selectedEnvironmentId={activeEnvironmentId}
       onSelectEnvironment={setSelectedEnvironmentId}

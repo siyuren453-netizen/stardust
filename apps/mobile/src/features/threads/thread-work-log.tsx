@@ -535,6 +535,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     return <ThreadSubagentGroup {...props} />;
   }
 
+  const timelineBorderColor =
+    props.themeAppearance === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 36, 0.10)";
+
   if (
     props.activities[0]?.groupedToolDetail &&
     props.activities.every((row) => row.projectedItem.item.type === "reasoning")
@@ -546,6 +549,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           edgeFadeColor={props.edgeFadeColor}
           environmentId={props.environmentId}
           renderReasoning={props.renderReasoning}
+          timelineBorderColor={timelineBorderColor}
           onPressSourcePath={props.onPressSourcePath}
         />
       </WorkLogBlock>
@@ -555,15 +559,23 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
       {props.activities[0]?.groupedToolDetail ? (
-        <ThreadWorkGroupList
-          activities={props.activities}
-          edgeFadeColor={props.edgeFadeColor}
-          expandedRows={props.expandedRows}
-          groupId={props.anchorKey}
-          rowSizing={props.rowSizing}
-          scrollPositions={props.scrollPositions}
-          renderRow={renderRow}
-        />
+        <View
+          className="ml-2.5 pl-2.5"
+          style={{
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderLeftColor: timelineBorderColor,
+          }}
+        >
+          <ThreadWorkGroupList
+            activities={props.activities}
+            edgeFadeColor={props.edgeFadeColor}
+            expandedRows={props.expandedRows}
+            groupId={props.anchorKey}
+            rowSizing={props.rowSizing}
+            scrollPositions={props.scrollPositions}
+            renderRow={renderRow}
+          />
+        </View>
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
@@ -576,6 +588,7 @@ function ThreadReasoningGroup(props: {
   readonly edgeFadeColor: string;
   readonly environmentId: EnvironmentId;
   readonly renderReasoning: (text: string) => ReactNode;
+  readonly timelineBorderColor: string;
   readonly onPressSourcePath?: (span: Extract<SourcePathSpan, { readonly kind: "path" }>) => void;
 }) {
   const scrollOffset = useSharedValue(0);
@@ -593,11 +606,17 @@ function ThreadReasoningGroup(props: {
   }));
 
   return (
-    <View className="ml-7">
+    <View
+      className="ml-2.5 pl-3"
+      style={{
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderLeftColor: props.timelineBorderColor,
+      }}
+    >
       <Animated.ScrollView
         nestedScrollEnabled
         className="max-h-96"
-        contentContainerClassName="py-1"
+        contentContainerClassName="gap-1.5 py-0.5"
         scrollEventThrottle={16}
         onScroll={onScroll}
         onLayout={(event) => {
@@ -1145,17 +1164,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     return (
       <Animated.View
         layout={WORK_LOG_LAYOUT_TRANSITION}
-        className="my-1.5 overflow-hidden rounded-[15px] border border-border-subtle bg-card px-3.5 py-2.5"
+        className="my-1 overflow-hidden rounded-xl border border-border-subtle px-3 py-2"
         style={{
           borderWidth: StyleSheet.hairlineWidth,
-          ...(isDarkAppearance
-            ? null
-            : {
-                shadowColor: "#000000",
-                shadowOpacity: 0.04,
-                shadowRadius: 8,
-                shadowOffset: { width: 0, height: 2 },
-              }),
+          backgroundColor: isDarkAppearance
+            ? "rgba(255, 255, 255, 0.03)"
+            : "rgba(15, 23, 36, 0.025)",
         }}
         {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
       >
@@ -1286,6 +1300,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       >
         {row.live && !expanded ? (
           <ShimmeringWorkContent
+            compact={row.groupedToolDetail}
             environmentId={props.environmentId}
             icon={icon}
             iconSubtleColor={props.iconSubtleColor}
@@ -1321,22 +1336,48 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               )}
             </WorkLogIconSlot>
-            <WorkLogLabel
-              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-            >
-              {displayText}
-              {answerPreview ? (
-                <Text
-                  className={
-                    !expanded &&
-                    row.workEntry.questionAnswer &&
-                    hasQuestionAnswer(row.workEntry.questionAnswer)
-                      ? "text-foreground"
-                      : "text-foreground-muted"
-                  }
-                >{`  ${answerPreview}`}</Text>
-              ) : null}
-            </WorkLogLabel>
+            {row.groupedToolDetail ? (
+              <Text
+                selectable={false}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                className={cn(
+                  "min-w-0 flex-1 text-xs text-foreground-muted",
+                  isUsageLimit && "font-t3-medium text-warning-foreground",
+                  !isUsageLimit && iconIsDestructive && "font-t3-medium text-adaptive-rose-600-400",
+                )}
+              >
+                {displayText}
+                {answerPreview ? (
+                  <Text
+                    className={
+                      !expanded &&
+                      row.workEntry.questionAnswer &&
+                      hasQuestionAnswer(row.workEntry.questionAnswer)
+                        ? "text-foreground"
+                        : "text-foreground-muted"
+                    }
+                  >{`  ${answerPreview}`}</Text>
+                ) : null}
+              </Text>
+            ) : (
+              <WorkLogLabel
+                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+              >
+                {displayText}
+                {answerPreview ? (
+                  <Text
+                    className={
+                      !expanded &&
+                      row.workEntry.questionAnswer &&
+                      hasQuestionAnswer(row.workEntry.questionAnswer)
+                        ? "text-foreground"
+                        : "text-foreground-muted"
+                    }
+                  >{`  ${answerPreview}`}</Text>
+                ) : null}
+              </WorkLogLabel>
+            )}
           </>
         )}
 
@@ -1401,7 +1442,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
+          className={reasoning ? "ml-2.5 py-0.5 pl-3" : "ml-2.5 pb-1 pl-3 pt-0.5"}
+          style={{
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderLeftColor: isDarkAppearance
+              ? "rgba(255, 255, 255, 0.10)"
+              : "rgba(15, 23, 36, 0.10)",
+          }}
         >
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
@@ -1680,6 +1727,7 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
+        compact
         icon="brain"
         iconNode={
           driver === undefined ? undefined : (

@@ -4,15 +4,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   STEPS_BUTTON_COVERAGE,
+  TURN_FOLD_HEIGHT,
   hasVariableRunFoldContent,
   resolveThreadFeedFixedItemSize,
   resolveThreadFeedOverlayCoverage,
 } from "./thread-feed-item-size";
 
 describe("thread-feed-item-size", () => {
-  it("keeps single-line run folds fixed height but lets preview or loading folds measure dynamically", () => {
-    expect(resolveThreadFeedFixedItemSize("run-fold")).toBe(42);
-    expect(resolveThreadFeedFixedItemSize("run-fold", { hasVariableContent: false })).toBe(42);
+  it("keeps collapsed single-line run folds fixed height and measures expanded, loading, or error folds dynamically", () => {
+    expect(TURN_FOLD_HEIGHT).toBe(34);
+    expect(resolveThreadFeedFixedItemSize("run-fold")).toBe(TURN_FOLD_HEIGHT);
+    expect(resolveThreadFeedFixedItemSize("run-fold", { hasVariableContent: false })).toBe(
+      TURN_FOLD_HEIGHT,
+    );
     expect(
       resolveThreadFeedFixedItemSize("run-fold", { hasVariableContent: true }),
     ).toBeUndefined();
@@ -21,20 +25,22 @@ describe("thread-feed-item-size", () => {
     ).toBeUndefined();
   });
 
-  it("detects variable height on live, collapsed preview, and expanded deferred-loading folds", () => {
-    expect(hasVariableRunFoldContent({ expanded: false, preview: "正在整理结果" })).toBe(true);
+  it("treats collapsed single-line folds as fixed height and expanded, loading, or error folds as variable", () => {
+    expect(hasVariableRunFoldContent({ expanded: false, preview: "正在整理结果" })).toBe(false);
     expect(
       hasVariableRunFoldContent({
         expanded: false,
         preview: undefined,
         workingSince: "2026-12-08T01:00:00Z",
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(hasVariableRunFoldContent({ expanded: false, preview: undefined })).toBe(false);
-    expect(hasVariableRunFoldContent({ expanded: true, preview: "正在整理结果" })).toBe(false);
+    expect(hasVariableRunFoldContent({ expanded: true, preview: "正在整理结果" })).toBe(true);
     expect(hasVariableRunFoldContent({ expanded: true, deferredWorkItemIds: ["anchor-1"] })).toBe(
       true,
     );
+    expect(hasVariableRunFoldContent({ expanded: false }, { loading: true })).toBe(true);
+    expect(hasVariableRunFoldContent({ expanded: false }, { hasError: true })).toBe(true);
   });
 
   it("reserves bottom feed clearance whenever either the floating status pill or steps pill is visible", () => {
@@ -70,6 +76,9 @@ describe("thread-feed-item-size", () => {
     expect(feedSource).toContain('return "run-fold:variable"');
     expect(feedSource).toContain("hasQuestionAnswer(activity.workEntry.questionAnswer!)");
     expect(feedSource).toContain("usePacedStreamingText(");
+    expect(feedSource).not.toContain("#E7E7EE");
+    expect(feedSource).not.toContain("#0A84FF");
+    expect(feedSource).not.toContain("#38BDF8");
 
     const detailSource = NodeFS.readFileSync(
       NodePath.resolve(import.meta.dirname, "./ThreadDetailScreen.tsx"),

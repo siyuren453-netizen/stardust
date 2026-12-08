@@ -14,30 +14,12 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import {
-  getLocalAttachment,
-  isSupportedLocalImageAttachment,
-  isSupportedLocalTextAttachment,
-} from "./phoneLocalAttachments";
-import {
-  getLocalProviderApiKey,
-  getLocalProvidersSnapshot,
+  readLocalProviderApiKeyStrict,
   saveLocalMessage,
-  type LocalProviderRecord,
   type LocalToolCallRecord,
 } from "./phoneLocalDb";
-import {
-  FALLBACK_INSTANCE_ID,
-  FALLBACK_MODEL_SLUG,
-  deriveTitleFromPrompt,
-  toLocalProviderInstanceId,
-  utcToIso,
-  type ThreadRuntimeState,
-} from "./phoneLocalProjection";
-import {
-  runPhoneLocalAgentTurn,
-  type LocalChatAttachmentPart,
-  type LocalChatMessage,
-} from "./phoneLocalProviderClient";
+import { deriveTitleFromPrompt, utcToIso, type ThreadRuntimeState } from "./phoneLocalProjection";
+import { MAX_AGENT_TOOL_ROUNDS, runPhoneLocalAgentTurn } from "./phoneLocalProviderClient";
 import {
   emitThreadEvent,
   emitThreadShellUpdated,
@@ -49,6 +31,13 @@ import {
   upsertTurnItem,
 } from "./phoneLocalState";
 import { PHONE_LOCAL_TOOL_DEFINITIONS, executePhoneLocalTool } from "./phoneLocalTools";
+import {
+  buildConversationHistory,
+  resolveProviderForSelection,
+  type ProviderResolution,
+} from "./phoneLocalTurnContext";
+
+export { resolveProviderForSelection, type ProviderResolution };
 
 let fetchOverrideForTests: typeof globalThis.fetch | undefined;
 
@@ -58,188 +47,129 @@ export function __setPhoneLocalFetchOverrideForTests(
   fetchOverrideForTests = override;
 }
 
-type ProviderResolution =
-  | {
-      readonly ok: true;
-      readonly provider: LocalProviderRecord;
-      readonly model: string;
-    }
-  | {
-      readonly ok: false;
-      readonly errorMessage: string;
-    };
-
-export function resolveProviderForSelection(selection: ModelSelection): ProviderResolution {
-  const allRecords = getLocalProvidersSnapshot();
-
-  // Never silently route an existing thread's history to a different provider when its bound
-  // provider was disabled or deleted.
-  if (selection.instanceId !== FALLBACK_INSTANCE_ID) {
-    const bound = allRecords.find(
-      (record) => toLocalProviderInstanceId(record.id) === selection.instanceId,
-    );
-    if (!bound) {
-      return {
-        ok: false,
-        errorMessage: m(
-          msg(
-            "This thread's model provider was removed. Choose another provider before sending so history is not sent unexpectedly.",
-          ),
-        ),
-      };
-    }
-    if (!bound.enabled) {
-      return {
-        ok: false,
-        errorMessage: m(
-          msg(
-            "Provider “{name}” is disabled. Re-enable it in Settings or switch this thread to another model before sending.",
-            { name: bound.name },
-          ),
-        ),
-      };
-    }
-    const model =
-      selection.model && selection.model !== FALLBACK_MODEL_SLUG
-        ? selection.model
-        : (bound.models[0] ?? selection.model);
-    if (!model || model === FALLBACK_MODEL_SLUG) {
-      return {
-        ok: false,
-        errorMessage: m(
-          msg("No model ID is configured for this provider. Scan or enter a model ID in Settings."),
-        ),
-      };
-    }
-    return { ok: true, provider: bound, model };
+export function interruptActiveLocalRun(
+  state: ThreadRuntimeState,
+  options: {
+    readonly userRequested: boolean;
+    readonly at?: DateTime.Utc | undefined;
+  },
+): boolean {
+  const activeRunId = state.activeRunId;
+  const controller = state.abortController;
+  if (options.userRequested) {
+    state.userStopped = true;
+    state.queuedDispatches.length = 0;
+  }
+  if (activeRunId === null && controller === null) {
+    return false;
   }
 
-  const enabledRecords = allRecords.filter((record) => record.enabled);
-  const fallback =
-    enabledRecords.find((record) => record.models.length > 0) ?? enabledRecords[0] ?? null;
-  if (!fallback) {
-    return {
-      ok: false,
-      errorMessage: m(
-        msg(
-          "No direct API provider is configured yet. Open Settings → On-Device & Phone Control to add an OpenAI, Anthropic, Gemini, or Ollama endpoint.",
-        ),
-      ),
-    };
-  }
-  const model =
-    (selection.model && selection.model !== FALLBACK_MODEL_SLUG
-      ? selection.model
-      : fallback.models[0]) ?? selection.model;
-  if (!model || model === FALLBACK_MODEL_SLUG) {
-    return {
-      ok: false,
-      errorMessage: m(
-        msg("No model ID is configured for this provider. Scan or enter a model ID in Settings."),
-      ),
-    };
-  }
-  return { ok: true, provider: fallback, model };
-}
+  const stoppedAt = options.at ?? DateTime.nowUnsafe();
 
-function resolveUserAttachments(
-  attachments: ReadonlyArray<ChatAttachment>,
-  strict: boolean,
-):
-  | { readonly ok: true; readonly parts: ReadonlyArray<LocalChatAttachmentPart> }
-  | { readonly ok: false; readonly errorMessage: string } {
-  const parts: LocalChatAttachmentPart[] = [];
-  for (const attachment of attachments) {
-    if (isSupportedLocalImageAttachment(attachment)) {
-      const stored = getLocalAttachment(attachment.id);
-      if (stored?.dataUrl) {
-        parts.push({
-          kind: "image",
-          name: attachment.name,
-          mimeType: stored.mimeType || attachment.mimeType,
-          dataUrl: stored.dataUrl,
-        });
-      } else if (strict) {
-        return {
-          ok: false,
-          errorMessage: m(
-            msg("Attachment “{name}” is not available on this phone. Re-attach it and try again.", {
-              name: attachment.name,
-            }),
-          ),
+  // Clear activeRunId before aborting so late async callbacks immediately see they are stale.
+  state.activeRunId = null;
+  state.abortController = null;
+  controller?.abort();
+
+  if (activeRunId !== null && isLiveThreadState(state.thread.id, state)) {
+    for (let index = 0; index < state.messages.length; index += 1) {
+      const candidate = state.messages[index]!;
+      if (candidate.runId === activeRunId && candidate.streaming) {
+        const finalizedMessage: OrchestrationV2ConversationMessage = {
+          ...candidate,
+          streaming: false,
+          updatedAt: stoppedAt,
         };
-      }
-      continue;
-    }
-
-    if (isSupportedLocalTextAttachment(attachment)) {
-      const stored = getLocalAttachment(attachment.id);
-      if (stored?.textContent !== undefined) {
-        parts.push({
-          kind: "text",
-          name: attachment.name,
-          mimeType: stored.mimeType || attachment.mimeType,
-          text: stored.textContent,
+        state.messages[index] = finalizedMessage;
+        emitThreadEvent(state, {
+          id: EventId.make(nextId("evt")),
+          threadId: state.thread.id,
+          runId: activeRunId,
+          occurredAt: stoppedAt,
+          type: "message.updated",
+          payload: finalizedMessage,
         });
-      } else if (strict) {
-        return {
-          ok: false,
-          errorMessage: m(
-            msg(
-              "Text attachment “{name}” could not be read on this phone. Re-attach it and try again.",
-              {
-                name: attachment.name,
-              },
-            ),
-          ),
-        };
       }
-      continue;
     }
 
-    if (strict) {
-      return {
-        ok: false,
-        errorMessage: m(
-          msg(
-            "Unsupported attachment “{name}” ({mimeType}). Phone-local mode currently supports images and UTF-8 text files only.",
-            { name: attachment.name, mimeType: attachment.mimeType },
-          ),
-        ),
+    for (let index = 0; index < state.turnItems.length; index += 1) {
+      const candidate = state.turnItems[index]!;
+      if (candidate.runId !== activeRunId) continue;
+      const isStreamingItem =
+        (candidate.type === "assistant_message" || candidate.type === "reasoning") &&
+        candidate.streaming;
+      if (
+        candidate.status === "running" ||
+        candidate.status === "pending" ||
+        candidate.status === "waiting" ||
+        isStreamingItem
+      ) {
+        const finalizedItem: OrchestrationV2TurnItem =
+          candidate.type === "assistant_message"
+            ? {
+                ...candidate,
+                status: "interrupted",
+                phase: "final_answer",
+                streaming: false,
+                completedAt: stoppedAt,
+                updatedAt: stoppedAt,
+              }
+            : candidate.type === "reasoning"
+              ? {
+                  ...candidate,
+                  status: "interrupted",
+                  streaming: false,
+                  completedAt: stoppedAt,
+                  updatedAt: stoppedAt,
+                }
+              : {
+                  ...candidate,
+                  status: "interrupted",
+                  completedAt: stoppedAt,
+                  updatedAt: stoppedAt,
+                };
+        state.turnItems[index] = finalizedItem;
+        emitThreadEvent(state, {
+          id: EventId.make(nextId("evt")),
+          threadId: state.thread.id,
+          runId: activeRunId,
+          occurredAt: stoppedAt,
+          type: "turn-item.updated",
+          payload: finalizedItem,
+        });
+      }
+    }
+
+    const existingRun = state.runs.find((candidate) => candidate.id === activeRunId);
+    if (existingRun && existingRun.status === "running") {
+      const interruptedRun: OrchestrationV2Run = {
+        ...existingRun,
+        status: "interrupted",
+        completedAt: stoppedAt,
       };
-    }
-  }
-  return { ok: true, parts };
-}
-
-function buildConversationHistory(
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
-  latestMessageId: MessageId,
-):
-  | { readonly ok: true; readonly history: ReadonlyArray<LocalChatMessage> }
-  | { readonly ok: false; readonly errorMessage: string } {
-  const history: LocalChatMessage[] = [];
-  for (const message of messages) {
-    if (message.role === "user") {
-      const strict = message.id === latestMessageId;
-      const resolved = resolveUserAttachments(message.attachments, strict);
-      if (!resolved.ok) {
-        return resolved;
-      }
-      history.push({
-        role: "user",
-        content: message.text,
-        ...(resolved.parts.length > 0 ? { attachments: resolved.parts } : {}),
+      upsertRun(state, interruptedRun);
+      emitThreadEvent(state, {
+        id: EventId.make(nextId("evt")),
+        threadId: state.thread.id,
+        runId: activeRunId,
+        occurredAt: stoppedAt,
+        type: "run.updated",
+        payload: interruptedRun,
       });
-    } else if (message.role === "assistant" && message.text.trim().length > 0) {
-      history.push({ role: "assistant", content: message.text });
     }
+
+    state.thread = { ...state.thread, updatedAt: stoppedAt };
+    emitThreadShellUpdated(state);
+    persistThreadMetadata(state);
   }
-  return { ok: true, history };
+
+  return true;
 }
 
 function drainNextQueuedDispatch(state: ThreadRuntimeState): void {
   if (!isLiveThreadState(state.thread.id, state)) return;
+  if (state.thread.archivedAt !== null) return;
+  if (state.userStopped) return;
   if (state.activeRunId !== null) return;
   const next = state.queuedDispatches.shift();
   if (!next) return;
@@ -259,13 +189,13 @@ export function startLocalAgentRun(
     return state.sequence;
   }
 
-  // Abort any previous active run on this thread cleanly.
-  if (state.abortController) {
-    state.abortController.abort();
-    state.abortController = null;
-  }
-
   const now = DateTime.nowUnsafe();
+  // Cleanly interrupt any previous active run on this thread before switching activeRunId.
+  if (state.activeRunId !== null || state.abortController !== null) {
+    interruptActiveLocalRun(state, { userRequested: false, at: now });
+  }
+  state.userStopped = false;
+
   const attachments = input.attachments ?? [];
   const effectiveSelection = input.modelSelection ?? state.thread.modelSelection;
   if (effectiveSelection !== state.thread.modelSelection) {
@@ -396,8 +326,7 @@ export function startLocalAgentRun(
   const controller = new AbortController();
   state.abortController = controller;
 
-  const historyResult = buildConversationHistory(state.messages, input.messageId);
-  void executeLocalAgentLoop(state, run, effectiveSelection, historyResult, controller);
+  void executeLocalAgentLoop(state, run, effectiveSelection, input.messageId, controller);
 
   return seq;
 }
@@ -406,12 +335,13 @@ async function executeLocalAgentLoop(
   state: ThreadRuntimeState,
   initialRun: OrchestrationV2Run,
   selection: ModelSelection,
-  historyResult:
-    | { readonly ok: true; readonly history: ReadonlyArray<LocalChatMessage> }
-    | { readonly ok: false; readonly errorMessage: string },
+  latestMessageId: MessageId,
   controller: AbortController,
 ): Promise<void> {
-  const isAlive = () => isLiveThreadState(state.thread.id, state);
+  const runId = initialRun.id;
+  const threadId = state.thread.id;
+  const isCurrentRun = () => isLiveThreadState(threadId, state) && state.activeRunId === runId;
+
   const assistantMessageId = MessageId.make(nextId("msg_a"));
   const assistantItemId = TurnItemId.make(nextId("item_a"));
   const reasoningItemId = TurnItemId.make(nextId("item_r"));
@@ -419,22 +349,194 @@ async function executeLocalAgentLoop(
 
   let assistantText = "";
   let reasoningText = "";
+  let emittedAssistantTextLength = 0;
+  let emittedReasoningTextLength = 0;
   let reasoningOrdinal: number | null = null;
   let assistantOrdinal: number | null = null;
+  let reasoningStreaming = false;
+  let assistantStreaming = false;
   const recordedToolCalls: LocalToolCallRecord[] = [];
-  const toolItemByCallId = new Map<
+  const activeToolCalls = new Map<
     string,
-    { readonly id: TurnItemId; readonly ordinal: number; readonly startedAt: DateTime.Utc }
+    {
+      readonly id: TurnItemId;
+      readonly ordinal: number;
+      readonly startedAt: DateTime.Utc;
+      readonly name: string;
+      readonly input: Record<string, unknown>;
+    }
   >();
 
+  let lastStreamEmitAt = 0;
+
+  const emitAssistantStream = (
+    streaming: boolean,
+    terminalStatus: "completed" | "failed" | "interrupted" = "completed",
+    at: DateTime.Utc = DateTime.nowUnsafe(),
+  ) => {
+    if (!isCurrentRun()) return;
+    if (assistantOrdinal === null) {
+      assistantOrdinal = state.nextItemOrdinal++;
+    }
+    assistantStreaming = streaming;
+    emittedAssistantTextLength = assistantText.length;
+    const assistantMessage: OrchestrationV2ConversationMessage = {
+      createdBy: "agent",
+      creationSource: "mobile",
+      id: assistantMessageId,
+      threadId,
+      runId,
+      nodeId: null,
+      role: "assistant",
+      text: assistantText,
+      attachments: [],
+      streaming,
+      createdAt: startedAt,
+      updatedAt: at,
+    };
+    upsertMessage(state, assistantMessage);
+
+    const assistantItem: OrchestrationV2TurnItem = {
+      id: assistantItemId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: assistantOrdinal,
+      status: streaming ? "running" : terminalStatus,
+      title: null,
+      startedAt,
+      completedAt: streaming ? null : at,
+      updatedAt: at,
+      type: "assistant_message",
+      phase: streaming ? "partial_answer" : "final_answer",
+      messageId: assistantMessageId,
+      text: assistantText,
+      streaming,
+    };
+    upsertTurnItem(state, assistantItem);
+    emitThreadEvent(state, {
+      id: EventId.make(nextId("evt")),
+      threadId,
+      runId,
+      occurredAt: at,
+      type: "message.updated",
+      payload: assistantMessage,
+    });
+    emitThreadEvent(state, {
+      id: EventId.make(nextId("evt")),
+      threadId,
+      runId,
+      occurredAt: at,
+      type: "turn-item.updated",
+      payload: assistantItem,
+    });
+  };
+
+  const emitReasoningStream = (
+    streaming: boolean,
+    terminalStatus: "completed" | "failed" | "interrupted" = "completed",
+    at: DateTime.Utc = DateTime.nowUnsafe(),
+  ) => {
+    if (!isCurrentRun()) return;
+    if (!reasoningText && reasoningOrdinal === null) return;
+    if (reasoningOrdinal === null) {
+      reasoningOrdinal = state.nextItemOrdinal++;
+    }
+    reasoningStreaming = streaming;
+    emittedReasoningTextLength = reasoningText.length;
+    const reasoningItem: OrchestrationV2TurnItem = {
+      id: reasoningItemId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: reasoningOrdinal,
+      status: streaming ? "running" : terminalStatus,
+      title: null,
+      startedAt,
+      completedAt: streaming ? null : at,
+      updatedAt: at,
+      type: "reasoning",
+      text: reasoningText,
+      streaming,
+    };
+    upsertTurnItem(state, reasoningItem);
+    emitThreadEvent(state, {
+      id: EventId.make(nextId("evt")),
+      threadId,
+      runId,
+      occurredAt: at,
+      type: "turn-item.updated",
+      payload: reasoningItem,
+    });
+  };
+
+  const finalizeInFlightItems = (
+    terminalStatus: "completed" | "failed" | "interrupted",
+    at: DateTime.Utc,
+  ) => {
+    if (!isCurrentRun()) return;
+    if (
+      reasoningStreaming ||
+      (reasoningText.length > 0 && reasoningText.length !== emittedReasoningTextLength)
+    ) {
+      emitReasoningStream(false, terminalStatus, at);
+    }
+    if (
+      assistantStreaming ||
+      (assistantText.length > 0 && assistantText.length !== emittedAssistantTextLength)
+    ) {
+      emitAssistantStream(false, terminalStatus, at);
+    }
+    for (const [callId, meta] of activeToolCalls.entries()) {
+      const finalizedToolItem: OrchestrationV2TurnItem = {
+        id: meta.id,
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: meta.ordinal,
+        status: terminalStatus,
+        title: meta.name,
+        startedAt: meta.startedAt,
+        completedAt: at,
+        updatedAt: at,
+        type: "dynamic_tool",
+        toolName: meta.name,
+        input: meta.input,
+      };
+      upsertTurnItem(state, finalizedToolItem);
+      emitThreadEvent(state, {
+        id: EventId.make(nextId("evt")),
+        threadId,
+        runId,
+        occurredAt: at,
+        type: "turn-item.updated",
+        payload: finalizedToolItem,
+      });
+      activeToolCalls.delete(callId);
+    }
+  };
+
   const finishWithError = (errorMessage: string) => {
-    if (!isAlive()) return;
+    if (!isCurrentRun()) return;
     const failedAt = DateTime.nowUnsafe();
+    finalizeInFlightItems("failed", failedAt);
     state.lastError = errorMessage;
     const errorItem: OrchestrationV2TurnItem = {
       id: TurnItemId.make(nextId("item_err")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
+      threadId,
+      runId,
       nodeId: null,
       providerThreadId: null,
       providerTurnId: null,
@@ -461,23 +563,21 @@ async function executeLocalAgentLoop(
       completedAt: failedAt,
     };
     upsertRun(state, failedRun);
-    if (state.activeRunId === initialRun.id) {
-      state.activeRunId = null;
-      state.abortController = null;
-    }
+    state.activeRunId = null;
+    state.abortController = null;
     state.thread = { ...state.thread, updatedAt: failedAt };
     emitThreadEvent(state, {
       id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
+      threadId,
+      runId,
       occurredAt: failedAt,
       type: "turn-item.updated",
       payload: errorItem,
     });
     emitThreadEvent(state, {
       id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
+      threadId,
+      runId,
       occurredAt: failedAt,
       type: "run.updated",
       payload: failedRun,
@@ -487,124 +587,87 @@ async function executeLocalAgentLoop(
     drainNextQueuedDispatch(state);
   };
 
-  if (!isAlive()) return;
+  const finishInterrupted = () => {
+    if (!isCurrentRun()) return;
+    const stoppedAt = DateTime.nowUnsafe();
+    finalizeInFlightItems("interrupted", stoppedAt);
+    const interruptedRun: OrchestrationV2Run = {
+      ...initialRun,
+      status: "interrupted",
+      completedAt: stoppedAt,
+    };
+    upsertRun(state, interruptedRun);
+    state.activeRunId = null;
+    state.abortController = null;
+    state.thread = { ...state.thread, updatedAt: stoppedAt };
+    emitThreadEvent(state, {
+      id: EventId.make(nextId("evt")),
+      threadId,
+      runId,
+      occurredAt: stoppedAt,
+      type: "run.updated",
+      payload: interruptedRun,
+    });
+    emitThreadShellUpdated(state);
+    persistThreadMetadata(state);
+    drainNextQueuedDispatch(state);
+  };
 
+  if (!isCurrentRun()) return;
+
+  const initialResolution = resolveProviderForSelection(selection);
+  if (!initialResolution.ok) {
+    finishWithError(initialResolution.errorMessage);
+    return;
+  }
+
+  let apiKey: string | null = null;
+  try {
+    apiKey = await readLocalProviderApiKeyStrict(initialResolution.provider.id);
+  } catch (error) {
+    if (!isCurrentRun()) return;
+    finishWithError(
+      m(
+        msg("Could not read API key for “{name}”: {reason}", {
+          name: initialResolution.provider.name,
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    return;
+  }
+  if (!isCurrentRun()) return;
+
+  // Re-verify provider still exists and remains enabled right before sending the request.
+  const verifiedResolution = resolveProviderForSelection(selection);
+  if (!verifiedResolution.ok) {
+    finishWithError(verifiedResolution.errorMessage);
+    return;
+  }
+  if (verifiedResolution.provider.id !== initialResolution.provider.id) {
+    finishWithError(m(msg("Provider configuration changed before sending. Please retry.")));
+    return;
+  }
+  const { provider, model } = verifiedResolution;
+  if (provider.protocol !== "ollama" && (!apiKey || apiKey.trim().length === 0)) {
+    finishWithError(
+      m(
+        msg("API key for “{name}” is missing or unreadable. Re-enter it in Settings.", {
+          name: provider.name,
+        }),
+      ),
+    );
+    return;
+  }
+
+  const historyResult = buildConversationHistory(state, latestMessageId, runId, provider.protocol);
   if (!historyResult.ok) {
     finishWithError(historyResult.errorMessage);
     return;
   }
 
-  const providerResolution = resolveProviderForSelection(selection);
-  if (!providerResolution.ok) {
-    finishWithError(providerResolution.errorMessage);
-    return;
-  }
-
-  const { provider, model } = providerResolution;
-  const apiKey = await getLocalProviderApiKey(provider.id);
-  if (!isAlive()) return;
-
-  let lastStreamEmitAt = 0;
-  const emitAssistantStream = (streaming: boolean) => {
-    if (!isAlive()) return;
-    const now = DateTime.nowUnsafe();
-    if (assistantOrdinal === null) {
-      assistantOrdinal = state.nextItemOrdinal++;
-    }
-    const assistantMessage: OrchestrationV2ConversationMessage = {
-      createdBy: "agent",
-      creationSource: "mobile",
-      id: assistantMessageId,
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      nodeId: null,
-      role: "assistant",
-      text: assistantText,
-      attachments: [],
-      streaming,
-      createdAt: startedAt,
-      updatedAt: now,
-    };
-    upsertMessage(state, assistantMessage);
-
-    const assistantItem: OrchestrationV2TurnItem = {
-      id: assistantItemId,
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: assistantOrdinal,
-      status: streaming ? "running" : controller.signal.aborted ? "interrupted" : "completed",
-      title: null,
-      startedAt,
-      completedAt: streaming ? null : now,
-      updatedAt: now,
-      type: "assistant_message",
-      phase: streaming ? "partial_answer" : "final_answer",
-      messageId: assistantMessageId,
-      text: assistantText,
-      streaming,
-    };
-    upsertTurnItem(state, assistantItem);
-    emitThreadEvent(state, {
-      id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      occurredAt: now,
-      type: "message.updated",
-      payload: assistantMessage,
-    });
-    emitThreadEvent(state, {
-      id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      occurredAt: now,
-      type: "turn-item.updated",
-      payload: assistantItem,
-    });
-  };
-
-  const emitReasoningStream = (streaming: boolean) => {
-    if (!reasoningText || !isAlive()) return;
-    const now = DateTime.nowUnsafe();
-    if (reasoningOrdinal === null) {
-      reasoningOrdinal = state.nextItemOrdinal++;
-    }
-    const reasoningItem: OrchestrationV2TurnItem = {
-      id: reasoningItemId,
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: reasoningOrdinal,
-      status: streaming ? "running" : controller.signal.aborted ? "interrupted" : "completed",
-      title: null,
-      startedAt,
-      completedAt: streaming ? null : now,
-      updatedAt: now,
-      type: "reasoning",
-      text: reasoningText,
-      streaming,
-    };
-    upsertTurnItem(state, reasoningItem);
-    emitThreadEvent(state, {
-      id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
-      occurredAt: now,
-      type: "turn-item.updated",
-      payload: reasoningItem,
-    });
-  };
-
   try {
-    await runPhoneLocalAgentTurn({
+    const turnResult = await runPhoneLocalAgentTurn({
       config: {
         protocol: provider.protocol,
         baseUrl: provider.baseUrl,
@@ -615,10 +678,29 @@ async function executeLocalAgentLoop(
       tools: PHONE_LOCAL_TOOL_DEFINITIONS,
       signal: controller.signal,
       ...(fetchOverrideForTests ? { fetchImpl: fetchOverrideForTests } : {}),
-      executeTool: (name, args) => executePhoneLocalTool(name, args, { signal: controller.signal }),
+      beforeRound: () => {
+        if (!isCurrentRun()) {
+          controller.abort();
+          return;
+        }
+        const rechecked = resolveProviderForSelection(selection);
+        if (!rechecked.ok || rechecked.provider.id !== provider.id) {
+          throw new Error(
+            rechecked.ok
+              ? m(msg("Provider configuration changed before sending. Please retry."))
+              : rechecked.errorMessage,
+          );
+        }
+      },
+      executeTool: (name, args) =>
+        executePhoneLocalTool(name, args, {
+          signal: controller.signal,
+          runtimeMode: state.thread.runtimeMode,
+          interactionMode: state.thread.interactionMode,
+        }),
       callbacks: {
         onReasoningDelta: (delta) => {
-          if (!isAlive()) return;
+          if (!isCurrentRun() || controller.signal.aborted) return;
           reasoningText += delta;
           const nowMs = Date.now();
           if (nowMs - lastStreamEmitAt >= 60) {
@@ -627,7 +709,7 @@ async function executeLocalAgentLoop(
           }
         },
         onTextDelta: (delta) => {
-          if (!isAlive()) return;
+          if (!isCurrentRun() || controller.signal.aborted) return;
           assistantText += delta;
           const nowMs = Date.now();
           if (nowMs - lastStreamEmitAt >= 48) {
@@ -636,16 +718,33 @@ async function executeLocalAgentLoop(
           }
         },
         onToolCallStart: (call) => {
-          if (!isAlive()) return;
-          emitReasoningStream(false);
+          if (!isCurrentRun() || controller.signal.aborted) return;
+          if (
+            reasoningStreaming ||
+            (reasoningText.length > 0 && reasoningText.length !== emittedReasoningTextLength)
+          ) {
+            emitReasoningStream(false, "completed");
+          }
+          if (
+            assistantStreaming ||
+            (assistantText.length > 0 && assistantText.length !== emittedAssistantTextLength)
+          ) {
+            emitAssistantStream(false, "completed");
+          }
           const now = DateTime.nowUnsafe();
           const itemId = TurnItemId.make(nextId("item_tool"));
           const ordinal = state.nextItemOrdinal++;
-          toolItemByCallId.set(call.id, { id: itemId, ordinal, startedAt: now });
+          activeToolCalls.set(call.id, {
+            id: itemId,
+            ordinal,
+            startedAt: now,
+            name: call.name,
+            input: call.arguments,
+          });
           const toolItem: OrchestrationV2TurnItem = {
             id: itemId,
-            threadId: state.thread.id,
-            runId: initialRun.id,
+            threadId,
+            runId,
             nodeId: null,
             providerThreadId: null,
             providerTurnId: null,
@@ -664,24 +763,25 @@ async function executeLocalAgentLoop(
           upsertTurnItem(state, toolItem);
           emitThreadEvent(state, {
             id: EventId.make(nextId("evt")),
-            threadId: state.thread.id,
-            runId: initialRun.id,
+            threadId,
+            runId,
             occurredAt: now,
             type: "turn-item.updated",
             payload: toolItem,
           });
         },
         onToolCallFinish: (call, outcome) => {
-          if (!isAlive()) return;
-          const meta = toolItemByCallId.get(call.id);
+          if (!isCurrentRun()) return;
+          const meta = activeToolCalls.get(call.id);
+          activeToolCalls.delete(call.id);
           const now = DateTime.nowUnsafe();
           const itemId = meta?.id ?? TurnItemId.make(nextId("item_tool"));
           const ordinal = meta?.ordinal ?? state.nextItemOrdinal++;
           const toolStart = meta?.startedAt ?? now;
           const toolItem: OrchestrationV2TurnItem = {
             id: itemId,
-            threadId: state.thread.id,
-            runId: initialRun.id,
+            threadId,
+            runId,
             nodeId: null,
             providerThreadId: null,
             providerTurnId: null,
@@ -710,8 +810,8 @@ async function executeLocalAgentLoop(
           });
           emitThreadEvent(state, {
             id: EventId.make(nextId("evt")),
-            threadId: state.thread.id,
-            runId: initialRun.id,
+            threadId,
+            runId,
             occurredAt: now,
             type: "turn-item.updated",
             payload: toolItem,
@@ -720,32 +820,48 @@ async function executeLocalAgentLoop(
       },
     });
 
-    if (!isAlive()) return;
+    if (!isCurrentRun()) return;
+
+    if (controller.signal.aborted) {
+      finishInterrupted();
+      return;
+    }
+
+    if (turnResult.reachedMaxRounds) {
+      finishWithError(
+        m(
+          msg("Reached the maximum tool call round limit ({max}).", {
+            max: MAX_AGENT_TOOL_ROUNDS,
+          }),
+        ),
+      );
+      return;
+    }
+
+    if (assistantText.trim().length === 0 && recordedToolCalls.length === 0) {
+      finishWithError(m(msg("Model returned an empty response.")));
+      return;
+    }
 
     const completedAt = DateTime.nowUnsafe();
-    if (reasoningText.length > 0) {
-      emitReasoningStream(false);
-    }
-    if (assistantText.length > 0 || recordedToolCalls.length === 0) {
-      emitAssistantStream(false);
+    finalizeInFlightItems("completed", completedAt);
+    if (assistantText.length > 0 && assistantOrdinal === null) {
+      emitAssistantStream(false, "completed", completedAt);
     }
 
-    const finalStatus = controller.signal.aborted ? "interrupted" : "completed";
     const finishedRun: OrchestrationV2Run = {
       ...initialRun,
-      status: finalStatus,
+      status: "completed",
       completedAt,
     };
     upsertRun(state, finishedRun);
-    if (state.activeRunId === initialRun.id) {
-      state.activeRunId = null;
-      state.abortController = null;
-    }
+    state.activeRunId = null;
+    state.abortController = null;
     state.thread = { ...state.thread, updatedAt: completedAt };
     emitThreadEvent(state, {
       id: EventId.make(nextId("evt")),
-      threadId: state.thread.id,
-      runId: initialRun.id,
+      threadId,
+      runId,
       occurredAt: completedAt,
       type: "run.updated",
       payload: finishedRun,
@@ -755,7 +871,7 @@ async function executeLocalAgentLoop(
 
     void saveLocalMessage({
       id: assistantMessageId,
-      threadId: state.thread.id,
+      threadId,
       role: "assistant",
       text: assistantText,
       reasoning: reasoningText,
@@ -766,33 +882,9 @@ async function executeLocalAgentLoop(
 
     drainNextQueuedDispatch(state);
   } catch (error) {
-    if (!isAlive()) return;
+    if (!isCurrentRun()) return;
     if (controller.signal.aborted) {
-      const stoppedAt = DateTime.nowUnsafe();
-      if (reasoningText.length > 0) emitReasoningStream(false);
-      if (assistantText.length > 0) emitAssistantStream(false);
-      const interruptedRun: OrchestrationV2Run = {
-        ...initialRun,
-        status: "interrupted",
-        completedAt: stoppedAt,
-      };
-      upsertRun(state, interruptedRun);
-      if (state.activeRunId === initialRun.id) {
-        state.activeRunId = null;
-        state.abortController = null;
-      }
-      state.thread = { ...state.thread, updatedAt: stoppedAt };
-      emitThreadEvent(state, {
-        id: EventId.make(nextId("evt")),
-        threadId: state.thread.id,
-        runId: initialRun.id,
-        occurredAt: stoppedAt,
-        type: "run.updated",
-        payload: interruptedRun,
-      });
-      emitThreadShellUpdated(state);
-      persistThreadMetadata(state);
-      drainNextQueuedDispatch(state);
+      finishInterrupted();
       return;
     }
     finishWithError(error instanceof Error ? error.message : String(error));

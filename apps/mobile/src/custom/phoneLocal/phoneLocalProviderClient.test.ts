@@ -300,6 +300,116 @@ describe("runPhoneLocalAgentTurn", () => {
     ]);
   });
 
+  it("preserves reasoning_content on OpenAI-compatible DeepSeek thinking tool loops (P1-1)", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchImpl: typeof globalThis.fetch = async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      if (capturedBodies.length === 1) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"先检查待办文件再回答"}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_ds_1","function":{"name":"local_read_file","arguments":"{\\"path\\":\\"todo.md\\"}"}}]}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+      return sseResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"文件已读取"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"待办已完成核对。"}}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    };
+
+    const turn = await runPhoneLocalAgentTurn({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.deepseek.com/v1",
+        apiKey: "sk-deepseek",
+      },
+      model: "deepseek-reasoner",
+      history: [{ role: "user", content: "读取 todo.md" }],
+      tools: [
+        {
+          name: "local_read_file",
+          description: "Read local file",
+          inputSchema: { type: "object", properties: { path: { type: "string" } } },
+        },
+      ],
+      executeTool: async () => ({ ok: true, result: { content: "- 写测试" } }),
+      fetchImpl,
+    });
+
+    expect(turn.rounds).toBe(2);
+    expect(turn.reachedMaxRounds).toBe(false);
+    expect(turn.text).toBe("待办已完成核对。");
+    expect(capturedBodies).toHaveLength(2);
+    const secondMessages = capturedBodies[1]?.messages as Array<Record<string, unknown>>;
+    const assistantToolMsg = secondMessages.find(
+      (entry) => entry.role === "assistant" && Array.isArray(entry.tool_calls),
+    );
+    expect(assistantToolMsg?.reasoning_content).toBe("先检查待办文件再回答");
+  });
+
+  it("rejects malformed or truncated JSON tool call arguments instead of executing with empty objects (P1-1)", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchImpl: typeof globalThis.fetch = async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      if (capturedBodies.length === 1) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_bad_1","function":{"name":"local_write_file","arguments":"{\\"path\\":\\"a.txt\\""}}]}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"参数不完整，已中止写入。"}}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    };
+
+    const executeTool = vi.fn(async () => ({ ok: true, result: { ok: true } }));
+    const turn = await runPhoneLocalAgentTurn({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.example.com/v1",
+        apiKey: "sk-1",
+      },
+      model: "gpt-4.1",
+      history: [{ role: "user", content: "写入文件" }],
+      tools: [],
+      executeTool,
+      fetchImpl,
+    });
+
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(turn.text).toBe("参数不完整，已中止写入。");
+    const secondMessages = capturedBodies[1]?.messages as Array<Record<string, unknown>>;
+    const toolResult = secondMessages.find((entry) => entry.role === "tool");
+    expect(String(toolResult?.content ?? "")).toContain("Invalid or incomplete JSON");
+  });
+
+  it("reports reachedMaxRounds when tool calls never finish within the round limit (P1-1)", async () => {
+    const fetchImpl: typeof globalThis.fetch = async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_loop","function":{"name":"local_list_files","arguments":"{}"}}]}}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+
+    const turn = await runPhoneLocalAgentTurn({
+      config: {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.example.com/v1",
+        apiKey: "sk-1",
+      },
+      model: "gpt-4.1",
+      maxRounds: 2,
+      history: [{ role: "user", content: "一直列文件" }],
+      tools: [],
+      executeTool: async () => ({ ok: true, result: { entries: [] } }),
+      fetchImpl,
+    });
+
+    expect(turn.rounds).toBe(2);
+    expect(turn.reachedMaxRounds).toBe(true);
+  });
+
   it("formats image and text attachments across all 4 protocols (P1 #4)", () => {
     const messages = [
       {

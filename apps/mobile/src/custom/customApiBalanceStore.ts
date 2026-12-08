@@ -1,4 +1,5 @@
 import {
+  isPhoneLocalEnvironmentId,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -17,8 +18,10 @@ import {
   type DeduplicatedCustomApiBalanceSite,
 } from "@t3tools/shared/customApiBalance";
 import * as Option from "effect/Option";
+import { msg } from "gt-react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { m } from "../i18n/messages";
 import { usePreparedConnection } from "../state/session";
 import {
   formatCustomApiBalanceAmount,
@@ -156,6 +159,12 @@ export function fetchCachedCustomApiBalance(input: {
   readonly connection: CustomServerConnection;
   readonly force?: boolean;
 }): Promise<QueryCustomApiBalanceResult> {
+  if (isPhoneLocalEnvironmentId(input.environmentId)) {
+    return Promise.resolve({
+      ok: false,
+      error: m(msg("Phone-local environment does not support custom API balance queries.")),
+    });
+  }
   const key = balanceCacheKey(input.environmentId, input.instanceId);
   const existing = cache.get(key);
   const nowMs = Date.now();
@@ -206,6 +215,9 @@ export function collectMobileCustomApiBalanceProviders(
   providers: ReadonlyArray<ServerProvider>,
   providerInstances?: ServerSettings["providerInstances"] | undefined,
 ): ReadonlyArray<MobileCustomApiBalanceProviderEntry> {
+  if (isPhoneLocalEnvironmentId(environmentId)) {
+    return [];
+  }
   return providers
     .filter((provider) => isCustomApiBalanceEligibleProvider(provider, providerInstances))
     .map((provider) => ({
@@ -339,23 +351,25 @@ export function useMobileCustomApiBalances(
   readonly loading: boolean;
   readonly refresh: () => void;
 } {
-  const enabled = options?.enabled !== false;
+  const isPhoneLocal = isPhoneLocalEnvironmentId(environmentId);
+  const enabled = options?.enabled !== false && !isPhoneLocal;
   const locale = options?.locale ?? "zh";
-  const preparedOption = usePreparedConnection(environmentId);
+  const preparedOption = usePreparedConnection(isPhoneLocal ? null : environmentId);
   const connection = useMemo(
-    () => resolveMobileCustomApiConnection(Option.getOrNull(preparedOption)),
-    [preparedOption],
+    () =>
+      isPhoneLocal ? null : resolveMobileCustomApiConnection(Option.getOrNull(preparedOption)),
+    [isPhoneLocal, preparedOption],
   );
   const customApiProviders = useMemo(
     () =>
-      environmentId
+      environmentId && !isPhoneLocal
         ? collectMobileCustomApiBalanceProviders(
             environmentId,
             providers,
             options?.providerInstances,
           )
         : [],
-    [environmentId, options?.providerInstances, providers],
+    [environmentId, isPhoneLocal, options?.providerInstances, providers],
   );
   const configuredGroups = useMemo(
     () => groupCustomApiBalanceProviders(customApiProviders),
@@ -371,7 +385,15 @@ export function useMobileCustomApiBalances(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes stale custom API balances under the 5-minute TTL cache when Home or Usage views are visible
   useEffect(() => {
-    if (!enabled || !environmentId || !connection || configuredGroups.length === 0) return;
+    if (
+      !enabled ||
+      !environmentId ||
+      isPhoneLocal ||
+      !connection ||
+      configuredGroups.length === 0
+    ) {
+      return;
+    }
     const nowMs = Date.now();
     for (const group of configuredGroups) {
       const hasFreshOrLoadingMember = group.providers.some((member) => {
@@ -388,20 +410,21 @@ export function useMobileCustomApiBalances(
         });
       }
     }
-  }, [configuredGroups, connection, enabled, environmentId]);
+  }, [configuredGroups, connection, enabled, environmentId, isPhoneLocal]);
 
-  const items = environmentId
-    ? customApiProviders.map((provider) => ({
-        provider,
-        entry: cache.get(balanceCacheKey(environmentId, provider.instanceId)) ?? null,
-      }))
-    : [];
+  const items =
+    environmentId && !isPhoneLocal
+      ? customApiProviders.map((provider) => ({
+          provider,
+          entry: cache.get(balanceCacheKey(environmentId, provider.instanceId)) ?? null,
+        }))
+      : [];
 
   const summary = summarizeMobileCustomApiBalanceEntries(items, { locale });
   const loading = summary.sites.some((site) => site.checking);
 
   const refresh = () => {
-    if (!environmentId || !connection) return;
+    if (!environmentId || isPhoneLocal || !connection) return;
     for (const site of summary.sites) {
       void fetchCachedCustomApiBalance({
         environmentId,

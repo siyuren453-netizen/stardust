@@ -1,11 +1,18 @@
-import { PHONE_LOCAL_ENV_ID, type PhoneControlDiagnostics } from "@t3tools/contracts";
+import {
+  PHONE_CONTROL_CAPABILITIES,
+  PHONE_LOCAL_ENV_ID,
+  type PhoneControlDiagnostics,
+} from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("../nativePlatform", () => ({
   getNativePlatformOS: () => "android",
 }));
 
-import { phoneControlText } from "../phoneControl/phoneControlCopy";
+import {
+  PHONE_CONTROL_CAPABILITY_COPY_KEYS,
+  phoneControlText,
+} from "../phoneControl/phoneControlCopy";
 import {
   __resetPhoneControlSettingsForTests,
   getPhoneControlSettings,
@@ -21,14 +28,23 @@ import {
 import {
   DEFAULT_EMPTY_PROVIDER_EDITOR,
   PHONE_LOCAL_QUICK_PRESETS,
+  addManualModelToEditor,
   applyPcProviderToEditor,
   applyQuickPresetToEditor,
+  applyScannedModelsToEditor,
+  clearSelectedModelsInEditor,
   createPhoneControlDiagnosticsStore,
   extractImportablePcProviders,
+  filterChatModelCandidates,
+  filterEditorScannedModels,
   isValidHttpBaseUrl,
   preparePhoneLocalChatReady,
+  removeProviderEditorModel,
   runProviderConnectionTest,
+  runProviderModelScan,
+  selectScannedModelsInEditor,
   summarizeLocalModelReadiness,
+  toggleProviderEditorModel,
   updateProviderEditorBaseUrl,
   updateProviderEditorProtocol,
   validateAndNormalizeProviderBaseUrl,
@@ -46,11 +62,18 @@ const tZh = (
 ) => phoneControlText(key, values, "zh-CN");
 
 describe("PHONE_LOCAL_QUICK_PRESETS", () => {
-  it("exposes all 6 one-tap presets with expected protocols, endpoints, starter models, and copy", () => {
-    expect(PHONE_LOCAL_QUICK_PRESETS).toHaveLength(6);
+  it("exposes all 7 one-tap presets with real public API model IDs and localized copy", () => {
+    expect(PHONE_LOCAL_QUICK_PRESETS).toHaveLength(7);
 
     const byId = new Map(PHONE_LOCAL_QUICK_PRESETS.map((preset) => [preset.id, preset]));
 
+    expect(byId.get("deepseek")).toMatchObject({
+      name: "DeepSeek",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.com/v1",
+      models: ["deepseek-v4-pro", "deepseek-flash"],
+      requiresApiKey: true,
+    });
     expect(byId.get("openai")).toMatchObject({
       name: "OpenAI",
       protocol: "openai-compatible",
@@ -59,24 +82,24 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
       requiresApiKey: true,
     });
     expect(byId.get("claude")).toMatchObject({
-      name: "Claude",
+      name: "Anthropic",
       protocol: "anthropic-compatible",
       baseUrl: "https://api.anthropic.com",
-      models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+      models: ["claude-sonnet-5-5", "claude-opus-5-5"],
       requiresApiKey: true,
     });
     expect(byId.get("gemini")).toMatchObject({
       name: "Gemini",
       protocol: "gemini",
       baseUrl: "https://generativelanguage.googleapis.com",
-      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+      models: ["gemini-2.5-pro", "gemini-2.5-flash"],
       requiresApiKey: true,
     });
-    expect(byId.get("deepseek")).toMatchObject({
-      name: "DeepSeek",
+    expect(byId.get("openrouter")).toMatchObject({
+      name: "OpenRouter",
       protocol: "openai-compatible",
-      baseUrl: "https://api.deepseek.com/v1",
-      models: ["deepseek-v4-pro", "deepseek-v4.1-flash"],
+      baseUrl: "https://openrouter.ai/api/v1",
+      models: ["deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.5"],
       requiresApiKey: true,
     });
     expect(byId.get("ollama")).toMatchObject({
@@ -96,6 +119,99 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
     });
     expect(phoneControlText("Custom Relay", undefined, "zh-CN")).toBe("自定义中转");
     expect(phoneControlText("Custom Relay", undefined, "en")).toBe("Custom Relay");
+  });
+
+  it("maps every phone control capability to clean Chinese copy without raw internal identifiers", () => {
+    for (const capability of PHONE_CONTROL_CAPABILITIES) {
+      const label = phoneControlText(
+        PHONE_CONTROL_CAPABILITY_COPY_KEYS[capability],
+        undefined,
+        "zh-CN",
+      );
+      expect(label).not.toBe(capability);
+      expect(label).not.toContain("_");
+    }
+  });
+});
+
+describe("filterChatModelCandidates & model checklist helpers", () => {
+  it("filters out non-chat models, deduplicates, and sorts alphabetically", () => {
+    const filtered = filterChatModelCandidates([
+      "gpt-4.1-mini",
+      "text-embedding-3-large",
+      "tts-1-hd",
+      "whisper-1",
+      "omni-moderation-latest",
+      "dall-e-3",
+      "bge-reranker-v2-m3",
+      "deepseek-chat",
+      "gpt-4.1-mini",
+      "claude-sonnet-4-5",
+      "nomic-embed-text",
+      "gpt-image-1",
+    ]);
+
+    expect(filtered).toEqual(["claude-sonnet-4-5", "deepseek-chat", "gpt-4.1-mini"]);
+  });
+
+  it("replaces unedited preset defaults on first scan, then preserves checked and manual models across re-scans", () => {
+    const openaiPreset = PHONE_LOCAL_QUICK_PRESETS.find((item) => item.id === "openai")!;
+    const afterPreset = applyQuickPresetToEditor(
+      DEFAULT_EMPTY_PROVIDER_EDITOR,
+      openaiPreset,
+    ).editor;
+    expect(afterPreset.selectedModels).toEqual(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]);
+
+    const afterFirstScan = applyScannedModelsToEditor(afterPreset, [
+      "gpt-4.1",
+      "gpt-4o",
+      "text-embedding-3-small",
+      "whisper-1",
+    ]);
+    expect(afterFirstScan.scannedModels).toEqual(["gpt-4.1", "gpt-4o"]);
+    expect(afterFirstScan.selectedModels).toEqual(["gpt-4.1", "gpt-4o"]);
+
+    const uncheckedOne = toggleProviderEditorModel(afterFirstScan, "gpt-4o");
+    expect(uncheckedOne.selectedModels).toEqual(["gpt-4.1"]);
+    expect(uncheckedOne.modelsCustomized).toBe(true);
+
+    const withManual = addManualModelToEditor({
+      ...uncheckedOne,
+      manualModelDraft: "my-custom-chat",
+    });
+    expect(withManual.added).toBe(true);
+    expect(withManual.editor.manualModelDraft).toBe("");
+    expect(withManual.editor.selectedModels).toEqual(["gpt-4.1", "my-custom-chat"]);
+
+    // Re-scanning must preserve both user-checked and manually added models.
+    const afterRescan = applyScannedModelsToEditor(withManual.editor, [
+      "gpt-4.1",
+      "gpt-4o",
+      "o4-mini",
+      "tts-1",
+    ]);
+    expect(afterRescan.scannedModels).toEqual(["gpt-4.1", "gpt-4o", "o4-mini"]);
+    expect(afterRescan.selectedModels).toEqual(["gpt-4.1", "my-custom-chat"]);
+
+    expect(filterEditorScannedModels(afterRescan.scannedModels, "4o")).toEqual(["gpt-4o"]);
+
+    const selectedAll = selectScannedModelsInEditor(afterRescan, afterRescan.scannedModels);
+    expect(selectedAll.selectedModels).toEqual(["gpt-4.1", "my-custom-chat", "gpt-4o", "o4-mini"]);
+
+    const clearedScanned = clearSelectedModelsInEditor(selectedAll, afterRescan.scannedModels);
+    expect(clearedScanned.selectedModels).toEqual(["my-custom-chat"]);
+
+    const removedManual = removeProviderEditorModel(clearedScanned, "my-custom-chat");
+    expect(removedManual.selectedModels).toEqual([]);
+
+    // Re-scanning after intentionally clearing all models must NOT silently refill every model.
+    const afterClearedRescan = applyScannedModelsToEditor(removedManual, [
+      "gpt-4.1",
+      "gpt-4o",
+      "o4-mini",
+    ]);
+    expect(afterClearedRescan.scannedModels).toEqual(["gpt-4.1", "gpt-4o", "o4-mini"]);
+    expect(afterClearedRescan.selectedModels).toEqual([]);
   });
 });
 
@@ -623,6 +739,73 @@ describe("verifyAndSaveLocalProvider & strict keychain read", () => {
     );
     expect(authFailed.ok).toBe(false);
     expect(await listLocalProviders()).toHaveLength(0);
+  });
+
+  it("prefers real filtered /models scan results over untouched preset defaults, while preserving explicit user selections", async () => {
+    const deepseekPreset = PHONE_LOCAL_QUICK_PRESETS.find((item) => item.id === "deepseek")!;
+    const untouchedPresetDraft = {
+      ...applyQuickPresetToEditor(DEFAULT_EMPTY_PROVIDER_EDITOR, deepseekPreset).editor,
+      apiKey: "sk-deepseek-real",
+    };
+
+    const scanFetch: typeof globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              { id: "deepseek-chat" },
+              { id: "deepseek-coder-v2" },
+              { id: "text-embedding-3-large" },
+              { id: "whisper-1" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+
+    const scanResult = await runProviderModelScan(untouchedPresetDraft, tZh, {
+      fetchImpl: scanFetch,
+    });
+    expect(scanResult.ok).toBe(true);
+    if (scanResult.ok) {
+      expect(scanResult.models).toEqual(["deepseek-chat", "deepseek-coder-v2"]);
+      expect(scanResult.filteredOutCount).toBe(2);
+    }
+
+    const savedFromPreset = await verifyAndSaveLocalProvider(untouchedPresetDraft, tZh, {
+      fetchImpl: scanFetch,
+    });
+    expect(savedFromPreset.ok).toBe(true);
+    if (savedFromPreset.ok) {
+      expect(savedFromPreset.record.models).toEqual(["deepseek-chat", "deepseek-coder-v2"]);
+    }
+
+    const customDraft = addManualModelToEditor(
+      toggleProviderEditorModel(untouchedPresetDraft, "deepseek-flash"),
+      "my-private-deepseek",
+    ).editor;
+    const savedCustom = await verifyAndSaveLocalProvider(customDraft, tZh, {
+      fetchImpl: scanFetch,
+    });
+    expect(savedCustom.ok).toBe(true);
+    if (savedCustom.ok) {
+      expect(savedCustom.record.models).toEqual(["deepseek-v4-pro", "my-private-deepseek"]);
+    }
+
+    // Explicitly clearing all selected models must stay empty on save instead of auto-refilling.
+    const explicitlyClearedDraft = clearSelectedModelsInEditor(
+      customDraft,
+      customDraft.selectedModels,
+    );
+    expect(explicitlyClearedDraft.selectedModels).toEqual([]);
+    const savedCleared = await verifyAndSaveLocalProvider(explicitlyClearedDraft, tZh, {
+      fetchImpl: scanFetch,
+    });
+    expect(savedCleared.ok).toBe(true);
+    if (savedCleared.ok) {
+      expect(savedCleared.record.models).toEqual([]);
+      expect(savedCleared.canChatImmediately).toBe(false);
+    }
   });
 
   it("saves with verified=false and canChatImmediately=false on network/404 failure", async () => {

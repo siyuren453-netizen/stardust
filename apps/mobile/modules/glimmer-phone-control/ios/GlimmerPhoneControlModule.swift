@@ -150,9 +150,14 @@ public final class GlimmerPhoneControlModule: Module {
 
     AsyncFunction("getStatus") { (options: [String: Any]?, promise: Promise) in
       let iosWdaUrl = options?["iosWdaUrl"] as? String
+      let explicitWdaTest = (options?["explicitWdaTest"] as? Bool) ?? false
       let client = self.wdaClient
       Task {
-        let status = await Self.collectStatus(client: client, iosWdaUrl: iosWdaUrl)
+        let status = await Self.collectStatus(
+          client: client,
+          iosWdaUrl: iosWdaUrl,
+          explicitWdaTest: explicitWdaTest
+        )
         promise.resolve(status)
       }
     }
@@ -221,22 +226,40 @@ public final class GlimmerPhoneControlModule: Module {
     }
   }
 
-  private static func collectStatus(client: WdaBridgeClient, iosWdaUrl: String?) async -> [String: Any] {
-    let wdaStatus = await client.checkStatus(baseUrl: iosWdaUrl)
+  private static func collectStatus(
+    client: WdaBridgeClient,
+    iosWdaUrl: String?,
+    explicitWdaTest: Bool = false
+  ) async -> [String: Any] {
+    let wdaStatus = await client.checkStatus(baseUrl: iosWdaUrl, explicitTest: explicitWdaTest)
     let shortcutsAvailable = await canOpenUrlString("shortcuts://")
-    let controlMode = wdaStatus.reachable ? "ios_wda" : "ios_shortcuts_only"
-    let capabilities = wdaStatus.reachable ? allCapabilities : shortcutsOnlyCapabilities
+    let controlMode: String
+    let capabilities: [String]
+    let ready: Bool
+    if wdaStatus.reachable {
+      controlMode = "ios_wda"
+      capabilities = allCapabilities
+      ready = true
+    } else if shortcutsAvailable {
+      controlMode = "ios_shortcuts_only"
+      capabilities = shortcutsOnlyCapabilities
+      ready = true
+    } else {
+      controlMode = "unavailable"
+      capabilities = ["diagnostics"]
+      ready = false
+    }
 
     var issues = wdaStatus.issues
     var guidance = wdaStatus.guidance
     if !shortcutsAvailable && !wdaStatus.reachable {
-      issues.append("未能检测到系统“快捷指令”应用，请确认未卸载快捷指令。")
-      guidance.append("可在 App Store 重新安装 Apple 官方“快捷指令”应用以启用免 WDA 控制。")
+      issues.append("未检测到系统“快捷指令”应用，请确认未卸载快捷指令。")
+      guidance.append("可在 App Store 重新安装 Apple 官方“快捷指令”应用以启用基础操控。")
     }
 
     return [
       "platform": "ios",
-      "ready": true,
+      "ready": ready,
       "controlMode": controlMode,
       "capabilities": capabilities,
       "iosWdaUrl": wdaStatus.baseUrl,
@@ -261,16 +284,13 @@ public final class GlimmerPhoneControlModule: Module {
     }
 
     var installedApps: [KnownIosApp] = []
-    var otherApps: [KnownIosApp] = []
     for app in filtered {
       if await canOpenUrlString(app.scheme) {
         installedApps.append(app)
-      } else {
-        otherApps.append(app)
       }
     }
 
-    let ordered = Array((installedApps + otherApps).prefix(limit))
+    let ordered = Array(installedApps.prefix(limit))
     return ordered.map { app in
       [
         "id": app.id,

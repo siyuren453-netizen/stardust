@@ -81,7 +81,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
-  type RunId,
+  RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -157,6 +157,7 @@ import {
 import {
   Image,
   ScrollView,
+  Share,
   Platform,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -264,6 +265,7 @@ import {
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
+  type ThreadFeedMessage,
   messageFoldRunId,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -287,7 +289,13 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { hasVariableRunFoldContent, resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import {
+  hasVariableRunFoldContent,
+  resolveThreadFeedFixedItemSize,
+  TURN_FOLD_PADDING_BOTTOM,
+  TURN_FOLD_PADDING_TOP,
+  TURN_FOLD_ROW_MIN_HEIGHT,
+} from "./thread-feed-item-size";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { usePacedStreamingText } from "./streamingTextPacer";
 import { hasQuestionAnswer } from "@t3tools/client-runtime/work-log/user-input";
@@ -373,7 +381,6 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
   includeOrderedLists: Platform.OS === "android",
 } as const;
 
-const TURN_FOLD_HEIGHT = 42;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
@@ -461,6 +468,12 @@ export interface ThreadFeedProps {
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly stepCount?: number;
   readonly onOpenSteps?: (() => void) | undefined;
+  readonly runDurationMsByRunId?: ReadonlyMap<RunId, number>;
+  readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
+  readonly onRetryAssistantReply?: (() => void) | undefined;
+  readonly retryingAssistantReply?: boolean;
+  readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
+  readonly onInteractiveTouch?: (() => void) | undefined;
   readonly isRainyWindow?: boolean;
   readonly themeAppearance?: "light" | "dark";
 }
@@ -576,18 +589,95 @@ function AssistantForkButton(props: {
           })
           .finally(() => setBusy(false));
       }}
-      className="h-7 w-7 items-center justify-center disabled:opacity-40"
-      style={
-        Platform.OS === "android"
-          ? { width: props.buttonSize, height: props.buttonSize }
-          : undefined
-      }
+      hitSlop={8}
+      style={({ pressed }) => ({
+        width: props.buttonSize,
+        height: props.buttonSize,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: busy ? 0.4 : pressed ? 0.52 : 1,
+      })}
     >
       {busy ? (
         <AppActivityIndicator size="small" />
       ) : (
         <SymbolView
           name="arrow.triangle.branch"
+          size={props.iconSize}
+          tintColor={props.iconColor}
+          type="monochrome"
+        />
+      )}
+    </Pressable>
+  );
+}
+
+function AssistantShareButton(props: {
+  readonly text: string;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+}) {
+  const gt = useGT();
+  if (props.text.trim().length === 0) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Share")}
+      hitSlop={8}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        void Share.share({ message: props.text }).catch(() => undefined);
+      }}
+      style={({ pressed }) => ({
+        width: props.buttonSize,
+        height: props.buttonSize,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: pressed ? 0.52 : 1,
+      })}
+    >
+      <SymbolView
+        name="square.and.arrow.up"
+        size={props.iconSize}
+        tintColor={props.iconColor}
+        type="monochrome"
+      />
+    </Pressable>
+  );
+}
+
+function AssistantRetryButton(props: {
+  readonly busy: boolean;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Regenerate response")}
+      disabled={props.busy}
+      hitSlop={8}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onRetry();
+      }}
+      style={({ pressed }) => ({
+        width: props.buttonSize,
+        height: props.buttonSize,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: props.busy ? 0.4 : pressed ? 0.52 : 1,
+      })}
+    >
+      {props.busy ? (
+        <AppActivityIndicator size="small" />
+      ) : (
+        <SymbolView
+          name="arrow.clockwise"
           size={props.iconSize}
           tintColor={props.iconColor}
           type="monochrome"
@@ -1984,32 +2074,67 @@ function compactionLabel(
   return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
-function RunFoldWorking(props: {
-  environmentId: EnvironmentId;
-  startedAt: string;
-  rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+interface RunFooterMetric {
+  readonly durationMs: number | null;
+  readonly stepCount: number;
+  readonly foldRunId: RunId | null;
+}
+
+function RunFoldLiveText(props: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string;
+  readonly preview?: string | undefined;
+  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
-  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const showTicker = !props.preview;
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(showTicker));
+  const seconds = Math.max(0, Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000));
+  const detail =
+    props.preview ??
+    (seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt("{seconds}s", { seconds: 0 }));
+  return (
+    <Text
+      key={props.rowSizing.textSizeKey}
+      numberOfLines={1}
+      ellipsizeMode="tail"
+      className="min-w-0 flex-1 text-[13px] tabular-nums text-foreground-muted"
+    >
+      <Text className="font-t3-medium text-[13px] text-foreground-secondary">
+        {gt("Thinking", { $context: "live fold header prefix" })}
+      </Text>
+      {` · ${detail}`}
+    </Text>
+  );
+}
+
+function RunFoldIcon(props: {
+  readonly isLive: boolean;
+  readonly themeAppearance: "light" | "dark";
+}) {
+  const isDark = props.themeAppearance === "dark";
+  if (props.isLive) {
+    return (
+      <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
+        <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.6} />
+      </View>
+    );
+  }
   return (
     <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
-      style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
+      className="h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px]"
+      style={{
+        backgroundColor: isDark ? "rgba(139, 132, 232, 0.14)" : "rgba(99, 102, 241, 0.08)",
+      }}
     >
-      <Text
-        key={props.rowSizing.textSizeKey}
-        numberOfLines={1}
-        className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-      >
-        {gt("Working for {duration}", {
-          duration:
-            seconds > 0
-              ? formatDuration(seconds * 1_000, messages)
-              : gt("{seconds}s", { seconds: 0 }),
-        })}
-      </Text>
+      <SymbolView
+        name="brain"
+        size={11}
+        weight="medium"
+        tintColor={isDark ? "rgba(178, 174, 236, 0.88)" : "rgba(79, 86, 165, 0.78)"}
+        type="monochrome"
+      />
     </View>
   );
 }
@@ -2022,7 +2147,6 @@ function RunFoldButton({
   rowSizing,
   iconColor,
   themeAppearance,
-  reduceMotion,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
@@ -2031,7 +2155,6 @@ function RunFoldButton({
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
   themeAppearance: "light" | "dark";
-  reduceMotion: boolean;
 }) {
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
@@ -2061,8 +2184,9 @@ function RunFoldButton({
     if (error && entry.expanded) load();
     else onToggle(entry.runId);
   };
-  const isDark = themeAppearance === "dark";
   const isLive = Boolean(entry.workingSince);
+  const settledSummary = error ?? entry.preview ?? entry.durationLabel ?? entry.label;
+  const rowMinHeight = Math.max(TURN_FOLD_ROW_MIN_HEIGHT, rowSizing.estimatedRowHeight);
 
   return (
     <View className="min-w-0 flex-1">
@@ -2070,67 +2194,45 @@ function RunFoldButton({
         accessibilityRole="button"
         accessibilityState={{ expanded: entry.expanded, busy: loading }}
         onPress={toggle}
-        hitSlop={4}
-        className="min-w-0 flex-row items-center justify-between gap-2"
-        style={{
-          minHeight: Math.max(isLive ? 38 : 36, rowSizing.estimatedRowHeight),
-        }}
+        hitSlop={6}
+        className="min-w-0 flex-row items-center justify-between gap-2 active:opacity-65"
+        style={{ minHeight: rowMinHeight }}
       >
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          {isLive ? (
-            <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
-          ) : (
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 999,
-                backgroundColor: isDark ? "#38BDF8" : "#0A84FF",
-              }}
-            />
-          )}
+          <RunFoldIcon isLive={isLive} themeAppearance={themeAppearance} />
           {entry.workingSince ? (
-            <RunFoldWorking
+            <RunFoldLiveText
               environmentId={environmentId}
               startedAt={entry.workingSince}
+              preview={entry.preview}
               rowSizing={rowSizing}
             />
           ) : (
             <Text
               key={rowSizing.textSizeKey}
               numberOfLines={1}
-              className="shrink font-t3-medium text-xs tabular-nums text-foreground-secondary"
+              ellipsizeMode="tail"
+              className="min-w-0 flex-1 text-[13px] tabular-nums text-foreground-muted"
             >
-              {entry.label}
-              {error ? ` · ${error}` : ""}
+              <Text className="font-t3-medium text-[13px] text-foreground-secondary">
+                {gt("Thought", { $context: "settled fold header prefix" })}
+              </Text>
+              {settledSummary ? ` · ${settledSummary}` : ""}
             </Text>
           )}
         </View>
         <ThreadDisclosureChevron
           expanded={entry.expanded}
-          collapsedDirection="right"
-          size={13}
+          collapsedDirection="down"
+          size={11}
           tintColor={iconColor}
         />
       </Pressable>
-      {!entry.expanded && entry.preview ? (
-        <Animated.View {...(reduceMotion ? {} : { entering: FadeIn.duration(180) })}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={toggle}
-            className="pb-2.5 pt-0.5 active:opacity-70"
-          >
-            <Text numberOfLines={2} className="text-xs leading-5 text-foreground-muted">
-              {entry.preview}
-            </Text>
-          </Pressable>
-        </Animated.View>
-      ) : null}
       {loading ? (
         <View
           accessible={false}
           importantForAccessibility="no-hide-descendants"
-          className="gap-2 px-1 pb-2"
+          className="ml-2.5 gap-2 pb-1.5 pl-3 pt-1"
         >
           {(["40%", "60%", "33%"] as const).map((width) => (
             <View key={width} className="flex-row items-center gap-2">
@@ -2198,8 +2300,13 @@ function renderFeedEntry(
     readonly isRainyWindow: boolean;
     readonly themeAppearance: "light" | "dark";
     readonly reduceMotion: boolean;
-    readonly stepCount?: number;
-    readonly onOpenSteps?: (() => void) | undefined;
+    readonly runMetricsByRunId: ReadonlyMap<RunId, RunFooterMetric>;
+    readonly lastCompletedAssistantMessageId: string | null;
+    readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
+    readonly onRetryAssistantReply?: (() => void) | undefined;
+    readonly retryingAssistantReply: boolean;
+    readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
+    readonly onInteractiveTouch?: (() => void) | undefined;
     readonly duoColumns: boolean;
     readonly userBubbleMaxWidth: number;
     readonly markdownContentWidth: number;
@@ -2235,17 +2342,21 @@ function renderFeedEntry(
 
   if (entry.type === "pending-fold") {
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
+      <View
+        className="flex-row items-center px-1"
+        style={{ paddingTop: TURN_FOLD_PADDING_TOP, paddingBottom: TURN_FOLD_PADDING_BOTTOM }}
+      >
         <View
-          className="min-h-11 min-w-0 flex-1 flex-row items-center"
+          className="min-w-0 flex-1 flex-row items-center gap-2"
           style={{
-            minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.workRowSizing.estimatedRowHeight),
+            minHeight: Math.max(TURN_FOLD_ROW_MIN_HEIGHT, props.workRowSizing.estimatedRowHeight),
           }}
         >
+          <RunFoldIcon isLive themeAppearance={props.themeAppearance} />
           <Text
             key={props.workRowSizing.textSizeKey}
             numberOfLines={1}
-            className="shrink font-t3-medium text-sm text-foreground-muted"
+            className="min-w-0 flex-1 font-t3-medium text-[13px] text-foreground-muted"
           >
             {m(msg("Pending", { $context: "message not yet sent" }))}
           </Text>
@@ -2255,39 +2366,23 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const isLiveFold = Boolean(entry.workingSince);
-    const isDark = props.themeAppearance === "dark";
+    const rowMinHeight = Math.max(TURN_FOLD_ROW_MIN_HEIGHT, props.workRowSizing.estimatedRowHeight);
     return (
       <View
-        className={
-          isLiveFold
-            ? "my-1.5 flex-row items-center rounded-[14px] border border-border-subtle bg-card px-3.5"
-            : "my-[3px] flex-row items-center rounded-[11px] px-3"
-        }
-        style={
-          isLiveFold
-            ? {
-                borderWidth: StyleSheet.hairlineWidth,
-                ...(isDark
-                  ? null
-                  : {
-                      shadowColor: "#000000",
-                      shadowOpacity: 0.04,
-                      shadowRadius: 8,
-                      shadowOffset: { width: 0, height: 2 },
-                    }),
-              }
-            : {
-                backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "#E7E7EE",
-              }
-        }
+        onTouchStart={props.onInteractiveTouch}
+        className="flex-row items-center px-1"
+        style={{ paddingTop: TURN_FOLD_PADDING_TOP, paddingBottom: TURN_FOLD_PADDING_BOTTOM }}
       >
         {entry.workingSince && entry.livePlaceholder ? (
-          <View className="min-w-0 flex-1 flex-row items-center gap-2">
-            <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.8} />
-            <RunFoldWorking
+          <View
+            className="min-w-0 flex-1 flex-row items-center gap-2"
+            style={{ minHeight: rowMinHeight }}
+          >
+            <RunFoldIcon isLive themeAppearance={props.themeAppearance} />
+            <RunFoldLiveText
               environmentId={props.environmentId}
               startedAt={entry.workingSince}
+              preview={entry.preview}
               rowSizing={props.workRowSizing}
             />
           </View>
@@ -2301,7 +2396,6 @@ function renderFeedEntry(
             rowSizing={props.workRowSizing}
             iconColor={iconSubtleColor}
             themeAppearance={props.themeAppearance}
-            reduceMotion={props.reduceMotion}
           />
         )}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
@@ -2400,23 +2494,25 @@ function renderFeedEntry(
 
   if (entry.type === "work-toggle") {
     return (
-      <ThreadWorkGroupToggle
-        environmentId={props.environmentId}
-        rowSizing={props.workRowSizing}
-        expanded={entry.expanded}
-        hiddenCount={entry.hiddenCount}
-        iconSubtleColor={iconSubtleColor}
-        summary={entry.summary}
-        summaryKind={entry.summaryKind}
-        themeAppearance={props.themeAppearance}
-        toolSurface={entry.toolSurface}
-        toolIcon={entry.toolIcon}
-        summaryToolIcon={entry.summaryToolIcon}
-        hasFailure={entry.hasFailure}
-        shimmer={entry.shimmer}
-        thought={entry.thought}
-        onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
-      />
+      <View onTouchStart={props.onInteractiveTouch}>
+        <ThreadWorkGroupToggle
+          environmentId={props.environmentId}
+          rowSizing={props.workRowSizing}
+          expanded={entry.expanded}
+          hiddenCount={entry.hiddenCount}
+          iconSubtleColor={iconSubtleColor}
+          summary={entry.summary}
+          summaryKind={entry.summaryKind}
+          themeAppearance={props.themeAppearance}
+          toolSurface={entry.toolSurface}
+          toolIcon={entry.toolIcon}
+          summaryToolIcon={entry.summaryToolIcon}
+          hasFailure={entry.hasFailure}
+          shimmer={entry.shimmer}
+          thought={entry.thought}
+          onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
+        />
+      </View>
     );
   }
 
@@ -2677,229 +2773,301 @@ function renderFeedEntry(
               })}
             </View>
           ) : null}
-          {hasBubble ? (
-            <View
-              className={props.isRainyWindow ? "min-w-0" : "min-w-0 rounded-[20px]"}
-              style={{
-                backgroundColor: userBubbleColor,
-                ...(props.isRainyWindow
-                  ? {
-                      borderTopLeftRadius: 14,
-                      borderTopRightRadius: 14,
-                      borderBottomLeftRadius: 14,
-                      borderBottomRightRadius: 4,
-                    }
-                  : null),
-                ...(props.userBubbleBorderColor !== null
-                  ? {
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: props.userBubbleBorderColor,
-                    }
-                  : null),
-                maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
-                ...(!bubbleBodyVisible
-                  ? null
-                  : hasReviewCommentContext
-                    ? { width: props.reviewCommentBubbleWidth }
-                    : hasWideBlock || foldExpanded
-                      ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
-                      : null),
-              }}
-            >
-              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-              {foldRowId !== null ? (
-                <AgentMessageFoldHeader
-                  environmentId={senderRef?.environmentId ?? props.environmentId}
-                  senderThreadId={senderRef?.threadId}
-                  {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={
-                    replaceComposerContextReferences(presentation.text, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? ""
-                  }
-                  expanded={foldExpanded}
-                  onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
-                  iconSubtleColor={iconSubtleColor}
-                />
-              ) : null}
-              {bubbleBodyVisible ? (
-                <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
-                  {pendingBubbleAttachments.map((attachment) =>
-                    attachment.type === "image" && attachment.uploadedAttachmentId ? (
-                      <MessageAttachmentImage
-                        key={attachment.id}
-                        environmentId={props.environmentId}
-                        attachmentId={attachment.uploadedAttachmentId}
-                        name={attachment.name}
-                        mimeType={attachment.mimeType}
-                        className="h-[140px] w-[180px] rounded-[14px]"
-                        onPressPreview={props.onPressPreview}
-                      />
-                    ) : attachment.type === "image" ? (
-                      <Pressable
-                        key={attachment.id}
-                        accessibilityRole="imagebutton"
-                        accessibilityLabel={m(msg("Open {name}", { name: attachment.name }))}
-                        onPress={() => {
-                          const source = composerImageGallery([attachment])[0];
-                          if (source)
-                            props.onPressPreview({
-                              ...source,
-                              gallery: composerImageGallery(
-                                entry.pendingMessage?.attachments ?? [],
-                                props.environmentId,
-                              ),
-                            });
-                        }}
-                      >
-                        <Image
-                          source={{ uri: attachment.previewUri }}
-                          style={{ width: 180, height: 140, borderRadius: 14 }}
-                        />
-                      </Pressable>
-                    ) : (
-                      <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                    ),
-                  )}
-                  {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
-                  {visibleAttachments.length > 0 ? (
-                    <View
-                      className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
-                    >
-                      {visibleAttachments.map((attachment) => {
-                        return isImageAttachment(attachment) ? (
-                          <MessageAttachmentImage
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachmentId={attachment.id}
-                            name={attachment.name}
-                            mimeType={attachment.mimeType}
-                            className={
-                              inlineAttachmentIds.size
-                                ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
-                                : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
-                            }
-                            onPressPreview={props.onPressPreview}
-                          />
-                        ) : isFileAttachment(attachment) ? (
-                          <MessageAttachmentFile
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachment={attachment}
-                            onPressPreview={props.onPressPreview}
-                            onPlaybackStart={props.onPlaybackStart}
-                          />
-                        ) : (
-                          <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                  {presentation.text.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext
-                      value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-                    >
-                      <CollapsibleUserMessageBody
-                        collapsible={foldRowId === null}
-                        expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                        onToggle={() =>
-                          props.onToggleUserMessage(`message:${message.id}`, entry.id)
+          {hasBubble
+            ? (() => {
+                const isPendingUserMessage = Boolean(
+                  entry.pendingMessage &&
+                  !entry.acknowledged &&
+                  entry.id !== props.pendingFoldMessageId,
+                );
+                const linkText = replaceComposerContextReferences(
+                  presentation.text,
+                  (reference) => reference.label,
+                );
+                const canShowUserMenu =
+                  foldRowId === null &&
+                  (presentation.text.trim().length > 0 || props.onResendUserMessage !== undefined);
+                const userMenuActions = [
+                  ...(presentation.text.trim().length > 0
+                    ? [{ id: "copy", title: m(msg("Copy message")), image: "doc.on.doc" }]
+                    : []),
+                  ...(props.onResendUserMessage && !isPendingUserMessage
+                    ? [{ id: "resend", title: m(msg("Resend")), image: "arrow.clockwise" }]
+                    : []),
+                  ...(presentation.text.trim().length > 0 &&
+                  linkText.length <= PROMPT_LINK_MAX_PROMPT_LENGTH
+                    ? [{ id: "copy-prompt-link", title: m(msg("Copy prompt link")), image: "link" }]
+                    : []),
+                ];
+                const bubbleNode = (
+                  <Pressable
+                    onTouchStart={props.onInteractiveTouch}
+                    className={props.isRainyWindow ? "min-w-0" : "min-w-0 rounded-[20px]"}
+                    style={{
+                      backgroundColor: userBubbleColor,
+                      ...(props.isRainyWindow
+                        ? {
+                            borderTopLeftRadius: 14,
+                            borderTopRightRadius: 14,
+                            borderBottomLeftRadius: 14,
+                            borderBottomRightRadius: 4,
+                          }
+                        : null),
+                      ...(props.userBubbleBorderColor !== null
+                        ? {
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: props.userBubbleBorderColor,
+                          }
+                        : null),
+                      maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
+                      ...(!bubbleBodyVisible
+                        ? null
+                        : hasReviewCommentContext
+                          ? { width: props.reviewCommentBubbleWidth }
+                          : hasWideBlock || foldExpanded
+                            ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
+                            : null),
+                    }}
+                  >
+                    {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+                    {foldRowId !== null ? (
+                      <AgentMessageFoldHeader
+                        environmentId={senderRef?.environmentId ?? props.environmentId}
+                        senderThreadId={senderRef?.threadId}
+                        {...(message.linkedSender
+                          ? { senderTitle: message.linkedSender.title }
+                          : {})}
+                        summary={
+                          replaceComposerContextReferences(presentation.text, (ref) => ref.label)
+                            .split(/\r?\n/)
+                            .find((line) => line.trim().length > 0)
+                            ?.trim() ?? ""
                         }
-                        bubbleColor={props.userBubbleFadeColor}
-                      >
-                        <UserMessageContent
-                          text={renderedText}
-                          environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                        />
-                      </CollapsibleUserMessageBody>
-                    </MarkdownImageAvailableWidthContext>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-          {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
-              {foldRowId !== null && senderRef ? (
-                <OpenSenderThreadButton
-                  environmentId={senderRef.environmentId}
-                  senderThreadId={senderRef.threadId}
-                  linked={message.linkedSender !== undefined}
-                />
-              ) : null}
-              {intentBadge ? (
-                <View
-                  accessible
-                  accessibilityLabel={intentBadge.accessibilityLabel}
-                  className="flex-row items-center gap-1"
-                >
-                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-                  <Text className="font-t3-medium text-xs text-foreground-secondary">
-                    {intentBadge.label}
-                  </Text>
-                </View>
-              ) : null}
-              {intentBadge ? (
-                <Text
-                  accessible={false}
-                  accessibilityElementsHidden
-                  importantForAccessibility="no"
-                  className="font-t3-medium text-xs text-foreground-secondary"
-                >
-                  ·
-                </Text>
-              ) : null}
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {entry.pendingMessage &&
-                !entry.acknowledged &&
-                entry.id !== props.pendingFoldMessageId
-                  ? m(msg("Pending", { $context: "message not yet sent" }))
-                  : timestampLabel}
-              </Text>
-              {props.onEditPendingMessage !== null &&
+                        expanded={foldExpanded}
+                        onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
+                        iconSubtleColor={iconSubtleColor}
+                      />
+                    ) : null}
+                    {bubbleBodyVisible ? (
+                      <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
+                        {pendingBubbleAttachments.map((attachment) =>
+                          attachment.type === "image" && attachment.uploadedAttachmentId ? (
+                            <MessageAttachmentImage
+                              key={attachment.id}
+                              environmentId={props.environmentId}
+                              attachmentId={attachment.uploadedAttachmentId}
+                              name={attachment.name}
+                              mimeType={attachment.mimeType}
+                              className="h-[140px] w-[180px] rounded-[14px]"
+                              onPressPreview={props.onPressPreview}
+                            />
+                          ) : attachment.type === "image" ? (
+                            <Pressable
+                              key={attachment.id}
+                              accessibilityRole="imagebutton"
+                              accessibilityLabel={m(msg("Open {name}", { name: attachment.name }))}
+                              onPress={() => {
+                                const source = composerImageGallery([attachment])[0];
+                                if (source)
+                                  props.onPressPreview({
+                                    ...source,
+                                    gallery: composerImageGallery(
+                                      entry.pendingMessage?.attachments ?? [],
+                                      props.environmentId,
+                                    ),
+                                  });
+                              }}
+                            >
+                              <Image
+                                source={{ uri: attachment.previewUri }}
+                                style={{ width: 180, height: 140, borderRadius: 14 }}
+                              />
+                            </Pressable>
+                          ) : (
+                            <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
+                          ),
+                        )}
+                        {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
+                        {visibleAttachments.length > 0 ? (
+                          <View
+                            className={
+                              inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"
+                            }
+                          >
+                            {visibleAttachments.map((attachment) => {
+                              return isImageAttachment(attachment) ? (
+                                <MessageAttachmentImage
+                                  key={attachment.id}
+                                  environmentId={props.environmentId}
+                                  attachmentId={attachment.id}
+                                  name={attachment.name}
+                                  mimeType={attachment.mimeType}
+                                  className={
+                                    inlineAttachmentIds.size
+                                      ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
+                                      : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
+                                  }
+                                  onPressPreview={props.onPressPreview}
+                                />
+                              ) : isFileAttachment(attachment) ? (
+                                <MessageAttachmentFile
+                                  key={attachment.id}
+                                  environmentId={props.environmentId}
+                                  attachment={attachment}
+                                  onPressPreview={props.onPressPreview}
+                                  onPlaybackStart={props.onPlaybackStart}
+                                />
+                              ) : (
+                                <MessageAttachmentUnknown
+                                  key={attachment.id}
+                                  name={attachment.name}
+                                />
+                              );
+                            })}
+                          </View>
+                        ) : null}
+                        {presentation.text.trim().length > 0 ? (
+                          <MarkdownImageAvailableWidthContext
+                            value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+                          >
+                            <CollapsibleUserMessageBody
+                              collapsible={foldRowId === null}
+                              expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
+                              onToggle={() =>
+                                props.onToggleUserMessage(`message:${message.id}`, entry.id)
+                              }
+                              bubbleColor={props.userBubbleFadeColor}
+                            >
+                              <UserMessageContent
+                                text={renderedText}
+                                environmentId={props.environmentId}
+                                context={message.context}
+                                markdownStyles={styles}
+                                reviewCommentColors={props.reviewCommentColors}
+                                skills={props.skills}
+                                linkHandlers={props.markdownLinkHandlers}
+                                renderImage={props.renderMarkdownImage}
+                              />
+                            </CollapsibleUserMessageBody>
+                          </MarkdownImageAvailableWidthContext>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+                if (!canShowUserMenu || userMenuActions.length === 0) return bubbleNode;
+                return (
+                  <Menu
+                    shouldOpenOnLongPress
+                    actions={userMenuActions}
+                    onPressAction={({ nativeEvent }) => {
+                      if (nativeEvent.event === "copy") {
+                        if (message.context && presentation.attribution !== "guest") {
+                          void writeComposerContextClipboard(message.text, {
+                            version: 1,
+                            source: { environmentId: props.environmentId, messageId: message.id },
+                            records: message.context.records,
+                          }).then(() =>
+                            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success),
+                          );
+                        } else {
+                          copyTextWithHaptic(presentation.text);
+                        }
+                        return;
+                      }
+                      if (nativeEvent.event === "resend") {
+                        void Haptics.selectionAsync();
+                        props.onResendUserMessage?.(message);
+                        return;
+                      }
+                      if (nativeEvent.event === "copy-prompt-link") {
+                        void copyPromptLink(linkText);
+                      }
+                    }}
+                  >
+                    {bubbleNode}
+                  </Menu>
+                );
+              })()
+            : null}
+          {(() => {
+            const isPendingUserMessage = Boolean(
+              entry.pendingMessage &&
+              !entry.acknowledged &&
+              entry.id !== props.pendingFoldMessageId,
+            );
+            const isFailedUserMessage = message.projectedItem?.item.status === "failed";
+            const isUnreadSteer =
+              message.projectedItem?.item.status === "pending" &&
+              (message.inputIntent === "steer" ||
+                message.inputIntent === "promoted_queued_to_steer");
+            const showAgentSenderLink = foldRowId !== null && senderRef !== null;
+            const showPendingEdit = Boolean(
+              props.onEditPendingMessage !== null &&
               entry.pendingMessage &&
               !entry.acknowledged &&
               !entry.pendingMessage.creation &&
-              entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={8}
-                  className="size-7 items-center justify-center"
-                  onPress={() => {
-                    if (entry.pendingMessage && props.onEditPendingMessage) {
-                      props.onEditPendingMessage(entry.pendingMessage);
-                    }
-                  }}
-                >
-                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
-                </Pressable>
-              ) : null}
-              {presentation.text.trim().length > 0 ? (
-                <UserMessageCopyButton
-                  text={presentation.text}
-                  onCopy={
-                    message.context && presentation.attribution !== "guest"
-                      ? () =>
-                          writeComposerContextClipboard(message.text, {
-                            version: 1,
-                            source: { environmentId: props.environmentId, messageId: message.id },
-                            records: message.context!.records,
-                          })
-                      : undefined
-                  }
-                  tintColor={iconSubtleColor}
-                />
-              ) : null}
-            </View>
-          ) : null}
+              entry.pendingMessage.messageId !== props.dispatchingMessageId,
+            );
+            const showUserStatusRow =
+              bubbleBodyVisible &&
+              (isPendingUserMessage ||
+                isFailedUserMessage ||
+                isUnreadSteer ||
+                showAgentSenderLink ||
+                showPendingEdit);
+            if (!showUserStatusRow) return null;
+            return (
+              <View
+                onTouchStart={props.onInteractiveTouch}
+                className="mt-1 flex-row items-center justify-end gap-1.5 pr-0.5"
+              >
+                {showAgentSenderLink && senderRef ? (
+                  <OpenSenderThreadButton
+                    environmentId={senderRef.environmentId}
+                    senderThreadId={senderRef.threadId}
+                    linked={message.linkedSender !== undefined}
+                  />
+                ) : null}
+                {isUnreadSteer && intentBadge ? (
+                  <View
+                    accessible
+                    accessibilityLabel={intentBadge.accessibilityLabel}
+                    className="flex-row items-center gap-1"
+                  >
+                    <SymbolView name="arrow.uturn.forward" size={11} tintColor={iconSubtleColor} />
+                    <Text className="font-t3-medium text-xs text-foreground-muted">
+                      {intentBadge.label}
+                    </Text>
+                  </View>
+                ) : null}
+                {isPendingUserMessage ? (
+                  <Text className="font-t3-medium text-xs text-foreground-muted">
+                    {m(msg("Pending", { $context: "message not yet sent" }))}
+                  </Text>
+                ) : isFailedUserMessage ? (
+                  <Text className="font-t3-medium text-xs text-danger-foreground">
+                    {m(msg("Failed"))}
+                  </Text>
+                ) : null}
+                {showPendingEdit ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={m(msg("Edit pending message"))}
+                    hitSlop={8}
+                    className="size-7 items-center justify-center"
+                    onPress={() => {
+                      if (entry.pendingMessage && props.onEditPendingMessage) {
+                        props.onEditPendingMessage(entry.pendingMessage);
+                      }
+                    }}
+                  >
+                    <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })()}
         </Animated.View>
       );
     }
@@ -2913,6 +3081,33 @@ function renderFeedEntry(
       message.runId && props.firstAssistantMessageIds.has(message.id)
         ? props.runLabels?.get(message.runId)
         : null;
+    const runMetric = message.runId ? props.runMetricsByRunId.get(message.runId) : undefined;
+    const runDurationLabel =
+      runMetric?.durationMs != null && runMetric.durationMs > 0
+        ? formatDuration(runMetric.durationMs, m)
+        : null;
+    const runStepLabel =
+      runMetric && runMetric.stepCount > 0
+        ? m(msg("{count} steps", { count: runMetric.stepCount }))
+        : null;
+    const runMetaText = [runDurationLabel, runStepLabel].filter(Boolean).join(" · ");
+    const canOpenRunMeta =
+      message.runId !== null &&
+      ((runMetric?.stepCount ?? 0) > 0 && props.onOpenRunSteps !== undefined
+        ? true
+        : runMetric?.foldRunId != null);
+    const handlePressRunMeta = () => {
+      if (!message.runId) return;
+      void Haptics.selectionAsync();
+      if ((runMetric?.stepCount ?? 0) > 0 && props.onOpenRunSteps) {
+        props.onOpenRunSteps(message.runId);
+      } else if (runMetric?.foldRunId) {
+        props.onToggleTurnFold(runMetric.foldRunId);
+      }
+    };
+    const showRetryButton =
+      props.lastCompletedAssistantMessageId === message.id &&
+      props.onRetryAssistantReply !== undefined;
     const assistantContent = (
       <>
         {renderedText.trim().length > 0 ? (
@@ -2952,29 +3147,30 @@ function renderFeedEntry(
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
         {identity ? (
-          <View className="mb-2 flex-row items-center gap-1.5">
-            <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={15} />
-            <Text numberOfLines={1} className="shrink text-sm text-foreground-secondary">
-              {identity.label}
+          <View className="mb-1.5 flex-row items-center gap-1.5 opacity-75">
+            <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={12} />
+            <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground-muted">
+              {identity.account ? `${identity.label} · ${identity.account}` : identity.label}
             </Text>
-            {identity.account ? (
-              <Text
-                numberOfLines={1}
-                className="shrink rounded-md bg-subtle-strong px-1.5 py-0.5 text-xs text-foreground-muted"
-              >
-                {identity.account}
-              </Text>
-            ) : null}
           </View>
         ) : null}
         {assistantContent}
         {showAssistantMeta ? (
-          <View className="mt-1.5 flex-row items-center justify-between gap-2">
-            <View className="flex-row items-center gap-1">
+          <View
+            onTouchStart={props.onInteractiveTouch}
+            className="mt-2 flex-row items-center justify-between gap-2"
+          >
+            <View className="flex-row items-center gap-1.5">
               <CopyTextButton
                 accessibilityLabel={m(msg("Copy message"))}
                 text={renderedText}
                 tintColor={iconSubtleColor}
+                buttonSize={props.replyActionSize.button}
+                iconSize={props.replyActionSize.icon}
+              />
+              <AssistantShareButton
+                text={renderedText}
+                iconColor={iconSubtleColor}
                 buttonSize={props.replyActionSize.button}
                 iconSize={props.replyActionSize.icon}
               />
@@ -2988,28 +3184,47 @@ function renderFeedEntry(
                   sourceTitle={props.threadTitle}
                 />
               ) : null}
-            </View>
-            <View className="flex-row items-center gap-1.5">
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
-                {timestampLabel}
-              </Text>
-              {props.stepCount &&
-              props.stepCount > 0 &&
-              props.onOpenSteps &&
-              props.terminalAssistantMessageIds.has(message.id) ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={m(msg("{count} steps"), { count: props.stepCount })}
-                  hitSlop={6}
-                  onPress={props.onOpenSteps}
-                  className="rounded-md px-1 py-0.5 active:opacity-60"
-                >
-                  <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
-                    {`· ${m(msg("{count} steps"), { count: props.stepCount })}`}
-                  </Text>
-                </Pressable>
+              {showRetryButton && props.onRetryAssistantReply ? (
+                <AssistantRetryButton
+                  busy={props.retryingAssistantReply}
+                  iconColor={iconSubtleColor}
+                  buttonSize={props.replyActionSize.button}
+                  iconSize={props.replyActionSize.icon}
+                  onRetry={props.onRetryAssistantReply}
+                />
               ) : null}
             </View>
+            {runMetaText ? (
+              canOpenRunMeta ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={runMetaText}
+                  hitSlop={6}
+                  onPress={handlePressRunMeta}
+                  className="shrink flex-row items-center gap-1 py-0.5 active:opacity-60"
+                >
+                  <Text
+                    numberOfLines={1}
+                    className="shrink text-xs tabular-nums text-foreground-muted"
+                  >
+                    {runMetaText}
+                  </Text>
+                  <SymbolView
+                    name="chevron.right"
+                    size={11}
+                    tintColor={iconSubtleColor}
+                    type="monochrome"
+                  />
+                </Pressable>
+              ) : (
+                <Text
+                  numberOfLines={1}
+                  className="shrink text-xs tabular-nums text-foreground-muted"
+                >
+                  {runMetaText}
+                </Text>
+              )
+            ) : null}
           </View>
         ) : null}
       </Animated.View>
@@ -3017,26 +3232,28 @@ function renderFeedEntry(
   }
 
   return (
-    <ThreadWorkLog
-      activities={entry.activities}
-      continuesWorkLog={entry.continuesWorkLog}
-      environmentId={props.environmentId}
-      workspaceRoot={props.workspaceRoot}
-      anchorKey={entry.id}
-      copiedRowId={props.copiedRowId}
-      expandedRows={props.expandedWorkRows}
-      rowSizing={props.workRowSizing}
-      scrollPositions={props.workGroupScrollPositions}
-      iconSubtleColor={iconSubtleColor}
-      edgeFadeColor={props.screenColor}
-      themeAppearance={props.themeAppearance}
-      onCopyRow={props.onCopyWorkRow}
-      onToggleRow={props.onToggleWorkRow}
-      renderImage={props.renderViewedImage}
-      renderReasoning={props.renderReasoning}
-      onPressSourcePath={props.onPressSourcePath}
-      onPressPreview={props.onPressPreview}
-    />
+    <View onTouchStart={props.onInteractiveTouch}>
+      <ThreadWorkLog
+        activities={entry.activities}
+        continuesWorkLog={entry.continuesWorkLog}
+        environmentId={props.environmentId}
+        workspaceRoot={props.workspaceRoot}
+        anchorKey={entry.id}
+        copiedRowId={props.copiedRowId}
+        expandedRows={props.expandedWorkRows}
+        rowSizing={props.workRowSizing}
+        scrollPositions={props.workGroupScrollPositions}
+        iconSubtleColor={iconSubtleColor}
+        edgeFadeColor={props.screenColor}
+        themeAppearance={props.themeAppearance}
+        onCopyRow={props.onCopyWorkRow}
+        onToggleRow={props.onToggleWorkRow}
+        renderImage={props.renderViewedImage}
+        renderReasoning={props.renderReasoning}
+        onPressSourcePath={props.onPressSourcePath}
+        onPressPreview={props.onPressPreview}
+      />
+    </View>
   );
 }
 
@@ -3547,8 +3764,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const replyActionSize = useMemo(
     () =>
       Platform.OS === "android"
-        ? { button: androidButtonSize, icon: androidIconSize }
-        : { button: 28, icon: 13 },
+        ? { button: Math.max(30, androidButtonSize), icon: Math.max(16, androidIconSize) }
+        : { button: 30, icon: 16 },
     [androidButtonSize, androidIconSize],
   );
   const screenColor =
@@ -4061,6 +4278,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const listAppearanceData = {
     gt,
     runLabels: props.runLabels,
+    runDurationMsByRunId: props.runDurationMsByRunId,
+    onOpenRunSteps: props.onOpenRunSteps,
+    onRetryAssistantReply: props.onRetryAssistantReply,
+    retryingAssistantReply: props.retryingAssistantReply === true,
+    onResendUserMessage: props.onResendUserMessage,
+    onInteractiveTouch: props.onInteractiveTouch,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -4251,7 +4474,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
-  const firstAssistantMessageIds = resolveFirstAssistantMessageIdsByRun(presentedFeed);
+  const firstAssistantMessageIds = resolveFirstAssistantMessageIdsByRun(
+    presentedFeed,
+    props.runLabels,
+  );
   const terminalAssistantMessageIds = (() => {
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
@@ -4260,6 +4486,105 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     }
     return new Set(terminalIdsByTurn.values());
+  })();
+  const lastCompletedAssistantMessageId = (() => {
+    for (let index = presentedFeed.length - 1; index >= 0; index -= 1) {
+      const entry = presentedFeed[index]!;
+      if (entry.type !== "message") continue;
+      if (entry.message.role === "user") return null;
+      const text = resolveUserMessagePresentation(entry.message).text;
+      const attachments = entry.message.attachments ?? [];
+      if (text.trim().length === 0 && attachments.length === 0) continue;
+      if (entry.message.streaming) return null;
+      if (unsettledTurnId !== null && entry.message.runId === unsettledTurnId) return null;
+      return entry.message.id;
+    }
+    return null;
+  })();
+  const runMetricsByRunId = (() => {
+    const foldRunIdByBaseRun = new Map<RunId, RunId>();
+    for (const entry of presentedFeed) {
+      if (entry.type !== "run-fold") continue;
+      const steerSeparator = entry.runId.indexOf(":steer:");
+      const baseRunId =
+        steerSeparator >= 0 ? RunId.make(entry.runId.slice(0, steerSeparator)) : entry.runId;
+      foldRunIdByBaseRun.set(baseRunId, entry.runId);
+    }
+    const stepCountByRun = new Map<RunId, number>();
+    const startMsByRun = new Map<RunId, number>();
+    const endMsByRun = new Map<RunId, number>();
+    for (const entry of props.feed) {
+      const runId = entry.type === "message" ? entry.message.runId : entry.runId;
+      if (!runId) continue;
+      const startMs = Date.parse(entry.createdAt);
+      if (Number.isFinite(startMs)) {
+        const currentStart = startMsByRun.get(runId);
+        if (currentStart === undefined || startMs < currentStart) {
+          startMsByRun.set(runId, startMs);
+        }
+      }
+      const endIso = entry.type === "message" ? entry.message.updatedAt : entry.createdAt;
+      const endMs = Date.parse(endIso);
+      if (Number.isFinite(endMs)) {
+        const currentEnd = endMsByRun.get(runId);
+        if (currentEnd === undefined || endMs > currentEnd) {
+          endMsByRun.set(runId, endMs);
+        }
+      }
+      if (entry.type === "activity-group") {
+        let count = stepCountByRun.get(runId) ?? 0;
+        for (const activity of entry.activities) {
+          const itemType = activity.projectedItem.item.type;
+          if (
+            itemType === "compaction" ||
+            itemType === "handoff" ||
+            itemType === "fork" ||
+            itemType === "thread_created" ||
+            itemType === "run_interrupt_request" ||
+            itemType === "run_interrupt_result"
+          ) {
+            continue;
+          }
+          count += 1;
+        }
+        stepCountByRun.set(runId, count);
+      }
+    }
+    const metrics = new Map<RunId, RunFooterMetric>();
+    const allRunIds = new Set<RunId>([
+      ...stepCountByRun.keys(),
+      ...startMsByRun.keys(),
+      ...foldRunIdByBaseRun.keys(),
+      ...(props.runDurationMsByRunId?.keys() ?? []),
+    ]);
+    for (const runId of allRunIds) {
+      let durationMs = props.runDurationMsByRunId?.get(runId) ?? null;
+      if (
+        durationMs === null &&
+        props.latestRun?.runId === runId &&
+        props.latestRun.startedAt &&
+        props.latestRun.completedAt
+      ) {
+        const start = Date.parse(props.latestRun.startedAt);
+        const end = Date.parse(props.latestRun.completedAt);
+        if (Number.isFinite(start) && Number.isFinite(end)) {
+          durationMs = Math.max(0, end - start);
+        }
+      }
+      if (durationMs === null) {
+        const start = startMsByRun.get(runId);
+        const end = endMsByRun.get(runId);
+        if (start !== undefined && end !== undefined) {
+          durationMs = Math.max(0, end - start);
+        }
+      }
+      metrics.set(runId, {
+        durationMs,
+        stepCount: stepCountByRun.get(runId) ?? 0,
+        foldRunId: foldRunIdByBaseRun.get(runId) ?? null,
+      });
+    }
+    return metrics;
   })();
   // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
@@ -4609,8 +4934,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             isRainyWindow,
             themeAppearance,
             reduceMotion,
-            stepCount: props.stepCount,
-            onOpenSteps: props.onOpenSteps,
+            runMetricsByRunId,
+            lastCompletedAssistantMessageId,
+            onOpenRunSteps: props.onOpenRunSteps,
+            onRetryAssistantReply: props.onRetryAssistantReply,
+            retryingAssistantReply: props.retryingAssistantReply === true,
+            onResendUserMessage: props.onResendUserMessage,
+            onInteractiveTouch: props.onInteractiveTouch,
             duoColumns,
             userBubbleMaxWidth,
             markdownContentWidth,
@@ -4683,7 +5013,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
             data={groupedFeed}
-            extraData={listAppearanceData}
+            extraData={{
+              ...listAppearanceData,
+              lastCompletedAssistantMessageId,
+              runMetricsByRunId,
+            }}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
             keyExtractor={(entry) => entry.id}
@@ -4737,23 +5071,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               <>
                 {topContentInset > 0 ? <View style={{ height: topContentInset }} /> : null}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
-                  <WorktreeSetupCard
-                    key={props.threadId}
-                    {...props.worktreeSetup}
-                    detailsOpen={setupDetailsOpen}
-                    onOpenDetails={openSetupDetails}
-                  />
+                  <View onTouchStart={props.onInteractiveTouch}>
+                    <WorktreeSetupCard
+                      key={props.threadId}
+                      {...props.worktreeSetup}
+                      detailsOpen={setupDetailsOpen}
+                      onOpenDetails={openSetupDetails}
+                    />
+                  </View>
                 ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                   <WorktreePreparingHeader />
                 ) : null}
                 {props.historyControls ? (
-                  <ThreadFeedLoadEarlierControl {...props.historyControls} />
+                  <View onTouchStart={props.onInteractiveTouch}>
+                    <ThreadFeedLoadEarlierControl {...props.historyControls} />
+                  </View>
                 ) : null}
               </>
             }
             ListFooterComponent={
               props.pendingHandoff || props.statusLines?.length ? (
-                <>
+                <View onTouchStart={props.onInteractiveTouch}>
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}
@@ -4766,7 +5104,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   {props.statusLines?.map((line) => (
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}
-                </>
+                </View>
               ) : null
             }
             contentContainerStyle={{
@@ -4859,18 +5197,19 @@ function MessageImageGalleryScope(props: {
 }
 
 /**
- * Returns the first visible non-empty assistant message id per run so turns split by tool calls
- * only render the model attribution header once above the turn's first assistant message.
+ * Returns visible non-empty assistant message ids that should show a subtle model label.
+ * When `runLabels` is provided, only the first visible reply of a run whose model differs
+ * from the immediately preceding assistant reply is included.
  */
 export function resolveFirstAssistantMessageIdsByRun(
   entries: ReadonlyArray<ThreadFeedRow>,
+  runLabels?: ThreadFeedProps["runLabels"],
 ): ReadonlySet<string> {
-  const firstIdsByRun = new Map<RunId, string>();
+  const seenRunIds = new Set<RunId>();
+  const shownIds = new Set<string>();
+  let previousIdentityKey: string | null = null;
   for (const entry of entries) {
     if (entry.type !== "message" || entry.message.role !== "assistant" || !entry.message.runId) {
-      continue;
-    }
-    if (firstIdsByRun.has(entry.message.runId)) {
       continue;
     }
     const text = resolveUserMessagePresentation(entry.message).text;
@@ -4878,7 +5217,23 @@ export function resolveFirstAssistantMessageIdsByRun(
     if (text.trim().length === 0 && attachments.length === 0) {
       continue;
     }
-    firstIdsByRun.set(entry.message.runId, entry.message.id);
+    if (seenRunIds.has(entry.message.runId)) {
+      continue;
+    }
+    seenRunIds.add(entry.message.runId);
+    if (!runLabels) {
+      shownIds.add(entry.message.id);
+      continue;
+    }
+    const identity = runLabels.get(entry.message.runId);
+    if (!identity) {
+      continue;
+    }
+    const identityKey = `${identity.provider}\u0000${identity.label}\u0000${identity.account ?? ""}`;
+    if (previousIdentityKey !== null && identityKey !== previousIdentityKey) {
+      shownIds.add(entry.message.id);
+    }
+    previousIdentityKey = identityKey;
   }
-  return new Set(firstIdsByRun.values());
+  return shownIds;
 }

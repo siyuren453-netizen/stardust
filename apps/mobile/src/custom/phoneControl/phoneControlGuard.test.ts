@@ -17,7 +17,13 @@ import {
   handlePhoneControlDeepLink,
   registerShortcutCallback,
 } from "./phoneControlCallbacks";
-import { executePhoneControlCommand } from "./phoneControlExecutor";
+import {
+  MAX_PHONE_CONTROL_HISTORY_ENTRIES,
+  __resetPhoneControlExecutorForTests,
+  clearPhoneControlActionHistory,
+  executePhoneControlCommand,
+  getPhoneControlActionHistory,
+} from "./phoneControlExecutor";
 import {
   __resetPhoneControlGuardForTests,
   classifyPhoneControlRisk,
@@ -37,6 +43,7 @@ import {
 afterEach(() => {
   vi.useRealTimers();
   __resetPhoneControlGuardForTests();
+  __resetPhoneControlExecutorForTests();
   __resetPhoneControlCallbacksForTests();
   __resetPhoneControlSettingsForTests();
   nativeMocks.executeAction.mockReset();
@@ -249,6 +256,156 @@ describe("on-device UI tree verification under sensitive guard mode (P0)", () =>
     expect(
       classifyPhoneControlRisk({ action: "type", text: "abc" }, { screen: verification }),
     ).toBe("sensitive");
+  });
+
+  it("refuses to fall back to a focused input when an explicit nodeId is no longer present in the UI tree", () => {
+    const verification = inspectUiTreeForAction(
+      { action: "type", text: "hello", nodeId: "w0.2.1" },
+      {
+        activePackage: "com.example.chat",
+        nodes: [
+          {
+            id: "w0.9.0",
+            parentId: null,
+            depth: 1,
+            text: "另一处输入框",
+            bounds: { x: 0, y: 0, width: 300, height: 60 },
+            clickable: true,
+            editable: true,
+            scrollable: false,
+            focused: true,
+          },
+        ],
+      },
+    );
+
+    expect(verification.verified).toBe(false);
+    expect(verification.foregroundPackage).toBe("com.example.chat");
+    expect(verification.verificationFailureReason).toContain("重新读取屏幕");
+    expect(
+      classifyPhoneControlRisk(
+        { action: "type", text: "hello", nodeId: "w0.2.1" },
+        { screen: verification },
+      ),
+    ).toBe("sensitive");
+  });
+
+  it("recognizes Android activePackage on UI tree snapshots for financial app protection", () => {
+    const verification = inspectUiTreeForAction(
+      { action: "tap", x: 120, y: 120 },
+      {
+        activePackage: "com.eg.android.alipaygphone",
+        nodes: [
+          {
+            id: "w0.1",
+            parentId: null,
+            depth: 1,
+            text: "确认",
+            bounds: { x: 80, y: 80, width: 100, height: 80 },
+            clickable: true,
+            editable: false,
+            scrollable: false,
+            focused: false,
+          },
+        ],
+      },
+    );
+
+    expect(verification.foregroundPackage).toBe("com.eg.android.alipaygphone");
+    expect(
+      classifyPhoneControlRisk({ action: "tap", x: 120, y: 120 }, { screen: verification }),
+    ).toBe("sensitive");
+  });
+});
+
+describe("on-device serial execution queue and privacy-safe action history", () => {
+  it("serializes concurrent commands on the same device without overlapping native calls", async () => {
+    updatePhoneControlSettings({ guardMode: "trusted" });
+    const events: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    nativeMocks.executeAction.mockImplementation(async (payload: { readonly label?: string }) => {
+      events.push(`start:${payload.label ?? "unknown"}`);
+      if (payload.label === "first") {
+        await firstGate;
+      }
+      events.push(`end:${payload.label ?? "unknown"}`);
+      return { ok: true, data: { label: payload.label } };
+    });
+
+    const first = executePhoneControlCommand({
+      payload: { action: "tap", x: 10, y: 20, label: "first" },
+      callerLabel: "手机本机智能体",
+    });
+    const second = executePhoneControlCommand({
+      payload: { action: "tap", x: 30, y: 40, label: "second" },
+      callerLabel: "手机本机智能体",
+    });
+
+    await vi.waitFor(() => {
+      expect(events).toEqual(["start:first"]);
+    });
+
+    releaseFirst();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult.ok).toBe(true);
+    expect(secondResult.ok).toBe(true);
+    expect(events).toEqual(["start:first", "end:first", "start:second", "end:second"]);
+  });
+
+  it("keeps at most 20 recent history entries in memory and never records typed text, passwords, or screen contents", async () => {
+    updatePhoneControlSettings({ guardMode: "trusted" });
+    nativeMocks.executeAction.mockResolvedValue({
+      ok: true,
+      data: {
+        nodes: [{ id: "n1", text: "SENSITIVE_SCREEN_BODY" }],
+        base64: "SECRET_IMAGE_DATA",
+      },
+    });
+
+    await executePhoneControlCommand({
+      payload: { action: "type", text: "MySuperSecretPassword123!" },
+      callerLabel: "手机本机智能体",
+    });
+    await executePhoneControlCommand({
+      payload: {
+        action: "ios_shortcut",
+        name: "发送通知",
+        inputText: "秘密验证码 998877",
+        waitForCallback: false,
+      },
+      callerLabel: "手机本机智能体",
+    });
+    await executePhoneControlCommand({
+      payload: { action: "ui_tree" },
+      callerLabel: "手机本机智能体",
+    });
+
+    const initialHistory = getPhoneControlActionHistory();
+    expect(initialHistory).toHaveLength(3);
+    const serialized = JSON.stringify(initialHistory);
+    expect(serialized).not.toContain("MySuperSecretPassword123!");
+    expect(serialized).not.toContain("998877");
+    expect(serialized).not.toContain("SENSITIVE_SCREEN_BODY");
+    expect(serialized).not.toContain("SECRET_IMAGE_DATA");
+    expect(initialHistory[1]?.target).toBe("发送通知");
+
+    for (let i = 0; i < MAX_PHONE_CONTROL_HISTORY_ENTRIES + 5; i += 1) {
+      await executePhoneControlCommand({
+        payload: { action: "open_app", target: `App-${i}` },
+        callerLabel: "手机本机智能体",
+      });
+    }
+
+    const capped = getPhoneControlActionHistory();
+    expect(capped).toHaveLength(MAX_PHONE_CONTROL_HISTORY_ENTRIES);
+    expect(capped[0]?.target).toBe(`App-${MAX_PHONE_CONTROL_HISTORY_ENTRIES + 4}`);
+
+    clearPhoneControlActionHistory();
+    expect(getPhoneControlActionHistory()).toHaveLength(0);
   });
 });
 

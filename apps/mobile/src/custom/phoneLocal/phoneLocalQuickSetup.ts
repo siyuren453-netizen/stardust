@@ -1,13 +1,10 @@
 import {
-  PHONE_LOCAL_ENV_ID,
   type PhoneControlDiagnostics,
   type PhoneControlGuardMode,
   type PhoneLocalProviderProtocol,
-  type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 
 import {
-  phoneControlText,
   type PhoneControlCopyKey,
   type PhoneControlTranslator,
 } from "../phoneControl/phoneControlCopy";
@@ -25,319 +22,36 @@ import {
   scanLocalProviderModels,
   type LocalProviderEndpointConfig,
 } from "./phoneLocalProviderClient";
+import {
+  PHONE_LOCAL_QUICK_PRESETS,
+  extractImportablePcProviders,
+  filterChatModelCandidates,
+  isValidHttpBaseUrl,
+  normalizeImportBaseUrl,
+  normalizeUniqueModelIds,
+  validateAndNormalizeProviderBaseUrl,
+  type ImportablePcProvider,
+  type PcEnvironmentProviderSource,
+  type PhoneLocalQuickPreset,
+  type ProviderBaseUrlValidationResult,
+} from "./phoneLocalQuickSetupPresets";
 import { ensurePhoneLocalInitialized, getPhoneLocalShellSnapshot } from "./phoneLocalState";
 
-export interface PhoneLocalQuickPreset {
-  readonly id: "openai" | "claude" | "gemini" | "deepseek" | "ollama" | "custom-relay";
-  readonly name: string;
-  readonly copyKey: PhoneControlCopyKey;
-  readonly protocol: PhoneLocalProviderProtocol;
-  readonly baseUrl: string;
-  readonly models: ReadonlyArray<string>;
-  readonly requiresApiKey: boolean;
-}
-
-export const PHONE_LOCAL_QUICK_PRESETS: ReadonlyArray<PhoneLocalQuickPreset> = Object.freeze([
-  {
-    id: "openai",
-    name: "OpenAI",
-    copyKey: "OpenAI",
-    protocol: "openai-compatible",
-    baseUrl: "https://api.openai.com/v1",
-    models: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
-    requiresApiKey: true,
-  },
-  {
-    id: "claude",
-    name: "Claude",
-    copyKey: "Claude",
-    protocol: "anthropic-compatible",
-    baseUrl: "https://api.anthropic.com",
-    models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-    requiresApiKey: true,
-  },
-  {
-    id: "gemini",
-    name: "Gemini",
-    copyKey: "Gemini",
-    protocol: "gemini",
-    baseUrl: "https://generativelanguage.googleapis.com",
-    models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
-    requiresApiKey: true,
-  },
-  {
-    id: "deepseek",
-    name: "DeepSeek",
-    copyKey: "DeepSeek",
-    protocol: "openai-compatible",
-    baseUrl: "https://api.deepseek.com/v1",
-    models: ["deepseek-v4-pro", "deepseek-v4.1-flash"],
-    requiresApiKey: true,
-  },
-  {
-    id: "ollama",
-    name: "Ollama",
-    copyKey: "Ollama",
-    protocol: "ollama",
-    baseUrl: "http://127.0.0.1:11434",
-    models: [],
-    requiresApiKey: false,
-  },
-  {
-    id: "custom-relay",
-    name: "",
-    copyKey: "Custom Relay",
-    protocol: "openai-compatible",
-    baseUrl: "https://",
-    models: [],
-    requiresApiKey: true,
-  },
-]);
-
-export interface ImportablePcProvider {
-  readonly id: string;
-  readonly sourceLabel: string;
-  readonly name: string;
-  readonly protocol: PhoneLocalProviderProtocol;
-  readonly baseUrl: string;
-  readonly models: ReadonlyArray<string>;
-  readonly compatibilityNote?: string | undefined;
-}
-
-export interface PcEnvironmentProviderSource {
-  readonly environmentId: string;
-  readonly label: string;
-  readonly connected?: boolean | undefined;
-  readonly providerInstances?: Readonly<Record<string, unknown>> | null | undefined;
-  readonly serverConfig?:
-    | {
-        readonly settings?:
-          | {
-              readonly providerInstances?:
-                | Readonly<Record<string, ProviderInstanceConfig>>
-                | null
-                | undefined;
-            }
-          | null
-          | undefined;
-      }
-    | null
-    | undefined;
-}
-
-export type ProviderBaseUrlValidationResult =
-  | { readonly ok: true; readonly normalizedUrl: string }
-  | { readonly ok: false; readonly errorKey: PhoneControlCopyKey };
-
-const CODEX_RESPONSES_NOTE_KEY: PhoneControlCopyKey =
-  "This PC provider uses the Responses API. On-device direct mode connects via OpenAI-compatible chat; make sure your endpoint supports /chat/completions.";
+export {
+  PHONE_LOCAL_QUICK_PRESETS,
+  extractImportablePcProviders,
+  filterChatModelCandidates,
+  isValidHttpBaseUrl,
+  normalizeImportBaseUrl,
+  validateAndNormalizeProviderBaseUrl,
+  type ImportablePcProvider,
+  type PcEnvironmentProviderSource,
+  type PhoneLocalQuickPreset,
+  type ProviderBaseUrlValidationResult,
+};
 
 const AUTH_ERROR_PATTERN =
   /\b(?:401|403)\b|unauthorized|invalid[_\s-]*api[_\s-]*key|authentication[_\s-]*(?:failed|error)|forbidden/iu;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function collapseDuplicateVersionSegments(pathname: string): string {
-  return pathname.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/giu, "$1");
-}
-
-export function validateAndNormalizeProviderBaseUrl(
-  protocol: PhoneLocalProviderProtocol,
-  rawUrl: unknown,
-): ProviderBaseUrlValidationResult {
-  if (typeof rawUrl !== "string") {
-    return { ok: false, errorKey: "Enter a full http:// or https:// Base URL first." };
-  }
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    return { ok: false, errorKey: "Enter a full http:// or https:// Base URL first." };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, errorKey: "Enter a full http:// or https:// Base URL first." };
-  }
-
-  if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.hostname.trim().length === 0
-  ) {
-    return { ok: false, errorKey: "Enter a full http:// or https:// Base URL first." };
-  }
-  if (parsed.username.length > 0 || parsed.password.length > 0) {
-    return { ok: false, errorKey: "Base URL cannot include embedded username or password." };
-  }
-  if (parsed.search.length > 0 || trimmed.includes("?")) {
-    return { ok: false, errorKey: "Base URL cannot include query parameters (?...)." };
-  }
-  if (parsed.hash.length > 0 || trimmed.includes("#")) {
-    return { ok: false, errorKey: "Base URL cannot include URL fragments (#...)." };
-  }
-
-  let pathname = collapseDuplicateVersionSegments(
-    parsed.pathname.replace(/\/{2,}/gu, "/").replace(/\/+$/u, ""),
-  );
-  if (protocol === "openai-compatible") {
-    pathname = pathname
-      .replace(/\/(?:chat\/completions|completions|responses|models)$/iu, "")
-      .replace(/\/+$/u, "");
-  } else if (protocol === "anthropic-compatible") {
-    pathname = pathname.replace(/\/(?:messages|models)$/iu, "").replace(/\/+$/u, "");
-  } else if (protocol === "gemini") {
-    pathname = pathname.replace(/\/models$/iu, "").replace(/\/+$/u, "");
-  } else if (protocol === "ollama") {
-    pathname = pathname
-      .replace(
-        /\/(?:api\/(?:chat|generate|tags|show)|api|v1\/(?:chat\/completions|models)|v1)$/iu,
-        "",
-      )
-      .replace(/\/+$/u, "");
-  }
-  pathname = collapseDuplicateVersionSegments(pathname).replace(/\/+$/u, "");
-
-  return {
-    ok: true,
-    normalizedUrl: `${parsed.origin}${pathname}`.replace(/\/+$/u, ""),
-  };
-}
-
-export function isValidHttpBaseUrl(
-  raw: string,
-  protocol: PhoneLocalProviderProtocol = "openai-compatible",
-): boolean {
-  return validateAndNormalizeProviderBaseUrl(protocol, raw).ok;
-}
-
-export function normalizeImportBaseUrl(
-  protocol: PhoneLocalProviderProtocol,
-  raw: unknown,
-): string | null {
-  const validated = validateAndNormalizeProviderBaseUrl(protocol, raw);
-  return validated.ok ? validated.normalizedUrl : null;
-}
-
-function readCustomApiProtocol(raw: unknown): PhoneLocalProviderProtocol {
-  if (
-    raw === "openai-compatible" ||
-    raw === "anthropic-compatible" ||
-    raw === "gemini" ||
-    raw === "ollama"
-  ) {
-    return raw;
-  }
-  return "openai-compatible";
-}
-
-function readModelIds(...sources: ReadonlyArray<unknown>): ReadonlyArray<string> {
-  const seen = new Set<string>();
-  const models: string[] = [];
-  for (const value of sources) {
-    if (!Array.isArray(value)) continue;
-    for (const item of value) {
-      let candidate = "";
-      if (typeof item === "string") {
-        candidate = item.trim();
-      } else if (isRecord(item)) {
-        if (typeof item.slug === "string" && item.slug.trim()) candidate = item.slug.trim();
-        else if (typeof item.id === "string" && item.id.trim()) candidate = item.id.trim();
-        else if (typeof item.name === "string" && item.name.trim()) candidate = item.name.trim();
-      }
-      if (candidate && !seen.has(candidate)) {
-        seen.add(candidate);
-        models.push(candidate);
-      }
-    }
-  }
-  return models;
-}
-
-function resolveInstanceDisplayName(
-  instanceId: string,
-  rawDisplayName: unknown,
-  fallbackDriver: string,
-): string {
-  if (typeof rawDisplayName === "string" && rawDisplayName.trim().length > 0) {
-    return rawDisplayName.trim();
-  }
-  const trimmedId = instanceId.trim();
-  return trimmedId.length > 0 ? trimmedId : fallbackDriver;
-}
-
-export function extractImportablePcProviders(
-  environments: ReadonlyArray<PcEnvironmentProviderSource>,
-  locale = "zh-CN",
-): ReadonlyArray<ImportablePcProvider> {
-  const seenKeys = new Set<string>();
-  const results: ImportablePcProvider[] = [];
-
-  for (const env of environments) {
-    if (!env.environmentId || env.environmentId === PHONE_LOCAL_ENV_ID) continue;
-    if (env.connected === false) continue;
-
-    const instances = env.providerInstances ?? env.serverConfig?.settings?.providerInstances;
-    if (!isRecord(instances)) continue;
-
-    const sourceLabel = env.label.trim() || env.environmentId;
-
-    for (const [instanceId, rawInstance] of Object.entries(instances)) {
-      if (!isRecord(rawInstance)) continue;
-      const driver = typeof rawInstance.driver === "string" ? rawInstance.driver : "";
-      const config = isRecord(rawInstance.config) ? rawInstance.config : null;
-      if (!config) continue;
-
-      let protocol: PhoneLocalProviderProtocol | null = null;
-      let rawBaseUrl: unknown = null;
-      let models: ReadonlyArray<string> = [];
-      let compatibilityNote: string | undefined;
-
-      if (driver === "customApi") {
-        protocol = readCustomApiProtocol(config.protocol);
-        rawBaseUrl = config.baseUrl;
-        models = readModelIds(config.models, config.customModels);
-      } else if (driver === "claudeAgent") {
-        protocol = "anthropic-compatible";
-        rawBaseUrl = config.customApiBaseUrl;
-        models = readModelIds(config.customModels, config.models);
-      } else if (driver === "codex") {
-        protocol = "openai-compatible";
-        rawBaseUrl = config.customApiBaseUrl;
-        models = readModelIds(config.customModels, config.models);
-        const wireApi = typeof config.customApiWireApi === "string" ? config.customApiWireApi : "";
-        const urlUsesResponses =
-          typeof rawBaseUrl === "string" && /\/responses\/?$/iu.test(rawBaseUrl.trim());
-        if (wireApi !== "chat" || urlUsesResponses) {
-          compatibilityNote = phoneControlText(CODEX_RESPONSES_NOTE_KEY, undefined, locale);
-        }
-      } else {
-        continue;
-      }
-
-      const normalizedBaseUrl = normalizeImportBaseUrl(protocol, rawBaseUrl);
-      if (!normalizedBaseUrl) continue;
-
-      const name = resolveInstanceDisplayName(instanceId, rawInstance.displayName, driver);
-      const dedupeKey = `${protocol}|${normalizedBaseUrl.toLowerCase()}|${name.toLowerCase()}`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-
-      results.push({
-        id: `${env.environmentId}:${instanceId}`,
-        sourceLabel,
-        name,
-        protocol,
-        baseUrl: normalizedBaseUrl,
-        models,
-        ...(compatibilityNote ? { compatibilityNote } : {}),
-      });
-    }
-  }
-
-  return results;
-}
 
 export interface LocalModelReadinessSummary {
   readonly ready: boolean;
@@ -512,6 +226,11 @@ export interface PhoneLocalProviderEditorState {
   readonly apiKey: string;
   readonly hasExistingKey: boolean;
   readonly modelsText: string;
+  readonly scannedModels: ReadonlyArray<string>;
+  readonly selectedModels: ReadonlyArray<string>;
+  readonly modelSearch: string;
+  readonly manualModelDraft: string;
+  readonly modelsCustomized: boolean;
   readonly enabled: boolean;
   readonly selectedPresetId: PhoneLocalQuickPreset["id"] | null;
   readonly selectedPcSourceId: string | null;
@@ -527,6 +246,11 @@ export const DEFAULT_EMPTY_PROVIDER_EDITOR: PhoneLocalProviderEditorState = Obje
   apiKey: "",
   hasExistingKey: false,
   modelsText: "",
+  scannedModels: Object.freeze([]),
+  selectedModels: Object.freeze([]),
+  modelSearch: "",
+  manualModelDraft: "",
+  modelsCustomized: false,
   enabled: true,
   selectedPresetId: null,
   selectedPcSourceId: null,
@@ -535,6 +259,32 @@ export const DEFAULT_EMPTY_PROVIDER_EDITOR: PhoneLocalProviderEditorState = Obje
 
 export function createEmptyProviderEditor(): PhoneLocalProviderEditorState {
   return { ...DEFAULT_EMPTY_PROVIDER_EDITOR };
+}
+
+export function createProviderEditorFromRecord(
+  record: LocalProviderRecord,
+): PhoneLocalProviderEditorState {
+  const models = normalizeUniqueModelIds(record.models);
+  return {
+    id: record.id,
+    name: record.name,
+    protocol: record.protocol,
+    baseUrl: record.baseUrl,
+    originalBaseUrl: record.baseUrl,
+    apiKeyOrigin: record.apiKeyOrigin,
+    apiKey: "",
+    hasExistingKey: record.hasApiKey,
+    modelsText: models.join(", "),
+    scannedModels: [],
+    selectedModels: models,
+    modelSearch: "",
+    manualModelDraft: "",
+    modelsCustomized: models.length > 0,
+    enabled: record.enabled,
+    selectedPresetId: null,
+    selectedPcSourceId: null,
+    compatibilityNote: null,
+  };
 }
 
 export function isProviderEditorOriginChanged(draft: PhoneLocalProviderEditorState): boolean {
@@ -551,6 +301,7 @@ export function applyQuickPresetToEditor(
   preset: PhoneLocalQuickPreset,
 ): { readonly editor: PhoneLocalProviderEditorState; readonly clearedApiKey: boolean } {
   const clearedApiKey = current.apiKey.trim().length > 0;
+  const presetModels = normalizeUniqueModelIds(preset.models);
   return {
     editor: {
       ...current,
@@ -558,7 +309,12 @@ export function applyQuickPresetToEditor(
       protocol: preset.protocol,
       baseUrl: preset.baseUrl,
       apiKey: "",
-      modelsText: preset.models.join(", "),
+      modelsText: presetModels.join(", "),
+      scannedModels: [],
+      selectedModels: presetModels,
+      modelSearch: "",
+      manualModelDraft: "",
+      modelsCustomized: false,
       selectedPresetId: preset.id,
       selectedPcSourceId: null,
       compatibilityNote: null,
@@ -572,6 +328,7 @@ export function applyPcProviderToEditor(
   item: ImportablePcProvider,
 ): { readonly editor: PhoneLocalProviderEditorState; readonly clearedApiKey: boolean } {
   const clearedApiKey = current.apiKey.trim().length > 0;
+  const importedModels = normalizeUniqueModelIds(item.models);
   return {
     editor: {
       ...current,
@@ -579,7 +336,12 @@ export function applyPcProviderToEditor(
       protocol: item.protocol,
       baseUrl: item.baseUrl,
       apiKey: "",
-      modelsText: item.models.join(", "),
+      modelsText: importedModels.join(", "),
+      scannedModels: [],
+      selectedModels: importedModels,
+      modelSearch: "",
+      manualModelDraft: "",
+      modelsCustomized: importedModels.length > 0,
       selectedPresetId: null,
       selectedPcSourceId: item.id,
       compatibilityNote: item.compatibilityNote ?? null,
@@ -600,7 +362,14 @@ export function updateProviderEditorBaseUrl(
       ...current,
       baseUrl: nextBaseUrl,
       ...(clearedApiKey ? { apiKey: "" } : {}),
-      ...(originChanged ? { selectedPcSourceId: null, compatibilityNote: null } : {}),
+      ...(originChanged
+        ? {
+            scannedModels: [],
+            modelSearch: "",
+            selectedPcSourceId: null,
+            compatibilityNote: null,
+          }
+        : {}),
     },
     clearedApiKey,
   };
@@ -626,10 +395,162 @@ export function updateProviderEditorProtocol(
 }
 
 export function parseProviderModelsText(raw: string): ReadonlyArray<string> {
-  return raw
-    .split(/[,\n]+/u)
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
+  return normalizeUniqueModelIds(
+    raw
+      .split(/[,\n]+/u)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0),
+  );
+}
+
+export function resolveEditorSelectedModels(
+  draft: PhoneLocalProviderEditorState,
+): ReadonlyArray<string> {
+  if (draft.selectedModels.length > 0) {
+    return normalizeUniqueModelIds(draft.selectedModels);
+  }
+  return parseProviderModelsText(draft.modelsText);
+}
+
+function sameModelSet(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((item) => rightSet.has(item));
+}
+
+export function isUsingPresetDefaultModels(draft: PhoneLocalProviderEditorState): boolean {
+  if (draft.modelsCustomized) return false;
+  const currentModels = resolveEditorSelectedModels(draft);
+  if (currentModels.length === 0) return true;
+  if (!draft.selectedPresetId) return false;
+  const preset = PHONE_LOCAL_QUICK_PRESETS.find((item) => item.id === draft.selectedPresetId);
+  if (!preset) return false;
+  return sameModelSet(currentModels, preset.models);
+}
+
+export function filterEditorScannedModels(
+  scannedModels: ReadonlyArray<string>,
+  query: string,
+): ReadonlyArray<string> {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return scannedModels;
+  return scannedModels.filter((modelId) => modelId.toLowerCase().includes(needle));
+}
+
+export function applyScannedModelsToEditor(
+  current: PhoneLocalProviderEditorState,
+  rawModels: ReadonlyArray<string>,
+): PhoneLocalProviderEditorState {
+  const scannedModels = filterChatModelCandidates(rawModels);
+  const currentSelected = resolveEditorSelectedModels(current);
+  const preserveExisting =
+    current.modelsCustomized ||
+    current.scannedModels.length > 0 ||
+    Boolean(current.id) ||
+    Boolean(current.selectedPcSourceId);
+
+  let nextSelected: ReadonlyArray<string>;
+  if (current.modelsCustomized) {
+    nextSelected = currentSelected;
+  } else if (preserveExisting) {
+    nextSelected = currentSelected.length > 0 ? currentSelected : scannedModels;
+  } else if (scannedModels.length > 0 && isUsingPresetDefaultModels(current)) {
+    nextSelected = scannedModels;
+  } else {
+    nextSelected = currentSelected.length > 0 ? currentSelected : scannedModels;
+  }
+
+  return {
+    ...current,
+    scannedModels,
+    selectedModels: nextSelected,
+    modelsText: nextSelected.join(", "),
+  };
+}
+
+export function toggleProviderEditorModel(
+  current: PhoneLocalProviderEditorState,
+  modelId: string,
+): PhoneLocalProviderEditorState {
+  const cleaned = modelId.trim();
+  if (!cleaned) return current;
+  const existing = resolveEditorSelectedModels(current);
+  const nextSelected = existing.includes(cleaned)
+    ? existing.filter((item) => item !== cleaned)
+    : [...existing, cleaned];
+  return {
+    ...current,
+    selectedModels: nextSelected,
+    modelsText: nextSelected.join(", "),
+    modelsCustomized: true,
+  };
+}
+
+export function addManualModelToEditor(
+  current: PhoneLocalProviderEditorState,
+  rawModelId?: string,
+): { readonly editor: PhoneLocalProviderEditorState; readonly added: boolean } {
+  const cleaned = (rawModelId ?? current.manualModelDraft).trim();
+  if (!cleaned) {
+    return { editor: current, added: false };
+  }
+  const existing = resolveEditorSelectedModels(current);
+  const alreadySelected = existing.includes(cleaned);
+  const nextSelected = alreadySelected ? existing : [...existing, cleaned];
+  return {
+    editor: {
+      ...current,
+      selectedModels: nextSelected,
+      modelsText: nextSelected.join(", "),
+      manualModelDraft: "",
+      modelsCustomized: true,
+    },
+    added: !alreadySelected,
+  };
+}
+
+export function removeProviderEditorModel(
+  current: PhoneLocalProviderEditorState,
+  modelId: string,
+): PhoneLocalProviderEditorState {
+  const cleaned = modelId.trim();
+  const existing = resolveEditorSelectedModels(current);
+  const nextSelected = existing.filter((item) => item !== cleaned);
+  return {
+    ...current,
+    selectedModels: nextSelected,
+    modelsText: nextSelected.join(", "),
+    modelsCustomized: true,
+  };
+}
+
+export function selectScannedModelsInEditor(
+  current: PhoneLocalProviderEditorState,
+  targetModels: ReadonlyArray<string>,
+): PhoneLocalProviderEditorState {
+  const existing = resolveEditorSelectedModels(current);
+  const nextSelected = normalizeUniqueModelIds([...existing, ...targetModels]);
+  return {
+    ...current,
+    selectedModels: nextSelected,
+    modelsText: nextSelected.join(", "),
+    modelsCustomized: true,
+  };
+}
+
+export function clearSelectedModelsInEditor(
+  current: PhoneLocalProviderEditorState,
+  targetModels?: ReadonlyArray<string>,
+): PhoneLocalProviderEditorState {
+  const existing = resolveEditorSelectedModels(current);
+  const removeSet = targetModels ? new Set(targetModels) : null;
+  const nextSelected = removeSet ? existing.filter((item) => !removeSet.has(item)) : [];
+  return {
+    ...current,
+    selectedModels: nextSelected,
+    modelsText: nextSelected.join(", "),
+    modelsCustomized: true,
+  };
 }
 
 async function resolveProviderEditorApiKeyStrict(
@@ -762,7 +683,13 @@ export async function runProviderModelScan(
   t: PhoneControlTranslator,
   deps?: { readonly fetchImpl?: typeof globalThis.fetch | undefined },
 ): Promise<
-  | { readonly ok: true; readonly models: ReadonlyArray<string>; readonly text: string }
+  | {
+      readonly ok: true;
+      readonly models: ReadonlyArray<string>;
+      readonly rawModels: ReadonlyArray<string>;
+      readonly filteredOutCount: number;
+      readonly text: string;
+    }
   | { readonly ok: false; readonly text: string }
 > {
   const res = await probeDraftProvider(draft, t, deps?.fetchImpl);
@@ -770,10 +697,24 @@ export async function runProviderModelScan(
   if (!res.probe.ok) {
     return { ok: false, text: t("Scan failed: {error}", { error: res.probe.error }) };
   }
+  const rawModels = normalizeUniqueModelIds(res.probe.models);
+  const models = filterChatModelCandidates(rawModels);
+  const filteredOutCount = Math.max(0, rawModels.length - models.length);
+  const text =
+    models.length === 0
+      ? t("No chat models were returned by the endpoint. You can add a model ID manually below.")
+      : filteredOutCount > 0
+        ? t("Found {count} chat models (filtered {filtered} non-chat)", {
+            count: models.length,
+            filtered: filteredOutCount,
+          })
+        : t("Found {count} chat models", { count: models.length });
   return {
     ok: true,
-    models: res.probe.models,
-    text: t("Found {count} models", { count: res.probe.models.length }),
+    models,
+    rawModels,
+    filteredOutCount,
+    text,
   };
 }
 
@@ -868,8 +809,24 @@ export async function verifyAndSaveLocalProvider(
     };
   }
 
-  let models = parseProviderModelsText(draft.modelsText);
-  if (probe.ok && models.length === 0) models = probe.models;
+  const pendingManualModel = draft.manualModelDraft.trim();
+  const baseDraftModels = resolveEditorSelectedModels(draft);
+  const draftModels = pendingManualModel
+    ? normalizeUniqueModelIds([...baseDraftModels, pendingManualModel])
+    : baseDraftModels;
+  const userCustomizedModels = draft.modelsCustomized || pendingManualModel.length > 0;
+  const shouldPreferScanned =
+    !userCustomizedModels && (draftModels.length === 0 || isUsingPresetDefaultModels(draft));
+
+  let models: ReadonlyArray<string> = draftModels;
+  if (probe.ok) {
+    const scannedChatModels = filterChatModelCandidates(probe.models);
+    if (shouldPreferScanned && scannedChatModels.length > 0) {
+      models = scannedChatModels;
+    } else if (!userCustomizedModels && models.length === 0) {
+      models = scannedChatModels;
+    }
+  }
   const nextApiKey =
     draft.apiKey.trim().length > 0
       ? draft.apiKey.trim()

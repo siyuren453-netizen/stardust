@@ -203,6 +203,10 @@ export const PHONE_LOCAL_ENV_ID = "phone-local" as const;
 export const PHONE_LOCAL_HTTP_ORIGIN = "http://phone-local.glimmer.internal" as const;
 export const PHONE_LOCAL_WS_ORIGIN = "ws://phone-local.glimmer.internal" as const;
 
+export function isPhoneLocalEnvironmentId(id: string | null | undefined): boolean {
+  return id === PHONE_LOCAL_ENV_ID;
+}
+
 export const PHONE_LOCAL_PROVIDER_PROTOCOLS = [
   "openai-compatible",
   "anthropic-compatible",

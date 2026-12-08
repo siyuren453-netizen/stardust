@@ -257,6 +257,7 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly livePlaceholder?: true;
       readonly preview?: string;
+      readonly durationLabel?: string;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -1129,6 +1130,7 @@ function threadFeedActivityIsVisible(
 interface ThreadFeedRunFold {
   readonly workingSince?: string;
   readonly preview?: string;
+  readonly durationLabel?: string;
   readonly deferredWorkItemIds?: ReadonlyArray<string>;
   readonly runId: RunId;
   readonly createdAt: string;
@@ -1136,24 +1138,43 @@ interface ThreadFeedRunFold {
   readonly label: string;
 }
 
+function sanitizeRunFoldPreviewText(raw: string): string {
+  return truncate(
+    raw
+      .replace(/```[\s\S]*?```/gu, " ")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
+      .replace(/^(?:[ \t]*(?:#{1,6}|[-*+•]|\d+[.)]|\d+、|>+)[ \t]+)+/gmu, "")
+      .replace(/`+|\*\*|__|~~/gu, "")
+      .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/gu, "$1$2")
+      .replace(/[\r\n]+/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
+}
+
 function deriveMobileRunFoldPreview(
   entries: ReadonlyArray<ThreadFeedEntry>,
   hiddenIds: ReadonlySet<string>,
   active: boolean,
+  resolve: MessageResolver,
 ): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (!hiddenIds.has(entry.id)) continue;
     if (entry.type === "message" && entry.message.text.trim()) {
-      const preview = latestFoldedProcessPreview(entry.message.text);
+      const preview = sanitizeRunFoldPreviewText(latestFoldedProcessPreview(entry.message.text));
       if (preview) return preview;
     }
     if (entry.type === "activity-group") {
       for (let i = entry.activities.length - 1; i >= 0; i -= 1) {
         const activity = entry.activities[i]!;
-        if (activity.projectedItem.item.type === "reasoning" && activity.detail?.trim()) {
-          const preview = liveThoughtLine(activity.detail);
-          if (preview) return preview;
+        if (activity.projectedItem.item.type === "reasoning") {
+          const thought = activity.projectedItem.item.text || activity.detail || "";
+          if (thought.trim()) {
+            const preview = sanitizeRunFoldPreviewText(liveThoughtLine(thought));
+            if (preview) return preview;
+          }
         }
       }
     }
@@ -1164,7 +1185,10 @@ function deriveMobileRunFoldPreview(
     if (!hiddenIds.has(entry.id)) continue;
     if (entry.type === "activity-group" && !isContextCompactionActivityGroup(entry)) {
       const latest = entry.activities.at(-1);
-      const label = latest?.summary?.trim();
+      if (!latest) continue;
+      const label = sanitizeRunFoldPreviewText(
+        liveToolActivitySummary(latest, true, resolve) || latest.summary,
+      );
       if (label) return label;
     }
   }
@@ -1458,19 +1482,24 @@ function deriveThreadFeedRunFolds(
       group.startBoundary ?? firstEntry.createdAt,
       firstSegmentEnd,
     );
+    const firstSegmentDuration =
+      firstSegmentMs !== null ? formatDuration(firstSegmentMs, resolve) : null;
     const firstSettledLabel =
-      firstSegmentMs !== null
-        ? resolve(
-            msg("Worked for {duration}", { duration: formatDuration(firstSegmentMs, resolve) }),
-          )
+      firstSegmentDuration !== null
+        ? resolve(msg("Worked for {duration}", { duration: firstSegmentDuration }))
         : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time when settled. While a run is still active
-    // after mid-turn steers, only the trailing visible segment stays active.
+    // Only the trailing segment stays active after a steer, even before it emits foldable work.
     const segments = [
       {
         runId,
         entries: firstEntries,
         label: active && group.steerSegments.length > 0 ? firstSettledLabel : label,
+        durationLabel:
+          active && group.steerSegments.length > 0
+            ? (firstSegmentDuration ?? undefined)
+            : !interrupted && duration !== null
+              ? duration
+              : undefined,
         startedAt: activeWorkStartedAt,
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
@@ -1481,26 +1510,26 @@ function deriveThreadFeedRunFolds(
             .map((entry) => (entry.type === "message" ? entry.message.updatedAt : entry.createdAt))
             .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
         );
+        const segmentDuration = segmentMs !== null ? formatDuration(segmentMs, resolve) : null;
         return {
           runId: steerFoldRunId(runId, steer.id),
           entries,
           label:
-            segmentMs !== null
-              ? resolve(
-                  msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
-                )
+            segmentDuration !== null
+              ? resolve(msg("Continued for {duration}", { duration: segmentDuration }))
               : resolve(msg("Continued")),
+          durationLabel: segmentDuration ?? undefined,
           startedAt: steer.createdAt,
         };
       }),
     ];
-    const visibleSegments = segments.flatMap((segment) => {
+    const visibleSegments = segments.flatMap((segment, segmentIndex) => {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
       if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) return [];
-      return [{ ...segment, firstHiddenEntry }];
+      return [{ ...segment, segmentIndex, firstHiddenEntry }];
     });
-    for (const [visibleIndex, segment] of visibleSegments.entries()) {
-      const segmentActive = active && visibleIndex === visibleSegments.length - 1;
+    for (const segment of visibleSegments) {
+      const segmentActive = active && segment.segmentIndex === segments.length - 1;
       const { firstHiddenEntry } = segment;
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
@@ -1528,13 +1557,16 @@ function deriveThreadFeedRunFolds(
         segment.entries.some((entry) => entry.id === terminalAssistantId);
       const preview = segmentHasLiveReply
         ? undefined
-        : deriveMobileRunFoldPreview(segment.entries, segmentHiddenIds, segmentActive);
+        : deriveMobileRunFoldPreview(segment.entries, segmentHiddenIds, segmentActive, resolve);
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         runId: segment.runId,
         createdAt: firstHiddenEntry.createdAt,
         hiddenEntryIds: segmentHiddenIds,
         label: segmentActive ? resolve(msg("Working")) : segment.label,
+        ...(!segmentActive && segment.durationLabel
+          ? { durationLabel: segment.durationLabel }
+          : {}),
         ...(segmentActive ? { workingSince: segment.startedAt ?? activeWorkStartedAt } : {}),
         ...(preview ? { preview } : {}),
       });
@@ -1991,21 +2023,43 @@ export function deriveThreadFeedPresentation(
     activeRunId === null && runlessWorkActive
       ? sourceFeed.findLast((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === null)
       : undefined;
-  const liveRunId =
-    activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
+  const trailingActiveSteer =
+    activeRunId !== null
+      ? sourceFeed.findLast(
+          (entry): entry is Extract<ThreadFeedEntry, { readonly type: "message" }> =>
+            entry.type === "message" &&
+            isSteerMessage(entry.message) &&
+            entry.message.runId === activeRunId,
+        )
+      : undefined;
+  const hasEarlierActiveRunFold =
+    activeRunId !== null &&
+    [...foldsByAnchorId.values()].some(
+      (fold) => fold.runId === activeRunId || fold.runId.startsWith(`${activeRunId}:steer:`),
+    );
+  const useTrailingSteerPlaceholder =
+    trailingActiveSteer !== undefined && hasEarlierActiveRunFold && activeRunId !== null;
+  const liveRunId = useTrailingSteerPlaceholder
+    ? steerFoldRunId(activeRunId, trailingActiveSteer.id)
+    : (activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null));
+  const liveFoldStartedAt = useTrailingSteerPlaceholder
+    ? trailingActiveSteer.createdAt
+    : activeWorkStartedAt;
   const liveFold =
     !zen &&
     !hasLiveProcessFold &&
     isWorking &&
-    activeWorkStartedAt !== null &&
+    liveFoldStartedAt !== null &&
     liveRunId !== null &&
+    (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
+      ? liveRunFoldRow(liveRunId, liveFoldStartedAt, resolve)
       : null;
   let liveFoldPlaced = false;
   // Earlier turns can hold the run's own items (a subagent it continued), so wait for its prompt.
   let liveFoldReady =
     liveFold !== null &&
+    !useTrailingSteerPlaceholder &&
     activeRunId !== null &&
     !sourceFeed.some((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId);
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
@@ -2013,7 +2067,9 @@ export function deriveThreadFeedPresentation(
     const feedIndex = retainedFeedIndices[sourceIndex]!;
     if (liveFold !== null && !liveFoldPlaced && feedEntryRunId(entry) === activeRunId) {
       if (isUserMessageEntry(entry)) {
-        liveFoldReady = activeRunId !== null || entry === runlessPrompt;
+        liveFoldReady = useTrailingSteerPlaceholder
+          ? entry === trailingActiveSteer
+          : activeRunId !== null || entry === runlessPrompt;
       } else if (
         liveFoldReady &&
         !staysOutOfFold(entry) &&
@@ -2044,6 +2100,7 @@ export function deriveThreadFeedPresentation(
         row.label !== fold.label ||
         row.workingSince !== fold.workingSince ||
         row.preview !== fold.preview ||
+        row.durationLabel !== fold.durationLabel ||
         row.expanded !== expanded ||
         row.deferredWorkItemIds?.join("|") !== fold.deferredWorkItemIds?.join("|")
       ) {
@@ -2057,6 +2114,7 @@ export function deriveThreadFeedPresentation(
           expanded,
           ...(fold.workingSince ? { workingSince: fold.workingSince } : {}),
           ...(fold.preview ? { preview: fold.preview } : {}),
+          ...(fold.durationLabel ? { durationLabel: fold.durationLabel } : {}),
         };
         runFoldRowsCache.set(entry, row);
       }
@@ -2146,7 +2204,15 @@ export function deriveThreadFeedPresentation(
     latestRow?.type === "message" &&
     latestRow.message.role === "assistant" &&
     latestRow.message.streaming;
+  const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
+  const providerStartingLabel =
+    latestRun?.providerStartingLabelMsg === undefined
+      ? latestRun?.providerStartingLabel
+      : resolve(latestRun.providerStartingLabelMsg);
+  const needsThinkingRow =
+    zen || waitingOn > 0 || providerStartingLabel !== undefined || liveFold === null;
   if (
+    needsThinkingRow &&
     isWorking &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
@@ -2162,7 +2228,6 @@ export function deriveThreadFeedPresentation(
           row.activities[0]?.projectedItem.item.status === "running"),
     )
   ) {
-    const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
     result.push(
       thinkingRow(
         activeWorkStartedAt,
@@ -2172,9 +2237,7 @@ export function deriveThreadFeedPresentation(
           : zen
             ? liveAnswerPreview(feed)
             : null,
-        latestRun?.providerStartingLabelMsg === undefined
-          ? latestRun?.providerStartingLabel
-          : resolve(latestRun.providerStartingLabelMsg),
+        providerStartingLabel,
         latestRun?.providerStarting?.driver,
       ),
     );

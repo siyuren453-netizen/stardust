@@ -30,16 +30,21 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  PHONE_LOCAL_ENV_ID,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+
+import { Button } from "../../components/ui/Button";
+import { usePhoneControlCopy } from "../../custom/phoneControl/phoneControlCopy";
+import { openSettings } from "../settings/settings-navigation";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { useAutoGrowComposerEditor } from "../../components/composerAutoGrow";
@@ -175,6 +180,7 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phoneCopy = usePhoneControlCopy();
   const { themeAppearance } = useAppearancePreferences();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
@@ -1104,6 +1110,58 @@ export function NewTaskDraftScreen(props: {
   );
 
   if (!flow.selectedModel) {
+    const isPhoneLocalEnvironment =
+      String(selectedProject?.environmentId ?? flow.selectedEnvironmentId ?? "") ===
+      PHONE_LOCAL_ENV_ID;
+
+    if (isPhoneLocalEnvironment) {
+      return (
+        <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+          <View className="flex-1 justify-center px-5 pb-8">
+            <View
+              className="items-center gap-4 rounded-3xl border border-border-subtle bg-grouped-card px-6 py-7"
+              style={{ borderWidth: StyleSheet.hairlineWidth }}
+            >
+              <View className="size-12 items-center justify-center rounded-2xl bg-primary/12">
+                <SymbolView
+                  name="iphone"
+                  size={24}
+                  tintColorClassName="accent-primary"
+                  type="monochrome"
+                />
+              </View>
+              <View className="items-center gap-1.5">
+                <Text className="text-center font-t3-semibold text-lg text-foreground">
+                  {phoneCopy("No on-device model configured yet")}
+                </Text>
+                <Text className="text-center text-sm leading-relaxed text-foreground-muted">
+                  {phoneCopy(
+                    "Add a DeepSeek, OpenAI, or other API key to chat directly on this phone without a PC.",
+                  )}
+                </Text>
+              </View>
+              <View className="w-full gap-2.5 pt-1">
+                <Button
+                  label={phoneCopy("Add On-Device Model")}
+                  icon="plus"
+                  tone="primary"
+                  fullWidth
+                  onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+                />
+                <Button
+                  label={phoneCopy("Switch Environment")}
+                  icon="arrow.left.arrow.right"
+                  tone="secondary"
+                  fullWidth
+                  onPress={() => openContextPicker("NewTaskEnvironment")}
+                />
+              </View>
+            </View>
+          </View>
+        </ThreadScreenFallback>
+      );
+    }
+
     return (
       <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>

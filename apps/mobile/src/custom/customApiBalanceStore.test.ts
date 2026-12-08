@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  PHONE_LOCAL_ENV_ID,
   ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
@@ -16,6 +17,7 @@ vi.mock("../state/session", () => ({
 import {
   __resetCustomApiBalanceStoreForTests,
   collectMobileCustomApiBalanceProviders,
+  fetchCachedCustomApiBalance,
   getCachedCustomApiBalance,
   getLatestGroupCachedCustomApiBalance,
   recordCustomApiBalanceResult,
@@ -315,5 +317,35 @@ describe("mobile customApiBalanceStore deduplication & site display", () => {
 
     const latest = getLatestGroupCachedCustomApiBalance(envId, [a.instanceId, b.instanceId]);
     expect(latest?.data?.remaining).toBe(15);
+  });
+
+  it("skips phone-local environments completely without querying custom API balances (P1-5)", async () => {
+    const phoneLocalEnvId = EnvironmentId.make(PHONE_LOCAL_ENV_ID);
+    const localDeepSeek = makeServerProvider({
+      instanceId: "local_deepseek",
+      driver: "customApi",
+      displayName: "DeepSeek",
+      endpoint: "https://api.deepseek.com/v1",
+    });
+    const providerInstances: ServerSettings["providerInstances"] = {
+      [localDeepSeek.instanceId]: {
+        driver: localDeepSeek.driver,
+        displayName: "DeepSeek",
+        enabled: true,
+        config: { baseUrl: "https://api.deepseek.com/v1" },
+      },
+    };
+
+    expect(
+      collectMobileCustomApiBalanceProviders(phoneLocalEnvId, [localDeepSeek], providerInstances),
+    ).toEqual([]);
+
+    const result = await fetchCachedCustomApiBalance({
+      environmentId: phoneLocalEnvId,
+      instanceId: localDeepSeek.instanceId,
+      connection: { httpBaseUrl: "http://phone-local.glimmer.internal" },
+    });
+    expect(result.ok).toBe(false);
+    expect(getCachedCustomApiBalance(phoneLocalEnvId, localDeepSeek.instanceId)).toBeNull();
   });
 });

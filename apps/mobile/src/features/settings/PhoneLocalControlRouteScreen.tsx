@@ -1,4 +1,8 @@
-import { PHONE_LOCAL_ENV_ID, PHONE_LOCAL_PROVIDER_PROTOCOLS } from "@t3tools/contracts";
+import {
+  PHONE_LOCAL_ENV_ID,
+  PHONE_LOCAL_PROVIDER_PROTOCOLS,
+  type PhoneControlDiagnostics,
+} from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useLocale } from "gt-react-native";
 import { useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
@@ -31,19 +35,28 @@ import {
 } from "../../custom/phoneLocal/phoneLocalDb";
 import { PHONE_LOCAL_PROJECT_ID } from "../../custom/phoneLocal/phoneLocalProjection";
 import {
+  addManualModelToEditor,
   applyPcProviderToEditor,
   applyQuickPresetToEditor,
+  applyScannedModelsToEditor,
+  clearSelectedModelsInEditor,
   createEmptyProviderEditor,
+  createProviderEditorFromRecord,
   DEFAULT_EMPTY_PROVIDER_EDITOR,
   extractImportablePcProviders,
+  filterEditorScannedModels,
   isProviderEditorOriginChanged,
   PHONE_LOCAL_PROTOCOL_LABELS,
   PHONE_LOCAL_PROTOCOL_PLACEHOLDERS,
   PHONE_LOCAL_QUICK_PRESETS,
   preparePhoneLocalChatReady,
+  removeProviderEditorModel,
+  resolveEditorSelectedModels,
   runProviderConnectionTest,
   runProviderModelScan,
+  selectScannedModelsInEditor,
   summarizeLocalModelReadiness,
+  toggleProviderEditorModel,
   updateProviderEditorBaseUrl,
   updateProviderEditorProtocol,
   verifyAndSaveLocalProvider,
@@ -69,6 +82,8 @@ import {
 } from "./components/PhoneLocalSetupCards";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+
+const INITIAL_VISIBLE_SCANNED_MODELS = 30;
 
 export function PhoneLocalControlRouteScreen() {
   const t = usePhoneControlCopy();
@@ -107,6 +122,7 @@ export function PhoneLocalControlRouteScreen() {
 
   const [editor, setEditor] = useState<PhoneLocalProviderEditorState | null>(null);
   const [editorDismissedWhileEmpty, setEditorDismissedWhileEmpty] = useState(false);
+  const [showAllScannedModels, setShowAllScannedModels] = useState(false);
   const [savingProvider, setSavingProvider] = useState(false);
   const [testingProvider, setTestingProvider] = useState(false);
   const [scanningModels, setScanningModels] = useState(false);
@@ -221,22 +237,9 @@ export function PhoneLocalControlRouteScreen() {
     void Haptics.selectionAsync();
     bumpEditorSession();
     setEditorDismissedWhileEmpty(false);
+    setShowAllScannedModels(false);
     setEditorNotice(null);
-    setEditor({
-      id: record.id,
-      name: record.name,
-      protocol: record.protocol,
-      baseUrl: record.baseUrl,
-      originalBaseUrl: record.baseUrl,
-      apiKeyOrigin: record.apiKeyOrigin,
-      apiKey: "",
-      hasExistingKey: record.hasApiKey,
-      modelsText: record.models.join(", "),
-      enabled: record.enabled,
-      selectedPresetId: null,
-      selectedPcSourceId: null,
-      compatibilityNote: null,
-    });
+    setEditor(createProviderEditorFromRecord(record));
   };
 
   const applyQuickPreset = (preset: PhoneLocalQuickPreset) => {
@@ -338,12 +341,22 @@ export function PhoneLocalControlRouteScreen() {
     const result = await runProviderModelScan(draftSnapshot, t);
     if (editorSessionRef.current !== sessionId) return;
     if (result.ok) {
-      updateEditor((current) => ({ ...current, modelsText: result.models.join(", ") }));
+      setShowAllScannedModels(false);
+      updateEditor((current) => applyScannedModelsToEditor(current, result.rawModels));
       setEditorNotice({ tone: "ok", text: result.text });
     } else {
       setEditorNotice({ tone: "error", text: result.text });
     }
     setScanningModels(false);
+  };
+
+  const handleAddManualModel = () => {
+    if (!activeEditor) return;
+    const next = addManualModelToEditor(activeEditor);
+    if (next.editor !== activeEditor) {
+      void Haptics.selectionAsync();
+      setEditor(next.editor);
+    }
   };
 
   const handleVerifyAndSave = async () => {
@@ -387,16 +400,27 @@ export function PhoneLocalControlRouteScreen() {
     });
   };
 
-  const handleRunDiagnostics = () => {
+  const handleRunDiagnostics = async (): Promise<PhoneControlDiagnostics | null> => {
     void Haptics.selectionAsync();
-    const urlChanged = commitWdaUrl();
-    if (!urlChanged) {
-      void refreshPhoneControlDiagnostics();
-    }
+    const nextWdaUrl =
+      wdaDraft !== null ? wdaDraft.trim() || DEFAULT_IOS_WDA_URL : settings.iosWdaUrl;
+    commitWdaUrl();
+    return refreshPhoneControlDiagnostics(nextWdaUrl);
   };
 
   const activeOriginChanged = activeEditor !== null && isProviderEditorOriginChanged(activeEditor);
   const canSubmitProvider = activeEditor !== null && activeEditor.baseUrl.trim().length > 0;
+  const activeSelectedModels = activeEditor ? resolveEditorSelectedModels(activeEditor) : [];
+  const activeSelectedModelSet = new Set(activeSelectedModels);
+  const filteredScannedModels = activeEditor
+    ? filterEditorScannedModels(activeEditor.scannedModels, activeEditor.modelSearch)
+    : [];
+  const displayedScannedModels = showAllScannedModels
+    ? filteredScannedModels
+    : filteredScannedModels.slice(0, INITIAL_VISIBLE_SCANNED_MODELS);
+  const selectedScannedCount = activeEditor
+    ? activeEditor.scannedModels.filter((modelId) => activeSelectedModelSet.has(modelId)).length
+    : 0;
 
   return (
     <SettingsScreen title={t("On-Device & Phone Control")}>
@@ -453,7 +477,7 @@ export function PhoneLocalControlRouteScreen() {
           startingChat={startingChat}
           onQuickConnectModel={handleQuickConnectModel}
           onStartLocalChat={() => void handleStartLocalChat()}
-          onRecheckDiagnostics={handleRunDiagnostics}
+          onRecheckDiagnostics={() => void handleRunDiagnostics()}
         />
 
         {saveBanner ? (
@@ -736,21 +760,245 @@ export function PhoneLocalControlRouteScreen() {
                   ) : null}
                 </View>
 
-                <View className="gap-1">
-                  <Text className="text-xs font-t3-medium text-foreground-muted">
-                    {t("Model IDs (comma or newline separated)")}
-                  </Text>
-                  <AppTextInput
-                    value={activeEditor.modelsText}
-                    onChangeText={(modelsText) =>
-                      updateEditor((current) => ({ ...current, modelsText }))
-                    }
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    multiline
-                    placeholder={t("Leave blank to auto-scan models when saving")}
-                    className="min-h-16 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
-                  />
+                <View
+                  className="gap-3 rounded-2xl border border-border-subtle bg-subtle/35 p-3"
+                  style={{ borderWidth: StyleSheet.hairlineWidth }}
+                >
+                  <View className="flex-row items-center justify-between gap-2">
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Text className="text-xs font-t3-semibold text-foreground">
+                        {t("Selected models ({count})", { count: activeSelectedModels.length })}
+                      </Text>
+                    </View>
+                    <Button
+                      label={scanningModels ? t("Fetching…") : t("Fetch Models")}
+                      icon="arrow.clockwise"
+                      tone="secondary"
+                      size="compact"
+                      loading={scanningModels}
+                      disabled={!canSubmitProvider || savingProvider}
+                      onPress={() => void handleScanModels()}
+                    />
+                  </View>
+
+                  {activeSelectedModels.length === 0 ? (
+                    <Text className="text-2xs leading-relaxed text-foreground-muted">
+                      {t("No models selected yet. Tap Fetch Models above or add a model ID below.")}
+                    </Text>
+                  ) : (
+                    <View className="flex-row flex-wrap gap-1.5">
+                      {activeSelectedModels.map((modelId) => (
+                        <View
+                          key={modelId}
+                          className="max-w-full flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-grouped-card px-2.5 py-1"
+                          style={{ borderWidth: StyleSheet.hairlineWidth }}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            className="max-w-[210px] font-mono text-2xs text-foreground"
+                          >
+                            {modelId}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={t("Remove {model}", { model: modelId })}
+                            hitSlop={6}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              updateEditor((current) =>
+                                removeProviderEditorModel(current, modelId),
+                              );
+                            }}
+                            className="rounded-full p-0.5 active:opacity-65"
+                          >
+                            <SymbolView
+                              name="xmark"
+                              size={11}
+                              tintColorClassName="accent-icon-muted"
+                              type="monochrome"
+                            />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {activeEditor.scannedModels.length > 0 ? (
+                    <View className="gap-2.5 border-t border-border-subtle pt-3">
+                      <View
+                        className="flex-row items-center gap-2 rounded-xl border border-border-subtle bg-grouped-card px-3"
+                        style={{ borderWidth: StyleSheet.hairlineWidth }}
+                      >
+                        <SymbolView
+                          name="magnifyingglass"
+                          size={13}
+                          tintColorClassName="accent-icon-muted"
+                          type="monochrome"
+                        />
+                        <AppTextInput
+                          value={activeEditor.modelSearch}
+                          onChangeText={(modelSearch) => {
+                            setShowAllScannedModels(false);
+                            updateEditor((current) => ({ ...current, modelSearch }));
+                          }}
+                          placeholder={t("Search models…")}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          className="min-w-0 flex-1 py-2 text-xs text-foreground"
+                        />
+                        {activeEditor.modelSearch.length > 0 ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={t("Clear search")}
+                            hitSlop={6}
+                            onPress={() =>
+                              updateEditor((current) => ({ ...current, modelSearch: "" }))
+                            }
+                          >
+                            <SymbolView
+                              name="xmark"
+                              size={12}
+                              tintColorClassName="accent-icon-muted"
+                              type="monochrome"
+                            />
+                          </Pressable>
+                        ) : null}
+                      </View>
+
+                      <View className="flex-row flex-wrap items-center justify-between gap-2">
+                        <Text className="text-2xs text-foreground-muted">
+                          {t("{selected} selected / {total} available", {
+                            selected: selectedScannedCount,
+                            total: activeEditor.scannedModels.length,
+                          })}
+                        </Text>
+                        <View className="flex-row items-center gap-1.5">
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              updateEditor((current) =>
+                                selectScannedModelsInEditor(
+                                  current,
+                                  activeEditor.modelSearch.trim()
+                                    ? filteredScannedModels
+                                    : current.scannedModels,
+                                ),
+                              );
+                            }}
+                            className="rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
+                          >
+                            <Text className="text-2xs font-t3-medium text-foreground">
+                              {t("Select All")}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              updateEditor((current) =>
+                                clearSelectedModelsInEditor(
+                                  current,
+                                  activeEditor.modelSearch.trim()
+                                    ? filteredScannedModels
+                                    : current.scannedModels,
+                                ),
+                              );
+                            }}
+                            className="rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
+                          >
+                            <Text className="text-2xs font-t3-medium text-foreground-muted">
+                              {t("Clear")}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+
+                      {displayedScannedModels.length === 0 ? (
+                        <Text className="py-1.5 text-center text-xs text-foreground-muted">
+                          {t("No models match your search.")}
+                        </Text>
+                      ) : (
+                        <View className="gap-1">
+                          {displayedScannedModels.map((modelId) => {
+                            const checked = activeSelectedModelSet.has(modelId);
+                            return (
+                              <Pressable
+                                key={modelId}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked }}
+                                accessibilityLabel={modelId}
+                                onPress={() => {
+                                  void Haptics.selectionAsync();
+                                  updateEditor((current) =>
+                                    toggleProviderEditorModel(current, modelId),
+                                  );
+                                }}
+                                className={cn(
+                                  "flex-row items-center gap-2.5 rounded-xl px-2.5 py-2 active:opacity-75",
+                                  checked ? "bg-grouped-card" : "bg-transparent",
+                                )}
+                              >
+                                <SymbolView
+                                  name={checked ? "checkmark.circle.fill" : "circle"}
+                                  size={17}
+                                  tintColorClassName={
+                                    checked ? "accent-primary" : "accent-icon-muted"
+                                  }
+                                  type="monochrome"
+                                />
+                                <Text
+                                  numberOfLines={1}
+                                  className="min-w-0 flex-1 font-mono text-xs text-foreground"
+                                >
+                                  {modelId}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+
+                          {!showAllScannedModels &&
+                          filteredScannedModels.length > INITIAL_VISIBLE_SCANNED_MODELS ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => setShowAllScannedModels(true)}
+                              className="items-center rounded-xl bg-subtle py-2 active:opacity-75"
+                            >
+                              <Text className="text-2xs font-t3-medium text-primary-text">
+                                {t("Show {count} more models", {
+                                  count:
+                                    filteredScannedModels.length - INITIAL_VISIBLE_SCANNED_MODELS,
+                                })}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      )}
+                    </View>
+                  ) : null}
+
+                  <View className="flex-row items-center gap-2 border-t border-border-subtle pt-2.5">
+                    <AppTextInput
+                      value={activeEditor.manualModelDraft}
+                      onChangeText={(manualModelDraft) =>
+                        updateEditor((current) => ({ ...current, manualModelDraft }))
+                      }
+                      onSubmitEditing={handleAddManualModel}
+                      returnKeyType="done"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder={t("Add custom model ID (e.g. deepseek-reasoner)")}
+                      className="min-h-10 min-w-0 flex-1 rounded-xl border border-border-subtle bg-grouped-card px-3 py-2 font-mono text-xs text-foreground"
+                    />
+                    <Button
+                      label={t("Add")}
+                      icon="plus"
+                      tone="secondary"
+                      size="compact"
+                      disabled={activeEditor.manualModelDraft.trim().length === 0 || savingProvider}
+                      onPress={handleAddManualModel}
+                    />
+                  </View>
                 </View>
 
                 {editorNotice ? (
@@ -776,15 +1024,6 @@ export function PhoneLocalControlRouteScreen() {
                   />
 
                   <View className="flex-row flex-wrap items-center gap-2">
-                    <Button
-                      label={t("Scan Models")}
-                      icon="magnifyingglass"
-                      tone="secondary"
-                      size="compact"
-                      loading={scanningModels}
-                      disabled={!canSubmitProvider || savingProvider}
-                      onPress={() => void handleScanModels()}
-                    />
                     <Button
                       label={t("Test Only")}
                       icon="bolt.circle"

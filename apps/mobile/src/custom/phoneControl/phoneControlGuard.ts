@@ -6,6 +6,7 @@ import type {
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { phoneControlText } from "./phoneControlCopy";
 import { getPhoneControlSettings, subscribePhoneControlSettings } from "./phoneControlSettings";
 
 export type PhoneControlRiskLevel = "read" | "interactive" | "sensitive";
@@ -114,6 +115,8 @@ function extractUiTreeNodes(raw: unknown): {
   } else if (isRecord(raw)) {
     if (typeof raw.packageName === "string" && raw.packageName.trim().length > 0) {
       foregroundPackage = raw.packageName.trim();
+    } else if (typeof raw.activePackage === "string" && raw.activePackage.trim().length > 0) {
+      foregroundPackage = raw.activePackage.trim();
     } else if (
       typeof raw.foregroundPackage === "string" &&
       raw.foregroundPackage.trim().length > 0
@@ -291,21 +294,31 @@ export function inspectUiTreeForAction(
     }
 
     case "type": {
+      const explicitNodeId = payload.nodeId?.trim();
       let targetNodes: PhoneControlUiNode[] = [];
-      if (payload.nodeId) {
-        const byId = nodes.find((node) => node.id === payload.nodeId);
-        if (byId) targetNodes = [byId];
-      }
-      if (targetNodes.length === 0) {
+      if (explicitNodeId) {
+        const byId = nodes.find((node) => node.id === explicitNodeId);
+        if (!byId) {
+          return {
+            verified: false,
+            foregroundPackage,
+            matchedTexts: [],
+            verificationFailureReason: phoneControlText(
+              "The target input field is no longer on screen. Read the screen again.",
+            ),
+          };
+        }
+        targetNodes = [byId];
+      } else {
         const focused = nodes.filter((node) => node.focused);
         if (focused.length > 0) {
           targetNodes = focused;
         }
-      }
-      if (targetNodes.length === 0) {
-        const editable = nodes.filter((node) => node.editable);
-        if (editable.length === 1) {
-          targetNodes = editable;
+        if (targetNodes.length === 0) {
+          const editable = nodes.filter((node) => node.editable);
+          if (editable.length === 1) {
+            targetNodes = editable;
+          }
         }
       }
       if (targetNodes.length === 0) {

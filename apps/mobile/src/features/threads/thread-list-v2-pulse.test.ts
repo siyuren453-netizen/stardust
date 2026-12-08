@@ -85,12 +85,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
   });
 
-  it("hides duplicate compact inline model control in existing threads and keeps roomy 30px quick pills", () => {
+  it("hides duplicate compact inline model control in existing threads and keeps sleek 28px quick pills", () => {
     expect(threadDetailSource).toContain("hideCompactModelControl={!props.draftMode}");
     expect(threadDetailSource).toContain("<ContextUsagePill");
     expect(threadDetailSource).toContain('gt("Conversation tools")');
     expect(threadDetailSource).not.toContain("<PixelPetStage");
-    expect(threadDetailSource).toContain("h-[30px]");
+    expect(threadDetailSource).toContain("h-7");
     expect(threadComposerSource).toContain(
       "props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl",
     );

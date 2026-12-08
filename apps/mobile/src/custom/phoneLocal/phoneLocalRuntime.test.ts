@@ -3,13 +3,19 @@ import {
   CommandId,
   IssueListResult,
   MessageId,
+  OrchestrationV2ThreadProjection,
   PHONE_LOCAL_WS_ORIGIN,
   PeerLinkSummary,
   PullRequestListResult,
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerSettings,
   WS_METHODS,
   WorkflowCounts,
+  resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import type { SQLiteDatabase } from "expo-sqlite";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("expo", () => ({
@@ -20,27 +26,57 @@ vi.mock("../nativePlatform", () => ({
   getNativePlatformOS: () => "android",
 }));
 
+import { buildModelOptions, resolveSelectableModelSelection } from "../../lib/modelOptions";
+import {
+  __resetPhoneControlGuardForTests,
+  getPendingPhoneControlApprovals,
+  resolvePhoneControlApproval,
+} from "../phoneControl/phoneControlGuard";
+import {
+  __resetPhoneControlSettingsForTests,
+  updatePhoneControlSettings,
+} from "../phoneControl/phoneControlSettings";
 import {
   __resetPhoneLocalAttachmentsForTests,
   storeLocalAttachment,
 } from "./phoneLocalAttachments";
 import {
   __resetPhoneLocalDbForTests,
+  __setDatabaseOverrideForTests,
   __setSecureStoreOverrideForTests,
+  deleteLocalProvider,
+  deleteLocalThread,
+  getLocalProvidersSnapshot,
   listLocalMessages,
   listLocalThreads,
   upsertLocalProvider,
 } from "./phoneLocalDb";
-import { PHONE_LOCAL_PROJECT_ID, toLocalProviderInstanceId } from "./phoneLocalProjection";
+import {
+  PHONE_LOCAL_PROJECT_ID,
+  buildPhoneLocalServerConfig,
+  buildThreadProjection,
+  hydrateThreadFromDb,
+  toLocalProviderInstanceId,
+} from "./phoneLocalProjection";
 import { PhoneLocalWebSocket } from "./phoneLocalRpcSession";
 import {
   dispatchPhoneLocalCommand,
+  forceStopPhoneLocalThread,
   getPhoneLocalShellSnapshot,
   getPhoneLocalThreadProjection,
   launchPhoneLocalThread,
+  subscribePhoneLocalServerConfig,
 } from "./phoneLocalRuntime";
 import { __resetPhoneLocalStateForTests } from "./phoneLocalState";
+import { __resetPhoneLocalWorkspaceForTests, executePhoneLocalTool } from "./phoneLocalTools";
 import { __setPhoneLocalFetchOverrideForTests } from "./phoneLocalTurnRunner";
+
+const encodeConfig = Schema.encodeSync(ServerConfig);
+const decodeConfig = Schema.decodeUnknownSync(ServerConfig);
+const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+const encodeStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const decodeStreamEvent = Schema.decodeUnknownSync(ServerConfigStreamEvent);
+const encodeThreadProjection = Schema.encodeSync(OrchestrationV2ThreadProjection);
 
 function sseResponse(chunks: ReadonlyArray<string>, status = 200): Response {
   const encoder = new TextEncoder();
@@ -59,9 +95,13 @@ function sseResponse(chunks: ReadonlyArray<string>, status = 200): Response {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   __setPhoneLocalFetchOverrideForTests(undefined);
   __resetPhoneLocalStateForTests();
   __resetPhoneLocalAttachmentsForTests();
+  __resetPhoneLocalWorkspaceForTests();
+  __resetPhoneControlGuardForTests();
+  __resetPhoneControlSettingsForTests();
   __resetPhoneLocalDbForTests();
 });
 
@@ -473,5 +513,679 @@ describe("phoneLocalRuntime regression checks", () => {
     });
 
     ws.close();
+  });
+
+  it("exposes saved DeepSeek models through ServerConfig settings.providerInstances and removes them when disabled or deleted (P0-1)", async () => {
+    const streamEvents: ServerConfigStreamEvent[] = [];
+    const unsubscribe = subscribePhoneLocalServerConfig((event) => {
+      streamEvents.push(decodeStreamEvent(encodeStreamEvent(event)));
+    });
+
+    const deepseek = await upsertLocalProvider({
+      id: "deepseek",
+      name: "DeepSeek",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.com/v1",
+      models: ["deepseek-chat", "deepseek-reasoner"],
+      enabled: true,
+      apiKey: "sk-deepseek",
+    });
+    const instanceId = toLocalProviderInstanceId(deepseek.id);
+
+    const roundTripped = decodeConfig(encodeConfig(buildPhoneLocalServerConfig()));
+    expect(roundTripped.environment.platform.machine).toBe("phone");
+    expect(resolveEnvironmentMachineKind(roundTripped)).toBe("phone");
+    expect(roundTripped.settings.providerInstances[instanceId]).toMatchObject({
+      driver: "customApi",
+      displayName: "DeepSeek",
+      enabled: true,
+    });
+    expect(roundTripped.settings.defaultModelSelection).toEqual({
+      instanceId,
+      model: "deepseek-chat",
+    });
+
+    const options = buildModelOptions(roundTripped, null, undefined, PHONE_LOCAL_PROJECT_ID);
+    expect(options.map((opt) => opt.selection.model)).toEqual([
+      "deepseek-chat",
+      "deepseek-reasoner",
+    ]);
+    expect(
+      resolveSelectableModelSelection(
+        roundTripped,
+        { instanceId, model: "deepseek-reasoner" },
+        PHONE_LOCAL_PROJECT_ID,
+      ),
+    ).toEqual({ instanceId, model: "deepseek-reasoner" });
+    expect(streamEvents.at(-1)?.type).toBe("snapshot");
+
+    // Verify serverGetSettings returns populated providerInstances and serverUpdateSettings rejects.
+    const ws = new PhoneLocalWebSocket(PHONE_LOCAL_WS_ORIGIN);
+    const frames: Array<Record<string, unknown>> = [];
+    await new Promise<void>((resolve) => {
+      ws.addEventListener("open", () => resolve());
+    });
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        frames.push(JSON.parse(event.data) as Record<string, unknown>);
+      }
+    });
+    ws.send(
+      JSON.stringify({ _tag: "Request", id: "s1", tag: WS_METHODS.serverGetSettings, payload: {} }),
+    );
+    ws.send(
+      JSON.stringify({
+        _tag: "Request",
+        id: "s2",
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: { patch: {} },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(frames).toHaveLength(2);
+    });
+    const getFrame = frames.find((f) => f.requestId === "s1") as {
+      exit: { _tag: string; value: unknown };
+    };
+    expect(getFrame.exit._tag).toBe("Success");
+    const decodedSettings = decodeSettings(getFrame.exit.value);
+    expect(decodedSettings.providerInstances[instanceId]?.enabled).toBe(true);
+    const updateFrame = frames.find((f) => f.requestId === "s2") as {
+      exit: { _tag: string };
+    };
+    expect(updateFrame.exit._tag).toBe("Failure");
+    ws.close();
+
+    // Disabling DeepSeek immediately removes it from selectable models.
+    await upsertLocalProvider({
+      id: deepseek.id,
+      name: deepseek.name,
+      protocol: deepseek.protocol,
+      baseUrl: deepseek.baseUrl,
+      models: deepseek.models,
+      enabled: false,
+    });
+    const disabledConfig = decodeConfig(encodeConfig(buildPhoneLocalServerConfig()));
+    expect(buildModelOptions(disabledConfig, null, undefined, PHONE_LOCAL_PROJECT_ID)).toEqual([]);
+    expect(
+      resolveSelectableModelSelection(
+        disabledConfig,
+        { instanceId, model: "deepseek-chat" },
+        PHONE_LOCAL_PROJECT_ID,
+      ),
+    ).toBeNull();
+
+    // Deleting DeepSeek clears providerInstances too.
+    await deleteLocalProvider(deepseek.id);
+    const deletedConfig = decodeConfig(encodeConfig(buildPhoneLocalServerConfig()));
+    expect(deletedConfig.settings.providerInstances[instanceId]).toBeUndefined();
+    expect(deletedConfig.settings.defaultModelSelection).toBeNull();
+    unsubscribe();
+  });
+
+  it("enforces runtimeMode approval-required and plan mode on local write and phone control tools (P0-2)", async () => {
+    // Even if phone control guardMode is trusted, approval-required must still ask user confirmation.
+    updatePhoneControlSettings({ guardMode: "trusted" });
+
+    const deniedWritePromise = executePhoneLocalTool(
+      "local_write_file",
+      { path: "notes/secret.txt", content: "blocked" },
+      { runtimeMode: "approval-required" },
+    );
+    await vi.waitFor(() => {
+      expect(getPendingPhoneControlApprovals()).toHaveLength(1);
+    });
+    resolvePhoneControlApproval(getPendingPhoneControlApprovals()[0]!.id, "denied");
+    const deniedWrite = await deniedWritePromise;
+    expect(deniedWrite.ok).toBe(false);
+    expect((await executePhoneLocalTool("local_read_file", { path: "notes/secret.txt" })).ok).toBe(
+      false,
+    );
+
+    const approvedWritePromise = executePhoneLocalTool(
+      "local_write_file",
+      { path: "notes/approved.txt", content: "allowed" },
+      { runtimeMode: "approval-required" },
+    );
+    await vi.waitFor(() => {
+      expect(getPendingPhoneControlApprovals()).toHaveLength(1);
+    });
+    resolvePhoneControlApproval(getPendingPhoneControlApprovals()[0]!.id, "approved");
+    const approvedWrite = await approvedWritePromise;
+    expect(approvedWrite.ok).toBe(true);
+
+    const deniedTapPromise = executePhoneLocalTool(
+      "phone_tap",
+      { x: 100, y: 200, label: "Next" },
+      { runtimeMode: "approval-required" },
+    );
+    await vi.waitFor(() => {
+      expect(getPendingPhoneControlApprovals()).toHaveLength(1);
+    });
+    resolvePhoneControlApproval(getPendingPhoneControlApprovals()[0]!.id, "denied");
+    const deniedTap = await deniedTapPromise;
+    expect(deniedTap.ok).toBe(false);
+    expect(deniedTap.result).toMatchObject({ errorCode: "USER_DENIED", approvalStatus: "denied" });
+
+    // Plan mode blocks mutating tools outright without even queuing an approval modal.
+    const planWrite = await executePhoneLocalTool(
+      "local_write_file",
+      { path: "notes/plan.txt", content: "nope" },
+      { runtimeMode: "full-access", interactionMode: "plan" },
+    );
+    expect(planWrite.ok).toBe(false);
+    expect(planWrite.result).toMatchObject({ errorCode: "PLAN_MODE_READ_ONLY" });
+    expect(getPendingPhoneControlApprovals()).toHaveLength(0);
+  });
+
+  it("finalizes streaming items on mid-stream error and empty responses without dangling running states (P1-1)", async () => {
+    const provider = await upsertLocalProvider({
+      name: "StreamErr",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.streamerr.test/v1",
+      models: ["deepseek-reasoner"],
+      enabled: true,
+      apiKey: "sk-err",
+    });
+
+    // 1. Mid-stream network error after streaming reasoning + text.
+    let virtualNow = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => virtualNow);
+    __setPhoneLocalFetchOverrideForTests(async () => {
+      const encoder = new TextEncoder();
+      let step = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          step += 1;
+          virtualNow += 100;
+          if (step === 1) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"先分析"}}]}\n\n'),
+            );
+            return;
+          }
+          if (step === 2) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"部分正文"}}]}\n\n'),
+            );
+            return;
+          }
+          controller.error(new Error("Connection reset by peer"));
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_err_stream"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Stream error test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "deepseek-reasoner",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_err_1"),
+        text: "测试断流",
+        attachments: [],
+      },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("failed");
+    });
+
+    const failedProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(failedProj.messages.every((msg) => msg.streaming === false)).toBe(true);
+    expect(
+      failedProj.turnItems.every(
+        (item) => item.status !== "running" && !("streaming" in item && item.streaming === true),
+      ),
+    ).toBe(true);
+    expect(failedProj.turnItems.some((item) => item.type === "error")).toBe(true);
+
+    // 2. Empty response (no text, no tools) fails cleanly instead of silently completing blank.
+    __setPhoneLocalFetchOverrideForTests(async () => sseResponse(["data: [DONE]\n\n"]));
+
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_empty_1"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_empty_1"),
+      text: "测试空回复",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs).toHaveLength(2);
+      expect(proj?.runs[1]?.status).toBe("failed");
+    });
+    const emptyProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(emptyProj.turnItems.every((item) => item.status !== "running")).toBe(true);
+  });
+
+  it("isolates superseded runs, prevents queued auto-run after user stop, stops active run on archive, and rejects unsupported commands (P1-2)", async () => {
+    const provider = await upsertLocalProvider({
+      name: "ControlProvider",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.control.test/v1",
+      models: ["gpt-4.1"],
+      enabled: true,
+      apiKey: "sk-control",
+    });
+
+    const fetchCalls: string[] = [];
+    let rejectFirstLater!: () => void;
+    let firstAborted = false;
+    __setPhoneLocalFetchOverrideForTests((_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        messages: ReadonlyArray<{ role: string; content: string }>;
+      };
+      const lastUser = [...body.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+      fetchCalls.push(lastUser);
+      if (lastUser === "任务一" || lastUser === "归档前任务") {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirstLater = () => reject(new Error("late failure from old run"));
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              firstAborted = true;
+              queueMicrotask(() => reject(new Error("late abort rejection")));
+            },
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(
+        sseResponse([
+          `data: {"choices":[{"delta":{"content":"完成:${lastUser}"}}]}\n\n`,
+          "data: [DONE]\n",
+        ]),
+      );
+    });
+
+    // 1. User stop must NOT auto-run queued message.
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_stop_1"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Stop queue test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "gpt-4.1",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_stop_1"),
+        text: "任务一",
+        attachments: [],
+      },
+    });
+    await vi.waitFor(() => {
+      expect(fetchCalls).toEqual(["任务一"]);
+    });
+
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_stop_q"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_stop_2"),
+      text: "排队任务二",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+    });
+
+    await dispatchPhoneLocalCommand({
+      type: "thread.stop",
+      commandId: CommandId.make("cmd_stop_now"),
+      threadId: launched.threadId,
+    });
+    await vi.waitFor(() => {
+      expect(firstAborted).toBe(true);
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+
+    expect(fetchCalls).toEqual(["任务一"]);
+    const afterStopProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(afterStopProj.runs[0]?.status).toBe("interrupted");
+    expect(afterStopProj.runs).toHaveLength(1);
+
+    // 2. Starting a new run immediately supersedes an old run without old rejection polluting new run.
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_run_a"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_run_a"),
+      text: "任务一",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    await vi.waitFor(() => {
+      expect(fetchCalls).toHaveLength(2);
+    });
+
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_run_b"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_run_b"),
+      text: "新任务二",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    rejectFirstLater();
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+    const afterSupersede = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(afterSupersede.runs.at(-2)?.status).toBe("interrupted");
+    expect(afterSupersede.runs.at(-1)?.status).toBe("completed");
+    expect(afterSupersede.messages.at(-1)?.text).toBe("完成:新任务二");
+
+    // 3. Archiving an active thread interrupts the running turn first.
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_arch_run"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_arch_run"),
+      text: "归档前任务",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    await vi.waitFor(() => {
+      expect(fetchCalls.at(-1)).toBe("归档前任务");
+    });
+
+    await dispatchPhoneLocalCommand({
+      type: "thread.archive",
+      commandId: CommandId.make("cmd_arch_now"),
+      threadId: launched.threadId,
+    });
+    const archivedProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(archivedProj.thread.archivedAt).not.toBeNull();
+    expect(archivedProj.runs.at(-1)?.status).toBe("interrupted");
+    const forceStopRes = await forceStopPhoneLocalThread(launched.threadId);
+    expect(forceStopRes.outcome).toBe("released");
+
+    // 4. Unsupported commands reject instead of succeeding silently.
+    await expect(
+      dispatchPhoneLocalCommand({
+        type: "thread.unsnooze",
+        commandId: CommandId.make("cmd_unsup"),
+        threadId: launched.threadId,
+        reason: "user",
+      }),
+    ).rejects.toThrow(/Unsupported command/iu);
+  });
+
+  it("does not publish failed SQLite provider writes, deletes threads transactionally, and hydrates deterministic synthetic runs (P1-2)", async () => {
+    const executedSql: string[] = [];
+    let inTransaction = false;
+    const mockDb = {
+      runAsync: async (sql: string) => {
+        if (sql.includes("INSERT INTO local_providers")) {
+          throw new Error("SQLITE_FULL: disk full");
+        }
+        executedSql.push(`${inTransaction ? "TX:" : ""}${sql}`);
+        return { changes: 1, lastInsertRowId: 1 };
+      },
+      withTransactionAsync: async (task: () => Promise<void>) => {
+        inTransaction = true;
+        try {
+          await task();
+        } finally {
+          inTransaction = false;
+        }
+      },
+    } as unknown as SQLiteDatabase;
+
+    __setDatabaseOverrideForTests(mockDb);
+
+    await expect(
+      upsertLocalProvider({
+        name: "Unsaved",
+        protocol: "openai-compatible",
+        baseUrl: "https://api.unsaved.test/v1",
+        models: ["gpt-4.1"],
+        enabled: true,
+        apiKey: "sk-unsaved",
+      }),
+    ).rejects.toThrow(/disk full/iu);
+    expect(getLocalProvidersSnapshot()).toEqual([]);
+
+    await deleteLocalThread("thread_tx_1");
+    expect(executedSql).toEqual([
+      "TX:DELETE FROM local_messages WHERE thread_id = ?",
+      "TX:DELETE FROM local_threads WHERE id = ?",
+    ]);
+
+    __setDatabaseOverrideForTests(null);
+
+    // Hydrate thread from DB records and confirm deterministic synthetic runIds and schema validity.
+    const hydrated = hydrateThreadFromDb(
+      {
+        id: "thread_hist_1",
+        title: "恢复会话",
+        modelSelection: null,
+        createdAt: "2026-12-08T10:00:00.000Z",
+        updatedAt: "2026-12-08T10:05:00.000Z",
+        archivedAt: null,
+        pinned: false,
+      },
+      [
+        {
+          id: "u_1",
+          threadId: "thread_hist_1",
+          role: "user",
+          text: "查文件",
+          reasoning: "",
+          toolCalls: [],
+          createdAt: "2026-12-08T10:00:00.000Z",
+          sequence: 1,
+        },
+        {
+          id: "a_1",
+          threadId: "thread_hist_1",
+          role: "assistant",
+          text: "已查完",
+          reasoning: "先读本地沙盒",
+          toolCalls: [
+            {
+              id: "tc_1",
+              name: "local_list_files",
+              input: { path: "" },
+              output: { entries: [] },
+              status: "completed",
+              startedAt: "2026-12-08T10:00:01.000Z",
+              completedAt: "2026-12-08T10:00:02.000Z",
+            },
+          ],
+          createdAt: "2026-12-08T10:00:03.000Z",
+          sequence: 2,
+        },
+      ],
+      10,
+    );
+
+    expect(hydrated.runs).toHaveLength(1);
+    expect(hydrated.runs[0]?.id).toBe("local_run_thread_hist_1_1");
+    expect(hydrated.runs[0]?.status).toBe("completed");
+    expect(hydrated.latestRunId).toBe("local_run_thread_hist_1_1");
+    expect(hydrated.messages.every((msg) => msg.runId === "local_run_thread_hist_1_1")).toBe(true);
+    expect(hydrated.turnItems.every((item) => item.runId === "local_run_thread_hist_1_1")).toBe(
+      true,
+    );
+
+    const encodedProjection = encodeThreadProjection(buildThreadProjection(hydrated));
+    expect(encodedProjection.runs).toHaveLength(1);
+  });
+
+  it("persists runtime/interaction modes across restart, keeps DeepSeek reasoning_content across turns, and flushes throttled post-tool text", async () => {
+    const provider = await upsertLocalProvider({
+      name: "DeepSeek",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.test/v1",
+      models: ["deepseek-v4-pro"],
+      enabled: true,
+      apiKey: "sk-deepseek-test",
+    });
+
+    const recordedBodies: Array<{ readonly messages?: ReadonlyArray<Record<string, unknown>> }> =
+      [];
+    let callCount = 0;
+    let virtualNow = 2_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => virtualNow);
+
+    __setPhoneLocalFetchOverrideForTests(async (_input, init) => {
+      callCount += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages?: ReadonlyArray<Record<string, unknown>>;
+      };
+      recordedBodies.push(body);
+
+      if (callCount === 1) {
+        // Turn 1: reasoning + plain answer (no tool call).
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"第一轮先思考问题"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"第一轮回复完成"}}]}\n\n',
+          'data: {"choices":[{"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+
+      if (callCount === 2) {
+        // Turn 2 step 1: emits initial text + calls a local read-only tool.
+        virtualNow += 100;
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"先看下目录"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"先查一下目录。"}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_list_1","type":"function","function":{"name":"local_list_files","arguments":"{\\"path\\":\\"\\"}"}}]}}]}\n\n',
+          'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+
+      // Turn 2 step 2: immediately returns short final text inside the 60ms throttle window.
+      virtualNow += 10;
+      return sseResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"目录已读完"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"目录检查完毕！"}}]}\n\n',
+        'data: {"choices":[{"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    });
+
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_ds_launch"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "模式与思考测试",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "deepseek-v4-pro",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_ds_1"),
+        text: "你好",
+        attachments: [],
+      },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    // Switch runtimeMode & interactionMode and confirm DB persistence + hydration restore.
+    await dispatchPhoneLocalCommand({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("cmd_rt_mode"),
+      threadId: launched.threadId,
+      runtimeMode: "approval-required",
+    });
+    await dispatchPhoneLocalCommand({
+      type: "thread.interaction-mode.set",
+      commandId: CommandId.make("cmd_int_mode"),
+      threadId: launched.threadId,
+      interactionMode: "plan",
+    });
+
+    const savedThreads = await listLocalThreads();
+    const savedThread = savedThreads.find((t) => t.id === launched.threadId);
+    expect(savedThread?.runtimeMode).toBe("approval-required");
+    expect(savedThread?.interactionMode).toBe("plan");
+    const restored = hydrateThreadFromDb(
+      savedThread!,
+      await listLocalMessages(launched.threadId),
+      1,
+    );
+    expect(restored.thread.runtimeMode).toBe("approval-required");
+    expect(restored.thread.interactionMode).toBe("plan");
+
+    // Switch back to default interactionMode so local_list_files executes, then run Turn 2.
+    await dispatchPhoneLocalCommand({
+      type: "thread.interaction-mode.set",
+      commandId: CommandId.make("cmd_int_default"),
+      threadId: launched.threadId,
+      interactionMode: "default",
+    });
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_ds_2"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_ds_2"),
+      text: "查文件",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs).toHaveLength(2);
+      expect(proj?.runs[1]?.status).toBe("completed");
+    });
+
+    // P1-1: Turn 2 request must preserve Turn 1's reasoning_content even though Turn 1 had no tool calls.
+    const turn2History = recordedBodies[1]?.messages ?? [];
+    const turn1AssistantMsg = turn2History.find(
+      (msg) => msg.role === "assistant" && msg.content === "第一轮回复完成",
+    );
+    expect(turn1AssistantMsg?.reasoning_content).toBe("第一轮先思考问题");
+
+    // P1-3: Turn 2 final UI projection must include the post-tool tail text, not just pre-tool text.
+    const finalProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    const finalAssistant = finalProj.messages.at(-1);
+    expect(finalAssistant?.text).toContain("先查一下目录。");
+    expect(finalAssistant?.text).toContain("目录检查完毕！");
   });
 });

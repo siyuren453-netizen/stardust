@@ -28,7 +28,7 @@ import {
   persistThreadMetadata,
   threadStates,
 } from "./phoneLocalState";
-import { startLocalAgentRun } from "./phoneLocalTurnRunner";
+import { interruptActiveLocalRun, startLocalAgentRun } from "./phoneLocalTurnRunner";
 
 export {
   PHONE_LOCAL_ENVIRONMENT_ID,
@@ -37,6 +37,7 @@ export {
   buildPhoneLocalAuthSession,
   buildPhoneLocalEnvironmentDescriptor,
   buildPhoneLocalServerConfig,
+  buildPhoneLocalServerSettings,
   toLocalProviderInstanceId,
 } from "./phoneLocalProjection";
 export {
@@ -112,6 +113,7 @@ export async function launchPhoneLocalThread(
       activeRunId: null,
       latestRunId: null,
       abortController: null,
+      userStopped: false,
       lastError: null,
       sequence: nextSequence(),
     };
@@ -154,11 +156,8 @@ export async function forceStopPhoneLocalThread(threadId: ThreadId): Promise<{
   if (!state) {
     return { outcome: "released", sharedWithThreadIds: [] };
   }
-  if (state.abortController) {
-    state.abortController.abort();
-    return { outcome: "killed", sharedWithThreadIds: [] };
-  }
-  return { outcome: "released", sharedWithThreadIds: [] };
+  const stopped = interruptActiveLocalRun(state, { userRequested: true });
+  return { outcome: stopped ? "killed" : "released", sharedWithThreadIds: [] };
 }
 
 export async function dispatchPhoneLocalCommand(
@@ -209,6 +208,7 @@ export async function dispatchPhoneLocalCommand(
         activeRunId: null,
         latestRunId: null,
         abortController: null,
+        userStopped: false,
         lastError: null,
         sequence: nextSequence(),
       };
@@ -266,8 +266,8 @@ export async function dispatchPhoneLocalCommand(
     case "thread.stop":
     case "run.interrupt": {
       const state = threadStates.get(command.threadId);
-      if (state?.abortController) {
-        state.abortController.abort();
+      if (state) {
+        interruptActiveLocalRun(state, { userRequested: true, at: now });
       }
       return { sequence: state?.sequence ?? fallbackSequence };
     }
@@ -275,6 +275,10 @@ export async function dispatchPhoneLocalCommand(
     case "thread.archive": {
       const state = threadStates.get(command.threadId);
       if (!state) return { sequence: fallbackSequence };
+      state.queuedDispatches.length = 0;
+      if (state.activeRunId !== null || state.abortController !== null) {
+        interruptActiveLocalRun(state, { userRequested: true, at: now });
+      }
       state.thread = { ...state.thread, archivedAt: now, updatedAt: now };
       emitThreadEvent(state, {
         id: EventId.make(nextId("evt")),
@@ -324,10 +328,13 @@ export async function dispatchPhoneLocalCommand(
       const state = threadStates.get(command.threadId);
       if (!state) return { sequence: fallbackSequence };
       state.queuedDispatches.length = 0;
+      state.userStopped = true;
+      state.activeRunId = null;
       const wasArchived = state.thread.archivedAt !== null;
       state.thread = { ...state.thread, deletedAt: now, updatedAt: now };
       threadStates.delete(command.threadId);
       state.abortController?.abort();
+      state.abortController = null;
       emitThreadEvent(state, {
         id: EventId.make(nextId("evt")),
         threadId: state.thread.id,
@@ -431,6 +438,7 @@ export async function dispatchPhoneLocalCommand(
         payload: state.thread,
       });
       const seq = emitThreadShellUpdated(state);
+      persistThreadMetadata(state);
       return { sequence: seq };
     }
 
@@ -450,6 +458,7 @@ export async function dispatchPhoneLocalCommand(
         payload: state.thread,
       });
       const seq = emitThreadShellUpdated(state);
+      persistThreadMetadata(state);
       return { sequence: seq };
     }
 
@@ -525,7 +534,7 @@ export async function dispatchPhoneLocalCommand(
     }
 
     default:
-      return { sequence: fallbackSequence };
+      throw new Error(`Unsupported command on phone-local runtime: ${command.type}`);
   }
 }
 

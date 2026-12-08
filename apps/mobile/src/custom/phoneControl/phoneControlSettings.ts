@@ -8,6 +8,11 @@ const DEVICE_ID_KV_KEY = "phoneControl.deviceId.v1";
 export const DEFAULT_IOS_WDA_URL = "http://127.0.0.1:8100";
 export const DEFAULT_PHONE_DEVICE_LABEL = "我的手机";
 
+export function isDefaultIosWdaUrl(rawUrl: string | null | undefined): boolean {
+  const cleaned = (rawUrl ?? "").trim().replace(/\/+$/u, "");
+  return cleaned.length === 0 || cleaned === DEFAULT_IOS_WDA_URL;
+}
+
 export interface PhoneControlSettings {
   readonly localRuntimeEnabled: boolean;
   readonly remoteControlEnabled: boolean;

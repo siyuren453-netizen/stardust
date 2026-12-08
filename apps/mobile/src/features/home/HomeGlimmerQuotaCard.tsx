@@ -6,7 +6,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
 import { useMemo } from "react";
@@ -190,16 +190,21 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
 
   const activeEntry = (() => {
-    if (props.selectedEnvironmentId !== null) {
+    if (
+      props.selectedEnvironmentId !== null &&
+      !isPhoneLocalEnvironmentId(props.selectedEnvironmentId)
+    ) {
       const selected = presentations.get(props.selectedEnvironmentId);
       if (selected) return { environmentId: props.selectedEnvironmentId, presentation: selected };
     }
     for (const [environmentId, presentation] of presentations) {
+      if (isPhoneLocalEnvironmentId(environmentId)) continue;
       if (presentation.connection.phase === "connected" && presentation.serverConfig) {
         return { environmentId, presentation };
       }
     }
     for (const [environmentId, presentation] of presentations) {
+      if (isPhoneLocalEnvironmentId(environmentId)) continue;
       if (presentation.serverConfig) {
         return { environmentId, presentation };
       }

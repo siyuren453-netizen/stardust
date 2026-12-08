@@ -1,3 +1,8 @@
+import type {
+  PhoneControlActionPayload,
+  PhoneControlCapability,
+  PhoneControlKeyEvent,
+} from "@t3tools/contracts";
 import { useLocale } from "gt-react-native";
 
 import { isChineseLocale } from "../codexQuotaPool";
@@ -14,7 +19,7 @@ const PHONE_CONTROL_ZH_CN = {
   "Edit Provider": "编辑通道",
   "No local API providers configured yet.": "还没有配置直连模型通道。",
   "Add an OpenAI, Anthropic, Gemini, or Ollama endpoint to start chatting offline.":
-    "添加 OpenAI 兼容、Anthropic 兼容、Gemini 或 Ollama 接口后即可离线对话。",
+    "添加 DeepSeek、OpenAI、Anthropic、Gemini 或 Ollama 接口后即可离线对话。",
   "Provider Name": "通道名称",
   Protocol: "接口协议",
   "OpenAI Compatible": "OpenAI 兼容",
@@ -30,7 +35,28 @@ const PHONE_CONTROL_ZH_CN = {
   "Please re-enter the API Key because the Base URL domain changed.":
     "接口域名已变更，请重新输入 API Key 后再继续。",
   "Model IDs (comma or newline separated)": "模型 ID（逗号或换行分隔）",
-  "Scan Models": "扫描模型",
+  "Scan Models": "获取模型",
+  "Fetch Models": "获取模型",
+  "Fetching…": "获取中…",
+  Models: "可用模型",
+  "Search models…": "搜索模型 ID…",
+  "Clear search": "清空搜索",
+  "Selected models ({count})": "已选模型（{count}）",
+  "{selected} selected / {total} available": "已选 {selected} / 共 {total} 个对话模型",
+  "Select All": "全选",
+  Clear: "清空",
+  "Add custom model ID (e.g. deepseek-reasoner)": "手动添加自定义模型 ID（如 deepseek-reasoner）",
+  Add: "添加",
+  "No models selected yet. Tap Fetch Models above or add a model ID below.":
+    "还没有选中模型。点上方「获取模型」自动扫描，或在下方手动添加。",
+  "No models match your search.": "没有找到匹配的模型。",
+  "Show {count} more models": "展开其余 {count} 个模型",
+  "Found {count} chat models": "已获取 {count} 个可用对话模型",
+  "Found {count} chat models (filtered {filtered} non-chat)":
+    "已获取 {count} 个可用对话模型（已过滤 {filtered} 个非对话模型）",
+  "No chat models were returned by the endpoint. You can add a model ID manually below.":
+    "接口未返回可用对话模型，可在下方手动添加模型 ID。",
+  "Remove {model}": "移除 {model}",
   "Test Connection": "测试连通",
   Save: "保存",
   Cancel: "取消",
@@ -43,37 +69,66 @@ const PHONE_CONTROL_ZH_CN = {
   "{count} models": "{count} 个模型",
   "Connection succeeded ({latencyMs}ms)": "连通成功（{latencyMs}ms）",
   "Connection failed: {error}": "连通失败：{error}",
-  "Found {count} models": "已扫描到 {count} 个模型",
-  "Scan failed: {error}": "扫描失败：{error}",
+  "Found {count} models": "已获取 {count} 个模型",
+  "Scan failed: {error}": "获取失败：{error}",
   "Delete this provider?": "确定删除此模型通道？",
   "The provider configuration and its saved API key will be removed from this phone.":
     "将同时删除此通道配置及钥匙串中保存的 API Key。",
   "Phone Control Capabilities": "操控手机能力",
   "Control Mode": "操控通道",
   "Android Accessibility": "Android 无障碍服务",
-  "iOS WDA Bridge": "iOS WDA 桥接",
-  "iOS Shortcuts Only": "仅 iOS 快捷指令",
+  "iOS WDA Bridge": "iOS 全屏 WDA 桥接",
+  "iOS Shortcuts Only": "基础模式（快捷指令与应用跳转）",
   Unavailable: "暂不可用",
   Ready: "已就绪",
   "Needs Setup": "需配置",
   "Open System Accessibility Settings": "打开系统无障碍设置",
   "WDA Bridge URL": "WDA 桥接地址",
   "Default http://127.0.0.1:8100, or reuse a WDA/DDI bridge already mounted on your computer (LAN/Tailscale). Newer iPhone models should not use outdated third-party DDI images.":
-    "默认 http://127.0.0.1:8100，支持直接复用电脑外部挂载好的 WDA/DDI 桥接地址（局域网或 Tailscale）；新机型请勿使用旧版第三方 DDI 镜像。",
+    "默认 http://127.0.0.1:8100，或填写电脑端已挂载的 WDA 桥接地址。",
   "Run Diagnostics": "运行诊断体检",
+  "Test WDA Connection": "测试 WDA 连接",
   "Checking…": "检查中…",
+  "Testing…": "测试中…",
   "Supported Capabilities": "当前支持能力",
+  "Read Screen": "读取屏幕",
+  "Tap Screen": "点击屏幕",
+  "Swipe Screen": "滑动屏幕",
+  "Keyboard Input": "输入文字",
+  "System Keys": "系统按键",
+  "Open Apps": "打开应用",
+  "List Apps": "查看应用",
+  Screenshot: "屏幕截图",
+  "Run Shortcuts": "运行快捷指令",
+  Diagnostics: "状态检测",
+  Back: "返回",
+  Home: "主屏幕",
+  Recents: "多任务",
+  Notifications: "通知栏",
+  Lock: "锁屏",
+  Enter: "回车",
+  "Volume Up": "音量加",
+  "Volume Down": "音量减",
   Issues: "发现的问题",
   Guidance: "操作指引",
   "Tap Run Diagnostics to inspect permissions and bridge connectivity.":
-    "点按「运行诊断体检」检查无障碍权限或 WDA 桥接连通状态。",
+    "点按「运行诊断体检」检查无障碍权限或桥接连通状态。",
   "Safety Guard & PC Remote Control": "安全护栏与电脑远控",
-  "Confirmation Policy": "操作确认策略",
-  "Always Ask": "每次确认",
-  "Sensitive Only": "仅高危确认",
-  Trusted: "受信免确认",
+  "Confirmation Policy": "操作确认方式",
+  "Always Ask": "每次操作确认",
+  "Sensitive Only": "仅敏感操作确认",
+  Trusted: "免确认",
+  "Every tap, swipe, typing, or app launch will ask for your confirmation first.":
+    "每次点击、滑动、输入文字或打开应用前，都会先弹窗问你同意。",
+  "Routine browsing runs automatically; payments, transfers, deletions, passwords, verification codes, app launches, and system settings still ask first.":
+    "普通浏览和点击自动执行；遇到支付、转账、删除、密码、验证码、打开应用或系统设置时先弹窗确认。",
+  "All phone-control actions run without popups. Tap Emergency Stop below anytime to block everything immediately.":
+    "自动执行所有操控指令不再弹窗；随时可点下方「紧急停止」立刻拦下全部操作。",
+  "Financial & sensitive protection": "敏感金融/支付默认保护",
+  "By default, payment apps, bank transfers, passwords, verification codes, deletions, and system settings require your confirmation.":
+    "默认对支付宝、微信支付、银行转账、密码框、验证码、删除及系统设置启用弹窗保护。",
   "Always Ask prompts on every tap, swipe, type, or app launch. Sensitive Only prompts for payment, delete, password, and system settings. Trusted skips prompts unless Emergency Stop is active.":
-    "「每次确认」对所有交互操作弹窗；「仅高危确认」拦截支付、删除、密码与系统设置；「受信免确认」仅在紧急停止时拦截。",
+    "「每次操作确认」对所有交互操作弹窗；「仅敏感操作确认」拦截支付、删除、密码、验证码、打开应用与系统设置；「免确认」仅在紧急停止时拦截。",
   "Allow PC Glimmer Agent to Control Phone": "允许电脑端微光智能体远程操控本机",
   "Stream commands from connected desktop hosts to this phone over your authenticated connection.":
     "开启后，已连接的电脑端微光智能体可通过加密通道向本机发送操控指令（仍受上方安全护栏保护）。",
@@ -112,14 +167,16 @@ const PHONE_CONTROL_ZH_CN = {
   "Ready · {providers} provider(s) · {models} model(s)":
     "已就绪 · {providers} 通道 · {models} 模型",
   "Quick Connect Model": "一键接入模型",
-  "Start Local Chat": "立即本机开聊",
+  "Start Local Chat": "开始本机对话",
   "2. Phone Control Permission": "2. 操控手机权限",
   "Checking accessibility status…": "正在检测无障碍状态…",
   "Accessibility not enabled": "未开启无障碍",
   "Enable Accessibility": "一键开启无障碍",
   "Accessibility ready · {count} capabilities": "无障碍已就绪 · {count} 项能力",
-  "WDA connected · All capabilities ready": "WDA 已连接 · 全能力就绪",
-  "Shortcuts ready (available now)": "快捷指令已就绪（立即可用）",
+  "WDA connected · All capabilities ready": "全屏操控已就绪（WDA 已连接）",
+  "Full-screen control ready (WDA connected)": "全屏操控已就绪（WDA 已连接）",
+  "Basic control ready (Shortcuts & app launch)": "基础操控已就绪（快捷指令与应用跳转）",
+  "Shortcuts ready (available now)": "基础操控已就绪（快捷指令与应用跳转）",
   "Shortcuts app not detected": "未检测到快捷指令应用",
   "Test Shortcuts": "测试快捷指令",
   Recheck: "复检",
@@ -133,7 +190,9 @@ const PHONE_CONTROL_ZH_CN = {
   "Popular Presets": "常用预设一键填入",
   OpenAI: "OpenAI",
   Claude: "Claude",
+  Anthropic: "Anthropic",
   DeepSeek: "DeepSeek",
+  OpenRouter: "OpenRouter",
   "Custom Relay": "自定义中转",
   "Optional for local Ollama": "本地 Ollama 可留空",
   "Leave blank to auto-scan models when saving": "留空将在保存时自动扫描模型",
@@ -167,24 +226,91 @@ const PHONE_CONTROL_ZH_CN = {
   'Saved "{name}", but connection check did not pass ({warning}). Check network or settings before chatting.':
     "已保存「{name}」，但连通验证未通过（{warning}），请检查网络或配置后再开始对话。",
   'Saved "{name}", but no models were detected ({warning}). Edit to add model IDs.':
-    "已保存「{name}」，但未扫描到模型（{warning}），可点编辑手动填写模型 ID。",
-  "Verified · Chat Now": "已验通 · 立即去本机开聊",
-  "Chat Now": "立即去本机开聊",
-  "Advanced: iOS Full-Screen WDA Bridge (Optional)": "进阶：iOS 全屏 WDA 桥接（可选）",
+    "已保存「{name}」，但未扫描到模型（{warning}），可点编辑手动添加模型 ID。",
+  "Verified · Chat Now": "已验通 · 开始本机对话",
+  "Chat Now": "开始本机对话",
+  "Advanced: iOS Full-Screen WDA Bridge (Optional)": "高级：iOS 全屏 WDA 桥接（可选）",
   "WDA Connected": "WDA 已连接",
-  "Optional · Shortcuts Ready": "可选 · 快捷指令可用",
+  "Basic Ready": "基础已就绪",
+  "Optional · Shortcuts Ready": "基础已就绪",
+  "No local WDA service detected at {url}. Shortcuts and app launches still work normally.":
+    "当前未检测到 WDA 服务（{url}），快捷指令与应用跳转仍可正常使用。",
+  "WDA bridge connected ({url}).": "WDA 桥接已连接（{url}）。",
+  "New iPhone Pairing & Image Guide": "新机型配对与镜像说明",
+  "Basic shortcuts and app launches work immediately without configuring WDA.":
+    "平时运行快捷指令和打开应用无需配置 WDA，开箱即用。",
+  "Only set up WDA when you need full-screen UI inspection, tap/swipe gestures, or screenshots.":
+    "仅在需要读取全屏控件、点击滑动或截屏时，才需开启开发者模式并连接 WDA。",
+  "For newer iPhones, use the latest Xcode developer image or a computer-mounted WDA URL; local 127.0.0.1 loopback requires USB pairing and LocalDevVPN.":
+    "新款 iPhone 请使用新版 Xcode 开发者镜像或电脑端挂载好的 WDA 地址；使用本机回环地址需先完成配对并开启 LocalDevVPN。",
   "Shortcuts work out of the box. Only configure WDA if you need full-screen UI tree inspection, tap/swipe, or screenshots. New iPhones (such as 0x8160) should use the latest Xcode DDI or a computer-mounted bridge rather than outdated 0x8150 images; iloader SideStore installs require exporting .mobiledevicepairing over USB first.":
-    "免配置即可直接使用系统快捷指令与打开应用。仅在需要全屏控件树、点击滑动或截图时再配置 WDA；新机型（如 0x8160）请使用新版 Xcode 官方镜像或复用电脑挂载的桥接，切勿使用旧版 0x8150 镜像；Windows iloader 安装的 SideStore 需先插线导出 .mobiledevicepairing。",
-  "Diagnostics Details": "诊断详情",
+    "平时运行快捷指令和打开应用无需配置 WDA，仅在需要全屏读取、点击滑动或截屏时再配置。",
+  "Diagnostics Details": "诊断与能力详情",
   "Could not open Apple Shortcuts. Make sure the Shortcuts app is installed.":
     "未能打开系统「快捷指令」应用，请确认未卸载快捷指令。",
   "Opened Apple Shortcuts. Return to Glimmer to refresh status.":
     "已拉起系统「快捷指令」，切回微光后将自动刷新状态。",
   "Safety Guard & Device Settings": "安全护栏与本机设置",
+  "Recent Activity": "最近操作记录",
+  "{count} items": "{count} 条",
+  "Clear History": "清空记录",
+  "No phone-control actions yet this session. Actions stay in memory only, and screen contents or passwords are never recorded.":
+    "本次启动后暂无操控记录。记录仅保存在内存中，绝不记录屏幕内容或密码文字。",
+  Succeeded: "成功",
+  Denied: "已拒绝",
+  Blocked: "已拦截",
+  Failed: "失败",
+  Local: "手机本机",
+  "Remote PC": "电脑远程",
+  "No on-device model configured yet": "还没有配置本机模型",
+  "Add a DeepSeek, OpenAI, or other API key to chat directly on this phone without a PC.":
+    "添加 DeepSeek、OpenAI 等 API 密钥后，不连电脑也能直接在手机上对话",
+  "Add On-Device Model": "去添加本机模型",
+  "Switch Environment": "切换环境",
+  "Protected input": "受保护输入区",
+  "Input field": "输入区域",
+  "The target input field is no longer on screen. Read the screen again.":
+    "界面已变化，目标输入框已不存在，请重新读取屏幕。",
+  "Swipe up": "向上滑动",
+  "Swipe down": "向下滑动",
+  "Swipe left": "向左滑动",
+  "Swipe right": "向右滑动",
   Dismiss: "关闭",
 } as const satisfies Record<string, string>;
 
 export type PhoneControlCopyKey = keyof typeof PHONE_CONTROL_ZH_CN;
+
+export const PHONE_CONTROL_CAPABILITY_COPY_KEYS: Readonly<
+  Record<PhoneControlCapability, PhoneControlCopyKey>
+> = {
+  ui_tree: "Read Screen",
+  tap: "Tap Screen",
+  swipe: "Swipe Screen",
+  type: "Keyboard Input",
+  keyevent: "System Keys",
+  open_app: "Open Apps",
+  list_apps: "List Apps",
+  screenshot: "Screenshot",
+  ios_shortcut: "Run Shortcuts",
+  diagnostics: "Diagnostics",
+};
+
+export const PHONE_CONTROL_ACTION_COPY_KEYS: Readonly<
+  Record<PhoneControlActionPayload["action"], PhoneControlCopyKey>
+> = PHONE_CONTROL_CAPABILITY_COPY_KEYS;
+
+export const PHONE_CONTROL_KEY_EVENT_COPY_KEYS: Readonly<
+  Record<PhoneControlKeyEvent, PhoneControlCopyKey>
+> = {
+  back: "Back",
+  home: "Home",
+  recents: "Recents",
+  notifications: "Notifications",
+  lock: "Lock",
+  enter: "Enter",
+  volume_up: "Volume Up",
+  volume_down: "Volume Down",
+};
 
 export type PhoneControlTranslator = (
   key: PhoneControlCopyKey,

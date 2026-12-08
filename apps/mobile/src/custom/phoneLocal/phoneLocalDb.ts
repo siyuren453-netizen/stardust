@@ -2,6 +2,8 @@ import {
   PHONE_LOCAL_PROVIDER_PROTOCOLS,
   type ModelSelection,
   type PhoneLocalProviderProtocol,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { msg } from "gt-react-native";
@@ -57,6 +59,8 @@ export interface LocalThreadRecord {
   readonly id: string;
   readonly title: string;
   readonly modelSelection: ModelSelection | null;
+  readonly runtimeMode?: RuntimeMode | undefined;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
@@ -100,6 +104,8 @@ type ThreadRow = {
   readonly id: string;
   readonly title: string;
   readonly model_selection_json: string | null;
+  readonly runtime_mode?: string | null;
+  readonly interaction_mode?: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly archived_at: string | null;
@@ -118,9 +124,26 @@ type MessageRow = {
 };
 
 const VALID_PROTOCOLS = new Set<string>(PHONE_LOCAL_PROVIDER_PROTOCOLS);
+const VALID_RUNTIME_MODES = new Set<string>([
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+]);
+const VALID_INTERACTION_MODES = new Set<string>(["default", "plan"]);
 
 function normalizeProtocol(value: string): PhoneLocalProviderProtocol {
   return VALID_PROTOCOLS.has(value) ? (value as PhoneLocalProviderProtocol) : "openai-compatible";
+}
+
+function normalizeRuntimeMode(value: string | null | undefined): RuntimeMode {
+  return value && VALID_RUNTIME_MODES.has(value) ? (value as RuntimeMode) : "full-access";
+}
+
+function normalizeInteractionMode(value: string | null | undefined): ProviderInteractionMode {
+  return value && VALID_INTERACTION_MODES.has(value)
+    ? (value as ProviderInteractionMode)
+    : "default";
 }
 
 function sanitizeProviderKeySegment(id: string): string {
@@ -160,9 +183,15 @@ const memoryMessages = new Map<string, LocalMessageRecord[]>();
 const memoryApiKeys = new Map<string, string>();
 
 let dbPromise: Promise<SQLiteDatabase | null> | null = null;
+let databaseOverrideForTests: SQLiteDatabase | null = null;
 let providersHydrated = false;
 let cachedProvidersSnapshot: ReadonlyArray<LocalProviderRecord> = Object.freeze([]);
 const providerListeners = new Set<() => void>();
+
+export function __setDatabaseOverrideForTests(override: SQLiteDatabase | null): void {
+  databaseOverrideForTests = override;
+  dbPromise = null;
+}
 
 function emitProvidersChanged(next: ReadonlyArray<LocalProviderRecord>): void {
   cachedProvidersSnapshot = Object.freeze([...next]);
@@ -172,6 +201,7 @@ function emitProvidersChanged(next: ReadonlyArray<LocalProviderRecord>): void {
 }
 
 async function openDatabase(): Promise<SQLiteDatabase | null> {
+  if (databaseOverrideForTests !== null) return databaseOverrideForTests;
   if (dbPromise !== null) return dbPromise;
   dbPromise = (async () => {
     try {
@@ -201,6 +231,8 @@ async function openDatabase(): Promise<SQLiteDatabase | null> {
           id TEXT PRIMARY KEY NOT NULL,
           title TEXT NOT NULL,
           model_selection_json TEXT,
+          runtime_mode TEXT NOT NULL DEFAULT 'full-access',
+          interaction_mode TEXT NOT NULL DEFAULT 'default',
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           archived_at TEXT,
@@ -220,10 +252,16 @@ async function openDatabase(): Promise<SQLiteDatabase | null> {
         CREATE INDEX IF NOT EXISTS local_messages_thread_seq
           ON local_messages (thread_id, sequence ASC);
       `);
-      try {
-        await db.execAsync("ALTER TABLE local_providers ADD COLUMN api_key_origin TEXT;");
-      } catch {
-        // Column already exists on fresh or migrated databases.
+      for (const migration of [
+        "ALTER TABLE local_providers ADD COLUMN api_key_origin TEXT;",
+        "ALTER TABLE local_threads ADD COLUMN runtime_mode TEXT NOT NULL DEFAULT 'full-access';",
+        "ALTER TABLE local_threads ADD COLUMN interaction_mode TEXT NOT NULL DEFAULT 'default';",
+      ]) {
+        try {
+          await db.execAsync(migration);
+        } catch {
+          // Column already exists on fresh or migrated databases.
+        }
       }
       return db;
     } catch {
@@ -447,6 +485,7 @@ export async function upsertLocalProvider(
     );
   }
 
+  const previousApiKey = input.apiKey !== undefined ? await getLocalProviderApiKey(id) : undefined;
   if (input.apiKey !== undefined) {
     await setLocalProviderApiKey(id, input.apiKey);
   }
@@ -471,7 +510,6 @@ export async function upsertLocalProvider(
     apiKeyOrigin,
   };
 
-  memoryProviders.set(id, record);
   const db = await openDatabase();
   if (db) {
     try {
@@ -497,11 +535,19 @@ export async function upsertLocalProvider(
         record.updatedAt,
         record.apiKeyOrigin,
       );
-    } catch {
-      // Keep in-memory state consistent even if SQLite write fails.
+    } catch (error) {
+      if (input.apiKey !== undefined) {
+        try {
+          await setLocalProviderApiKey(id, previousApiKey ?? null);
+        } catch {
+          // Best-effort rollback of SecureStore key when SQLite persistence fails.
+        }
+      }
+      throw error;
     }
   }
 
+  memoryProviders.set(id, record);
   emitProvidersChanged(
     [...memoryProviders.values()].sort((left, right) =>
       left.createdAt.localeCompare(right.createdAt),
@@ -511,16 +557,12 @@ export async function upsertLocalProvider(
 }
 
 export async function deleteLocalProvider(providerId: string): Promise<void> {
-  memoryProviders.delete(providerId);
-  await setLocalProviderApiKey(providerId, null);
   const db = await openDatabase();
   if (db) {
-    try {
-      await db.runAsync("DELETE FROM local_providers WHERE id = ?", providerId);
-    } catch {
-      // Ignore SQLite error.
-    }
+    await db.runAsync("DELETE FROM local_providers WHERE id = ?", providerId);
   }
+  memoryProviders.delete(providerId);
+  await setLocalProviderApiKey(providerId, null);
   emitProvidersChanged(
     [...memoryProviders.values()].sort((left, right) =>
       left.createdAt.localeCompare(right.createdAt),
@@ -533,12 +575,14 @@ export async function listLocalThreads(): Promise<ReadonlyArray<LocalThreadRecor
   if (db) {
     try {
       const rows = await db.getAllAsync<ThreadRow>(
-        "SELECT id, title, model_selection_json, created_at, updated_at, archived_at, pinned FROM local_threads ORDER BY updated_at DESC",
+        "SELECT id, title, model_selection_json, runtime_mode, interaction_mode, created_at, updated_at, archived_at, pinned FROM local_threads ORDER BY updated_at DESC",
       );
       const records = rows.map((row): LocalThreadRecord => ({
         id: row.id,
         title: row.title,
         modelSelection: safeJsonParse<ModelSelection | null>(row.model_selection_json, null),
+        runtimeMode: normalizeRuntimeMode(row.runtime_mode),
+        interactionMode: normalizeInteractionMode(row.interaction_mode),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         archivedAt: row.archived_at,
@@ -559,27 +603,36 @@ export async function listLocalThreads(): Promise<ReadonlyArray<LocalThreadRecor
 }
 
 export async function saveLocalThread(thread: LocalThreadRecord): Promise<void> {
-  memoryThreads.set(thread.id, thread);
+  const normalized: LocalThreadRecord = {
+    ...thread,
+    runtimeMode: normalizeRuntimeMode(thread.runtimeMode),
+    interactionMode: normalizeInteractionMode(thread.interactionMode),
+  };
+  memoryThreads.set(normalized.id, normalized);
   const db = await openDatabase();
   if (db) {
     try {
       await db.runAsync(
         `INSERT INTO local_threads
-          (id, title, model_selection_json, created_at, updated_at, archived_at, pinned)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+          (id, title, model_selection_json, runtime_mode, interaction_mode, created_at, updated_at, archived_at, pinned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            title = excluded.title,
            model_selection_json = excluded.model_selection_json,
+           runtime_mode = excluded.runtime_mode,
+           interaction_mode = excluded.interaction_mode,
            updated_at = excluded.updated_at,
            archived_at = excluded.archived_at,
            pinned = excluded.pinned`,
-        thread.id,
-        thread.title,
-        thread.modelSelection ? JSON.stringify(thread.modelSelection) : null,
-        thread.createdAt,
-        thread.updatedAt,
-        thread.archivedAt,
-        thread.pinned ? 1 : 0,
+        normalized.id,
+        normalized.title,
+        normalized.modelSelection ? JSON.stringify(normalized.modelSelection) : null,
+        normalized.runtimeMode ?? "full-access",
+        normalized.interactionMode ?? "default",
+        normalized.createdAt,
+        normalized.updatedAt,
+        normalized.archivedAt,
+        normalized.pinned ? 1 : 0,
       );
     } catch {
       // Ignore SQLite error.
@@ -588,17 +641,31 @@ export async function saveLocalThread(thread: LocalThreadRecord): Promise<void> 
 }
 
 export async function deleteLocalThread(threadId: string): Promise<void> {
-  memoryThreads.delete(threadId);
-  memoryMessages.delete(threadId);
   const db = await openDatabase();
   if (db) {
-    try {
-      await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
-      await db.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
-    } catch {
-      // Ignore SQLite error.
+    if (typeof db.withTransactionAsync === "function") {
+      await db.withTransactionAsync(async () => {
+        await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
+        await db.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
+      });
+    } else {
+      await db.execAsync("BEGIN IMMEDIATE;");
+      try {
+        await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
+        await db.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
+        await db.execAsync("COMMIT;");
+      } catch (error) {
+        try {
+          await db.execAsync("ROLLBACK;");
+        } catch {
+          // Ignore rollback failure.
+        }
+        throw error;
+      }
     }
   }
+  memoryThreads.delete(threadId);
+  memoryMessages.delete(threadId);
 }
 
 export async function listLocalMessages(
@@ -676,6 +743,7 @@ export async function saveLocalMessage(message: LocalMessageRecord): Promise<voi
 
 export function __resetPhoneLocalDbForTests(): void {
   dbPromise = null;
+  databaseOverrideForTests = null;
   providersHydrated = false;
   secureStoreOverrideForTests = null;
   memoryKv.clear();
