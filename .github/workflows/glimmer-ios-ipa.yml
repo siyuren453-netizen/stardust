@@ -128,32 +128,45 @@ jobs:
             exit 1
           fi
           echo "Building workspace $workspace (project $project) with scheme $scheme"
-          set +e
-          xcodebuild \
-            -workspace "$workspace" \
-            -scheme "$scheme" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=NO \
-            build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            RCT_NO_LAUNCH_PACKAGER=1 \
-            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
-          xc_status=${PIPESTATUS[0]}
-          set -e
+          xc_status=1
+          for attempt in 1 2; do
+            set +e
+            xcodebuild \
+              -workspace "$workspace" \
+              -scheme "$scheme" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=NO \
+              build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGN_ENTITLEMENTS="" \
+              RCT_NO_LAUNCH_PACKAGER=1 \
+              2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+            xc_status=${PIPESTATUS[0]}
+            set -e
+            if [[ $xc_status -eq 0 ]]; then
+              break
+            fi
+            if [[ $attempt -eq 1 ]] && grep -qE "scan-modules.*timed out" "$RUNNER_TEMP/xcodebuild.log"; then
+              echo "::warning::ExpoModulesMacros scan-modules timed out on cold build; retrying incrementally using cached DerivedData..."
+              continue
+            fi
+            break
+          done
           if [[ $xc_status -ne 0 ]]; then
             xcode_ver="$(xcodebuild -version | tr '\n' ' ')"
             sdk_ver="$(xcrun --sdk iphoneos --show-sdk-version || echo unknown)"
             echo "::error::xcodebuild failed (rc=$xc_status, workspace=$workspace, scheme=$scheme, $xcode_ver, iOS SDK=$sdk_ver)"
-            grep -nE "(^|[[:space:]])(fatal )?error:|BUILD FAILED|The following build commands failed:|Command PhaseScriptExecution failed|Undefined symbols|ld: |clang: error:|error: " "$RUNNER_TEMP/xcodebuild.log" | head -n 12 | while IFS= read -r line; do
-              echo "::error::${line:0:400}"
-            done
+            {
+              grep -nE "(^|[[:space:]])(fatal )?error:|BUILD FAILED|The following build commands failed:|Command PhaseScriptExecution failed|Undefined symbols|ld: |clang: error:|error: " "$RUNNER_TEMP/xcodebuild.log" | head -n 12 | while IFS= read -r line; do
+                echo "::error::${line:0:400}"
+              done
+            } || true
             exit "$xc_status"
           fi
 

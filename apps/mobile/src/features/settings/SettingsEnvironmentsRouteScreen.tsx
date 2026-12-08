@@ -8,7 +8,9 @@ import { useRef, useState } from "react";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { openSettings } from "./settings-navigation";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -130,6 +132,13 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
+        <ListRow
+          label={gt("On-Device & Phone Control")}
+          description={gt(
+            "Run models directly on this phone or enable phone control without a PC.",
+          )}
+          onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+        />
         <LocalEnvironmentList
           environments={localEnvironments}
           expandedId={null}

@@ -114,6 +114,7 @@ import { buildHomeDisplayListItems } from "./glimmerHomeHero";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
+import { HomePhoneLocalQuickBar } from "./HomePhoneLocalQuickBar";
 import { HomeRecentFallbackCard } from "./HomeRecentFallbackCard";
 import type {
   HomeListFilterMenuEnvironment,
@@ -158,6 +159,8 @@ interface HomeScreenProps {
   readonly onOpenEnvironments?: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenSystemMetrics?: () => void;
+  readonly onOpenPhoneLocalControl?: () => void;
+  readonly onStartPhoneLocalChat?: () => void;
   readonly onOpenUsage?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -1146,6 +1149,15 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
+              {!emptyState.loading && props.onOpenPhoneLocalControl ? (
+                <HomePhoneLocalQuickBar
+                  compactMargin
+                  appearance={themeAppearance}
+                  isRainyWindow={isRainyWindow}
+                  onOpenSetup={props.onOpenPhoneLocalControl}
+                  onStartLocalChat={props.onStartPhoneLocalChat}
+                />
+              ) : null}
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -1249,6 +1261,14 @@ export function HomeScreen(props: HomeScreenProps) {
           onQuickStartTask={props.onQuickStartTask}
           onStartNewTask={props.onStartNewTask}
           onOpenAssistants={props.onOpenAssistants}
+        />
+      ) : null}
+      {!sidebarSurface && !hasSearchQuery && props.onOpenPhoneLocalControl ? (
+        <HomePhoneLocalQuickBar
+          appearance={themeAppearance}
+          isRainyWindow={isRainyWindow}
+          onOpenSetup={props.onOpenPhoneLocalControl}
+          onStartLocalChat={props.onStartPhoneLocalChat}
         />
       ) : null}
       <HomeGlimmerThreadsSectionHeader

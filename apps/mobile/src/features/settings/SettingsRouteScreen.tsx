@@ -20,7 +20,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { use, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -28,6 +28,18 @@ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isChineseLocale } from "../../custom/codexQuotaPool";
+import {
+  getPhoneControlBridgeStatus,
+  subscribePhoneControlBridgeStatus,
+} from "../../custom/phoneControl/phoneControlBridge";
+import {
+  getPhoneControlSettings,
+  subscribePhoneControlSettings,
+} from "../../custom/phoneControl/phoneControlSettings";
+import {
+  getLocalProvidersSnapshot,
+  subscribeLocalProviders,
+} from "../../custom/phoneLocal/phoneLocalDb";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -165,6 +177,49 @@ function useEnvironmentsRow(): SettingsListRow {
   };
 }
 
+function usePhoneLocalControlRow(): SettingsListRow {
+  const gt = useGT();
+  const settings = useSyncExternalStore(
+    subscribePhoneControlSettings,
+    getPhoneControlSettings,
+    getPhoneControlSettings,
+  );
+  const providers = useSyncExternalStore(
+    subscribeLocalProviders,
+    getLocalProvidersSnapshot,
+    getLocalProvidersSnapshot,
+  );
+  const bridgeStatus = useSyncExternalStore(
+    subscribePhoneControlBridgeStatus,
+    getPhoneControlBridgeStatus,
+    getPhoneControlBridgeStatus,
+  );
+  const readyProviderCount = providers.filter(
+    (item) => item.enabled && item.models.length > 0,
+  ).length;
+  const localReady = settings.localRuntimeEnabled && readyProviderCount > 0;
+  const remoteConnected =
+    !settings.emergencyStopped && settings.remoteControlEnabled && bridgeStatus.activeHostCount > 0;
+  const value = settings.emergencyStopped
+    ? gt("Paused")
+    : localReady && remoteConnected
+      ? gt("Ready · Remote on")
+      : localReady
+        ? gt("Ready")
+        : remoteConnected
+          ? gt("Remote on")
+          : gt("Quick setup");
+  return {
+    id: "SettingsPhoneLocalControl",
+    icon: "iphone",
+    label: gt("On-Device & Phone Control"),
+    value,
+    valuePosition: "trailing",
+    showOnlineDot: !settings.emergencyStopped && (localReady || remoteConnected),
+    target: "SettingsPhoneLocalControl",
+  };
+}
+
 function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
@@ -255,11 +310,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const overflowRows = useOverflowRows();
+  const phoneLocalControlRow = usePhoneLocalControlRow();
   const indexSections = useSettingsIndexSections();
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
-  const sections = filterSettingsSections(
+  const trimmedQuery = query.trim();
+  const visibleSections = filterSettingsSections(
     buildSettingsListSections({
       connections: props.connections,
       overflowRows,
@@ -273,6 +330,15 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     query,
     m,
   );
+  const sections = trimmedQuery
+    ? visibleSections
+    : visibleSections
+        .map((section) => ({
+          ...section,
+          rows: section.rows.filter((row) => row.id !== "SettingsPhoneLocalControl"),
+        }))
+        .filter((section) => section.rows.length > 0);
+  const { id: _phoneLocalId, ...phoneLocalRowProps } = phoneLocalControlRow;
   return (
     <View collapsable={false} className="flex-1">
       <ScrollView
@@ -294,12 +360,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       >
         {!query && (
           <>
-            <SettingsSection>
+            <SettingsSection showDividers dividerInsetLeft={62}>
               {props.connections
                 .filter((row) => row.id === "SettingsEnvironments")
                 .map(({ id, ...row }) => (
                   <SettingsRow key={id} {...row} />
                 ))}
+              <SettingsRow key="SettingsPhoneLocalControl" {...phoneLocalRowProps} />
             </SettingsSection>
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between px-1.5">

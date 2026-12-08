@@ -18,6 +18,15 @@ import {
 } from "@t3tools/contracts";
 
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
+import {
+  PHONE_LOCAL_ENVIRONMENT_ID,
+  PHONE_LOCAL_PROJECT_ID,
+} from "../../custom/phoneLocal/phoneLocalProjection";
+import { preparePhoneLocalChatReady } from "../../custom/phoneLocal/phoneLocalQuickSetup";
+import {
+  isPhoneLocalWorkspaceReady,
+  subscribePhoneLocalWorkspaceReady,
+} from "../settings/components/PhoneLocalSetupCards";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
@@ -276,6 +285,23 @@ export function HomeRouteScreen() {
           : undefined,
       }),
     );
+  const handleOpenPhoneLocalControl = () => openSettings(navigation, "SettingsPhoneLocalControl");
+  const handleStartPhoneLocalChat = () => {
+    void preparePhoneLocalChatReady({
+      isReady: isPhoneLocalWorkspaceReady,
+      subscribeReady: subscribePhoneLocalWorkspaceReady,
+      timeoutMs: 400,
+    }).then(() => {
+      selectThreadRoute({
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(PHONE_LOCAL_ENVIRONMENT_ID),
+          projectId: String(PHONE_LOCAL_PROJECT_ID),
+          title: gt("Phone Local"),
+        },
+      });
+    });
+  };
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -325,6 +351,8 @@ export function HomeRouteScreen() {
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
           onOpenSystemMetrics={handleOpenSystemMetrics}
+          onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
+          onStartPhoneLocalChat={handleStartPhoneLocalChat}
           onOpenUsage={() => selectTab("usage")}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}

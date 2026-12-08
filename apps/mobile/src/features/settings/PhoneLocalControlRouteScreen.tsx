@@ -1,13 +1,8 @@
-import {
-  PHONE_CONTROL_GUARD_MODES,
-  PHONE_LOCAL_PROVIDER_PROTOCOLS,
-  type PhoneControlDiagnostics,
-  type PhoneControlGuardMode,
-  type PhoneLocalProviderProtocol,
-} from "@t3tools/contracts";
+import { PHONE_LOCAL_ENV_ID, PHONE_LOCAL_PROVIDER_PROTOCOLS } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useState, useSyncExternalStore } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { useLocale } from "gt-react-native";
+import { useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -20,120 +15,68 @@ import {
   getPhoneControlBridgeStatus,
   subscribePhoneControlBridgeStatus,
 } from "../../custom/phoneControl/phoneControlBridge";
-import {
-  usePhoneControlCopy,
-  type PhoneControlCopyKey,
-} from "../../custom/phoneControl/phoneControlCopy";
+import { usePhoneControlCopy } from "../../custom/phoneControl/phoneControlCopy";
 import {
   clearPhoneControlEmergencyStop,
   DEFAULT_IOS_WDA_URL,
   getPhoneControlSettings,
   subscribePhoneControlSettings,
-  triggerPhoneControlEmergencyStop,
   updatePhoneControlSettings,
 } from "../../custom/phoneControl/phoneControlSettings";
 import {
   deleteLocalProvider,
-  getLocalProviderApiKey,
   getLocalProvidersSnapshot,
-  normalizeProviderOrigin,
   subscribeLocalProviders,
-  upsertLocalProvider,
   type LocalProviderRecord,
 } from "../../custom/phoneLocal/phoneLocalDb";
+import { PHONE_LOCAL_PROJECT_ID } from "../../custom/phoneLocal/phoneLocalProjection";
 import {
-  scanLocalProviderModels,
-  testLocalProviderConnection,
-} from "../../custom/phoneLocal/phoneLocalProviderClient";
+  applyPcProviderToEditor,
+  applyQuickPresetToEditor,
+  createEmptyProviderEditor,
+  DEFAULT_EMPTY_PROVIDER_EDITOR,
+  extractImportablePcProviders,
+  isProviderEditorOriginChanged,
+  PHONE_LOCAL_PROTOCOL_LABELS,
+  PHONE_LOCAL_PROTOCOL_PLACEHOLDERS,
+  PHONE_LOCAL_QUICK_PRESETS,
+  preparePhoneLocalChatReady,
+  runProviderConnectionTest,
+  runProviderModelScan,
+  summarizeLocalModelReadiness,
+  updateProviderEditorBaseUrl,
+  updateProviderEditorProtocol,
+  verifyAndSaveLocalProvider,
+  type ImportablePcProvider,
+  type PhoneLocalProviderEditorState,
+  type PhoneLocalQuickPreset,
+  type SaveProviderBannerSummary,
+} from "../../custom/phoneLocal/phoneLocalQuickSetup";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
+import { useEnvironments } from "../../state/environments";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
-  getNativePhoneControlDiagnostics,
-  openAndroidAccessibilitySettings,
-} from "../../native/phoneControl";
+  getPhoneControlDiagnosticsSnapshot,
+  isPhoneLocalWorkspaceReady,
+  PhoneLocalDiagnosticsCard,
+  PhoneLocalReadinessCard,
+  PhoneLocalSafetyCard,
+  PhoneLocalStatusBanner,
+  refreshPhoneControlDiagnostics,
+  subscribePhoneControlDiagnostics,
+  subscribePhoneLocalWorkspaceReady,
+} from "./components/PhoneLocalSetupCards";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-
-const PROTOCOL_LABELS: Readonly<Record<PhoneLocalProviderProtocol, PhoneControlCopyKey>> = {
-  "openai-compatible": "OpenAI Compatible",
-  "anthropic-compatible": "Anthropic Compatible",
-  gemini: "Gemini",
-  ollama: "Ollama",
-};
-
-const PROTOCOL_PLACEHOLDERS: Readonly<Record<PhoneLocalProviderProtocol, string>> = {
-  "openai-compatible": "https://api.openai.com/v1",
-  "anthropic-compatible": "https://api.anthropic.com",
-  gemini: "https://generativelanguage.googleapis.com",
-  ollama: "http://127.0.0.1:11434",
-};
-
-const GUARD_MODE_LABELS: Readonly<Record<PhoneControlGuardMode, PhoneControlCopyKey>> = {
-  always: "Always Ask",
-  sensitive: "Sensitive Only",
-  trusted: "Trusted",
-};
-
-interface ProviderEditorState {
-  readonly id?: string | undefined;
-  readonly name: string;
-  readonly protocol: PhoneLocalProviderProtocol;
-  readonly baseUrl: string;
-  readonly originalBaseUrl: string;
-  readonly apiKeyOrigin: string | null;
-  readonly apiKey: string;
-  readonly hasExistingKey: boolean;
-  readonly modelsText: string;
-  readonly enabled: boolean;
-}
-
-function emptyEditorState(): ProviderEditorState {
-  const defaultUrl = PROTOCOL_PLACEHOLDERS["openai-compatible"];
-  return {
-    name: "",
-    protocol: "openai-compatible",
-    baseUrl: defaultUrl,
-    originalBaseUrl: defaultUrl,
-    apiKeyOrigin: null,
-    apiKey: "",
-    hasExistingKey: false,
-    modelsText: "",
-    enabled: true,
-  };
-}
-
-function isEditorOriginChanged(draft: ProviderEditorState): boolean {
-  if (!draft.id || !draft.hasExistingKey || draft.apiKey.trim().length > 0) {
-    return false;
-  }
-  const savedOrigin = draft.apiKeyOrigin ?? normalizeProviderOrigin(draft.originalBaseUrl);
-  const currentOrigin = normalizeProviderOrigin(draft.baseUrl);
-  return savedOrigin !== currentOrigin;
-}
-
-function parseModelsText(raw: string): ReadonlyArray<string> {
-  return raw
-    .split(/[,\n]+/u)
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
-}
-
-const CONTROL_MODE_COPY_KEYS: Readonly<
-  Record<PhoneControlDiagnostics["controlMode"], PhoneControlCopyKey>
-> = {
-  android_accessibility: "Android Accessibility",
-  ios_wda: "iOS WDA Bridge",
-  ios_shortcuts_only: "iOS Shortcuts Only",
-  unavailable: "Unavailable",
-};
-
-function formatControlModeLabel(mode: PhoneControlDiagnostics["controlMode"]): PhoneControlCopyKey {
-  return CONTROL_MODE_COPY_KEYS[mode];
-}
 
 export function PhoneLocalControlRouteScreen() {
   const t = usePhoneControlCopy();
+  const locale = useLocale();
   const insets = useSafeAreaInsets();
+  const selectDetail = useSelectWorkspaceDetail();
+  const { environments } = useEnvironments();
+
   const settings = useSyncExternalStore(
     subscribePhoneControlSettings,
     getPhoneControlSettings,
@@ -149,29 +92,73 @@ export function PhoneLocalControlRouteScreen() {
     getPhoneControlBridgeStatus,
     getPhoneControlBridgeStatus,
   );
+  const diagnosticsState = useSyncExternalStore(
+    subscribePhoneControlDiagnostics,
+    getPhoneControlDiagnosticsSnapshot,
+    getPhoneControlDiagnosticsSnapshot,
+  );
 
-  const [editor, setEditor] = useState<ProviderEditorState | null>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const providersSectionYRef = useRef(0);
+  const baseUrlInputRef = useRef<ComponentRef<typeof AppTextInput>>(null);
+  const apiKeyInputRef = useRef<ComponentRef<typeof AppTextInput>>(null);
+  const editorSessionRef = useRef(0);
+  const startingChatRef = useRef(false);
+
+  const [editor, setEditor] = useState<PhoneLocalProviderEditorState | null>(null);
+  const [editorDismissedWhileEmpty, setEditorDismissedWhileEmpty] = useState(false);
   const [savingProvider, setSavingProvider] = useState(false);
   const [testingProvider, setTestingProvider] = useState(false);
   const [scanningModels, setScanningModels] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
   const [editorNotice, setEditorNotice] = useState<{
     readonly tone: "ok" | "error";
     readonly text: string;
   } | null>(null);
+  const [saveBanner, setSaveBanner] = useState<SaveProviderBannerSummary | null>(null);
 
   const [wdaDraft, setWdaDraft] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState<string | null>(null);
-  const [diagnostics, setDiagnostics] = useState<PhoneControlDiagnostics | null>(null);
-  const [checkingDiagnostics, setCheckingDiagnostics] = useState(false);
 
-  const effectiveWdaUrl = wdaDraft ?? settings.iosWdaUrl;
-  const effectiveDeviceLabel = labelDraft ?? settings.deviceLabel;
+  const activeEditor =
+    editor ??
+    (providers.length === 0 && !editorDismissedWhileEmpty ? DEFAULT_EMPTY_PROVIDER_EDITOR : null);
+  const modelReadiness = summarizeLocalModelReadiness(providers);
+  const importablePcProviders = extractImportablePcProviders(
+    environments.map((env) => ({
+      environmentId: String(env.environmentId),
+      label: env.label,
+      connected: env.connection.phase === "connected",
+      providerInstances: env.serverConfig?.settings.providerInstances,
+    })),
+    locale,
+  );
 
-  const commitWdaUrl = () => {
-    if (wdaDraft === null) return;
+  const bumpEditorSession = () => {
+    editorSessionRef.current += 1;
+    setSavingProvider(false);
+    setTestingProvider(false);
+    setScanningModels(false);
+  };
+
+  const updateEditor = (
+    updater: (current: PhoneLocalProviderEditorState) => PhoneLocalProviderEditorState,
+  ) => {
+    setEditor((current) => {
+      const base = current ?? activeEditor;
+      return base ? updater(base) : null;
+    });
+  };
+
+  const commitWdaUrl = (): boolean => {
+    if (wdaDraft === null) return false;
     const cleaned = wdaDraft.trim() || DEFAULT_IOS_WDA_URL;
-    updatePhoneControlSettings({ iosWdaUrl: cleaned });
+    const changed = cleaned !== settings.iosWdaUrl;
+    if (changed) {
+      updatePhoneControlSettings({ iosWdaUrl: cleaned });
+    }
     setWdaDraft(null);
+    return changed;
   };
 
   const commitDeviceLabel = () => {
@@ -183,14 +170,57 @@ export function PhoneLocalControlRouteScreen() {
     setLabelDraft(null);
   };
 
+  const handleStartLocalChat = async () => {
+    if (startingChatRef.current) return;
+    startingChatRef.current = true;
+    setStartingChat(true);
+    void Haptics.selectionAsync();
+    await preparePhoneLocalChatReady({
+      isReady: isPhoneLocalWorkspaceReady,
+      subscribeReady: subscribePhoneLocalWorkspaceReady,
+      timeoutMs: 400,
+    });
+    startingChatRef.current = false;
+    setStartingChat(false);
+    selectDetail({
+      name: "Thread",
+      params: {
+        draft: {
+          requestId: uuidv4(),
+          environmentId: PHONE_LOCAL_ENV_ID,
+          projectId: String(PHONE_LOCAL_PROJECT_ID),
+          title: t("Phone Local"),
+        },
+      },
+    });
+  };
+
   const openAddProvider = () => {
     void Haptics.selectionAsync();
+    bumpEditorSession();
+    setEditorDismissedWhileEmpty(false);
     setEditorNotice(null);
-    setEditor(emptyEditorState());
+    setEditor(createEmptyProviderEditor());
+  };
+
+  const handleQuickConnectModel = () => {
+    void Haptics.selectionAsync();
+    setEditorDismissedWhileEmpty(false);
+    if (activeEditor === null) {
+      bumpEditorSession();
+      setEditorNotice(null);
+      setEditor(createEmptyProviderEditor());
+    }
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, providersSectionYRef.current - 12),
+      animated: true,
+    });
   };
 
   const openEditProvider = (record: LocalProviderRecord) => {
     void Haptics.selectionAsync();
+    bumpEditorSession();
+    setEditorDismissedWhileEmpty(false);
     setEditorNotice(null);
     setEditor({
       id: record.id,
@@ -203,124 +233,137 @@ export function PhoneLocalControlRouteScreen() {
       hasExistingKey: record.hasApiKey,
       modelsText: record.models.join(", "),
       enabled: record.enabled,
+      selectedPresetId: null,
+      selectedPcSourceId: null,
+      compatibilityNote: null,
     });
   };
 
-  const resolveEditorApiKey = async (draft: ProviderEditorState): Promise<string | null> => {
-    const typed = draft.apiKey.trim();
-    if (typed.length > 0) return typed;
-    if (draft.id && draft.hasExistingKey) {
-      if (isEditorOriginChanged(draft)) {
-        throw new Error(t("Please re-enter the API Key because the Base URL domain changed."));
-      }
-      return getLocalProviderApiKey(draft.id);
+  const applyQuickPreset = (preset: PhoneLocalQuickPreset) => {
+    if (!activeEditor) return;
+    void Haptics.selectionAsync();
+    bumpEditorSession();
+    const next = applyQuickPresetToEditor(activeEditor, preset);
+    setEditor(next.editor);
+    setEditorNotice(
+      next.clearedApiKey
+        ? {
+            tone: "error",
+            text: t(
+              "Endpoint changed. Cleared the typed API Key to prevent cross-site leaks; please enter the key for the new endpoint.",
+            ),
+          }
+        : null,
+    );
+    if (preset.id === "custom-relay") {
+      baseUrlInputRef.current?.focus();
+    } else if (preset.requiresApiKey) {
+      apiKeyInputRef.current?.focus();
     }
-    return null;
+  };
+
+  const applyPcProvider = (item: ImportablePcProvider) => {
+    if (!activeEditor) return;
+    void Haptics.selectionAsync();
+    bumpEditorSession();
+    const next = applyPcProviderToEditor(activeEditor, item);
+    setEditor(next.editor);
+    setEditorNotice(
+      next.clearedApiKey
+        ? {
+            tone: "error",
+            text: t(
+              "Endpoint changed. Cleared the typed API Key to prevent cross-site leaks; please enter the key for the new endpoint.",
+            ),
+          }
+        : {
+            tone: "ok",
+            text: t("Imported from {source}. Paste your API Key and tap Verify & Save.", {
+              source: item.sourceLabel,
+            }),
+          },
+    );
+    if (item.protocol !== "ollama") {
+      apiKeyInputRef.current?.focus();
+    }
+  };
+
+  const handleBaseUrlChange = (nextBaseUrl: string) => {
+    if (!activeEditor) return;
+    const next = updateProviderEditorBaseUrl(activeEditor, nextBaseUrl);
+    setEditor(next.editor);
+    if (next.clearedApiKey) {
+      setEditorNotice({
+        tone: "error",
+        text: t(
+          "Endpoint changed. Cleared the typed API Key to prevent cross-site leaks; please enter the key for the new endpoint.",
+        ),
+      });
+    }
+  };
+
+  const handleProtocolChange = (protocol: (typeof PHONE_LOCAL_PROVIDER_PROTOCOLS)[number]) => {
+    if (!activeEditor) return;
+    void Haptics.selectionAsync();
+    const next = updateProviderEditorProtocol(activeEditor, protocol);
+    setEditor(next.editor);
+    if (next.clearedApiKey) {
+      setEditorNotice({
+        tone: "error",
+        text: t(
+          "Endpoint changed. Cleared the typed API Key to prevent cross-site leaks; please enter the key for the new endpoint.",
+        ),
+      });
+    }
   };
 
   const handleTestProvider = async () => {
-    if (!editor || testingProvider) return;
+    if (!activeEditor || testingProvider) return;
+    const sessionId = editorSessionRef.current;
+    const draftSnapshot = activeEditor;
     setTestingProvider(true);
     setEditorNotice(null);
-    let result: Awaited<ReturnType<typeof testLocalProviderConnection>> | null = null;
-    let errorMessage: string | null = null;
-    try {
-      const apiKey = await resolveEditorApiKey(editor);
-      result = await testLocalProviderConnection({
-        protocol: editor.protocol,
-        baseUrl: editor.baseUrl,
-        apiKey,
-      });
-    } catch (error) {
-      errorMessage = error instanceof Error ? error.message : String(error);
-    }
-    if (errorMessage !== null) {
-      setEditorNotice({
-        tone: "error",
-        text: t("Connection failed: {error}", { error: errorMessage }),
-      });
-    } else if (result?.ok) {
-      setEditorNotice({
-        tone: "ok",
-        text: t("Connection succeeded ({latencyMs}ms)", { latencyMs: result.latencyMs }),
-      });
-    } else {
-      setEditorNotice({
-        tone: "error",
-        text: t("Connection failed: {error}", {
-          error: result?.error ?? t("Unknown error"),
-        }),
-      });
-    }
+    const notice = await runProviderConnectionTest(draftSnapshot, t);
+    if (editorSessionRef.current !== sessionId) return;
+    setEditorNotice(notice);
     setTestingProvider(false);
   };
 
   const handleScanModels = async () => {
-    if (!editor || scanningModels) return;
+    if (!activeEditor || scanningModels) return;
+    const sessionId = editorSessionRef.current;
+    const draftSnapshot = activeEditor;
     setScanningModels(true);
     setEditorNotice(null);
-    try {
-      const apiKey = await resolveEditorApiKey(editor);
-      const models = await scanLocalProviderModels({
-        protocol: editor.protocol,
-        baseUrl: editor.baseUrl,
-        apiKey,
-      });
-      setEditor((current) => (current ? { ...current, modelsText: models.join(", ") } : null));
-      setEditorNotice({
-        tone: "ok",
-        text: t("Found {count} models", { count: models.length }),
-      });
-    } catch (error) {
-      setEditorNotice({
-        tone: "error",
-        text: t("Scan failed: {error}", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      });
+    const result = await runProviderModelScan(draftSnapshot, t);
+    if (editorSessionRef.current !== sessionId) return;
+    if (result.ok) {
+      updateEditor((current) => ({ ...current, modelsText: result.models.join(", ") }));
+      setEditorNotice({ tone: "ok", text: result.text });
+    } else {
+      setEditorNotice({ tone: "error", text: result.text });
     }
     setScanningModels(false);
   };
 
-  const handleSaveProvider = async () => {
-    if (!editor || savingProvider) return;
-    const baseUrl = editor.baseUrl.trim();
-    if (!baseUrl) return;
-    if (isEditorOriginChanged(editor)) {
-      setEditorNotice({
-        tone: "error",
-        text: t("Please re-enter the API Key because the Base URL domain changed."),
-      });
-      return;
-    }
-    const nextApiKey =
-      editor.apiKey.trim().length > 0
-        ? editor.apiKey.trim()
-        : editor.id && editor.hasExistingKey
-          ? undefined
-          : null;
-    const providerPayload = {
-      id: editor.id,
-      name: editor.name.trim() || t(PROTOCOL_LABELS[editor.protocol]),
-      protocol: editor.protocol,
-      baseUrl,
-      models: parseModelsText(editor.modelsText),
-      enabled: editor.enabled,
-      ...(nextApiKey !== undefined ? { apiKey: nextApiKey } : {}),
-    };
+  const handleVerifyAndSave = async () => {
+    if (!activeEditor || savingProvider) return;
+    const sessionId = editorSessionRef.current;
+    const draftSnapshot = activeEditor;
     setSavingProvider(true);
-    let saveError: string | null = null;
-    try {
-      await upsertLocalProvider(providerPayload);
-    } catch (error) {
-      saveError = error instanceof Error ? error.message : String(error);
-    }
-    if (saveError !== null) {
-      setEditorNotice({ tone: "error", text: saveError });
+    setEditorNotice(null);
+    const outcome = await verifyAndSaveLocalProvider(draftSnapshot, t);
+    if (editorSessionRef.current !== sessionId) return;
+    if (!outcome.ok) {
+      setEditorNotice({ tone: "error", text: outcome.error });
     } else {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      editorSessionRef.current += 1;
       setEditor(null);
+      setEditorDismissedWhileEmpty(false);
       setEditorNotice(null);
+      setSaveBanner(outcome.banner);
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
     }
     setSavingProvider(false);
   };
@@ -336,41 +379,29 @@ export function PhoneLocalControlRouteScreen() {
       onConfirm: () => {
         void deleteLocalProvider(record.id);
         if (editor?.id === record.id) {
+          bumpEditorSession();
           setEditor(null);
+          setEditorNotice(null);
         }
       },
     });
   };
 
-  const runDiagnostics = async () => {
-    if (checkingDiagnostics) return;
-    commitWdaUrl();
-    const nextUrl = (wdaDraft ?? settings.iosWdaUrl).trim() || DEFAULT_IOS_WDA_URL;
-    setCheckingDiagnostics(true);
-    try {
-      const result = await getNativePhoneControlDiagnostics({
-        iosWdaUrl: nextUrl,
-        guardMode: settings.guardMode,
-        emergencyStopped: settings.emergencyStopped,
-      });
-      setDiagnostics(result);
-    } catch {
-      // getNativePhoneControlDiagnostics already normalizes native errors.
+  const handleRunDiagnostics = () => {
+    void Haptics.selectionAsync();
+    const urlChanged = commitWdaUrl();
+    if (!urlChanged) {
+      void refreshPhoneControlDiagnostics();
     }
-    setCheckingDiagnostics(false);
   };
 
-  const bridgeStatusText = settings.emergencyStopped
-    ? t("Stopped by Emergency Stop")
-    : !settings.remoteControlEnabled
-      ? t("Off")
-      : bridgeStatus.activeHostCount > 0
-        ? t("Connected to {count} PC host(s)", { count: bridgeStatus.activeHostCount })
-        : t("Waiting for connected PC");
+  const activeOriginChanged = activeEditor !== null && isProviderEditorOriginChanged(activeEditor);
+  const canSubmitProvider = activeEditor !== null && activeEditor.baseUrl.trim().length > 0;
 
   return (
     <SettingsScreen title={t("On-Device & Phone Control")}>
       <ScrollView
+        ref={scrollRef}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -411,574 +442,401 @@ export function PhoneLocalControlRouteScreen() {
           </View>
         ) : null}
 
-        <SettingsSection
-          title={t("On-Device Local Runtime")}
-          footer={t(
-            "Chat directly with API models and run phone-control tools offline without a connected PC.",
-          )}
-        >
-          <SettingsSwitchRow
-            icon="iphone"
-            label={t("Run local environment on this phone")}
-            value={settings.localRuntimeEnabled}
-            onValueChange={(localRuntimeEnabled) => {
-              void Haptics.selectionAsync();
-              updatePhoneControlSettings({ localRuntimeEnabled });
-            }}
+        <PhoneLocalReadinessCard
+          t={t}
+          settings={settings}
+          bridgeStatus={bridgeStatus}
+          modelReadiness={modelReadiness}
+          hasAnyProviders={providers.length > 0}
+          diagnostics={diagnosticsState.diagnostics}
+          checkingDiagnostics={diagnosticsState.checking}
+          startingChat={startingChat}
+          onQuickConnectModel={handleQuickConnectModel}
+          onStartLocalChat={() => void handleStartLocalChat()}
+          onRecheckDiagnostics={handleRunDiagnostics}
+        />
+
+        {saveBanner ? (
+          <PhoneLocalStatusBanner
+            banner={saveBanner}
+            t={t}
+            startingChat={startingChat}
+            onStartLocalChat={() => void handleStartLocalChat()}
+            onDismiss={() => setSaveBanner(null)}
           />
-        </SettingsSection>
+        ) : null}
 
-        <SettingsSection
-          title={t("Direct API Providers")}
-          trailing={
-            editor === null ? (
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={6}
-                onPress={openAddProvider}
-                className="flex-row items-center gap-1 px-1.5 py-0.5 active:opacity-70"
-              >
-                <SymbolView
-                  name="plus"
-                  size={13}
-                  tintColorClassName="accent-primary"
-                  type="monochrome"
-                />
-                <Text className="text-xs font-t3-semibold text-primary-text">
-                  {t("Add Provider")}
-                </Text>
-              </Pressable>
-            ) : null
-          }
+        <View
+          onLayout={(event) => {
+            providersSectionYRef.current = event.nativeEvent.layout.y;
+          }}
         >
-          {providers.length === 0 && editor === null ? (
-            <View className="gap-2 px-4 py-4">
-              <Text className="text-sm font-t3-medium text-foreground">
-                {t("No local API providers configured yet.")}
-              </Text>
-              <Text className="text-xs leading-relaxed text-foreground-muted">
-                {t(
-                  "Add an OpenAI, Anthropic, Gemini, or Ollama endpoint to start chatting offline.",
-                )}
-              </Text>
-              <View className="pt-1">
-                <Button
-                  label={t("Add Provider")}
-                  icon="plus"
-                  tone="primary"
-                  size="compact"
+          <SettingsSection
+            title={t("Direct API Providers")}
+            trailing={
+              activeEditor === null ? (
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={6}
                   onPress={openAddProvider}
-                />
-              </View>
-            </View>
-          ) : null}
-
-          {providers.map((record, index) => (
-            <View
-              key={record.id}
-              className={cn("gap-2 px-4 py-3", index > 0 && "border-t border-border-subtle")}
-            >
-              <View className="flex-row items-center justify-between gap-2">
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <View className="flex-row flex-wrap items-center gap-1.5">
-                    <Text
-                      numberOfLines={1}
-                      className="min-w-0 shrink text-sm font-t3-semibold text-foreground"
-                    >
-                      {record.name}
-                    </Text>
-                    <View className="rounded bg-subtle px-1.5 py-0.5">
-                      <Text className="text-3xs font-t3-medium text-foreground-muted">
-                        {t(PROTOCOL_LABELS[record.protocol])}
-                      </Text>
-                    </View>
-                    <View className="rounded bg-subtle px-1.5 py-0.5">
-                      <Text className="text-3xs font-t3-medium text-foreground-muted">
-                        {record.hasApiKey ? t("Key Saved") : t("No Key")}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text numberOfLines={1} className="font-mono text-2xs text-foreground-muted">
-                    {record.baseUrl}
-                  </Text>
-                  <Text className="text-2xs text-foreground-muted">
-                    {t("{count} models", { count: record.models.length })} ·{" "}
-                    {record.enabled ? t("Enabled") : t("Disabled")}
-                  </Text>
-                </View>
-
-                <View className="flex-row items-center gap-1.5">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Edit")}
-                    hitSlop={6}
-                    onPress={() => openEditProvider(record)}
-                    className="size-8 items-center justify-center rounded-lg bg-subtle active:opacity-70"
-                  >
-                    <SymbolView
-                      name="pencil"
-                      size={14}
-                      tintColorClassName="accent-icon"
-                      type="monochrome"
-                    />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Delete")}
-                    hitSlop={6}
-                    onPress={() => confirmDeleteProvider(record)}
-                    className="size-8 items-center justify-center rounded-lg bg-subtle active:opacity-70"
-                  >
-                    <SymbolView
-                      name="trash"
-                      size={14}
-                      tintColorClassName="accent-danger-foreground"
-                      type="monochrome"
-                    />
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ))}
-
-          {editor !== null ? (
-            <View
-              className={cn(
-                "gap-3 px-4 py-4",
-                providers.length > 0 && "border-t border-border-subtle",
-              )}
-            >
-              <Text className="font-t3-semibold text-sm text-foreground">
-                {editor.id ? t("Edit Provider") : t("Add Provider")}
-              </Text>
-
-              <View className="gap-1.5">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("Protocol")}
-                </Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {PHONE_LOCAL_PROVIDER_PROTOCOLS.map((protocol) => (
-                    <Chip
-                      key={protocol}
-                      label={t(PROTOCOL_LABELS[protocol])}
-                      selected={editor.protocol === protocol}
-                      size="small"
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setEditor((current) => {
-                          if (!current) return null;
-                          const prevPlaceholder = PROTOCOL_PLACEHOLDERS[current.protocol];
-                          const nextBaseUrl =
-                            current.baseUrl.trim() === "" ||
-                            current.baseUrl.trim() === prevPlaceholder
-                              ? PROTOCOL_PLACEHOLDERS[protocol]
-                              : current.baseUrl;
-                          return { ...current, protocol, baseUrl: nextBaseUrl };
-                        });
-                      }}
-                    />
-                  ))}
-                </View>
-              </View>
-
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("Provider Name")}
-                </Text>
-                <AppTextInput
-                  value={editor.name}
-                  onChangeText={(name) =>
-                    setEditor((current) => (current ? { ...current, name } : null))
-                  }
-                  placeholder={t(PROTOCOL_LABELS[editor.protocol])}
-                  className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 text-sm text-foreground"
-                />
-              </View>
-
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("Base URL")}
-                </Text>
-                <AppTextInput
-                  value={editor.baseUrl}
-                  onChangeText={(baseUrl) =>
-                    setEditor((current) => (current ? { ...current, baseUrl } : null))
-                  }
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  placeholder={PROTOCOL_PLACEHOLDERS[editor.protocol]}
-                  className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
-                />
-              </View>
-
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("API Key (stored in device keychain)")}
-                </Text>
-                <AppTextInput
-                  value={editor.apiKey}
-                  onChangeText={(apiKey) =>
-                    setEditor((current) => (current ? { ...current, apiKey } : null))
-                  }
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry
-                  placeholder={
-                    isEditorOriginChanged(editor)
-                      ? t("Re-enter API Key after changing domain")
-                      : editor.hasExistingKey
-                        ? t("Saved in Keychain (leave blank to keep)")
-                        : "sk-..."
-                  }
-                  className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
-                />
-                {isEditorOriginChanged(editor) ? (
-                  <Text className="text-2xs leading-relaxed text-danger-foreground">
-                    {t("Base URL domain changed. Re-enter API Key for security.")}
-                  </Text>
-                ) : null}
-              </View>
-
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {t("Model IDs (comma or newline separated)")}
-                </Text>
-                <AppTextInput
-                  value={editor.modelsText}
-                  onChangeText={(modelsText) =>
-                    setEditor((current) => (current ? { ...current, modelsText } : null))
-                  }
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  multiline
-                  placeholder="gpt-4.1, claude-sonnet-4-5, gemini-2.5-pro"
-                  className="min-h-16 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
-                />
-              </View>
-
-              <View className="flex-row flex-wrap gap-2">
-                <Button
-                  label={t("Scan Models")}
-                  icon="magnifyingglass"
-                  tone="secondary"
-                  size="compact"
-                  loading={scanningModels}
-                  disabled={!editor.baseUrl.trim()}
-                  onPress={() => void handleScanModels()}
-                />
-                <Button
-                  label={t("Test Connection")}
-                  icon="bolt.circle"
-                  tone="secondary"
-                  size="compact"
-                  loading={testingProvider}
-                  disabled={!editor.baseUrl.trim()}
-                  onPress={() => void handleTestProvider()}
-                />
-              </View>
-
-              {editorNotice ? (
-                <Text
-                  className={cn(
-                    "text-xs",
-                    editorNotice.tone === "ok" ? "text-primary-text" : "text-danger-foreground",
-                  )}
+                  className="flex-row items-center gap-1 px-1.5 py-0.5 active:opacity-70"
                 >
-                  {editorNotice.text}
-                </Text>
-              ) : null}
-
-              <View className="flex-row gap-2 pt-1">
-                <Button
-                  label={t("Save")}
-                  tone="primary"
-                  size="compact"
-                  loading={savingProvider}
-                  disabled={!editor.baseUrl.trim()}
-                  onPress={() => void handleSaveProvider()}
-                />
-                <Button
-                  label={t("Cancel")}
-                  tone="secondary"
-                  size="compact"
-                  onPress={() => {
-                    setEditor(null);
-                    setEditorNotice(null);
-                  }}
-                />
-              </View>
-            </View>
-          ) : null}
-        </SettingsSection>
-
-        <SettingsSection title={t("Phone Control Capabilities")}>
-          <View className="gap-3 px-4 py-3.5">
-            {Platform.OS === "android" ? (
-              <View className="gap-2.5">
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text className="text-sm font-t3-medium text-foreground">
-                    {t("Android Accessibility")}
+                  <SymbolView
+                    name="plus"
+                    size={13}
+                    tintColorClassName="accent-primary"
+                    type="monochrome"
+                  />
+                  <Text className="text-xs font-t3-semibold text-primary-text">
+                    {t("Add Provider")}
                   </Text>
-                  <StatusPill
-                    ready={diagnostics?.accessibilityEnabled === true}
-                    label={
-                      diagnostics === null
-                        ? t("Needs Setup")
-                        : diagnostics.accessibilityEnabled
-                          ? t("Ready")
-                          : t("Needs Setup")
-                    }
+                </Pressable>
+              ) : null
+            }
+          >
+            {providers.length === 0 && activeEditor === null ? (
+              <View className="gap-2 px-4 py-4">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  {t("No local API providers configured yet.")}
+                </Text>
+                <Text className="text-xs leading-relaxed text-foreground-muted">
+                  {t(
+                    "Add an OpenAI, Anthropic, Gemini, or Ollama endpoint to start chatting offline.",
+                  )}
+                </Text>
+                <View className="pt-1">
+                  <Button
+                    label={t("Add Provider")}
+                    icon="plus"
+                    tone="primary"
+                    size="compact"
+                    onPress={openAddProvider}
                   />
                 </View>
-                <Button
-                  label={t("Open System Accessibility Settings")}
-                  icon="gearshape"
-                  tone="secondary"
-                  size="compact"
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void openAndroidAccessibilitySettings();
-                  }}
-                />
               </View>
-            ) : (
-              <View className="gap-2">
+            ) : null}
+
+            {providers.map((record, index) => (
+              <View
+                key={record.id}
+                className={cn("gap-2 px-4 py-3", index > 0 && "border-t border-border-subtle")}
+              >
                 <View className="flex-row items-center justify-between gap-2">
-                  <Text className="text-sm font-t3-medium text-foreground">
-                    {t("WDA Bridge URL")}
-                  </Text>
-                  {diagnostics ? (
-                    <StatusPill
-                      ready={diagnostics.ready}
-                      label={diagnostics.ready ? t("Ready") : t("Needs Setup")}
-                    />
-                  ) : null}
-                </View>
-                <AppTextInput
-                  value={effectiveWdaUrl}
-                  onChangeText={setWdaDraft}
-                  onBlur={commitWdaUrl}
-                  onSubmitEditing={commitWdaUrl}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  placeholder={DEFAULT_IOS_WDA_URL}
-                  className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
-                />
-                <Text className="text-2xs leading-relaxed text-foreground-muted">
-                  {t(
-                    "Default http://127.0.0.1:8100, or reuse a WDA/DDI bridge already mounted on your computer (LAN/Tailscale). Newer iPhone models should not use outdated third-party DDI images.",
-                  )}
-                </Text>
-              </View>
-            )}
-
-            <View className="flex-row items-center gap-2 pt-1">
-              <Button
-                label={checkingDiagnostics ? t("Checking…") : t("Run Diagnostics")}
-                icon="stethoscope"
-                tone="primary"
-                size="compact"
-                loading={checkingDiagnostics}
-                onPress={() => void runDiagnostics()}
-              />
-            </View>
-
-            {diagnostics ? (
-              <View className="gap-2.5 border-t border-border-subtle pt-3">
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text className="text-xs font-t3-medium text-foreground-muted">
-                    {t("Control Mode")}
-                  </Text>
-                  <Text className="text-xs font-t3-semibold text-foreground">
-                    {t(formatControlModeLabel(diagnostics.controlMode))}
-                  </Text>
-                </View>
-
-                {diagnostics.capabilities.length > 0 ? (
-                  <View className="gap-1.5">
-                    <Text className="text-xs font-t3-medium text-foreground-muted">
-                      {t("Supported Capabilities")}
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <View className="flex-row flex-wrap items-center gap-1.5">
+                      <Text
+                        numberOfLines={1}
+                        className="min-w-0 shrink text-sm font-t3-semibold text-foreground"
+                      >
+                        {record.name}
+                      </Text>
+                      <View className="rounded bg-subtle px-1.5 py-0.5">
+                        <Text className="text-3xs font-t3-medium text-foreground-muted">
+                          {t(PHONE_LOCAL_PROTOCOL_LABELS[record.protocol])}
+                        </Text>
+                      </View>
+                      <View className="rounded bg-subtle px-1.5 py-0.5">
+                        <Text className="text-3xs font-t3-medium text-foreground-muted">
+                          {record.hasApiKey ? t("Key Saved") : t("No Key")}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text numberOfLines={1} className="font-mono text-2xs text-foreground-muted">
+                      {record.baseUrl}
                     </Text>
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {diagnostics.capabilities.map((cap) => (
-                        <View key={cap} className="rounded-lg bg-subtle px-2 py-0.5">
-                          <Text className="font-mono text-2xs text-foreground">{cap}</Text>
-                        </View>
+                    <Text className="text-2xs text-foreground-muted">
+                      {t("{count} models", { count: record.models.length })} ·{" "}
+                      {record.enabled ? t("Enabled") : t("Disabled")}
+                    </Text>
+                  </View>
+
+                  <View className="flex-row items-center gap-1.5">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("Edit")}
+                      hitSlop={6}
+                      onPress={() => openEditProvider(record)}
+                      className="size-8 items-center justify-center rounded-lg bg-subtle active:opacity-70"
+                    >
+                      <SymbolView
+                        name="pencil"
+                        size={14}
+                        tintColorClassName="accent-icon"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("Delete")}
+                      hitSlop={6}
+                      onPress={() => confirmDeleteProvider(record)}
+                      className="size-8 items-center justify-center rounded-lg bg-subtle active:opacity-70"
+                    >
+                      <SymbolView
+                        name="trash"
+                        size={14}
+                        tintColorClassName="accent-danger-foreground"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ))}
+
+            {activeEditor !== null ? (
+              <View
+                className={cn(
+                  "gap-3.5 px-4 py-4",
+                  providers.length > 0 && "border-t border-border-subtle",
+                )}
+              >
+                <Text className="font-t3-semibold text-sm text-foreground">
+                  {activeEditor.id ? t("Edit Provider") : t("Add Provider")}
+                </Text>
+
+                {importablePcProviders.length > 0 ? (
+                  <View className="gap-2 rounded-2xl bg-subtle/60 p-3">
+                    <View className="flex-row items-center gap-1.5">
+                      <SymbolView
+                        name="bolt.circle"
+                        size={15}
+                        tintColorClassName="accent-primary"
+                        type="monochrome"
+                      />
+                      <Text className="text-xs font-t3-semibold text-foreground">
+                        {t("One-Tap Import from Connected PC")}
+                      </Text>
+                    </View>
+                    <Text className="text-2xs text-foreground-muted">
+                      {t("Auto-fills endpoint and models; just paste your API Key.")}
+                    </Text>
+                    <View className="flex-row flex-wrap gap-1.5 pt-0.5">
+                      {importablePcProviders.map((item) => (
+                        <Chip
+                          key={item.id}
+                          icon="tray.and.arrow.down"
+                          label={`${item.name} · ${item.sourceLabel}`}
+                          selected={activeEditor.selectedPcSourceId === item.id}
+                          size="small"
+                          onPress={() => applyPcProvider(item)}
+                        />
                       ))}
                     </View>
                   </View>
                 ) : null}
 
-                {diagnostics.issues.length > 0 ? (
-                  <View className="gap-1">
-                    <Text className="text-xs font-t3-medium text-danger-foreground">
-                      {t("Issues")}
+                {activeEditor.compatibilityNote ? (
+                  <View
+                    className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3 py-2.5"
+                    style={{ borderWidth: StyleSheet.hairlineWidth }}
+                  >
+                    <View className="pt-0.5">
+                      <SymbolView
+                        name="exclamationmark.triangle"
+                        size={14}
+                        tintColorClassName="accent-warning-foreground"
+                        type="monochrome"
+                      />
+                    </View>
+                    <Text className="min-w-0 flex-1 text-2xs leading-relaxed text-warning-foreground">
+                      {activeEditor.compatibilityNote}
                     </Text>
-                    {diagnostics.issues.map((issue) => (
-                      <Text key={issue} className="text-xs text-danger-foreground">
-                        • {issue}
-                      </Text>
-                    ))}
                   </View>
                 ) : null}
 
-                {diagnostics.guidance.length > 0 ? (
-                  <View className="gap-1">
-                    <Text className="text-xs font-t3-medium text-foreground-muted">
-                      {t("Guidance")}
-                    </Text>
-                    {diagnostics.guidance.map((step, idx) => (
-                      <Text key={step} className="text-xs leading-relaxed text-foreground">
-                        {idx + 1}. {step}
-                      </Text>
+                <View className="gap-1.5">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("Popular Presets")}
+                  </Text>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {PHONE_LOCAL_QUICK_PRESETS.map((preset) => (
+                      <Chip
+                        key={preset.id}
+                        label={t(preset.copyKey)}
+                        selected={activeEditor.selectedPresetId === preset.id}
+                        size="small"
+                        onPress={() => applyQuickPreset(preset)}
+                      />
                     ))}
                   </View>
-                ) : null}
-              </View>
-            ) : (
-              <Text className="text-xs leading-relaxed text-foreground-muted">
-                {t("Tap Run Diagnostics to inspect permissions and bridge connectivity.")}
-              </Text>
-            )}
-          </View>
-        </SettingsSection>
+                </View>
 
-        <SettingsSection
-          title={t("Safety Guard & PC Remote Control")}
-          footer={t(
-            "Always Ask prompts on every tap, swipe, type, or app launch. Sensitive Only prompts for payment, delete, password, and system settings. Trusted skips prompts unless Emergency Stop is active.",
-          )}
-        >
-          <View className="gap-2.5 px-4 py-3.5">
-            <Text className="text-sm font-t3-medium text-foreground">
-              {t("Confirmation Policy")}
-            </Text>
-            <View className="flex-row gap-1.5 rounded-2xl bg-subtle p-1">
-              {PHONE_CONTROL_GUARD_MODES.map((mode) => {
-                const selected = settings.guardMode === mode;
-                return (
-                  <Pressable
-                    key={mode}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      updatePhoneControlSettings({ guardMode: mode });
-                    }}
+                <View className="gap-1.5">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("Protocol")}
+                  </Text>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {PHONE_LOCAL_PROVIDER_PROTOCOLS.map((protocol) => (
+                      <Chip
+                        key={protocol}
+                        label={t(PHONE_LOCAL_PROTOCOL_LABELS[protocol])}
+                        selected={activeEditor.protocol === protocol}
+                        size="small"
+                        onPress={() => handleProtocolChange(protocol)}
+                      />
+                    ))}
+                  </View>
+                </View>
+
+                <View className="gap-1">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("Provider Name")}
+                  </Text>
+                  <AppTextInput
+                    value={activeEditor.name}
+                    onChangeText={(name) => updateEditor((current) => ({ ...current, name }))}
+                    placeholder={t(PHONE_LOCAL_PROTOCOL_LABELS[activeEditor.protocol])}
+                    className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 text-sm text-foreground"
+                  />
+                </View>
+
+                <View className="gap-1">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("Base URL")}
+                  </Text>
+                  <AppTextInput
+                    ref={baseUrlInputRef}
+                    value={activeEditor.baseUrl}
+                    onChangeText={handleBaseUrlChange}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    placeholder={PHONE_LOCAL_PROTOCOL_PLACEHOLDERS[activeEditor.protocol]}
+                    className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
+                  />
+                </View>
+
+                <View className="gap-1">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("API Key (stored in device keychain)")}
+                  </Text>
+                  <AppTextInput
+                    ref={apiKeyInputRef}
+                    value={activeEditor.apiKey}
+                    onChangeText={(apiKey) => updateEditor((current) => ({ ...current, apiKey }))}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    placeholder={
+                      activeOriginChanged
+                        ? t("Re-enter API Key after changing domain")
+                        : activeEditor.hasExistingKey
+                          ? t("Saved in Keychain (leave blank to keep)")
+                          : activeEditor.protocol === "ollama"
+                            ? t("Optional for local Ollama")
+                            : "sk-..."
+                    }
+                    className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
+                  />
+                  {activeOriginChanged ? (
+                    <Text className="text-2xs leading-relaxed text-danger-foreground">
+                      {t("Base URL domain changed. Re-enter API Key for security.")}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <View className="gap-1">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    {t("Model IDs (comma or newline separated)")}
+                  </Text>
+                  <AppTextInput
+                    value={activeEditor.modelsText}
+                    onChangeText={(modelsText) =>
+                      updateEditor((current) => ({ ...current, modelsText }))
+                    }
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    multiline
+                    placeholder={t("Leave blank to auto-scan models when saving")}
+                    className="min-h-16 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 font-mono text-xs text-foreground"
+                  />
+                </View>
+
+                {editorNotice ? (
+                  <Text
                     className={cn(
-                      "min-h-9 flex-1 items-center justify-center rounded-xl px-2 py-1.5 active:opacity-75",
-                      selected && "bg-grouped-card",
+                      "text-xs leading-relaxed",
+                      editorNotice.tone === "ok" ? "text-primary-text" : "text-danger-foreground",
                     )}
                   >
-                    <Text
-                      numberOfLines={1}
-                      className={cn(
-                        "text-xs",
-                        selected
-                          ? "font-t3-semibold text-foreground"
-                          : "font-t3-medium text-foreground-muted",
-                      )}
-                    >
-                      {t(GUARD_MODE_LABELS[mode])}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
+                    {editorNotice.text}
+                  </Text>
+                ) : null}
 
-          <View className="border-t border-border-subtle">
-            <SettingsSwitchRow
-              icon="desktopcomputer"
-              label={t("Allow PC Glimmer Agent to Control Phone")}
-              subtitle={t(
-                "Stream commands from connected desktop hosts to this phone over your authenticated connection.",
-              )}
-              value={settings.remoteControlEnabled}
-              onValueChange={(remoteControlEnabled) => {
-                void Haptics.selectionAsync();
-                updatePhoneControlSettings({ remoteControlEnabled });
-              }}
-            />
-          </View>
+                <View className="gap-2.5 pt-1">
+                  <Button
+                    label={savingProvider ? t("Verifying…") : t("Verify & Save")}
+                    icon="checkmark.circle"
+                    tone="primary"
+                    fullWidth
+                    loading={savingProvider}
+                    disabled={!canSubmitProvider}
+                    onPress={() => void handleVerifyAndSave()}
+                  />
 
-          <View className="gap-2 border-t border-border-subtle px-4 py-3">
-            <View className="flex-row items-center justify-between gap-2">
-              <Text className="text-xs font-t3-medium text-foreground-muted">
-                {t("Remote Bridge Status")}
-              </Text>
-              <Text
-                className={cn(
-                  "text-xs font-t3-medium",
-                  bridgeStatus.activeHostCount > 0 && !settings.emergencyStopped
-                    ? "text-primary-text"
-                    : "text-foreground-muted",
-                )}
-              >
-                {bridgeStatusText}
-              </Text>
-            </View>
-            <View className="gap-1">
-              <Text className="text-xs font-t3-medium text-foreground-muted">
-                {t("Device Display Name")}
-              </Text>
-              <AppTextInput
-                value={effectiveDeviceLabel}
-                onChangeText={setLabelDraft}
-                onBlur={commitDeviceLabel}
-                onSubmitEditing={commitDeviceLabel}
-                placeholder={t("My Phone")}
-                className="min-h-10 rounded-xl border border-border-subtle bg-subtle/50 px-3 py-2 text-sm text-foreground"
-              />
-            </View>
-          </View>
+                  <View className="flex-row flex-wrap items-center gap-2">
+                    <Button
+                      label={t("Scan Models")}
+                      icon="magnifyingglass"
+                      tone="secondary"
+                      size="compact"
+                      loading={scanningModels}
+                      disabled={!canSubmitProvider || savingProvider}
+                      onPress={() => void handleScanModels()}
+                    />
+                    <Button
+                      label={t("Test Only")}
+                      icon="bolt.circle"
+                      tone="secondary"
+                      size="compact"
+                      loading={testingProvider}
+                      disabled={!canSubmitProvider || savingProvider}
+                      onPress={() => void handleTestProvider()}
+                    />
+                    {providers.length > 0 || activeEditor.id ? (
+                      <Button
+                        label={t("Cancel")}
+                        tone="text"
+                        size="compact"
+                        onPress={() => {
+                          bumpEditorSession();
+                          setEditor(null);
+                          setEditorNotice(null);
+                          if (providers.length === 0) {
+                            setEditorDismissedWhileEmpty(true);
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            ) : null}
+          </SettingsSection>
+        </View>
 
-          <View className="border-t border-border-subtle px-4 py-3.5">
-            {settings.emergencyStopped ? (
-              <Button
-                label={t("Resume Phone Control")}
-                icon="play"
-                tone="primary"
-                fullWidth
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  clearPhoneControlEmergencyStop();
-                }}
-              />
-            ) : (
-              <Button
-                label={t("Emergency Stop")}
-                icon="stop.fill"
-                tone="danger"
-                fullWidth
-                onPress={() => {
-                  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                  triggerPhoneControlEmergencyStop();
-                }}
-              />
-            )}
-          </View>
-        </SettingsSection>
+        <PhoneLocalDiagnosticsCard
+          t={t}
+          settings={settings}
+          diagnostics={diagnosticsState.diagnostics}
+          checkingDiagnostics={diagnosticsState.checking}
+          wdaDraft={wdaDraft}
+          onChangeWdaDraft={setWdaDraft}
+          onCommitWdaUrl={() => {
+            commitWdaUrl();
+          }}
+          onRunDiagnostics={handleRunDiagnostics}
+        />
+
+        <PhoneLocalSafetyCard
+          t={t}
+          settings={settings}
+          labelDraft={labelDraft}
+          onChangeLabelDraft={setLabelDraft}
+          onCommitDeviceLabel={commitDeviceLabel}
+        />
       </ScrollView>
     </SettingsScreen>
-  );
-}
-
-function StatusPill(props: { readonly ready: boolean; readonly label: string }) {
-  return (
-    <View
-      className={cn("rounded-full px-2.5 py-0.5", props.ready ? "bg-primary/15" : "bg-warning/15")}
-    >
-      <Text
-        className={cn(
-          "text-2xs font-t3-semibold",
-          props.ready ? "text-primary-text" : "text-warning-foreground",
-        )}
-      >
-        {props.label}
-      </Text>
-    </View>
   );
 }

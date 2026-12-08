@@ -36,7 +36,7 @@ import {
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
-import { leaveSettingsPage } from "../settings/settings-navigation";
+import { leaveSettingsPage, openSettings } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { m } from "../../i18n/messages";
 
@@ -291,6 +291,19 @@ function PairingForm({
           </View>
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
+
+          <View collapsable={false} className="gap-2">
+            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+              <T>Or use this phone directly</T>
+            </Text>
+            <ListRow
+              label={gt("On-Device & Phone Control")}
+              description={gt(
+                "Run models directly on this phone with your own API key, or enable Android/iOS phone control.",
+              )}
+              onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+            />
+          </View>
         </View>
       </ScrollView>
     </SettingsScreen>

@@ -279,6 +279,16 @@ export async function getLocalProviderApiKey(providerId: string): Promise<string
   return memoryApiKeys.get(storageKey) ?? null;
 }
 
+export async function readLocalProviderApiKeyStrict(providerId: string): Promise<string | null> {
+  const storageKey = providerApiKeyStorageKey(providerId);
+  const store = await loadSecureStore();
+  if (store?.getItemAsync) {
+    const stored = await store.getItemAsync(storageKey);
+    if (stored !== null) return stored;
+  }
+  return memoryApiKeys.get(storageKey) ?? null;
+}
+
 export async function setLocalProviderApiKey(
   providerId: string,
   apiKey: string | null | undefined,
