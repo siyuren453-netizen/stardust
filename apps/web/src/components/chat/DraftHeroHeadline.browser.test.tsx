@@ -9,9 +9,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
 import "~/components/ChatView";
+import { DraftHeroHeadline } from "~/components/chat/DraftHeroHeadline";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   ENVIRONMENT_ID,
@@ -72,12 +74,21 @@ it("the new-thread project picker follows the manual sidebar project order", asy
   });
   // The shell snapshot has arrived once the sidebar lists the project.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  // Direction A keeps the project picker below the composer when a project is resolved.
+  expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
+  await expect.element(page.getByRole("button", { name: /Location: render/ })).toBeVisible();
+
+  // When no project is resolved yet, the hero picker renders and follows manual sidebar order.
+  await using _unresolved = await render(
+    <AppAtomRegistryProvider>
+      <DraftHeroHeadline draftId={draftId} activeProjectRef={null} activeProjectTitle={null} />
+    </AppAtomRegistryProvider>,
+  );
   const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
   if (!trigger) throw new Error("The draft project picker did not render.");
   await userEvent.click(page.elementLocator(trigger));
   await expect.element(page.getByRole("option", { name: "beta" })).toBeVisible();
 
-  // The draft's own project leads; the rest keep the sidebar's order.
   await vi.waitFor(() => {
     expect(
       page
@@ -85,6 +96,6 @@ it("the new-thread project picker follows the manual sidebar project order", asy
         .getByRole("option")
         .elements()
         .map((option) => option.textContent),
-    ).toEqual(["render", "beta", "微光 源码", "Add project"]);
+    ).toEqual(["beta", "render", "微光 源码", "Add project"]);
   });
 });

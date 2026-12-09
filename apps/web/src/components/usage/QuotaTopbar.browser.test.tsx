@@ -1106,13 +1106,13 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         function DesktopFooter() {
           const [open, setOpen] = useState(false);
           return (
-            <footer className="shell-status-bar">
+            <div className="a-side-bottom" style={{ width: "var(--test-sidebar-w, 252px)" }}>
               <SidebarQuotaSummaryCardView
                 rows={rows}
                 cards={cards}
                 httpCards={httpCards}
                 now={now}
-                variant="shell"
+                variant="dock"
                 side="top"
                 align="start"
                 open={open}
@@ -1120,23 +1120,27 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
                 onRefresh={noop}
                 onOpenUsage={noop}
               />
-              <span className="shell-host-cpu" style={{ width: 210 }}>
-                CPU 18% · 内存 62%
-              </span>
-            </footer>
+            </div>
           );
         }
 
         await page.viewport(1280, 812);
         await using screen = await render(<DesktopFooter />);
 
+        const dockHost = screen.container.querySelector<HTMLElement>(".a-side-bottom")!;
         const trigger = screen.container.querySelector<HTMLButtonElement>(
           "[data-sidebar-quota-trigger]",
         )!;
-        for (const width of [1280, 1100, 906, 760]) {
-          await page.viewport(width, 812);
+        for (const [viewportWidth, sidebarWidth] of [
+          [1920, 288],
+          [1280, 252],
+          [906, 236],
+        ] as const) {
+          await page.viewport(viewportWidth, 812);
+          dockHost.style.setProperty("--test-sidebar-w", `${sidebarWidth}px`);
           await vi.waitFor(() => {
             expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1);
+            expect(trigger.querySelectorAll("[data-shell-quota-service]")).toHaveLength(3);
           });
         }
 
@@ -1172,8 +1176,8 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         expect(
           poolCard.querySelector("[data-sidebar-quota-account-count]")?.textContent?.trim(),
         ).toBe("8 个账号");
-        expect(poolCard.textContent).toContain("92%");
-        expect(poolCard.textContent).toContain("61%");
+        expect(poolCard.textContent).toContain("8%");
+        expect(poolCard.textContent).toContain("39%");
         expect(poolCard.textContent).toContain("2 小时 19 分后");
         expect(poolCard.textContent).not.toContain("7 天");
         expect(poolCard.textContent).not.toContain("账号 1");

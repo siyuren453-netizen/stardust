@@ -108,7 +108,7 @@ const SPLIT_WORKBENCH_ZH_CN = {
   Status: "运行状态",
   "Run ID": "本轮 ID",
   "View usage": "查看额度统计",
-  "Copy run ID": "复制 runId",
+  "Copy run ID": "复制本轮 ID",
   Copied: "已复制",
   "Attempt count ({count})": "{count} 次尝试",
   "Fallback count ({count})": "含 {count} 次回退",

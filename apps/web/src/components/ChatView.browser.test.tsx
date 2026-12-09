@@ -191,8 +191,8 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await expect.element(title).toBeVisible();
   const label = title.element().querySelector(".truncate")!;
   expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-  // Quota lives in the window's status bar, not in the conversation's top bar.
-  await expect.element(page.getByRole("link", { name: "Remaining quota" })).toBeVisible();
+  // Quota lives in the left sidebar bottom dock, not in the conversation's top bar.
+  await expect.element(page.getByRole("button", { name: /^Quota ·/ })).toBeVisible();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() =>
     emitVcsStatus({
@@ -247,7 +247,7 @@ it("opening Settings without a page event closes the composer model picker and p
 
   // The desktop menu's open-settings accelerator navigates with no key or pointer event in the page.
   await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("heading", { name: "Accounts and limits" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "General" })).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(permissions).not.toBeInTheDocument();
 });
@@ -402,15 +402,16 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  if (!page.getByRole("region", { name: "Thread details" }).query()) {
+  const threadDetails = page
+    .getByRole("region", { name: "Thread details" })
+    .or(page.getByRole("dialog", { name: "Thread details" }));
+  if (!threadDetails.query()) {
     await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
   }
-  await userEvent.click(
-    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
-  );
+  await userEvent.click(threadDetails.getByText("Project", { exact: true }));
   await expect
     .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
+      threadDetails.getByRole("link", {
         name: issueName,
         exact: true,
       }),
@@ -579,9 +580,10 @@ it("greets a new draft in Stardust's own words, with the project name in the sen
   await expect.element(heading).toBeVisible();
   await vi.waitFor(() => {
     const text = heading.element().textContent ?? "";
-    expect(JSON.stringify(text)).toMatch(/微光已就位。今天在render点亮什么？/);
+    expect(JSON.stringify(text)).toMatch(/微光已就位。/);
   });
   await expect.element(page.getByText("把想法交给微光，慢慢聚成星系。")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /render/ }).first()).toBeVisible();
 });
 
 const draftGitStatus = (isRepo: boolean) => ({
