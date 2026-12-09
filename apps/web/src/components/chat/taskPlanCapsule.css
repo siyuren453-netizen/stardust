@@ -290,6 +290,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 6px 6px;
+}
+html:not([data-platform="mac"]) .plan-panel-scroll {
   scrollbar-width: thin;
 }
 

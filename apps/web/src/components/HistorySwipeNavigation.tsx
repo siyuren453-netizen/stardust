@@ -67,13 +67,14 @@ function lockSwipeAxis(
   if (Math.abs(sumX) <= Math.abs(sumY) || isVerticalScroll(Math.abs(sumX), Math.abs(sumY))) {
     return { kind: "ignored" };
   }
-  // Preview contents can scroll in another document or on the server, outside this DOM.
+  // Preview, terminal, sidebar, popover, composer, and canvas surfaces handle their own gestures
+  // or are non-reading chrome where horizontal trackpad drift should not navigate away.
   if (
     path.some(
       (node) =>
         node instanceof Element &&
         node.matches(
-          '[role="dialog"], [role="alertdialog"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface]',
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-popup"], [data-slot="menu-popup"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface], [data-terminal-owner], [data-terminal-surface], .xterm, [data-app-sidebar], [data-primary-activity-rail], [data-slot="sidebar"], .shell-status-bar, [data-chat-composer-form], textarea, input, [contenteditable="true"], canvas',
         ),
     )
   ) {
