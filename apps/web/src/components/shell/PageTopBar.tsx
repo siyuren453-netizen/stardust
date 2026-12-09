@@ -36,9 +36,7 @@ export function PageTopBar(props: {
           {props.title}
         </Heading>
       )}
-      {props.tags ? (
-        <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">{props.tags}</div>
-      ) : null}
+      {props.tags ? <div className="flex shrink-0 items-center gap-2">{props.tags}</div> : null}
       <div className="flex-1" />
       {props.actions || settingsTopBar?.trailingAction ? (
         <div

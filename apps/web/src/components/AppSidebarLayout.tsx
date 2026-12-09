@@ -58,14 +58,14 @@ import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
 const ThreadSidebar = lazy(() => import("./Sidebar"));
-import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
-import { ShellStatusBar } from "./shell/ShellStatusBar";
-import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
+import { SidebarBottomDock } from "./shell/SidebarBottomDock";
+import { SidebarPrimaryNav } from "./shell/SidebarPrimaryNav";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
+  resolveDefaultThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
   resolveThreadSidebarMaximumWidth,
   resolveThreadSidebarMinimumWidth,
@@ -88,21 +88,9 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 const NARROW_SPLIT_COLLAPSE_MAX_WIDTH = 1180;
-const PRIMARY_ACTIVITY_RAIL_WIDTH = 48;
-const MOBILE_VIEWPORT_MAX_WIDTH = 906;
 
-function isUtilitySidebarHiddenPath(pathname: string): boolean {
-  if (
-    pathname === "/bots" ||
-    pathname.startsWith("/bots/") ||
-    pathname === "/rooms" ||
-    pathname === "/schedule" ||
-    pathname === "/settings" ||
-    pathname.startsWith("/settings/")
-  ) {
-    return false;
-  }
-  return isSidebarUtilityPage(pathname);
+function isUtilitySidebarHiddenPath(_pathname: string): boolean {
+  return false;
 }
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
@@ -197,14 +185,13 @@ function readWindowFocused(): boolean {
   return document.hasFocus();
 }
 
-function readInitialThreadSidebarWidth(): number {
+function readStoredThreadSidebarWidth(): number | null {
   try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
+    const stored = getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite);
+    return stored === null ? null : resolveInitialThreadSidebarWidth(stored);
   } catch (error) {
     console.error("Could not read persisted thread sidebar width.", error);
-    return resolveInitialThreadSidebarWidth(null);
+    return null;
   }
 }
 
@@ -550,7 +537,7 @@ function SidebarControl({
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
-                "pointer-events-auto min-[906px]:hidden",
+                isSidebarVisible ? "hidden" : "pointer-events-auto",
                 isMobile &&
                   isSidebarVisible &&
                   stageBackdropVariant &&
@@ -610,23 +597,19 @@ export function AppSidebarLayout({
   const panelAnimationsSuppressed = usePanelNavigationSuppression(lastPanelNavKey);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(platformProfile.platform);
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(readStoredThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
-  const isMobileViewport = viewportWidth < MOBILE_VIEWPORT_MAX_WIDTH;
-  const activityRailWidth = showSidebar && !isMobileViewport ? PRIMARY_ACTIVITY_RAIL_WIDTH : 0;
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(0);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
-    viewportWidth - activityRailWidth,
-    sidebarMinimumWidth,
-  );
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const effectiveSidebarWidth = sidebarWidth ?? resolveDefaultThreadSidebarWidth(viewportWidth);
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
     } catch (error) {
       console.error("Could not clear persisted thread sidebar width.", error);
     }
-    setSidebarWidth(resolveInitialThreadSidebarWidth(null));
+    setSidebarWidth(null);
   };
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
@@ -641,13 +624,11 @@ export function AppSidebarLayout({
   ) as CSSProperties;
   const sidebarHeaderInsetStyle = {
     "--sidebar-header-left-inset": showMacosTrafficLightsInset
-      ? showSidebar && !isMobileViewport
-        ? "calc(var(--desktop-window-controls-inset, 90px) - 3rem)"
-        : MACOS_TRAFFIC_LIGHTS_LEFT_INSET
+      ? MACOS_TRAFFIC_LIGHTS_LEFT_INSET
       : "0.75rem",
   } as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${clampThreadSidebarWidth(effectiveSidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
     ...sidebarHeaderInsetStyle,
@@ -669,7 +650,6 @@ export function AppSidebarLayout({
         data-glimmer-shell={showSidebar || undefined}
         data-window-frame={isElectron ? (isWindowFrameRounded ? "rounded" : "flat") : undefined}
         data-window-focused={isWindowFocused ? "true" : "false"}
-        data-has-activity-rail={showSidebar && !isMobileViewport ? "true" : undefined}
         data-utility-sidebar-hidden={isUtilitySidebarHidden ? "true" : undefined}
         data-macos-window-controls-inset={showMacosTrafficLightsInset ? "" : undefined}
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
@@ -679,12 +659,6 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
-            <PrimaryActivityRail
-              isElectron={isElectron}
-              isMacosDesktop={isMacosDesktop}
-              isWindowFullscreen={isWindowFullscreen}
-              isUtilitySidebarHidden={isUtilitySidebarHidden}
-            />
             <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
             <Sidebar
               side="left"
@@ -699,19 +673,14 @@ export function AppSidebarLayout({
                 minWidth: sidebarMinimumWidth,
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
-                  wrapper.clientWidth - activityRailWidth - nextWidth >=
-                    THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}
               style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
-              <SidebarChromeHeader
-                isElectron={isElectron}
-                showQuickPrompts={isMobileViewport}
-                showBrandMark={isMobileViewport}
-              />
-              {isMobileViewport ? <PrimaryActivityRail mobileDrawer /> : null}
+              <SidebarChromeHeader isElectron={isElectron} showQuickPrompts={false} showBrandMark />
+              <SidebarPrimaryNav pathname={pathname} />
               <div className="shell-sidebar-body">
                 <div className="shell-sidebar-column">
                   <ShellSecondaryNav pathname={pathname}>
@@ -725,6 +694,7 @@ export function AppSidebarLayout({
                   </ShellSecondaryNav>
                 </div>
               </div>
+              <SidebarBottomDock />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>
@@ -741,7 +711,6 @@ export function AppSidebarLayout({
             {children}
           </div>
         </div>
-        {showSidebar ? <ShellStatusBar /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} isUtilitySidebarHidden={isUtilitySidebarHidden} />
         {isElectron ? <HistorySwipeNavigation /> : null}

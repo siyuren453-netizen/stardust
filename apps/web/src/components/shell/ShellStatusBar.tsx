@@ -16,7 +16,7 @@ function getHasShellStatusBar() {
   return mountedShellStatusBars > 0;
 }
 
-function attachShellStatusBar(node: HTMLElement | null) {
+export function attachShellStatusBar(node: HTMLElement | null) {
   if (!node) return;
   mountedShellStatusBars += 1;
   for (const listener of shellStatusBarListeners) listener();

@@ -39,7 +39,6 @@ import {
   ChevronsDownUpIcon,
   FolderPlusIcon,
   Globe2Icon,
-  ListFilterIcon,
   PlusIcon,
   SearchIcon,
   SquarePenIcon,
@@ -309,6 +308,12 @@ import {
 } from "../sidebarProjectGrouping";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
+import {
+  SidebarArchivedView,
+  SidebarThreadFilterMenu,
+  setSidebarArchivedFilter,
+  useSidebarArchivedFilter,
+} from "./sidebar/SidebarArchivedView";
 import { SidebarSubtasksContext } from "../sidebarSubtasksContext";
 import {
   buildSubtaskTree,
@@ -3538,6 +3543,7 @@ interface SidebarProjectsContentProps {
   handleLocateProject: (projectKey: string, expandAllThreads?: boolean) => void;
   activeOnlyFilter: boolean;
   activeOnlyEmpty: boolean;
+  archiveEnvironmentIds: readonly EnvironmentId[];
   isMobile: boolean;
 }
 function ProviderProjectSection({
@@ -3792,8 +3798,10 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     handleLocateProject,
     activeOnlyFilter,
     activeOnlyEmpty,
+    archiveEnvironmentIds,
     isMobile,
   } = props;
+  const archivedFilterOpen = useSidebarArchivedFilter();
   const customT = useCustomText();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
@@ -3864,30 +3872,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           <div className="shell-list-heading">
             <span>{uiText("Threads")}</span>
             <span className="shell-folder-count">{props.threadCount}</span>
-            <SharedTooltipTrigger
-              side="bottom"
-              label={
-                activeOnlyFilter
-                  ? uiText("Showing active or pending threads only")
-                  : uiText("Show only active or pending threads")
-              }
-              render={
-                <Button
-                  size="icon-sm"
-                  variant={activeOnlyFilter ? "secondary" : "ghost-muted"}
-                  aria-pressed={activeOnlyFilter}
-                  aria-label={
-                    activeOnlyFilter
-                      ? uiText("Showing active or pending threads only")
-                      : uiText("Show only active or pending threads")
-                  }
-                  data-testid="sidebar-active-filter-toggle"
-                  onClick={() => setActiveOnlyFilter(!activeOnlyFilter)}
-                />
-              }
-            >
-              <ListFilterIcon />
-            </SharedTooltipTrigger>
+            <SidebarThreadFilterMenu />
             <CommandDialogTrigger
               render={
                 <Button
@@ -3929,6 +3914,13 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           <WorkspaceChatSpaceView
             activeThreadKey={routeThreadKey}
             onNewChat={handleChatSpaceNewThread}
+          />
+        </SidebarGroup>
+      ) : archivedFilterOpen ? (
+        <SidebarGroup className="flex-1">
+          <SidebarArchivedView
+            environmentIds={archiveEnvironmentIds}
+            onClose={() => setSidebarArchivedFilter(false)}
           />
         </SidebarGroup>
       ) : (
@@ -4542,7 +4534,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     });
   })();
   const openArchivedHistory = () => {
-    void navigate({ to: "/settings/archived" });
+    setActiveOnlyFilter(false);
+    setSidebarArchivedFilter(true);
   };
   // Group labels depend on settings; quota/status probes must not rebuild the archived sidebar.
   const providerConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
@@ -5241,6 +5234,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                       activeOnlyFilter &&
                       (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
                     }
+                    archiveEnvironmentIds={archiveEnvironmentIds}
                     isMobile={isMobile}
                   />
                 </ThreadSubagentSummaryContext.Provider>

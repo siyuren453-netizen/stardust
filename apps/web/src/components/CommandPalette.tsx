@@ -1941,7 +1941,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
-      searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
+      searchTerms: ["workflows", "workflow", "runs", "automation", "definitions"],
       title: gt("Open workflows"),
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -1949,6 +1949,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:schedule",
+    searchTerms: ["schedule", "/schedule", "scheduled", "cron", "timer", "automation"],
+    title: gt("Scheduled tasks"),
+    icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/schedule" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

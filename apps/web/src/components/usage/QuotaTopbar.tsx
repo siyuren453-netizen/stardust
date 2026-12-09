@@ -174,11 +174,45 @@ function compactQuotaWindowLabel(
 function shortHudWindowTag(window: ServerProviderUsageWindow): string {
   if (window.kind === "session") {
     const hours = window.windowDurationMins ? Math.round(window.windowDurationMins / 60) : 5;
-    return `${hours}h`;
+    return copy("{hours}h", { hours });
   }
   if (window.kind === "weekly") return copy("Weekly");
   if (window.kind === "monthly") return copy("Monthly");
   return quotaWindowLabel(window.label, readUiLocale() === "zh-CN");
+}
+
+function computeWindowElapsedPercent(
+  usageWindow: ServerProviderUsageWindow,
+  now: number,
+): number | null {
+  if (!usageWindow.resetsAt) return null;
+  const resetAt = Date.parse(usageWindow.resetsAt);
+  if (!Number.isFinite(resetAt)) return null;
+  const durationMins =
+    usageWindow.windowDurationMins ??
+    (usageWindow.kind === "session"
+      ? 300
+      : usageWindow.kind === "weekly"
+        ? 10_080
+        : usageWindow.kind === "monthly"
+          ? 43_200
+          : null);
+  if (!durationMins || durationMins <= 0) return null;
+  const durationMs = durationMins * 60_000;
+  const remainingMs = Math.max(0, Math.min(durationMs, resetAt - now));
+  return Math.round(((durationMs - remainingMs) / durationMs) * 100);
+}
+
+function computeWindowPace(usageWindow: ServerProviderUsageWindow, now: number) {
+  const resetAt =
+    usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
+  const usedPercent =
+    resetAt <= now ? 0 : Math.max(0, Math.min(100, Math.round(usageWindow.usedPercent)));
+  const elapsedPercent = computeWindowElapsedPercent(usageWindow, now);
+  const isPaceOver =
+    (elapsedPercent !== null && usedPercent > elapsedPercent + 5 && usedPercent >= 25) ||
+    usedPercent >= 85;
+  return { usedPercent, elapsedPercent, isPaceOver };
 }
 
 function fullName(account: QuotaAccount) {
@@ -1789,12 +1823,15 @@ function SidebarQuotaWindowRow({
   driver,
   now,
   delayMs,
+  dockMode = false,
 }: {
   readonly window: ServerProviderUsageWindow;
   readonly driver: SidebarQuotaCardItem["driver"] | "custom";
   readonly now: number;
   readonly delayMs: number;
+  readonly dockMode?: boolean;
 }) {
+  const gt = useGT();
   const { locale, t: qt } = useQuotaPanelText();
   const resetAt =
     usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
@@ -1803,6 +1840,76 @@ function SidebarQuotaWindowRow({
   const barTone = resolveQuotaVisualTone({ remaining: percent });
   const label = compactQuotaWindowLabel(usageWindow, driver, locale, qt);
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
+
+  if (dockMode) {
+    const { usedPercent, elapsedPercent, isPaceOver } = computeWindowPace(usageWindow, now);
+    const neutralWidth =
+      elapsedPercent !== null && isPaceOver ? Math.min(usedPercent, elapsedPercent) : usedPercent;
+    const overStart = elapsedPercent !== null && isPaceOver ? elapsedPercent : 0;
+    const overWidth =
+      elapsedPercent !== null && isPaceOver ? Math.max(0, usedPercent - elapsedPercent) : 0;
+    return (
+      <div
+        data-sidebar-quota-window={`${usageWindow.kind}:${usageWindow.id}`}
+        data-pace-over={isPaceOver || undefined}
+        className="flex flex-col gap-1.5 text-xs leading-tight tabular-nums"
+      >
+        <div className="flex min-w-0 items-baseline justify-between gap-2">
+          <span
+            data-sidebar-quota-window-label=""
+            className="min-w-0 truncate text-(--a-t3,var(--muted-foreground))"
+          >
+            {label}
+          </span>
+          <span className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap">
+            <span
+              className={cn(
+                "font-semibold",
+                isPaceOver ? "text-(--a-pace-over-text)" : "text-(--a-t1,var(--foreground))",
+              )}
+            >
+              {usedPercent}%
+            </span>
+            {isPaceOver ? (
+              <span className="text-2xs font-medium text-(--a-pace-over-text)">{gt("Ahead")}</span>
+            ) : null}
+            {resetsIn ? (
+              <span className="text-2xs text-(--a-t3,var(--muted-foreground))">{resetsIn}</span>
+            ) : null}
+          </span>
+        </div>
+        <span
+          className="a-quota-bar-track"
+          role="progressbar"
+          aria-label={qt("{percent}% remaining", { percent })}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={usedPercent}
+        >
+          <span
+            className="a-quota-bar-fill"
+            data-driver={driver}
+            data-tone={barTone}
+            style={{ width: `${neutralWidth}%` }}
+          />
+          {overWidth > 0 ? (
+            <span
+              className="a-quota-bar-over"
+              style={{ left: `${overStart}%`, width: `${overWidth}%` }}
+            />
+          ) : null}
+          {elapsedPercent !== null ? (
+            <span
+              aria-hidden="true"
+              className="a-quota-bar-pace"
+              style={{ left: `${elapsedPercent}%` }}
+            />
+          ) : null}
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div
       data-sidebar-quota-window={`${usageWindow.kind}:${usageWindow.id}`}
@@ -1865,7 +1972,7 @@ interface SidebarQuotaSummaryCardViewProps {
   readonly side?: "top" | "bottom" | "left" | "right" | undefined;
   readonly align?: "start" | "center" | "end" | undefined;
   readonly className?: string | undefined;
-  readonly variant?: "shell";
+  readonly variant?: "shell" | "dock";
   readonly refreshFailed?: boolean;
 }
 
@@ -2024,13 +2131,28 @@ export function SidebarQuotaSummaryCardView({
     }
   };
 
+  const isDock = variant === "dock";
+  const dockElapsedPercent = (() => {
+    for (const card of overviewCards) {
+      const firstWindow = card.windows[0]?.window;
+      if (!firstWindow) continue;
+      const elapsed = computeWindowElapsedPercent(firstWindow, now);
+      if (elapsed !== null) return elapsed;
+    }
+    return null;
+  })();
+
   return (
     <div
       ref={cardRef}
       data-sidebar-quota-summary=""
       data-state="ready"
       className={cn(
-        variant ? "flex min-w-0 items-center" : styles["quota-sidebar-card"],
+        isDock
+          ? "flex w-full min-w-0 items-center"
+          : variant
+            ? "flex min-w-0 items-center"
+            : styles["quota-sidebar-card"],
         className,
       )}
     >
@@ -2042,18 +2164,74 @@ export function SidebarQuotaSummaryCardView({
               data-sidebar-quota-trigger=""
               aria-label={triggerAriaLabel}
               className={
-                variant
-                  ? "shell-quota max-w-full cursor-pointer focus-visible:outline-ring"
-                  : styles["quota-sidebar-trigger"]
+                isDock
+                  ? "a-quota-dock focus-visible:outline-ring"
+                  : variant
+                    ? "shell-quota max-w-full cursor-pointer focus-visible:outline-ring"
+                    : styles["quota-sidebar-trigger"]
               }
             />
           }
         >
-          {variant ? (
+          {isDock ? (
+            <>
+              <span className="a-quota-dock-head">
+                <span>{gt("Subscription quota")}</span>
+                <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              </span>
+              {rows.length > 0 || customBalances.summary ? (
+                <span className="a-quota-dock-items">
+                  {rows.map((row) => {
+                    const card = cards.find(({ id }) => id === row.id);
+                    const httpCard = httpCards.find(({ id }) => id === row.id);
+                    const primaryWindow = card?.windows[0]?.window ?? httpCard?.windows[0] ?? null;
+                    const pace = primaryWindow ? computeWindowPace(primaryWindow, now) : null;
+                    const valueText =
+                      pace !== null
+                        ? `${pace.usedPercent}%`
+                        : row.remainingPercent !== null
+                          ? `${Math.max(0, 100 - row.remainingPercent)}%`
+                          : row.health === "error"
+                            ? "!"
+                            : "–";
+                    return (
+                      <span
+                        key={row.id}
+                        data-shell-quota-service={row.id}
+                        data-pace-over={pace?.isPaceOver || undefined}
+                        className="a-quota-dock-item"
+                      >
+                        {row.provider === "custom" ? (
+                          <GlobeIcon aria-hidden size={14} className="shrink-0" />
+                        ) : (
+                          <ProviderInstanceIcon
+                            driverKind={row.provider}
+                            displayName={row.shortLabel}
+                            showBadge={false}
+                            size="compact"
+                            iconClassName="size-3.5"
+                          />
+                        )}
+                        <span>
+                          {valueText}
+                          {pace?.isPaceOver ? ` ${gt("Ahead")}` : ""}
+                        </span>
+                      </span>
+                    );
+                  })}
+                  {customBalances.summary ? (
+                    <span className="a-quota-dock-item text-(--a-t2)">
+                      {customBalances.summary}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </>
+          ) : variant ? (
             <>
               <span className="inline-flex shrink-0 items-center gap-1.5">
                 <GaugeIcon aria-hidden="true" size={13} className="shrink-0" />
-                <span className="shell-quota-heading-label">{text("Remaining quota")}</span>
+                <span>{text("Remaining quota")}</span>
               </span>
               {rows.map((row) => {
                 const card = cards.find(({ id }) => id === row.id);
@@ -2324,6 +2502,7 @@ export function SidebarQuotaSummaryCardView({
                                   driver={card.driver}
                                   now={now}
                                   delayMs={30 + (cardIndex * 2 + windowIndex) * 20}
+                                  dockMode={isDock}
                                 />
                               ))}
                             </div>
@@ -2418,6 +2597,7 @@ export function SidebarQuotaSummaryCardView({
                                 delayMs={
                                   30 + ((overviewCards.length + sourceIndex) * 2 + windowIndex) * 20
                                 }
+                                dockMode={isDock}
                               />
                             ))}
                           </div>
@@ -2443,6 +2623,12 @@ export function SidebarQuotaSummaryCardView({
                   </p>
                 )}
               </div>
+
+              {isDock && dockElapsedPercent !== null ? (
+                <p className="mt-2 border-t border-(--a-divider-soft) pt-2 text-2xs text-(--a-t3) tabular-nums">
+                  {gt("{percent}% of this window elapsed", { percent: dockElapsedPercent })}
+                </p>
+              ) : null}
 
               <div className={cn(styles["quota-panel-footer"], "mt-2.5")}>
                 {canCustomize ? (
@@ -2587,7 +2773,7 @@ export function ShellQuotaSummary() {
       current={current}
       now={now}
       loading={loading}
-      variant="shell"
+      variant="dock"
       open={open}
       onOpenChange={(next) => {
         setOpen(next);

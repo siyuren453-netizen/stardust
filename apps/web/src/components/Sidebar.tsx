@@ -1,4 +1,3 @@
-import { SidebarBotsSection } from "../custom/SidebarBotsSection";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -20,6 +19,12 @@ import {
   splitPane,
 } from "../custom/splitWorkbench";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
+import {
+  SidebarArchivedView,
+  SidebarThreadFilterMenu,
+  setSidebarArchivedFilter,
+  useSidebarArchivedFilter,
+} from "./sidebar/SidebarArchivedView";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -1204,6 +1209,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const { activeOnlyFilter } = usePersonalPreferences();
+  const archivedFilterOpen = useSidebarArchivedFilter();
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const rawThreads = useQuietThreadShells();
   const subagentSummaryByKey = summarizeThreadSubagents(rawThreads);
@@ -3281,6 +3287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <SidebarThreadHeader
                   threadCount={filteredListedThreads.length}
                   hasProjects={projectGroups.length > 0}
+                  filterControl={<SidebarThreadFilterMenu />}
                   projectScope={
                     <Combobox
                       items={projectScopeItems}
@@ -3534,19 +3541,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {!isSearchingThreads && (
-            <SidebarBotsSection
-              environmentId={
-                routeTarget?.kind === "server"
-                  ? routeTarget.threadRef.environmentId
-                  : primaryEnvironmentId
-              }
-            />
-          )}
           {chatSpaceActive ? (
             <WorkspaceChatSpaceView
               activeThreadKey={routeRowThreadKey}
               onNewChat={() => handleNewThreadClick()}
+            />
+          ) : archivedFilterOpen ? (
+            <SidebarArchivedView
+              environmentIds={connectedEnvironmentIds}
+              onClose={() => setSidebarArchivedFilter(false)}
             />
           ) : (
             <>
