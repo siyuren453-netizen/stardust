@@ -2,19 +2,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
 import { openSettings } from "./settings-navigation";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
-import {
-  navigationCustomizationAvailable,
-  overflowNavigationTabs,
-} from "../layout/workspace/navigation-tab-order";
-import {
-  NAVIGATION_TAB_ICONS,
-  WORKSPACE_TAB_LABELS,
-  useNavigationTabOrder,
-  useHiddenNavigationTabs,
-} from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
-import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -309,7 +298,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
-  const overflowRows = useOverflowRows();
   const phoneLocalControlRow = usePhoneLocalControlRow();
   const indexSections = useSettingsIndexSections();
   const navigation = useNavigation();
@@ -319,7 +307,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const visibleSections = filterSettingsSections(
     buildSettingsListSections({
       connections: props.connections,
-      overflowRows,
+      overflowRows: [],
       indexSections,
       titles: {
         tools: gt("Tools and settings"),
@@ -472,9 +460,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
           appearanceValue ? { value: appearanceValue } : undefined,
         ),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
-        ...(navigationCustomizationAvailable()
-          ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
-          : []),
         page("SettingsKeyboard", "keyboard", gt("Keyboard")),
         page("SettingsVoice", "mic", gt("Voice")),
       ],
@@ -519,25 +504,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         }),
         page("SettingsLabs", "flask", gt("Labs")),
         page("SettingsAbout", "info.circle", gt("About")),
-        page("SettingsArchive", "archivebox", gt("Archive")),
       ],
     },
   ];
-}
-
-function useOverflowRows(): SettingsListRow[] {
-  const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  const baseTabs = overflowNavigationTabs(order, hidden).filter(
-    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
-  );
-  const tabs = Array.from(new Set([...baseTabs, "pullRequests" as const, "issues" as const]));
-  const selectTab = useSelectWorkspaceTab();
-  return tabs.map((tab) => ({
-    id: tab,
-    icon: NAVIGATION_TAB_ICONS[tab],
-    label: m(WORKSPACE_TAB_LABELS[tab]),
-    onPress: () => selectTab(tab),
-  }));
 }

@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -42,6 +43,7 @@ vi.mock("react-native-reanimated", () => {
   };
 });
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { dismiss: () => {} },
   Platform: { OS: "ios" },
@@ -128,6 +130,70 @@ vi.mock("../../../state/entities", () => ({
     },
   ],
 }));
+vi.mock("../../archive/useArchivedThreadSnapshots", () => ({
+  useArchivedThreadSnapshots: () => ({
+    snapshots: [
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        snapshot: {
+          projects: [
+            {
+              id: ProjectId.make("proj-1"),
+              title: "stardust",
+            },
+          ],
+          threads: [
+            {
+              id: ThreadId.make("t-archived"),
+              projectId: ProjectId.make("proj-1"),
+              title: "Legacy tabs archive",
+              providerInstanceId: "codex",
+              modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              latestRunId: null,
+              activeRunId: null,
+              status: "idle",
+              createdAt: DateTime.makeUnsafe("2026-12-08T10:00:00.000Z"),
+              updatedAt: DateTime.makeUnsafe("2026-12-08T12:00:00.000Z"),
+              archivedAt: DateTime.makeUnsafe("2026-12-08T12:00:00.000Z"),
+              latestUserMessageAt: null,
+              latestVisibleMessage: null,
+              pendingRuntimeRequest: null,
+              itemCount: 0,
+              visibleItemCount: 0,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              pinnedAt: null,
+              pinOrderKey: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+              pendingApprovalCount: 0,
+              pendingUserInputCount: 0,
+              pendingRequestCreatedAt: null,
+              hasActionableProposedPlan: false,
+              pendingBackgroundTasks: [],
+              forkedFrom: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: ThreadId.make("t-archived"),
+              },
+            },
+          ],
+        },
+      },
+    ],
+    loading: false,
+    error: null,
+  }),
+}));
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({
     environments: [
@@ -146,7 +212,12 @@ vi.mock("../../settings/settings-navigation", () => ({
   openSettings: (...args: unknown[]) => mockOpenSettings(...args),
 }));
 vi.mock("../adaptive-workspace-context", () => ({
-  useAdaptiveWorkspaceLayout: () => ({ startNewTask: mockStartNewTask }),
+  useAdaptiveWorkspaceLayout: () => ({
+    layout: { usesSplitView: false },
+    togglePrimarySidebar: vi.fn(),
+    startNewTask: mockStartNewTask,
+  }),
+  useWorkspacePaneState: () => ({ sidebarToggleable: false }),
 }));
 vi.mock("./useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => mockSelectDetail,
@@ -156,10 +227,10 @@ vi.mock("./useSelectWorkspaceTab", () => ({
 }));
 
 import { DrawerMenuButton, WorkspaceDrawerProvider } from "./WorkspaceDrawerContext";
-import { WorkspaceSidebarDrawer } from "./WorkspaceSidebarDrawer";
+import { WorkspaceSidebarContent, WorkspaceSidebarDrawer } from "./WorkspaceSidebarDrawer";
 
 describe("WorkspaceSidebarDrawer", () => {
-  it("renders all top nav entries, expands the 2x3 More grid with all 6 required tools, and exposes filters + footer settings", () => {
+  it("renders all top nav entries, expands the 2x4 More grid (8 tools incl. PRs & Issues), supports archived filter, and renders pinned sidebar mode", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -184,7 +255,7 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(overviewBtn.textContent).toContain("1");
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
 
-      // Expand More -> exact 2x3 6 destinations
+      // Expand More -> exact 2x4 8 destinations
       const moreToggle = container.querySelector('[data-testid="drawer-nav-more-toggle"]')!;
       expect(container.querySelector('[data-testid="drawer-more-entries"]')).toBeNull();
       act(() => {
@@ -198,6 +269,8 @@ describe("WorkspaceSidebarDrawer", () => {
         "drawer-more-scheduledTasks",
         "drawer-more-workflows",
         "drawer-more-systemMetrics",
+        "drawer-more-pullRequests",
+        "drawer-more-issues",
       ];
       for (const id of moreIds) {
         expect(container.querySelector(`[data-testid="${id}"]`)).not.toBeNull();
@@ -205,13 +278,32 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(
         container.querySelector('[data-testid="drawer-more-entries"]')?.querySelectorAll("button")
           .length,
-      ).toBe(6);
+      ).toBe(8);
 
-      // Search input, filters, grouping, session row, footer computers + settings
+      // Switch filter to Archived -> displays archived sessions
+      const archivedBtn = container.querySelector('[data-testid="drawer-filter-archived"]')!;
+      expect(archivedBtn).not.toBeNull();
+      act(() => {
+        (archivedBtn as HTMLButtonElement).click();
+      });
+      expect(container.textContent).toContain("Legacy tabs archive");
+
+      // Search input, footer settings
       expect(container.querySelector("input")).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
-      expect(container.textContent).toContain("Fix quota bar");
-      expect(container.textContent).toContain("stardust");
+
+      // Pinned tablet/landscape mode shares the exact same unified navigation
+      act(() => {
+        root.render(
+          <WorkspaceDrawerProvider>
+            <WorkspaceSidebarContent mode="pinned" />
+          </WorkspaceDrawerProvider>,
+        );
+      });
+      expect(container.querySelector('[data-testid="drawer-nav-overview"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="drawer-nav-more-toggle"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

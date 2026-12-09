@@ -106,7 +106,6 @@ import {
 import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
-import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
@@ -197,7 +196,6 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
-  SettingsNavigation: msg("Navigation tabs"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -350,11 +348,6 @@ const SETTINGS_SCREENS = {
   SettingsArchive: createNativeStackScreen({
     screen: ArchivedThreadsRouteScreen,
     linking: "settings/archive",
-    options: settingsPage(),
-  }),
-  SettingsNavigation: createNativeStackScreen({
-    screen: SettingsNavigationRouteScreen,
-    linking: "settings/navigation-tabs",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
@@ -721,17 +714,17 @@ const RootStackConfig = createWorkspaceStackNavigator({
     Overview: createNativeStackScreen({
       screen: OverviewRouteScreen,
       linking: "overview",
-      options: pageRoute(),
+      options: { ...pageRoute(), headerShown: false },
     }),
     TaskBoard: createNativeStackScreen({
       screen: TaskBoardRouteScreen,
       linking: "overview/board",
-      options: pageRoute(),
+      options: { ...pageRoute(), headerShown: false },
     }),
     AssistantHub: createNativeStackScreen({
       screen: AssistantHubRouteScreen,
       linking: "assistants",
-      options: pageRoute(),
+      options: { ...pageRoute(), headerShown: false },
     }),
     AssistantChat: createNativeStackScreen({
       screen: AssistantChatRouteScreen,

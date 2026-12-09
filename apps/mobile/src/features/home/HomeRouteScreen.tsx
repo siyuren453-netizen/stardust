@@ -314,8 +314,8 @@ export function HomeRouteScreen() {
     );
   }
 
-  // On phone, the root workspace screen is the v3 Overview (with Sidebar Drawer navigation).
-  if (!layout.usesSplitView && !nativePrimaryColumn) {
+  // Root workspace screen shows the v3 Overview (with Sidebar Drawer on phone and pinned sidebar on tablet).
+  if (!nativePrimaryColumn) {
     return <OverviewScreen />;
   }
 

@@ -1,18 +1,8 @@
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useNavigationState } from "@react-navigation/native";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
-import { uuidv4 } from "../../../lib/uuid";
-import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
-import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { openSettings } from "../../settings/settings-navigation";
-import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
-import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
-import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { WorkspaceSidebarContent } from "./WorkspaceSidebarDrawer";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -39,60 +29,8 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
   }
 }
 
-/** The thread list in the workspace's sidebar column. */
+/** Unified v3 sidebar column for tablet/landscape split view, matching the phone drawer. */
 export function WorkspaceThreadSidebar() {
-  const navigation = useNavigation();
-  const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
-    useAdaptiveWorkspaceLayout();
-  const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
-  const selectDetail = useSelectWorkspaceDetail();
-  const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
-    selectDetail({ name: "Thread", params });
-  const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
-  return (
-    <ThreadNavigationSidebar
-      width={layout.listPaneWidth ?? 0}
-      visible={panes.primarySidebarVisible}
-      onRequestVisibility={revealPrimarySidebar}
-      selectedThreadKey={selectedThread}
-      onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenAssistants={() => navigation.navigate("AssistantHub")}
-      onOpenFileTransfer={() => navigation.navigate("FileTransfer")}
-      onOpenSystemMetrics={() => navigation.navigate("SystemMetrics")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
-      onNewThreadInProject={(project: EnvironmentProject) =>
-        selectThreadRoute({
-          draft: {
-            requestId: uuidv4(),
-            environmentId: String(project.environmentId),
-            projectId: String(project.id),
-            title: project.title,
-          },
-        })
-      }
-      onNewThreadOnBranch={(thread: EnvironmentThreadShell) =>
-        selectThreadRoute({
-          draft: {
-            requestId: uuidv4(),
-            environmentId: String(thread.environmentId),
-            projectId: String(thread.projectId),
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
-          },
-        })
-      }
-      onOpenPendingTask={openPendingTask}
-      onSelectThread={(thread) =>
-        selectThreadRoute({
-          environmentId: String(thread.environmentId),
-          threadId: String(thread.id),
-        })
-      }
-      onOpenThreadPullRequests={openThreadPullRequests}
-      onSearchQueryChange={setPrimarySidebarSearchQuery}
-      searchQuery={primarySidebarSearchQuery}
-    />
-  );
+  return <WorkspaceSidebarContent mode="pinned" selectedThreadKey={selectedThread} />;
 }

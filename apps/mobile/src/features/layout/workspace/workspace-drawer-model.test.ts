@@ -60,7 +60,7 @@ function makeThread(
 }
 
 describe("workspace drawer model", () => {
-  it("exposes the exact 2×3 More destinations from 手机-05-侧栏抽屉", () => {
+  it("exposes the exact 2×4 More destinations and 5 filters including archived", () => {
     const ids = DRAWER_MORE_ENTRIES.map((entry) => entry.id);
     expect(ids).toEqual([
       "discussionRoom",
@@ -69,8 +69,10 @@ describe("workspace drawer model", () => {
       "scheduledTasks",
       "workflows",
       "systemMetrics",
+      "pullRequests",
+      "issues",
     ]);
-    expect(DRAWER_FILTER_ORDER).toEqual(["approval", "all", "running", "subtasks"]);
+    expect(DRAWER_FILTER_ORDER).toEqual(["approval", "all", "running", "subtasks", "archived"]);
   });
 
   it("counts each main session as 1 item, attaches subtasks under parent, and bubbles pending approval", () => {
@@ -146,6 +148,32 @@ describe("workspace drawer model", () => {
     expect(subtasksOnly.groups[0]?.title).toBe("今天");
     expect(subtasksOnly.groups[0]?.items.map((item) => item.thread.title)).toEqual([
       "Inspect CSS media query",
+    ]);
+
+    const archivedThread = makeThread("arch-1", {
+      title: "Archived old layout",
+      archivedAt: "2026-12-08T08:00:00.000Z",
+      updatedAt: "2026-12-08T08:00:00.000Z",
+    });
+    const archivedView = buildDrawerThreadSummary({
+      threads: [parent, child, completed],
+      archivedThreads: [archivedThread],
+      projectByKey,
+      noProjectLabel: "无项目",
+      timeBucketLabels: {
+        today: "今天",
+        yesterday: "昨天",
+        last7Days: "近 7 天",
+        earlier: "更早",
+      },
+      filter: "archived",
+      groupMode: "project",
+      query: "",
+      nowMs: Date.parse("2026-12-09T14:00:00.000Z"),
+    });
+    expect(archivedView.archivedCount).toBe(1);
+    expect(archivedView.groups[0]?.items.map((item) => item.thread.title)).toEqual([
+      "Archived old layout",
     ]);
   });
 });

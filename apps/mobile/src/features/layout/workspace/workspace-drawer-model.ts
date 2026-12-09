@@ -1,14 +1,16 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 
+import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { classifyBoardStatus } from "../../../custom/panoramicBoardLabels";
 import type { OverviewProjectLike } from "../../home/overviewActivity";
+import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 
 function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
   return thread.assistantProfile != null || thread.assistantConversationOf != null;
 }
 
-export type DrawerFilterId = "approval" | "all" | "running" | "subtasks";
+export type DrawerFilterId = "approval" | "all" | "running" | "subtasks" | "archived";
 export type DrawerGroupMode = "project" | "time";
 export type OverviewViewMode = "list" | "board";
 
@@ -18,22 +20,18 @@ export type DrawerMoreEntryId =
   | "fileTransfer"
   | "scheduledTasks"
   | "workflows"
-  | "systemMetrics";
+  | "systemMetrics"
+  | "pullRequests"
+  | "issues";
 
 export interface DrawerMoreEntry {
   readonly id: DrawerMoreEntryId;
-  readonly icon:
-    | "bubble.left.and.bubble.right"
-    | "chart.bar.xaxis"
-    | "arrow.left.arrow.right"
-    | "clock"
-    | "point.3.connected.trianglepath.dotted"
-    | "bolt.circle";
+  readonly icon: AppSymbolName;
   readonly primaryInMore: boolean;
 }
 
 /**
- * Exact 2×3 "More" destinations from 手机-05-侧栏抽屉.html (群聊、用量、互传、定时、工作流、性能).
+ * 2×4 "More" destinations: 群聊、用量、互传、定时、工作流、性能、拉取请求、议题.
  */
 export const DRAWER_MORE_ENTRIES: readonly DrawerMoreEntry[] = [
   { id: "discussionRoom", icon: "bubble.left.and.bubble.right", primaryInMore: true },
@@ -42,6 +40,8 @@ export const DRAWER_MORE_ENTRIES: readonly DrawerMoreEntry[] = [
   { id: "scheduledTasks", icon: "clock", primaryInMore: true },
   { id: "workflows", icon: "point.3.connected.trianglepath.dotted", primaryInMore: true },
   { id: "systemMetrics", icon: "bolt.circle", primaryInMore: true },
+  { id: "pullRequests", icon: PullRequestGlyph.pullRequest, primaryInMore: true },
+  { id: "issues", icon: "git.issue", primaryInMore: true },
 ] as const;
 
 export const DRAWER_FILTER_ORDER: readonly DrawerFilterId[] = [
@@ -49,6 +49,7 @@ export const DRAWER_FILTER_ORDER: readonly DrawerFilterId[] = [
   "all",
   "running",
   "subtasks",
+  "archived",
 ] as const;
 
 export type DrawerThreadStatusKind = "approval" | "running" | "done" | "idle";
@@ -72,8 +73,10 @@ export interface DrawerThreadGroup {
 export interface DrawerThreadSummary {
   readonly mainThreads: readonly DrawerThreadItem[];
   readonly subtaskThreads: readonly DrawerThreadItem[];
+  readonly archivedThreads: readonly DrawerThreadItem[];
   readonly approvalCount: number;
   readonly runningCount: number;
+  readonly archivedCount: number;
   readonly groups: readonly DrawerThreadGroup[];
 }
 
@@ -165,6 +168,7 @@ export function resolveDrawerTimeBucket(timestampMs: number, nowMs: number): Dra
  */
 export function buildDrawerThreadSummary(input: {
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly archivedThreads?: readonly EnvironmentThreadShell[] | undefined;
   readonly projectByKey: ReadonlyMap<string, OverviewProjectLike>;
   readonly noProjectLabel: string;
   readonly timeBucketLabels: Readonly<Record<DrawerTimeBucketKey, string>>;
@@ -177,6 +181,21 @@ export function buildDrawerThreadSummary(input: {
     (thread) =>
       thread.archivedAt == null && thread.deletedAt == null && !isAssistantOwnedThreadShell(thread),
   );
+  const archivedByKey = new Map<string, EnvironmentThreadShell>();
+  for (const thread of input.threads) {
+    if (
+      thread.archivedAt != null &&
+      thread.deletedAt == null &&
+      !isAssistantOwnedThreadShell(thread)
+    ) {
+      archivedByKey.set(threadKeyOf(thread), thread);
+    }
+  }
+  for (const thread of input.archivedThreads ?? []) {
+    if (thread.deletedAt == null && !isAssistantOwnedThreadShell(thread)) {
+      archivedByKey.set(threadKeyOf(thread), thread);
+    }
+  }
 
   const subtasksByParent = new Map<string, EnvironmentThreadShell[]>();
   const mainRaw: EnvironmentThreadShell[] = [];
@@ -233,18 +252,35 @@ export function buildDrawerThreadSummary(input: {
   const subtaskThreads = subtaskRaw
     .map((thread) => toItem(thread, true))
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  const archivedThreads = [...archivedByKey.values()]
+    .map((thread): DrawerThreadItem => {
+      const archivedMs = Date.parse(thread.archivedAt ?? thread.updatedAt) || 0;
+      return {
+        thread,
+        key: threadKeyOf(thread),
+        statusKind: "idle",
+        isSubtask: isDrawerSubtaskThread(thread),
+        subtaskCount: 0,
+        updatedAtMs: archivedMs,
+        projectGroupTitle: projectTitleOf(thread),
+      };
+    })
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 
   const approvalCount = mainThreads.filter((item) => item.statusKind === "approval").length;
   const runningCount = mainThreads.filter((item) => item.statusKind === "running").length;
+  const archivedCount = archivedThreads.length;
 
   const baseList =
-    input.filter === "subtasks"
-      ? subtaskThreads
-      : input.filter === "approval"
-        ? mainThreads.filter((item) => item.statusKind === "approval")
-        : input.filter === "running"
-          ? mainThreads.filter((item) => item.statusKind === "running")
-          : mainThreads;
+    input.filter === "archived"
+      ? archivedThreads
+      : input.filter === "subtasks"
+        ? subtaskThreads
+        : input.filter === "approval"
+          ? mainThreads.filter((item) => item.statusKind === "approval")
+          : input.filter === "running"
+            ? mainThreads.filter((item) => item.statusKind === "running")
+            : mainThreads;
 
   const normalizedQuery = input.query.trim().toLowerCase();
   const filteredList =
@@ -291,8 +327,10 @@ export function buildDrawerThreadSummary(input: {
   return {
     mainThreads,
     subtaskThreads,
+    archivedThreads,
     approvalCount,
     runningCount,
+    archivedCount,
     groups,
   };
 }
