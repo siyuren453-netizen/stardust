@@ -12,28 +12,40 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type WorkflowRunsSnapshot,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path, Rect } from "react-native-svg";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
-import { EmptyState } from "../../components/ui/EmptyState";
+import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { openSettings } from "../settings/settings-navigation";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -78,8 +90,58 @@ export function WorkflowChip(props: { readonly name: string }) {
   );
 }
 
+function WorkflowGlyph(props: { readonly color: string; readonly size?: number }) {
+  const size = props.size ?? 20;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+      <Rect
+        x={2.5}
+        y={3}
+        width={5.5}
+        height={4.8}
+        rx={1.4}
+        stroke={props.color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Rect
+        x={12}
+        y={12.2}
+        width={5.5}
+        height={4.8}
+        rx={1.4}
+        stroke={props.color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Rect
+        x={12}
+        y={3}
+        width={5.5}
+        height={4.8}
+        rx={1.4}
+        stroke={props.color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M8 5.4h4M5.2 7.8v6.8H12"
+        stroke={props.color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 function RunRow(props: {
   readonly node: WorkflowRunNode;
+  readonly appearance: MobileThemeAppearance;
+  readonly separated: boolean;
   readonly onOpen: () => void;
   /** Null when the run has no subject, or one this device cannot open. */
   readonly onOpenSubject: (() => void) | null;
@@ -87,23 +149,47 @@ function RunRow(props: {
   const { run } = props.node;
   const m = useMessages();
   const state = workflowRunState(props.node, m);
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const statusKind =
+    state.tone === "input" || state.tone === "failed"
+      ? "approval"
+      : state.tone === "working"
+        ? "running"
+        : "done";
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${run.title}, ${state.word}`}
-      className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
       onPress={props.onOpen}
+      style={({ pressed }) => ({
+        paddingVertical: 12,
+        gap: 6,
+        opacity: pressed ? 0.72 : 1,
+        ...(props.separated
+          ? {
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: tokens.hairline,
+            }
+          : {}),
+      })}
     >
-      <View className="flex-row items-center gap-2">
-        <WorkflowChip name={run.workflow} />
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <NeutralStatusMark kind={statusKind} appearance={props.appearance} size={13} />
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, color: tokens.t3 }}>
           {run.workflow}
         </Text>
-        <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
+        <Text
+          style={{
+            fontSize: 12,
+            fontWeight: state.tone === "failed" || state.tone === "input" ? "500" : "400",
+            color: state.tone === "failed" ? tokens.paceOverText : tokens.t2,
+          }}
+        >
           {state.word}
         </Text>
       </View>
-      <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
+      <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
         {run.title}
       </Text>
       {run.subject === undefined ? null : (
@@ -112,24 +198,24 @@ function RunRow(props: {
           disabled={props.onOpenSubject === null}
           onPress={props.onOpenSubject ?? undefined}
           hitSlop={6}
-          className="self-start active:opacity-60"
+          style={{ alignSelf: "flex-start" }}
         >
           <Text
-            className={cn(
-              "text-xs",
-              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary",
-            )}
             numberOfLines={1}
+            style={{
+              fontSize: 12.5,
+              color: props.onOpenSubject === null ? tokens.t2 : tokens.accent,
+            }}
           >
             {workflowSubjectLine(run.subject)}
           </Text>
         </Pressable>
       )}
-      <View className="flex-row items-center gap-2">
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, color: tokens.t3 }}>
           {workflowRunNow(props.node, m)}
         </Text>
-        <Text className="text-xs text-foreground-muted">
+        <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
           <RelativeTime timestamp={run.updatedAt} />
         </Text>
       </View>
@@ -143,12 +229,14 @@ function EnvironmentRuns(props: {
   readonly label: string | null;
   readonly snapshot: WorkflowRunsSnapshot;
   readonly tab: WorkflowListTab;
+  readonly appearance: MobileThemeAppearance;
   /** The kind of question to narrow Needs you to; null for every run in it. */
   readonly kind: string | null;
 }) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const tokens = getGlimmerDepthTokens(props.appearance);
   const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
   const [showSkipped, setShowSkipped] = useState(false);
   const { snapshot, tab } = props;
@@ -162,38 +250,53 @@ function EnvironmentRuns(props: {
       ? inTab
       : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
   return (
-    <View>
+    <View style={{ gap: 7 }}>
       {props.label === null ? null : (
-        <Text className="px-5 pb-1 pt-3 font-t3-medium text-xs text-foreground-muted">
+        <Text style={{ paddingHorizontal: 2, fontSize: 12.5, color: tokens.t3 }}>
           {props.label}
         </Text>
       )}
-      {listed.length === 0 ? (
-        <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
-          {kind === null ? m(NOTHING[tab]) : gt("No questions of this kind wait on you.")}
-        </Text>
-      ) : (
-        listed.map((node) => (
-          <RunRow
-            key={node.run.runId}
-            node={node}
-            onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
-            onOpen={() =>
-              navigation.navigate("WorkflowRun", {
-                environmentId: props.environmentId,
-                runId: node.run.runId,
-              })
-            }
-          />
-        ))
-      )}
+      <View
+        style={{
+          backgroundColor: tokens.surfaceCard,
+          borderRadius: 18,
+          paddingHorizontal: 14,
+          paddingVertical: 2,
+        }}
+      >
+        {listed.length === 0 ? (
+          <Text
+            style={{ paddingVertical: 18, textAlign: "center", fontSize: 13.5, color: tokens.t3 }}
+          >
+            {kind === null ? m(NOTHING[tab]) : gt("No questions of this kind wait on you.")}
+          </Text>
+        ) : (
+          listed.map((node, index) => (
+            <RunRow
+              key={node.run.runId}
+              node={node}
+              appearance={props.appearance}
+              separated={index > 0}
+              onOpenSubject={
+                node.run.subject === undefined ? null : subjectOpener(node.run.subject)
+              }
+              onOpen={() =>
+                navigation.navigate("WorkflowRun", {
+                  environmentId: props.environmentId,
+                  runId: node.run.runId,
+                })
+              }
+            />
+          ))
+        )}
+      </View>
       {tab === "all" && visible.skipped > 0 ? (
         <Pressable
           accessibilityRole="button"
-          className="items-center px-5 py-4"
+          style={{ alignItems: "center", paddingVertical: 8 }}
           onPress={() => setShowSkipped(!showSkipped)}
         >
-          <Text className="text-xs text-foreground-muted">
+          <Text style={{ fontSize: 12.5, color: tokens.t3 }}>
             {showSkipped
               ? gt("Hide skipped")
               : gt("Show {count} skipped", { count: visible.skipped })}
@@ -219,10 +322,150 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
     )["needs-you"],
   }));
 
-/** The Workflows tab: what waits on you first, in every environment this device is connected to. */
+export function WorkflowsDisabledCard(props: {
+  readonly appearance: MobileThemeAppearance;
+  readonly enabled: boolean;
+  readonly canEnable: boolean;
+  readonly enabling: boolean;
+  readonly onEnable: () => void;
+  readonly onOpenLabs: () => void;
+}) {
+  const gt = useGT();
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const bullets = [
+    gt("Automatically split multi-file reviews and multi-module edits into parallel tasks"),
+    gt("Hand off previous stage results automatically"),
+    gt("Turn off anytime in Settings → Labs"),
+  ];
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        justifyContent: "center",
+        padding: 16,
+      }}
+    >
+      <View
+        style={{
+          backgroundColor: tokens.surfaceCard,
+          borderRadius: 24,
+          paddingTop: 24,
+          paddingHorizontal: 20,
+          paddingBottom: 20,
+          gap: 16,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 12,
+              backgroundColor: tokens.surfaceSubtle,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <WorkflowGlyph color={tokens.t1} size={20} />
+          </View>
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 19,
+              fontWeight: "600",
+              color: tokens.t1,
+            }}
+          >
+            {props.enabled ? gt("Workflows are on") : gt("Workflows are off")}
+          </Text>
+        </View>
+
+        <Text style={{ fontSize: 14.5, lineHeight: 22.6, color: tokens.t2 }}>
+          {props.enabled
+            ? gt(
+                "No workflow runs yet on this computer. Start one from a thread or desktop Workflows view to chain agents across stages.",
+              )
+            : gt(
+                "Once turned on, chain multiple agents in stages on this computer to process split subtasks in parallel and merge results.",
+              )}
+        </Text>
+
+        <View
+          style={{
+            paddingVertical: 12,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
+            gap: 9,
+          }}
+        >
+          {bullets.map((line) => (
+            <View key={line} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <NeutralStatusMark kind="done" appearance={props.appearance} size={13} />
+              <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: tokens.t2 }}>
+                {line}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={{ gap: 8 }}>
+          {!props.enabled ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={!props.canEnable || props.enabling}
+              onPress={props.onEnable}
+              style={({ pressed }) => ({
+                width: "100%",
+                minHeight: 46,
+                borderRadius: 14,
+                backgroundColor: tokens.accent,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: !props.canEnable || props.enabling ? 0.5 : pressed ? 0.85 : 1,
+              })}
+            >
+              <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.accentFg }}>
+                {props.enabling ? gt("Enabling…") : gt("Enable workflows")}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={props.onOpenLabs}
+            style={({ pressed }) => ({
+              width: "100%",
+              minHeight: 46,
+              borderRadius: 14,
+              backgroundColor: tokens.surfaceSubtle,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.78 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
+              {gt("Labs settings")}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** The Workflows page: follows 手机-13-工作流 when off, and shows grouped live runs when enabled. */
 export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
+  const serverConfigs = useServerConfigs();
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const isDark = themeAppearance === "dark";
+  const navigation = useNavigation();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
+  const [enabling, setEnabling] = useState(false);
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
@@ -233,15 +476,47 @@ export function WorkflowsScreen() {
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  if (isReady && environments.length === 0) {
-    return (
-      <EmptyState
-        variant="plain"
-        title={gt("No environment connected")}
-        detail={gt("Connect an environment to see its workflow runs.")}
-      />
-    );
-  }
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "workflowsEnabled toggle",
+    reportFailure: true,
+  });
+
+  const connectedEnvironments = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writableEnvironments = useEnvironmentsWithScope(
+    connectedEnvironments,
+    AuthSettingsWriteScope,
+  );
+  const primaryHostLabel =
+    connectedEnvironments[0]?.label ?? environments[0]?.label ?? gt("This computer");
+  const anyWorkflowsEnabled = connectedEnvironments.some(
+    (environment) =>
+      serverConfigs.get(environment.environmentId)?.settings.workflowsEnabled === true,
+  );
+  const writableTargets = connectedEnvironments.filter((environment) =>
+    writableEnvironments.has(environment.environmentId),
+  );
+
+  const handleEnableWorkflows = () => {
+    if (writableTargets.length === 0 || enabling) return;
+    setEnabling(true);
+    void Promise.all(
+      writableTargets.map((environment) =>
+        updateSettings({
+          environmentId: environment.environmentId,
+          input: { patch: { workflowsEnabled: true } },
+        }),
+      ),
+    ).finally(() => {
+      setEnabling(false);
+    });
+  };
+
+  const handleOpenLabs = () => {
+    openSettings(navigation, "SettingsLabs");
+  };
+
   const sections = environments.map((environment) => {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
     return {
@@ -254,7 +529,6 @@ export function WorkflowsScreen() {
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
-  // Open on the most pressing list any environment has.
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(
@@ -265,7 +539,6 @@ export function WorkflowsScreen() {
       ),
     ) ?? "all";
   const shown = tab ?? opening;
-  // The pick stays when its last question is answered: the rest must not appear in its place.
   const kind =
     shown === "needs-you" && AsyncResult.isSuccess(preferences)
       ? (preferences.value.workflowQuestionKind ?? null)
@@ -275,83 +548,169 @@ export function WorkflowsScreen() {
       ? workflowQuestionKinds(needsYouSources(withRuns.map(({ snapshot }) => snapshot)), kind)
       : [];
   const pickKind = (next: string | undefined) => {
-    // Held here, so answering the kind's last question does not move the list on.
     setTab("needs-you");
     void savePreferences({ workflowQuestionKind: next });
   };
+
+  const activePillStyle = isDark
+    ? {
+        backgroundColor: "#232C3B",
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: "rgba(255, 255, 255, 0.08)",
+      }
+    : {
+        backgroundColor: tokens.surfaceCardSolid,
+        shadowColor: "#0F1724",
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 1,
+      };
+
+  const showOnboardingCard =
+    (isReady && environments.length === 0) ||
+    (connectedEnvironments.length > 0 && !anyWorkflowsEnabled && withRuns.length === 0) ||
+    (anyWorkflowsEnabled && withRuns.length === 0 && settled);
+
   return (
-    <ScreenScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
-    >
-      {sections.flatMap(({ environment, snapshot, error }) =>
-        snapshot === null && error !== null
-          ? [
-              <Text
-                key={`error:${environment.environmentId}`}
-                className="px-5 py-3 text-sm text-danger-foreground"
-              >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
-              </Text>,
-            ]
-          : [],
-      )}
-      {withRuns.length === 0 ? (
-        settled ? (
-          <EmptyState
-            variant="plain"
-            title={gt("No workflow runs yet")}
-            detail={gt(
-              "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
-            )}
+    <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
+      <NativeStackScreenOptions options={{ headerShown: false }} />
+      <V3PageTopBar
+        title={gt("Workflows")}
+        trailing={
+          <Text
+            numberOfLines={1}
+            style={{
+              fontSize: 13,
+              color: tokens.t3,
+              paddingRight: 6,
+              maxWidth: 130,
+            }}
+          >
+            {primaryHostLabel}
+          </Text>
+        }
+      />
+
+      {showOnboardingCard ? (
+        <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, 16) }}>
+          <WorkflowsDisabledCard
+            appearance={themeAppearance}
+            enabled={anyWorkflowsEnabled}
+            canEnable={writableTargets.length > 0}
+            enabling={enabling}
+            onEnable={handleEnableWorkflows}
+            onOpenLabs={handleOpenLabs}
           />
-        ) : null
+        </View>
       ) : (
-        <>
-          <View className="px-5 pb-2 pt-3">
-            <SegmentedControl
-              options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
-              selected={shown}
-              onSelect={setTab}
-              role="tab"
-            />
-          </View>
-          {kinds.length === 0 ? null : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-5 pb-2"
-            >
-              <Chip
-                label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
-                selected={kind === null}
-                onPress={() => pickKind(undefined)}
-              />
-              {kinds.map((candidate) => (
-                <Chip
-                  key={candidate.kind}
-                  label={`${
-                    candidate.label ??
-                    gt("Other", { $context: "workflow questions that have no kind" })
-                  } ${candidate.count}`}
-                  selected={kind === candidate.kind}
-                  onPress={() => pickKind(candidate.kind)}
+        <ScreenScrollView
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 4,
+            gap: 14,
+            paddingBottom: insets.bottom + 32,
+          }}
+        >
+          {sections.flatMap(({ environment, snapshot, error }) =>
+            snapshot === null && error !== null
+              ? [
+                  <Text
+                    key={`error:${environment.environmentId}`}
+                    style={{ fontSize: 13, color: tokens.paceOverText }}
+                  >
+                    {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                  </Text>,
+                ]
+              : [],
+          )}
+
+          {withRuns.length > 0 ? (
+            <>
+              <View
+                accessibilityRole="tablist"
+                style={{
+                  flexDirection: "row",
+                  gap: 4,
+                  padding: 4,
+                  borderRadius: 15,
+                  backgroundColor: tokens.surfaceSubtle,
+                }}
+              >
+                {TABS.map((option) => {
+                  const active = shown === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setTab(option.value)}
+                      style={{
+                        flex: 1,
+                        minHeight: 36,
+                        borderRadius: 11,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        paddingHorizontal: 6,
+                        ...(active ? activePillStyle : {}),
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 13,
+                          fontWeight: active ? "500" : "400",
+                          color: active ? tokens.t1 : tokens.t2,
+                        }}
+                      >
+                        {m(option.label)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {kinds.length === 0 ? null : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  <Chip
+                    label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
+                    selected={kind === null}
+                    onPress={() => pickKind(undefined)}
+                  />
+                  {kinds.map((candidate) => (
+                    <Chip
+                      key={candidate.kind}
+                      label={`${
+                        candidate.label ??
+                        gt("Other", { $context: "workflow questions that have no kind" })
+                      } ${candidate.count}`}
+                      selected={kind === candidate.kind}
+                      onPress={() => pickKind(candidate.kind)}
+                    />
+                  ))}
+                </ScrollView>
+              )}
+
+              {withRuns.map(({ environment, snapshot }) => (
+                <EnvironmentRuns
+                  key={environment.environmentId}
+                  environmentId={environment.environmentId}
+                  label={environments.length > 1 ? environment.label : null}
+                  snapshot={snapshot}
+                  tab={shown}
+                  appearance={themeAppearance}
+                  kind={kind}
                 />
               ))}
-            </ScrollView>
-          )}
-          {withRuns.map(({ environment, snapshot }) => (
-            <EnvironmentRuns
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              label={environments.length > 1 ? environment.label : null}
-              snapshot={snapshot}
-              tab={shown}
-              kind={kind}
-            />
-          ))}
-        </>
+            </>
+          ) : null}
+        </ScreenScrollView>
       )}
-    </ScreenScrollView>
+    </View>
   );
 }

@@ -17,11 +17,25 @@ const { Children, mocks } = vi.hoisted(() => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  StyleSheet: { hairlineWidth: 0.5 },
   View: Children,
   TextInput: () => null,
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => (
     <button onClick={onPress}>{children}</button>
   ),
+}));
+vi.mock("react-native-svg", () => ({
+  default: Children,
+  Circle: () => null,
+  Path: () => null,
+  Rect: () => null,
+}));
+vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+vi.mock("../layout/workspace/WorkspaceDrawerContext", () => ({
+  V3PageTopBar: Children,
+}));
+vi.mock("./appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "light" }),
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ isFocused: () => false }),

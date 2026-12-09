@@ -1,358 +1,61 @@
-import { ScrollView, View } from "react-native";
-import Svg, { Circle, Line, Path } from "react-native-svg";
+import { useGT } from "gt-react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
-import { AppBar } from "../components/ui/AppBar";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
-import { Chip } from "../components/ui/Chip";
-import { GlimmerHeaderTitle } from "../components/ui/GlimmerHeaderTitle";
-import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
-import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
+import { V3PageTopBar } from "../features/layout/workspace/WorkspaceDrawerContext";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { NativeStackScreenOptions } from "../native/StackHeader";
 import { HeavyLoadQueueSettingsCard } from "./HeavyLoadQueueSettingsCard";
 import type { CustomServerConnection } from "./customHttp";
 import {
-  buildSparklinePaths,
   formatHostUptime,
   formatMetricBytes,
   formatNetworkSpeed,
   formatPercent,
   formatPlatformLabel,
-  formatSampleClockTime,
-  formatTemperature,
   resolveTemperatureSeverity,
   type SystemMetricsHistoryPoint,
   type SystemMetricsPayload,
+  type TemperatureSeverity,
 } from "./systemMetrics";
 import type { SystemMetricsScreenProps } from "./SystemMetricsScreen";
 import { SYSTEM_METRICS_COPY } from "./systemMetricsCopy";
 import type { ChartColors } from "./systemMetricsPresentation";
 import { DiskItemRow, ProcessItemRow } from "./SystemMetricsCards";
+import {
+  buildMetricsChartSeries,
+  MetricsCoreLoadCard,
+  MetricsNetworkChartSection,
+} from "./SystemMetricsV3Charts";
 
-const RAINY_CHART_WIDTH = 330;
-const RAINY_CHART_HEIGHT = 76;
-const RAINY_CHART_PADDING = 8;
+export { buildMetricsChartSeries };
 
 function formatPercentNumber(value: number): string {
   return formatPercent(value).replace(/%$/, "");
 }
 
-function splitMetricBytes(bytes: number): { readonly num: string; readonly unit: string } {
-  const formatted = formatMetricBytes(bytes);
-  const spaceIndex = formatted.lastIndexOf(" ");
-  if (spaceIndex <= 0) return { num: formatted, unit: "" };
-  return {
-    num: formatted.slice(0, spaceIndex),
-    unit: formatted.slice(spaceIndex + 1),
-  };
+function shortenCpuModel(model: string): string {
+  return model
+    .replace(/Intel\(R\)\s*Core\(TM\)\s*/i, "")
+    .replace(/AMD\s*Ryzen\s*/i, "Ryzen ")
+    .replace(/\s+CPU\s*@.*$/i, "")
+    .replace(/\s+\d+-Core Processor$/i, "")
+    .trim();
 }
 
-function describeCpuLoad(usagePercent: number): string {
-  if (usagePercent >= 85) return "负载较高";
-  if (usagePercent >= 50) return "负载适中";
-  return "负载很轻";
-}
-
-function RainyVitalCell({
-  label,
-  value,
-  unit,
-  caption,
-  secondaryCaption,
-  severity = "normal",
-  critical = false,
-  tokens,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly unit?: string | undefined;
-  readonly caption: string;
-  readonly secondaryCaption?: string | undefined;
-  readonly severity?: "normal" | "warning" | "critical" | undefined;
-  readonly critical?: boolean | undefined;
-  readonly tokens: GlimmerDepthTokens;
-}) {
-  const effectiveSeverity = critical ? "critical" : severity;
-  const valueColor =
-    effectiveSeverity === "critical"
-      ? tokens.bad
-      : effectiveSeverity === "warning"
-        ? tokens.warn
-        : tokens.t1;
-  const unitColor =
-    effectiveSeverity === "critical"
-      ? tokens.bad
-      : effectiveSeverity === "warning"
-        ? tokens.warn
-        : tokens.t2;
-
-  return (
-    <View style={{ flex: 1, minWidth: 0 }}>
-      <AppText style={{ fontSize: 13, lineHeight: 18, fontWeight: "400", color: tokens.t2 }}>
-        {label}
-      </AppText>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "baseline",
-          marginTop: 1,
-        }}
-      >
-        <AppText
-          numberOfLines={1}
-          style={[
-            GLIMMER_TABULAR_NUM_STYLE,
-            {
-              fontSize: 30,
-              lineHeight: 36,
-              fontWeight: "600",
-              color: valueColor,
-            },
-          ]}
-        >
-          {value}
-        </AppText>
-        {unit ? (
-          <AppText
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                fontSize: 15,
-                lineHeight: 20,
-                fontWeight: "500",
-                color: unitColor,
-                marginLeft: 3,
-              },
-            ]}
-          >
-            {unit}
-          </AppText>
-        ) : null}
-      </View>
-      <AppText
-        numberOfLines={1}
-        style={{
-          marginTop: 1,
-          fontSize: 12,
-          lineHeight: 16,
-          fontWeight: "400",
-          color: tokens.t3,
-        }}
-      >
-        {caption}
-      </AppText>
-      {secondaryCaption ? (
-        <AppText
-          numberOfLines={1}
-          style={[
-            GLIMMER_TABULAR_NUM_STYLE,
-            {
-              marginTop: 1,
-              fontSize: 12,
-              lineHeight: 16,
-              fontWeight: "400",
-              color: tokens.t3,
-            },
-          ]}
-        >
-          {secondaryCaption}
-        </AppText>
-      ) : null}
-    </View>
-  );
-}
-
-function RainyTrendChartSection({
-  title,
-  trailing,
-  subTrailing,
-  primaryValues,
-  secondaryValues,
-  primaryColor,
-  secondaryColor,
-  maxValue,
-  tokens,
-}: {
-  readonly title: string;
-  readonly trailing: string;
-  readonly subTrailing?: string | undefined;
-  readonly primaryValues: ReadonlyArray<number | null>;
-  readonly secondaryValues?: ReadonlyArray<number | null> | undefined;
-  readonly primaryColor: string;
-  readonly secondaryColor: string;
-  readonly maxValue: number;
-  readonly tokens: GlimmerDepthTokens;
-}) {
-  const primary = buildSparklinePaths({
-    values: primaryValues,
-    width: RAINY_CHART_WIDTH,
-    height: RAINY_CHART_HEIGHT,
-    padding: RAINY_CHART_PADDING,
-    maxValue,
-  });
-  const secondary = secondaryValues
-    ? buildSparklinePaths({
-        values: secondaryValues,
-        width: RAINY_CHART_WIDTH,
-        height: RAINY_CHART_HEIGHT,
-        padding: RAINY_CHART_PADDING,
-        maxValue,
-      })
-    : null;
-  const baselineY = RAINY_CHART_HEIGHT - RAINY_CHART_PADDING;
-  const midY = RAINY_CHART_HEIGHT / 2;
-
-  return (
-    <View
-      style={{
-        marginHorizontal: 16,
-        marginTop: 22,
-        paddingTop: 16,
-        borderTopWidth: 1,
-        borderTopColor: tokens.line,
-      }}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <AppText
-          numberOfLines={1}
-          style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: tokens.t2 }}
-        >
-          {title}
-        </AppText>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {subTrailing ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: secondaryColor,
-                }}
-              />
-              <AppText
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  { fontSize: 12, lineHeight: 18, color: tokens.t2 },
-                ]}
-              >
-                {subTrailing}
-              </AppText>
-            </View>
-          ) : null}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: primaryColor,
-              }}
-            />
-            <AppText
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                { fontSize: 13, lineHeight: 18, fontWeight: "600", color: tokens.t1 },
-              ]}
-            >
-              {trailing}
-            </AppText>
-          </View>
-        </View>
-      </View>
-
-      {primaryValues.length === 0 ? (
-        <View
-          style={{ height: RAINY_CHART_HEIGHT, alignItems: "center", justifyContent: "center" }}
-        >
-          <AppText style={{ fontSize: 12, color: tokens.t3 }}>
-            {SYSTEM_METRICS_COPY.collectingTrend}
-          </AppText>
-        </View>
-      ) : (
-        <View style={{ height: RAINY_CHART_HEIGHT, width: "100%", marginTop: 8 }}>
-          <Svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${RAINY_CHART_WIDTH} ${RAINY_CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-          >
-            <Line
-              x1={RAINY_CHART_PADDING}
-              y1={baselineY}
-              x2={RAINY_CHART_WIDTH - RAINY_CHART_PADDING}
-              y2={baselineY}
-              stroke={tokens.line}
-              strokeWidth={1}
-            />
-            <Line
-              x1={RAINY_CHART_PADDING}
-              y1={midY}
-              x2={RAINY_CHART_WIDTH - RAINY_CHART_PADDING}
-              y2={midY}
-              stroke={tokens.line}
-              strokeWidth={1}
-              strokeDasharray="2 5"
-            />
-            {primary.areaPath ? (
-              <Path d={primary.areaPath} fill={primaryColor} fillOpacity={0.12} />
-            ) : null}
-            {secondary?.linePath ? (
-              <Path
-                d={secondary.linePath}
-                fill="none"
-                stroke={secondaryColor}
-                strokeOpacity={0.85}
-                strokeWidth={1.4}
-                strokeDasharray="3 3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {primary.linePath ? (
-              <Path
-                d={primary.linePath}
-                fill="none"
-                stroke={primaryColor}
-                strokeOpacity={0.95}
-                strokeWidth={1.8}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {primary.lastPoint ? (
-              <>
-                <Circle
-                  cx={primary.lastPoint.x}
-                  cy={primary.lastPoint.y}
-                  r={6}
-                  fill={primaryColor}
-                  fillOpacity={0.2}
-                />
-                <Circle
-                  cx={primary.lastPoint.x}
-                  cy={primary.lastPoint.y}
-                  r={3.2}
-                  fill={primaryColor}
-                />
-              </>
-            ) : null}
-          </Svg>
-        </View>
-      )}
-    </View>
-  );
+function temperatureStatusWord(
+  severity: TemperatureSeverity,
+  gt: ReturnType<typeof useGT>,
+): string {
+  if (severity === "critical") return gt("High", { $context: "temperature status, too hot" });
+  if (severity === "warning") return gt("Warm", { $context: "temperature status, elevated" });
+  return gt("Steady", { $context: "temperature status, normal steady temperature" });
 }
 
 export function RainySystemMetricsView({
@@ -367,11 +70,9 @@ export function RainySystemMetricsView({
   history,
   manualRefreshing,
   initialLoading,
-  handleTogglePause,
   handleManualRefresh,
   hasGpuHistory,
   hasTemperatureData,
-  hasCpuTemp,
   hasGpuTemp,
   connection,
 }: {
@@ -394,85 +95,128 @@ export function RainySystemMetricsView({
   readonly hasGpuTemp: boolean;
   readonly connection: CustomServerConnection | null;
 }) {
-  let maxNetSpeed = 1024;
-  for (const point of history) {
-    if (point.rxBytesPerSec > maxNetSpeed) maxNetSpeed = point.rxBytesPerSec;
-    if (point.txBytesPerSec > maxNetSpeed) maxNetSpeed = point.txBytesPerSec;
-  }
-  const netScaleMax = Math.ceil(maxNetSpeed * 1.15);
+  const gt = useGT();
+  const isDark = props.appearance === "dark";
 
-  let peakTemp = 100;
+  let peakNetSpeed = Math.max(
+    snapshot?.network.rxBytesPerSec ?? 0,
+    snapshot?.network.txBytesPerSec ?? 0,
+  );
   for (const point of history) {
-    if (point.cpuTempC !== null && point.cpuTempC > peakTemp) peakTemp = point.cpuTempC;
-    if (point.gpuTempC !== null && point.gpuTempC > peakTemp) peakTemp = point.gpuTempC;
+    if (point.rxBytesPerSec > peakNetSpeed) peakNetSpeed = point.rxBytesPerSec;
+    if (point.txBytesPerSec > peakNetSpeed) peakNetSpeed = point.txBytesPerSec;
   }
-  const tempScaleMax = peakTemp > 100 ? Math.ceil(peakTemp / 10) * 10 : 100;
+  const netScaleMax = Math.max(1024, Math.ceil(peakNetSpeed * 1.15));
 
-  const latestHistory = history[history.length - 1];
-  const isLiveOnline = isConnected && !paused && !errorMessage;
-  const hostDisplayName = snapshot?.hostname || props.environmentLabel || "这台电脑";
-  const statusSubtitle = !isConnected
-    ? "未连接任何环境"
+  const ramValues =
+    history.length > 0
+      ? history.map((point) => point.memoryPercent)
+      : snapshot
+        ? [snapshot.memory.usagePercent]
+        : [];
+  const cpuValues =
+    history.length > 0
+      ? history.map((point) => point.cpuPercent)
+      : snapshot
+        ? [snapshot.cpu.usagePercent]
+        : [];
+  const gpuValues =
+    history.length > 0
+      ? history.map((point) => point.gpuPercent)
+      : snapshot?.gpu
+        ? [snapshot.gpu.utilizationPercent]
+        : [];
+  const rxValues =
+    history.length > 0
+      ? history.map((point) => point.rxBytesPerSec)
+      : snapshot
+        ? [snapshot.network.rxBytesPerSec]
+        : [];
+  const txValues =
+    history.length > 0
+      ? history.map((point) => point.txBytesPerSec)
+      : snapshot
+        ? [snapshot.network.txBytesPerSec]
+        : [];
+
+  const activePillStyle = isDark
+    ? {
+        backgroundColor: "#232C3B",
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: "rgba(255, 255, 255, 0.08)",
+      }
+    : {
+        backgroundColor: rainyTokens.surfaceCardSolid,
+        shadowColor: "#0F1724",
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 1,
+      };
+
+  const hostSummaryLine = !isConnected
+    ? gt("No computer connected")
     : paused
-      ? "已暂停采样（服务端零负载）"
-      : errorMessage
-        ? "读取性能失败，请重试"
-        : snapshot
-          ? `${hostDisplayName}在线 · ${formatSampleClockTime(snapshot.sampledAt)} 更新`
-          : "正在连接主机…";
+      ? gt("Monitoring paused")
+      : snapshot
+        ? `${snapshot.hostname || props.environmentLabel || gt("This computer")} · ${formatPlatformLabel(snapshot.platform)} · ${gt("Up {uptime}", { uptime: formatHostUptime(snapshot.uptimeSec) })}`
+        : gt("Connecting to computer…");
 
-  const vramSplit = snapshot?.gpu ? splitMetricBytes(snapshot.gpu.memoryUsedBytes) : null;
-  const cpuCoresLabel = snapshot
-    ? snapshot.cpu.physicalCores
-      ? `${snapshot.cpu.physicalCores} 核 ${snapshot.cpu.logicalCores} 线程`
-      : `${snapshot.cpu.logicalCores} 线程`
+  const activeTempC = hasGpuTemp
+    ? (snapshot?.gpu?.temperatureC ?? history[history.length - 1]?.gpuTempC ?? null)
+    : (snapshot?.cpu.temperatureC ?? history[history.length - 1]?.cpuTempC ?? null);
+  const activeTempSeverity = resolveTemperatureSeverity(activeTempC, hasGpuTemp ? "gpu" : "cpu");
+
+  const cpuShortName = snapshot ? shortenCpuModel(snapshot.cpu.model) : "";
+  const cpuSubtitle = snapshot
+    ? cpuShortName
+      ? gt("{threads} threads · {model}", {
+          threads: snapshot.cpu.logicalCores,
+          model: cpuShortName,
+        })
+      : gt("{threads} threads", { threads: snapshot.cpu.logicalCores })
     : "";
-  const gpuTempSeverity = resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu");
-  const cpuTempSeverity = resolveTemperatureSeverity(snapshot?.cpu.temperatureC ?? null, "cpu");
 
-  const rainyHeaderTitleNode =
-    props.onBack === undefined ? (
-      <GlimmerHeaderTitle title={SYSTEM_METRICS_COPY.screen} appearance={props.appearance} fit />
-    ) : undefined;
+  const refreshTrailing = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Refresh performance data")}
+      disabled={!isConnected || manualRefreshing}
+      onPress={() => void handleManualRefresh()}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: rainyTokens.surfaceCard,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: !isConnected || manualRefreshing ? 0.45 : pressed ? 0.72 : 1,
+      })}
+    >
+      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+        <Path
+          d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.8v2.5h-2.5"
+          stroke={rainyTokens.t1}
+          strokeWidth={1.55}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Pressable>
+  );
+
+  const environments = props.environments ?? [];
+  const showHostSwitcher = environments.length > 1 && props.onSelectEnvironment !== undefined;
 
   return (
-    <View collapsable={false} className="flex-1 bg-transparent">
-      <RainyWindowBackground appearance={props.appearance} />
-
-      <AppBar
-        title={SYSTEM_METRICS_COPY.screen}
-        titleContent={rainyHeaderTitleNode}
-        iosTitleContent={rainyHeaderTitleNode}
-        onBack={props.onBack}
-        hideBottomBorder
-        actions={
-          isConnected
-            ? [
-                {
-                  icon: paused ? "play" : "pause",
-                  accessibilityLabel: paused
-                    ? SYSTEM_METRICS_COPY.resumeMonitoring
-                    : SYSTEM_METRICS_COPY.pauseMonitoring,
-                  onPress: handleTogglePause,
-                },
-              ]
-            : undefined
-        }
-        refresh={
-          isConnected
-            ? {
-                accessibilityLabel: SYSTEM_METRICS_COPY.refreshMetrics,
-                disabled: manualRefreshing,
-                onPress: () => void handleManualRefresh(),
-              }
-            : undefined
-        }
-      />
+    <View collapsable={false} style={{ flex: 1, backgroundColor: rainyTokens.bgCanvas }}>
+      <NativeStackScreenOptions options={{ headerShown: false }} />
+      <V3PageTopBar title={gt("System metrics")} trailing={refreshTrailing} />
 
       <ScreenScrollView
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
-        className="flex-1 bg-transparent"
+        className="flex-1"
         refreshControl={
           <RefreshControl
             refreshing={manualRefreshing}
@@ -481,83 +225,128 @@ export function RainySystemMetricsView({
           />
         }
         contentContainerStyle={{
-          paddingTop: 2,
+          paddingHorizontal: 16,
+          paddingTop: 4,
           paddingBottom: bottomPadding,
+          gap: 13,
         }}
       >
-        {/* Live Status Subtitle (title and pause/refresh actions sit in top AppBar) */}
-        <View style={{ paddingHorizontal: 16 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {isLiveOnline ? (
-              <GlimmerLampDot appearance={props.appearance} size="sm" />
-            ) : (
+        <View style={{ gap: 7 }}>
+          {showHostSwitcher ? (
+            environments.length <= 3 ? (
               <View
+                accessibilityRole="tablist"
                 style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 3.5,
-                  backgroundColor: errorMessage
-                    ? rainyTokens.bad
-                    : paused
-                      ? rainyTokens.warn
-                      : rainyTokens.t3,
+                  flexDirection: "row",
+                  gap: 4,
+                  padding: 4,
+                  borderRadius: 14,
+                  backgroundColor: rainyTokens.surfaceSubtle,
                 }}
-              />
-            )}
-            <AppText
-              numberOfLines={1}
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                { flex: 1, fontSize: 14, lineHeight: 20, color: rainyTokens.t2 },
-              ]}
-            >
-              {statusSubtitle}
-            </AppText>
-          </View>
-          {snapshot ? (
-            <AppText
-              numberOfLines={1}
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                { marginTop: 3, fontSize: 12, lineHeight: 16, color: rainyTokens.t3 },
-              ]}
-            >
-              {formatPlatformLabel(snapshot.platform)}
-              {SYSTEM_METRICS_COPY.uptimePrefix} {formatHostUptime(snapshot.uptimeSec)}
-            </AppText>
+              >
+                {environments.map((env) => {
+                  const selected = env.environmentId === props.selectedEnvironmentId;
+                  return (
+                    <Pressable
+                      key={env.environmentId}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected }}
+                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
+                      style={{
+                        flex: 1,
+                        minHeight: 36,
+                        borderRadius: 10,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        paddingHorizontal: 8,
+                        ...(selected ? activePillStyle : {}),
+                      }}
+                    >
+                      <AppText
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 14,
+                          fontWeight: selected ? "500" : "400",
+                          color: selected ? rainyTokens.t1 : rainyTokens.t2,
+                        }}
+                      >
+                        {env.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{
+                  flexDirection: "row",
+                  gap: 4,
+                  padding: 4,
+                  borderRadius: 14,
+                  backgroundColor: rainyTokens.surfaceSubtle,
+                }}
+              >
+                {environments.map((env) => {
+                  const selected = env.environmentId === props.selectedEnvironmentId;
+                  return (
+                    <Pressable
+                      key={env.environmentId}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected }}
+                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
+                      style={{
+                        minHeight: 36,
+                        paddingHorizontal: 14,
+                        borderRadius: 10,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        ...(selected ? activePillStyle : {}),
+                      }}
+                    >
+                      <AppText
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 14,
+                          fontWeight: selected ? "500" : "400",
+                          color: selected ? rainyTokens.t1 : rainyTokens.t2,
+                        }}
+                      >
+                        {env.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )
           ) : null}
+
+          <AppText
+            numberOfLines={1}
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              { paddingHorizontal: 2, fontSize: 12.5, color: rainyTokens.t3 },
+            ]}
+          >
+            {hostSummaryLine}
+          </AppText>
         </View>
 
-        {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              paddingHorizontal: 16,
-              paddingTop: 14,
-              gap: 8,
-              flexDirection: "row",
+        {!isConnected ? (
+          <View
+            style={{
+              backgroundColor: rainyTokens.surfaceCard,
+              borderRadius: 18,
+              paddingHorizontal: 20,
+              paddingVertical: 32,
               alignItems: "center",
+              gap: 8,
             }}
           >
-            {props.environments.map((env) => (
-              <Chip
-                key={env.environmentId}
-                label={env.label}
-                selected={env.environmentId === props.selectedEnvironmentId}
-                onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-              />
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {!isConnected ? (
-          <View style={{ paddingHorizontal: 16, paddingTop: 40, alignItems: "center", gap: 8 }}>
-            <SymbolView name="wifi.slash" size={26} tintColor={rainyTokens.t3} />
-            <AppText
-              style={{ fontSize: 16, lineHeight: 22, fontWeight: "600", color: rainyTokens.t1 }}
-            >
-              {SYSTEM_METRICS_COPY.disconnected}
+            <SymbolView name="wifi.slash" size={24} tintColor={rainyTokens.t3} />
+            <AppText style={{ fontSize: 15, fontWeight: "500", color: rainyTokens.t1 }}>
+              {gt("No computer connected")}
             </AppText>
             <AppText
               style={{
@@ -567,217 +356,364 @@ export function RainySystemMetricsView({
                 color: rainyTokens.t3,
               }}
             >
-              {SYSTEM_METRICS_COPY.connectEnvironment}
+              {gt("Connect a computer to view real-time memory, CPU, GPU, and network metrics.")}
             </AppText>
           </View>
         ) : (
           <>
             {errorMessage ? (
-              <View style={{ paddingHorizontal: 16, marginTop: 14 }}>
-                <Notice message={errorMessage} tone="danger" icon="exclamationmark.triangle" />
-              </View>
+              <Notice message={errorMessage} tone="danger" icon="exclamationmark.triangle" />
             ) : null}
 
             {initialLoading ? (
               <View
                 style={{
-                  paddingHorizontal: 16,
-                  paddingVertical: 44,
+                  backgroundColor: rainyTokens.surfaceCard,
+                  borderRadius: 18,
+                  paddingVertical: 36,
                   alignItems: "center",
                   gap: 10,
                 }}
               >
-                <AppActivityIndicator color={rainyTokens.lampText} />
-                <AppText style={{ fontSize: 13, lineHeight: 18, color: rainyTokens.t3 }}>
-                  {SYSTEM_METRICS_COPY.collectingMetrics}
+                <AppActivityIndicator color={rainyTokens.t2} />
+                <AppText style={{ fontSize: 13, color: rainyTokens.t3 }}>
+                  {gt("Collecting metrics…")}
                 </AppText>
               </View>
             ) : snapshot ? (
               <>
-                {/* 2x2 Frameless Big-Number Vitals Grid */}
-                <View style={{ paddingHorizontal: 16, marginTop: 22, gap: 18 }}>
-                  <View style={{ flexDirection: "row", gap: 16 }}>
-                    <RainyVitalCell
-                      label={SYSTEM_METRICS_COPY.cpu}
-                      value={formatPercentNumber(snapshot.cpu.usagePercent)}
-                      unit="%"
-                      caption={
-                        snapshot.cpu.temperatureC !== null
-                          ? `${describeCpuLoad(snapshot.cpu.usagePercent)} · ${formatTemperature(snapshot.cpu.temperatureC)}`
-                          : describeCpuLoad(snapshot.cpu.usagePercent)
-                      }
-                      secondaryCaption={cpuCoresLabel}
-                      severity={
-                        snapshot.cpu.usagePercent >= 90 || cpuTempSeverity === "critical"
-                          ? "critical"
-                          : snapshot.cpu.usagePercent >= 75 || cpuTempSeverity === "warning"
-                            ? "warning"
-                            : "normal"
-                      }
-                      tokens={rainyTokens}
-                    />
-                    <RainyVitalCell
-                      label={SYSTEM_METRICS_COPY.memory}
-                      value={formatPercentNumber(snapshot.memory.usagePercent)}
-                      unit="%"
-                      caption={`${formatMetricBytes(snapshot.memory.usedBytes)} / ${formatMetricBytes(snapshot.memory.totalBytes)}`}
-                      secondaryCaption={`微光 ${formatMetricBytes(snapshot.memory.glimmerBytes)} · ${snapshot.memory.glimmerProcessCount} 进程`}
-                      severity={
-                        snapshot.memory.usagePercent >= 90
-                          ? "critical"
-                          : snapshot.memory.usagePercent >= 80
-                            ? "warning"
-                            : "normal"
-                      }
-                      tokens={rainyTokens}
-                    />
+                <View
+                  style={{
+                    backgroundColor: rainyTokens.surfaceCard,
+                    borderRadius: 18,
+                    overflow: "hidden",
+                  }}
+                >
+                  <View style={{ flexDirection: "row" }}>
+                    <View style={{ flex: 1, paddingHorizontal: 14, paddingVertical: 13, gap: 6 }}>
+                      <AppText style={{ fontSize: 12.5, color: rainyTokens.t2 }}>
+                        {gt("Memory")}
+                      </AppText>
+                      <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+                        <AppText
+                          numberOfLines={1}
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 22,
+                              lineHeight: 26,
+                              fontWeight: "500",
+                              letterSpacing: -0.4,
+                              color: rainyTokens.t1,
+                            },
+                          ]}
+                        >
+                          {formatPercentNumber(snapshot.memory.usagePercent)}
+                        </AppText>
+                        <AppText
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            { fontSize: 13, color: rainyTokens.t3, marginLeft: 2 },
+                          ]}
+                        >
+                          %
+                        </AppText>
+                      </View>
+                      <View
+                        style={{
+                          width: "100%",
+                          height: 5,
+                          borderRadius: 9999,
+                          backgroundColor: colors.trackBg,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: `${Math.max(0, Math.min(100, snapshot.memory.usagePercent))}%`,
+                            height: "100%",
+                            borderRadius: 9999,
+                            backgroundColor: colors.mem,
+                          }}
+                        />
+                      </View>
+                      <AppText
+                        numberOfLines={1}
+                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
+                      >
+                        {`${formatMetricBytes(snapshot.memory.usedBytes)} / ${formatMetricBytes(snapshot.memory.totalBytes)}`}
+                      </AppText>
+                    </View>
+
+                    <View
+                      style={{
+                        flex: 1,
+                        paddingHorizontal: 14,
+                        paddingVertical: 13,
+                        gap: 6,
+                        borderLeftWidth: StyleSheet.hairlineWidth,
+                        borderLeftColor: rainyTokens.hairline,
+                      }}
+                    >
+                      <AppText style={{ fontSize: 12.5, color: rainyTokens.t2 }}>
+                        {gt("CPU")}
+                      </AppText>
+                      <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+                        <AppText
+                          numberOfLines={1}
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 22,
+                              lineHeight: 26,
+                              fontWeight: "500",
+                              letterSpacing: -0.4,
+                              color: rainyTokens.t1,
+                            },
+                          ]}
+                        >
+                          {formatPercentNumber(snapshot.cpu.usagePercent)}
+                        </AppText>
+                        <AppText
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            { fontSize: 13, color: rainyTokens.t3, marginLeft: 2 },
+                          ]}
+                        >
+                          %
+                        </AppText>
+                      </View>
+                      <View
+                        style={{
+                          width: "100%",
+                          height: 5,
+                          borderRadius: 9999,
+                          backgroundColor: colors.trackBg,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: `${Math.max(0, Math.min(100, snapshot.cpu.usagePercent))}%`,
+                            height: "100%",
+                            borderRadius: 9999,
+                            backgroundColor: colors.cpu,
+                          }}
+                        />
+                      </View>
+                      <AppText
+                        numberOfLines={1}
+                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
+                      >
+                        {cpuSubtitle}
+                      </AppText>
+                    </View>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 16 }}>
-                    {snapshot.gpu ? (
-                      snapshot.gpu.temperatureC !== null ? (
-                        <RainyVitalCell
-                          label={SYSTEM_METRICS_COPY.gpuTemperature}
-                          value={`${Math.round(snapshot.gpu.temperatureC)}`}
-                          unit="°C"
-                          caption={`${SYSTEM_METRICS_COPY.utilizationPrefix}${formatPercent(snapshot.gpu.utilizationPercent)}`}
-                          secondaryCaption={snapshot.gpu.name}
-                          severity={gpuTempSeverity}
-                          tokens={rainyTokens}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: rainyTokens.hairline,
+                    }}
+                  >
+                    <View style={{ flex: 1, paddingHorizontal: 14, paddingVertical: 13, gap: 6 }}>
+                      <AppText style={{ fontSize: 12.5, color: rainyTokens.t2 }}>
+                        {gt("GPU")}
+                      </AppText>
+                      <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+                        <AppText
+                          numberOfLines={1}
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 22,
+                              lineHeight: 26,
+                              fontWeight: "500",
+                              letterSpacing: -0.4,
+                              color: rainyTokens.t1,
+                            },
+                          ]}
+                        >
+                          {snapshot.gpu
+                            ? formatPercentNumber(snapshot.gpu.utilizationPercent)
+                            : "–"}
+                        </AppText>
+                        {snapshot.gpu ? (
+                          <AppText
+                            style={[
+                              GLIMMER_TABULAR_NUM_STYLE,
+                              { fontSize: 13, color: rainyTokens.t3, marginLeft: 2 },
+                            ]}
+                          >
+                            %
+                          </AppText>
+                        ) : null}
+                      </View>
+                      <View
+                        style={{
+                          width: "100%",
+                          height: 5,
+                          borderRadius: 9999,
+                          backgroundColor: colors.trackBg,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: `${Math.max(0, Math.min(100, snapshot.gpu?.utilizationPercent ?? 0))}%`,
+                            height: "100%",
+                            borderRadius: 9999,
+                            backgroundColor: colors.gpu,
+                          }}
                         />
-                      ) : (
-                        <RainyVitalCell
-                          label={SYSTEM_METRICS_COPY.gpu}
-                          value={formatPercentNumber(snapshot.gpu.utilizationPercent)}
-                          unit="%"
-                          caption={snapshot.gpu.name || SYSTEM_METRICS_COPY.gpuRunning}
-                          critical={snapshot.gpu.utilizationPercent >= 90}
-                          tokens={rainyTokens}
-                        />
-                      )
-                    ) : (
-                      <RainyVitalCell
-                        label={SYSTEM_METRICS_COPY.gpuTemperature}
-                        value="–"
-                        caption={SYSTEM_METRICS_COPY.noDiscreteGpu}
-                        secondaryCaption="核显或无 NVIDIA 驱动"
-                        tokens={rainyTokens}
-                      />
-                    )}
+                      </View>
+                      <AppText
+                        numberOfLines={1}
+                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
+                      >
+                        {snapshot.gpu
+                          ? gt("VRAM {used} / {total}", {
+                              used: formatMetricBytes(snapshot.gpu.memoryUsedBytes),
+                              total: formatMetricBytes(snapshot.gpu.memoryTotalBytes),
+                            })
+                          : gt("No discrete GPU")}
+                      </AppText>
+                    </View>
 
-                    {snapshot.gpu && vramSplit ? (
-                      <RainyVitalCell
-                        label={SYSTEM_METRICS_COPY.videoMemory}
-                        value={vramSplit.num}
-                        unit={vramSplit.unit}
-                        caption={`共 ${formatMetricBytes(snapshot.gpu.memoryTotalBytes)}`}
-                        secondaryCaption={`已用 ${formatPercent(snapshot.gpu.memoryUsagePercent)}`}
-                        severity={
-                          snapshot.gpu.memoryUsagePercent >= 92
-                            ? "critical"
-                            : snapshot.gpu.memoryUsagePercent >= 82
-                              ? "warning"
-                              : "normal"
-                        }
-                        tokens={rainyTokens}
-                      />
-                    ) : (
-                      <RainyVitalCell
-                        label={SYSTEM_METRICS_COPY.videoMemory}
-                        value="–"
-                        caption={SYSTEM_METRICS_COPY.noVideoMemory}
-                        tokens={rainyTokens}
-                      />
-                    )}
+                    <View
+                      style={{
+                        flex: 1,
+                        paddingHorizontal: 14,
+                        paddingVertical: 13,
+                        gap: 6,
+                        borderLeftWidth: StyleSheet.hairlineWidth,
+                        borderLeftColor: rainyTokens.hairline,
+                      }}
+                    >
+                      <AppText style={{ fontSize: 12.5, color: rainyTokens.t2 }}>
+                        {gt("Live network")}
+                      </AppText>
+                      <View style={{ gap: 3 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            alignItems: "baseline",
+                          }}
+                        >
+                          <AppText style={{ fontSize: 13, color: rainyTokens.t3 }}>
+                            {gt("Down")}
+                          </AppText>
+                          <AppText
+                            numberOfLines={1}
+                            style={[
+                              GLIMMER_TABULAR_NUM_STYLE,
+                              { fontSize: 13, fontWeight: "500", color: rainyTokens.t1 },
+                            ]}
+                          >
+                            {formatNetworkSpeed(snapshot.network.rxBytesPerSec)}
+                          </AppText>
+                        </View>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            alignItems: "baseline",
+                          }}
+                        >
+                          <AppText style={{ fontSize: 13, color: rainyTokens.t3 }}>
+                            {gt("Up")}
+                          </AppText>
+                          <AppText
+                            numberOfLines={1}
+                            style={[
+                              GLIMMER_TABULAR_NUM_STYLE,
+                              { fontSize: 13, fontWeight: "500", color: rainyTokens.t1 },
+                            ]}
+                          >
+                            {formatNetworkSpeed(snapshot.network.txBytesPerSec)}
+                          </AppText>
+                        </View>
+                      </View>
+                      <AppText
+                        numberOfLines={1}
+                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
+                      >
+                        {gt("Peak {speed}", { speed: formatNetworkSpeed(peakNetSpeed) })}
+                      </AppText>
+                    </View>
                   </View>
                 </View>
 
-                {/* Distinct-color 60s CPU & Memory Trend Sparkline */}
-                <RainyTrendChartSection
-                  title={SYSTEM_METRICS_COPY.recentCpu}
-                  trailing={
-                    latestHistory
-                      ? formatPercent(latestHistory.cpuPercent)
-                      : formatPercent(snapshot.cpu.usagePercent)
-                  }
-                  subTrailing={
-                    latestHistory
-                      ? hasGpuHistory && latestHistory.gpuPercent !== null
-                        ? `内存 ${formatPercent(latestHistory.memoryPercent)} · GPU ${formatPercent(latestHistory.gpuPercent)}`
-                        : `内存 ${formatPercent(latestHistory.memoryPercent)}`
-                      : undefined
-                  }
-                  primaryValues={history.map((point) => point.cpuPercent)}
-                  secondaryValues={history.map((point) => point.memoryPercent)}
-                  primaryColor={colors.cpu}
-                  secondaryColor={colors.mem}
-                  maxValue={100}
+                <MetricsCoreLoadCard
+                  ramValues={ramValues}
+                  cpuValues={cpuValues}
+                  gpuValues={gpuValues}
+                  hasGpuHistory={hasGpuHistory}
                   tokens={rainyTokens}
+                  colors={colors}
                 />
 
-                {/* Distinct-color 60s Network Rx / Tx Sparkline */}
-                <RainyTrendChartSection
-                  title={SYSTEM_METRICS_COPY.recentNetwork}
-                  trailing={`↓ ${formatNetworkSpeed(snapshot.network.rxBytesPerSec)}`}
-                  subTrailing={`↑ ${formatNetworkSpeed(snapshot.network.txBytesPerSec)} · 峰值 ${formatNetworkSpeed(netScaleMax)}`}
-                  primaryValues={history.map((point) => point.rxBytesPerSec)}
-                  secondaryValues={history.map((point) => point.txBytesPerSec)}
-                  primaryColor={colors.netRx}
-                  secondaryColor={colors.netTx}
-                  maxValue={netScaleMax}
+                <MetricsNetworkChartSection
+                  rxValues={rxValues}
+                  txValues={txValues}
+                  maxScale={netScaleMax}
                   tokens={rainyTokens}
+                  colors={colors}
                 />
 
-                {hasTemperatureData ? (
-                  <RainyTrendChartSection
-                    title={SYSTEM_METRICS_COPY.recentTemperature}
-                    trailing={
-                      hasGpuTemp
-                        ? `GPU ${formatTemperature(latestHistory?.gpuTempC ?? snapshot.gpu?.temperatureC ?? null)}`
-                        : `CPU ${formatTemperature(latestHistory?.cpuTempC ?? snapshot.cpu.temperatureC)}`
-                    }
-                    subTrailing={
-                      hasCpuTemp && hasGpuTemp
-                        ? `CPU ${formatTemperature(latestHistory?.cpuTempC ?? snapshot.cpu.temperatureC)}`
-                        : `0–${tempScaleMax}°C`
-                    }
-                    primaryValues={history.map((point) =>
-                      hasGpuTemp ? point.gpuTempC : point.cpuTempC,
-                    )}
-                    secondaryValues={
-                      hasCpuTemp && hasGpuTemp ? history.map((point) => point.cpuTempC) : undefined
-                    }
-                    primaryColor={
-                      hasGpuTemp
-                        ? gpuTempSeverity === "critical"
-                          ? colors.crit
-                          : colors.warn
-                        : cpuTempSeverity === "critical"
-                          ? colors.crit
-                          : colors.warn
-                    }
-                    secondaryColor={colors.cpu}
-                    maxValue={tempScaleMax}
-                    tokens={rainyTokens}
-                  />
+                {hasTemperatureData && activeTempC !== null ? (
+                  <View
+                    style={{
+                      paddingTop: 10,
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: rainyTokens.hairline,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <AppText style={{ fontSize: 13, color: rainyTokens.t2 }}>
+                      {hasGpuTemp
+                        ? gt("GPU temperature (0–100°C)")
+                        : gt("CPU temperature (0–100°C)")}
+                    </AppText>
+                    <AppText
+                      style={[
+                        GLIMMER_TABULAR_NUM_STYLE,
+                        {
+                          fontSize: 13,
+                          fontWeight: "500",
+                          color:
+                            activeTempSeverity === "critical"
+                              ? rainyTokens.paceOverText
+                              : rainyTokens.t1,
+                        },
+                      ]}
+                    >
+                      {gt("Now {temp}°C · {status}", {
+                        temp: Math.round(activeTempC),
+                        status: temperatureStatusWord(activeTempSeverity, gt),
+                      })}
+                    </AppText>
+                  </View>
                 ) : null}
 
-                {/* Heavy-Load Concurrency Control */}
-                <View style={{ paddingHorizontal: 16, marginTop: 22 }}>
+                <View style={{ marginTop: 8 }}>
                   <HeavyLoadQueueSettingsCard
                     environmentId={props.selectedEnvironmentId ?? null}
                     connection={connection}
                   />
                 </View>
 
-                {/* Hairline-Separated Local Disks */}
                 <View
                   style={{
-                    marginHorizontal: 16,
-                    marginTop: 22,
-                    paddingTop: 16,
-                    borderTopWidth: 1,
-                    borderTopColor: rainyTokens.line,
+                    marginTop: 6,
+                    paddingTop: 12,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: rainyTokens.hairline,
                   }}
                 >
                   <View
@@ -788,22 +724,11 @@ export function RainySystemMetricsView({
                       marginBottom: 4,
                     }}
                   >
-                    <AppText
-                      style={{
-                        fontSize: 13,
-                        lineHeight: 18,
-                        fontWeight: "600",
-                        letterSpacing: 0.2,
-                        color: rainyTokens.t2,
-                      }}
-                    >
+                    <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
                       {SYSTEM_METRICS_COPY.localDisks}
                     </AppText>
                     <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12, lineHeight: 18, color: rainyTokens.t3 },
-                      ]}
+                      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
                       {snapshot.disks.length}
                       {SYSTEM_METRICS_COPY.volumeSuffix}
@@ -826,14 +751,12 @@ export function RainySystemMetricsView({
                   )}
                 </View>
 
-                {/* Hairline-Separated Top 8 Processes */}
                 <View
                   style={{
-                    marginHorizontal: 16,
-                    marginTop: 20,
-                    paddingTop: 16,
-                    borderTopWidth: 1,
-                    borderTopColor: rainyTokens.line,
+                    marginTop: 6,
+                    paddingTop: 12,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: rainyTokens.hairline,
                   }}
                 >
                   <View
@@ -844,22 +767,11 @@ export function RainySystemMetricsView({
                       marginBottom: 4,
                     }}
                   >
-                    <AppText
-                      style={{
-                        fontSize: 13,
-                        lineHeight: 18,
-                        fontWeight: "600",
-                        letterSpacing: 0.2,
-                        color: rainyTokens.t2,
-                      }}
-                    >
+                    <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
                       {SYSTEM_METRICS_COPY.topProcesses}
                     </AppText>
                     <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12, lineHeight: 18, color: rainyTokens.t3 },
-                      ]}
+                      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
                       {SYSTEM_METRICS_COPY.glimmerPrefix}
                       {formatMetricBytes(snapshot.memory.glimmerBytes)}

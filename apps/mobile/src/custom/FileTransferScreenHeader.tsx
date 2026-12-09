@@ -1,42 +1,40 @@
-import { Menu } from "../components/ui/Menu";
-import { SymbolView } from "../components/ui/AppSymbol";
+import * as Haptics from "expo-haptics";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 
 import { View, ScrollView, Pressable } from "react-native";
-import { AppText } from "../components/ui/AppText";
+import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { formatFileTransferSize } from "./fileTransfer";
 import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
-import { buildFileTransferStatusHeader } from "./fileTransferScreenPresentation";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 
 export function fileTransferScreenHeaderContent({
-  tokens,
-  onText,
-  handleTakePhoto,
-  handlePickMedia,
-  handlePickDocuments,
   isConnected,
   props,
   activeTab,
   setActiveTab,
   setFeedback,
-  downloadedFiles,
-  refreshDownloadedFilesNow,
+  items,
+  textDraft,
+  setTextDraft,
+  sendingText,
+  clearing,
   hostKey,
   isRainyWindow,
   surface,
   handleCancelActiveTransfer,
+  handleClear,
+  handleSendText,
   transferLifecycle,
   gt,
   transferBusy,
   connection,
   maxFileBytes,
-  retentionDays,
 }: Pick<
   ReturnType<typeof useFileTransferScreenData>,
   | "isConnected"
@@ -44,7 +42,11 @@ export function fileTransferScreenHeaderContent({
   | "activeTab"
   | "setActiveTab"
   | "setFeedback"
-  | "downloadedFiles"
+  | "items"
+  | "textDraft"
+  | "setTextDraft"
+  | "sendingText"
+  | "clearing"
   | "hostKey"
   | "isRainyWindow"
   | "surface"
@@ -53,103 +55,125 @@ export function fileTransferScreenHeaderContent({
   | "transferBusy"
   | "connection"
   | "maxFileBytes"
-  | "retentionDays"
 > &
   Pick<
     ReturnType<typeof createFileTransferScreenActions>,
-    | "handlePickDocuments"
-    | "handlePickMedia"
-    | "handleTakePhoto"
-    | "tokens"
-    | "refreshDownloadedFilesNow"
-    | "handleCancelActiveTransfer"
-  > & { onText: () => void }) {
-  const statusHeader = buildFileTransferStatusHeader({
-    environmentLabel: props.environmentLabel,
-    isConnected,
-    activeTab,
-    onlineLabel: m(msg("Online")),
-    offlineLabel: m(msg("Offline")),
-    maxSizeLabel: m(msg("Max {size}", { size: formatFileTransferSize(maxFileBytes) })),
-    retentionLabel: m(msg("Kept {days}d", { days: retentionDays })),
-    liveSyncLabel: m(msg("Live syncing")),
-  });
+    "handleCancelActiveTransfer" | "handleClear" | "handleSendText"
+  >) {
+  const depthTokens = getGlimmerDepthTokens(props.appearance);
+  const maxSizeCopy = formatFileTransferSize(maxFileBytes);
+  const canSendPaste = isConnected && textDraft.trim().length > 0 && !sendingText;
 
   const sharedTopHeader = (
-    <View className="gap-3">
-      <View className="min-h-11 flex-row items-center gap-2">
-        <AppText
-          accessibilityRole="header"
-          className="flex-1 font-t3-bold text-[30px] text-foreground"
-        >
-          {m(msg("Transfer", { $context: "mobile file transfer page title" }))}
-        </AppText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={m(msg("Send text"))}
-          disabled={!isConnected}
-          onPress={onText}
-          className="size-11 items-center justify-center rounded-full bg-subtle-strong active:opacity-75 disabled:opacity-50"
-        >
-          <SymbolView name="doc.on.doc" size={17} tintColorClassName="accent-icon" />
-        </Pressable>
-        <Menu
-          actions={[
-            { id: "files", title: m(msg("Choose files")) },
-            { id: "photos", title: m(msg("Choose photos")) },
-            { id: "camera", title: m(msg("Take a photo")) },
-          ]}
-          onPressAction={({ nativeEvent }) => {
-            if (!isConnected || transferBusy) return;
-            if (nativeEvent.event === "files") void handlePickDocuments();
-            if (nativeEvent.event === "photos") void handlePickMedia();
-            if (nativeEvent.event === "camera") void handleTakePhoto();
+    <View style={{ gap: 12, paddingBottom: 10 }}>
+      {/* Toolbar: [中转箱 N | 电脑文件]  |  清空过期 */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <View
+          testID="file-transfer-segment-control"
+          accessibilityRole="tablist"
+          style={{
+            flexDirection: "row",
+            padding: 3,
+            gap: 3,
+            borderRadius: 13,
+            backgroundColor: depthTokens.surfaceSubtle,
           }}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={m(msg("Upload"))}
-            disabled={!isConnected || transferBusy}
-            className="size-11 items-center justify-center rounded-full bg-primary active:opacity-80 disabled:opacity-50"
-          >
-            <SymbolView
-              name="square.and.arrow.up"
-              size={17}
-              tintColorClassName="accent-primary-foreground"
-            />
-          </Pressable>
-        </Menu>
-      </View>
-      <View className="gap-1">
-        <View className="flex-row items-center justify-between gap-2">
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-            <SymbolView
-              name={isConnected ? "checkmark.circle.fill" : "wifi.slash"}
-              size={12}
-              tintColorClassName={
-                isConnected ? "accent-adaptive-emerald-600-400" : "accent-icon-muted"
-              }
-            />
-            <AppText numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-secondary">
-              {statusHeader.connectionLine}
-            </AppText>
-          </View>
-          {statusHeader.liveSyncBadge ? (
-            <AppText className="shrink-0 font-t3-medium text-xs text-adaptive-emerald-600-400">
-              {statusHeader.liveSyncBadge}
-            </AppText>
-          ) : null}
+          {(
+            [
+              {
+                id: "dropbox" as const,
+                label: m(msg("Inbox {count}", { count: items.length })),
+              },
+              {
+                id: "host-fs" as const,
+                label: m(msg("Computer files")),
+              },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                testID={`file-transfer-tab-${tab.id}`}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setActiveTab(tab.id);
+                  setFeedback(null);
+                }}
+                style={{
+                  height: 32,
+                  paddingHorizontal: 12,
+                  borderRadius: 10,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: active
+                    ? depthTokens.isDark
+                      ? "#232C3B"
+                      : depthTokens.surfaceCardSolid
+                    : "transparent",
+                  ...(active && !depthTokens.isDark
+                    ? {
+                        shadowColor: "#0F1724",
+                        shadowOffset: { width: 0, height: 1 },
+                        shadowOpacity: 0.08,
+                        shadowRadius: 3,
+                        elevation: 1,
+                      }
+                    : null),
+                }}
+              >
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 13,
+                      fontWeight: active ? "500" : "400",
+                      color: active ? depthTokens.t1 : depthTokens.t2,
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
         </View>
-        <AppText className="text-xs text-foreground-muted">{statusHeader.policyLine}</AppText>
+
+        {activeTab === "dropbox" ? (
+          <Pressable
+            testID="file-transfer-clear-expired"
+            accessibilityRole="button"
+            disabled={!isConnected || clearing}
+            onPress={() => handleClear("expired")}
+            style={({ pressed }) => ({
+              height: 32,
+              paddingHorizontal: 6,
+              justifyContent: "center",
+              opacity: !isConnected || clearing ? 0.45 : pressed ? 0.65 : 1,
+            })}
+          >
+            <AppText style={{ fontSize: 13, color: depthTokens.t2 }}>
+              {m(msg("Clear expired"))}
+            </AppText>
+          </Pressable>
+        ) : null}
       </View>
+
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={
-            tokens ? { flexDirection: "row", alignItems: "center", gap: 8 } : undefined
-          }
-          contentContainerClassName={tokens ? undefined : "flex-row items-center gap-2 py-0.5"}
+          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
         >
           {props.environments.map((env) => (
             <Chip
@@ -162,51 +186,79 @@ export function fileTransferScreenHeaderContent({
         </ScrollView>
       ) : null}
 
-      <View className="gap-1">
-        <View
-          accessibilityRole="tablist"
-          className="flex-row rounded-[10px] bg-subtle-strong p-[3px]"
-        >
-          {(["dropbox", "host-fs"] as const).map((tab) => (
-            <Pressable
-              key={tab}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === tab }}
-              hitSlop={{ top: 4, bottom: 4 }}
-              onPress={() => {
-                setActiveTab(tab);
-                setFeedback(null);
+      {/* Inline single-line paste bar matching 手机-11-互传.html (m-paste-bar) */}
+      {activeTab === "dropbox" ? (
+        <>
+          <View
+            testID="file-transfer-paste-bar"
+            style={{
+              backgroundColor: depthTokens.surfaceCard,
+              borderRadius: 16,
+              paddingVertical: 5,
+              paddingLeft: 12,
+              paddingRight: 6,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <AppTextInput
+              testID="file-transfer-paste-input"
+              value={textDraft}
+              onChangeText={setTextDraft}
+              placeholder={m(msg("Type or paste text to sync with computer…"))}
+              accessibilityLabel={m(msg("Type or paste text"))}
+              returnKeyType="send"
+              onSubmitEditing={() => {
+                if (canSendPaste) void handleSendText();
               }}
-              className={`min-h-9 flex-1 items-center justify-center rounded-[7px] ${activeTab === tab ? "bg-card" : ""}`}
+              style={{
+                flex: 1,
+                height: 34,
+                fontSize: 14,
+                color: depthTokens.t1,
+                paddingVertical: 0,
+              }}
+            />
+            <Pressable
+              testID="file-transfer-paste-send"
+              accessibilityRole="button"
+              disabled={!canSendPaste}
+              onPress={() => void handleSendText()}
+              style={({ pressed }) => ({
+                height: 32,
+                paddingHorizontal: 11,
+                borderRadius: 11,
+                backgroundColor: depthTokens.surfaceSubtle,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: !canSendPaste ? 0.45 : pressed ? 0.72 : 1,
+              })}
             >
-              <AppText
-                className={
-                  activeTab === tab
-                    ? "font-t3-semibold text-sm text-foreground"
-                    : "text-sm text-foreground-muted"
-                }
-              >
-                {tab === "dropbox" ? m(msg("Transfer inbox")) : m(msg("Computer files"))}
+              <AppText style={{ fontSize: 13, fontWeight: "500", color: depthTokens.t1 }}>
+                {m(msg("Send"))}
               </AppText>
             </Pressable>
-          ))}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          hitSlop={4}
-          onPress={() => {
-            setActiveTab("downloads");
-            setFeedback(null);
-            void refreshDownloadedFilesNow();
-          }}
-          className="min-h-10 justify-center self-end px-2.5 active:opacity-70"
-        >
-          <AppText className="text-xs text-primary-text">
-            {m(msg("Downloads"))} · {downloadedFiles.length}
-          </AppText>
-        </Pressable>
-      </View>
-      {/* Isolated active transfer progress card: subscribes to throttled progress without re-rendering FileTransferScreen */}
+          </View>
+
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 2,
+            }}
+          >
+            <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: depthTokens.t3 }]}>
+              {m(msg("Recent files & snippets · {count}", { count: items.length }))}
+            </AppText>
+            <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: depthTokens.t3 }]}>
+              {m(msg("Max {size} per file", { size: maxSizeCopy }))}
+            </AppText>
+          </View>
+        </>
+      ) : null}
+
       <ActiveTransferProgressCard
         hostKey={hostKey}
         isRainyWindow={isRainyWindow}
@@ -214,19 +266,30 @@ export function fileTransferScreenHeaderContent({
         surface={surface}
         onCancel={handleCancelActiveTransfer}
       />
+
       {transferLifecycle.failedTransfers.length > 0 ? (
-        <View className="gap-2 pb-3">
+        <View className="gap-2 pb-1">
           {transferLifecycle.failedTransfers.map((failure) => (
             <View
               key={failure.id}
-              className="gap-1 rounded-xl border border-border-subtle bg-card px-3 py-2"
+              style={{
+                backgroundColor: depthTokens.surfaceCard,
+                borderRadius: 16,
+                paddingHorizontal: 13,
+                paddingVertical: 10,
+                gap: 6,
+              }}
             >
-              <AppText textRole="body" numberOfLines={1}>
+              <AppText textRole="body" numberOfLines={1} style={{ color: depthTokens.t1 }}>
                 {failure.direction === "upload"
                   ? gt("Upload failed: {name}", { name: failure.fileName })
                   : gt("Download failed: {name}", { name: failure.fileName })}
               </AppText>
-              <AppText textRole="caption" className="text-danger-foreground" numberOfLines={2}>
+              <AppText
+                textRole="caption"
+                style={{ color: depthTokens.paceOverText }}
+                numberOfLines={2}
+              >
                 {failure.reason}
               </AppText>
               <View className="flex-row gap-2">

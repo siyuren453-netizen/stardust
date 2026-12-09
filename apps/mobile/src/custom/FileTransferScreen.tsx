@@ -1,21 +1,21 @@
-import { useState } from "react";
-import { Sheet } from "../components/ui/Sheet";
-import { AppTextInput } from "../components/ui/AppText";
 import { useGT } from "gt-react-native";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { View, StyleSheet, Pressable } from "react-native";
-import { AppBar } from "../components/ui/AppBar";
+import Svg, { Path } from "react-native-svg";
+import { Menu } from "../components/ui/Menu";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
+import { V3PageTopBar } from "../features/layout/workspace/WorkspaceDrawerContext";
 import { cn } from "../lib/cn";
+import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
-import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
+import { NativeStackScreenOptions } from "../native/StackHeader";
 import { clearFileTransferNotice } from "./fileTransferManager";
 import {
   TransferListPaginationFooter,
@@ -41,13 +41,12 @@ export type {
 
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const gt = useGT();
-  const [textOpen, setTextOpen] = useState(false);
   const data = useFileTransferScreenData(props);
   const actions = createFileTransferScreenActions(data);
+  const depthTokens = getGlimmerDepthTokens(props.appearance);
   const { sharedTopHeader } = fileTransferScreenHeaderContent({
     ...data,
     ...actions,
-    onText: () => setTextOpen(true),
   });
   const content = { ...data, ...actions, sharedTopHeader };
   const { downloadsHeaderElement, downloadsEmptyElement } =
@@ -66,7 +65,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     loadingTextId,
     setPreviewTextItem,
     deletingId,
-    clearing,
     openingDownloadId,
     deletingDownloadId,
     setPreviewImage,
@@ -75,10 +73,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     workspace,
     insets,
     isRainyWindow,
-    manualRefreshing,
     surface,
     setActiveTab,
-    downloadsLoading,
     downloadsLoaded,
     initialLoading,
     nowMs,
@@ -100,9 +96,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     visibleDropboxItems,
     downloadsActionBusy,
     visibleDownloadedFiles,
-    canRefreshCurrentTab,
-    refreshNow,
-    handleClear,
     iosBottomContentInset,
     listRefreshControl,
     listContentContainerStyle,
@@ -122,6 +115,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     handleDownloadAndShare,
     handleDeleteItem,
     handleCopyPreviewText,
+    handlePickDocuments,
+    handlePickMedia,
+    handleTakePhoto,
   } = actions;
 
   const hostListExtraData = `${activeDownloadHostPath ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
@@ -130,72 +126,60 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const downloadsListExtraData = `${openingDownloadId ?? ""}:${deletingDownloadId ?? ""}:${downloadsActionBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDownloadedFiles.length}`;
 
-  const groupOf = (item: (typeof visibleDropboxItems)[number]) =>
-    item.kind === "text" ? 2 : /\.(apk|ipa|exe|msi|dmg)$/i.test(item.name) ? 0 : 1;
-  const groupedItems = [...visibleDropboxItems].sort(
-    (a, b) => groupOf(a) - groupOf(b) || b.createdAt.localeCompare(a.createdAt),
+  const sortedItems = [...visibleDropboxItems].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
   );
-  const groupNames = [gt("Latest installers"), gt("Files and images"), gt("Clipboard text")];
-  return (
-    <View
-      collapsable={false}
-      className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-    >
-      {isRainyWindow ? <RainyWindowBackground appearance={props.appearance} /> : null}
 
-      <AppBar
-        title=""
-        onBack={props.onBack}
-        hideBottomBorder
-        menus={
-          canRefreshCurrentTab || (isConnected && activeTab === "dropbox")
-            ? [
-                {
-                  title: "更多操作",
-                  icon: "ellipsis.circle",
-                  items: [
-                    ...(canRefreshCurrentTab
-                      ? [
-                          {
-                            id: "refresh-list",
-                            title:
-                              activeTab === "downloads"
-                                ? "刷新已下载列表"
-                                : activeTab === "host-fs"
-                                  ? "刷新当前目录"
-                                  : "刷新互传列表",
-                            icon: "arrow.clockwise" as const,
-                            disabled:
-                              manualRefreshing || (activeTab === "downloads" && downloadsLoading),
-                            onPress: () => void refreshNow(),
-                          },
-                        ]
-                      : []),
-                    ...(isConnected && activeTab === "dropbox"
-                      ? [
-                          {
-                            id: "clear-expired",
-                            title: "清理过期记录",
-                            icon: "clock" as const,
-                            disabled: clearing,
-                            onPress: () => handleClear("expired"),
-                          },
-                          {
-                            id: "clear-all",
-                            title: "清空全部互传",
-                            icon: "trash" as const,
-                            destructive: true,
-                            disabled: clearing || items.length === 0,
-                            onPress: () => handleClear("all"),
-                          },
-                        ]
-                      : []),
-                  ],
-                },
-              ]
-            : undefined
-        }
-      />
+  const uploadPill = (
+    <Menu
+      actions={[
+        { id: "files", title: gt("Choose files") },
+        { id: "photos", title: gt("Choose photos") },
+        { id: "camera", title: gt("Take a photo") },
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        if (!isConnected || transferBusy) return;
+        if (nativeEvent.event === "files") void handlePickDocuments();
+        if (nativeEvent.event === "photos") void handlePickMedia();
+        if (nativeEvent.event === "camera") void handleTakePhoto();
+      }}
+    >
+      <Pressable
+        testID="file-transfer-upload-button"
+        accessibilityRole="button"
+        accessibilityLabel={gt("Upload")}
+        disabled={!isConnected || transferBusy}
+        style={({ pressed }) => ({
+          height: 36,
+          paddingHorizontal: 14,
+          borderRadius: 9999,
+          backgroundColor: depthTokens.accent,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          opacity: !isConnected || transferBusy ? 0.45 : pressed ? 0.82 : 1,
+        })}
+      >
+        <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
+          <Path
+            d="M8 10.8V3.2M4.8 6.4 8 3.2l3.2 3.2M2.8 12.8h10.4"
+            stroke="#FFFFFF"
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+        <AppText style={{ fontSize: 14, fontWeight: "500", color: "#FFFFFF" }}>
+          {gt("Upload")}
+        </AppText>
+      </Pressable>
+    </Menu>
+  );
+
+  return (
+    <View collapsable={false} style={{ flex: 1, backgroundColor: depthTokens.bgCanvas }}>
+      <NativeStackScreenOptions options={{ headerShown: false }} />
+      <V3PageTopBar title={gt("File Transfer")} trailing={uploadPill} />
 
       {displayFeedback ? (
         <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 }}>
@@ -412,7 +396,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           showsVerticalScrollIndicator={false}
           drawDistance={450}
           estimatedItemSize={146}
-          data={initialLoading ? [] : groupedItems}
+          data={initialLoading ? [] : sortedItems}
           extraData={dropboxListExtraData}
           keyExtractor={(item) => item.id}
           refreshControl={listRefreshControl}
@@ -433,89 +417,29 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           onEndReached={loadMoreDropboxItems}
           onEndReachedThreshold={0.4}
           renderItem={({ item, index }) => (
-            <View>
-              {index === 0 || groupOf(groupedItems[index - 1]!) !== groupOf(item) ? (
-                <AppText className="px-1 pb-1.5 pt-3 font-t3-semibold text-sm text-foreground-secondary">
-                  {groupNames[groupOf(item)]}
-                </AppText>
-              ) : null}
-              <View
-                className={cn(
-                  "overflow-hidden",
-                  (index === 0 || groupOf(groupedItems[index - 1]!) !== groupOf(item)) &&
-                    "rounded-t-2xl",
-                  (index + 1 === groupedItems.length ||
-                    groupOf(groupedItems[index + 1]!) !== groupOf(item)) &&
-                    "rounded-b-2xl",
-                )}
-              >
-                <TransferItemCard
-                  item={item}
-                  isLast={index === visibleDropboxItems.length - 1}
-                  connection={connection}
-                  connectionKey={connectionKey}
-                  copied={copiedId === item.id}
-                  loadingText={loadingTextId === item.id}
-                  downloading={activeDownloadItemId === item.id}
-                  deleting={deletingId === item.id}
-                  transferBusy={transferBusy}
-                  nowMs={nowMs}
-                  isRainyWindow={isRainyWindow}
-                  surface={surface}
-                  onCopyText={(entry) => void handleCopyText(entry)}
-                  onPreviewText={(entry) => void handlePreviewText(entry)}
-                  onDownloadFile={(entry) => handleDownloadAndShare(entry)}
-                  onDelete={handleDeleteItem}
-                />
-              </View>
-            </View>
+            <TransferItemCard
+              item={item}
+              isFirst={index === 0}
+              isLast={index === sortedItems.length - 1}
+              connection={connection}
+              connectionKey={connectionKey}
+              copied={copiedId === item.id}
+              loadingText={loadingTextId === item.id}
+              downloading={activeDownloadItemId === item.id}
+              deleting={deletingId === item.id}
+              transferBusy={transferBusy}
+              nowMs={nowMs}
+              isRainyWindow={isRainyWindow}
+              surface={surface}
+              onCopyText={(entry) => void handleCopyText(entry)}
+              onPreviewText={(entry) => void handlePreviewText(entry)}
+              onDownloadFile={(entry) => handleDownloadAndShare(entry)}
+              onDelete={handleDeleteItem}
+            />
           )}
         />
       )}
 
-      {textOpen ? (
-        <Sheet title={gt("Send text")} onClose={() => setTextOpen(false)}>
-          <ScreenScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerClassName="gap-3 px-4 py-3"
-          >
-            {displayFeedback?.tone === "danger" ? (
-              <Notice message={displayFeedback.message} tone="danger" />
-            ) : null}
-            <AppTextInput
-              value={data.textDraft}
-              onChangeText={data.setTextDraft}
-              multiline
-              autoFocus
-              accessibilityLabel={gt("Text to send")}
-              className="min-h-24 rounded-xl bg-input px-3 py-2 text-foreground"
-            />
-            <View className="flex-row items-center justify-between gap-2">
-              <View className="flex-row items-center gap-2">
-                <Button
-                  label={gt("Paste")}
-                  onPress={() => void actions.handlePasteText()}
-                  tone="secondary"
-                />
-                {data.textDraft.length > 0 ? (
-                  <Button
-                    label={gt("Clear")}
-                    onPress={() => data.setTextDraft("")}
-                    tone="secondary"
-                  />
-                ) : null}
-              </View>
-              <Button
-                label={gt("Send")}
-                disabled={!data.textDraft.trim() || data.sendingText || !data.isConnected}
-                onPress={async () => {
-                  if (await actions.handleSendText()) setTextOpen(false);
-                }}
-              />
-            </View>
-          </ScreenScrollView>
-        </Sheet>
-      ) : null}
       <DownloadedImagePreviewModal
         file={previewImage}
         opening={previewImage !== null && openingDownloadId === previewImage.id}

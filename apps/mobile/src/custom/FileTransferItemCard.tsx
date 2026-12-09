@@ -4,9 +4,12 @@ import { isAndroidApkFile } from "./fileTransferScreenPlatform";
 
 import { Image } from "expo-image";
 import { useState, useEffect } from "react";
-import { View, Pressable } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
+import Svg, { Path, Rect } from "react-native-svg";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import type { CustomServerConnection } from "./customHttp";
 import {
   buildFileTransferImageSourceAsync,
@@ -16,11 +19,7 @@ import {
   formatFileTransferSize,
   formatFileTransferExpiry,
 } from "./fileTransfer";
-import {
-  isSensitiveTransferText,
-  maskTransferPreviewSnippet,
-  summarizeTransferTextTitle,
-} from "./fileTransferSensitiveText";
+import { isSensitiveTransferText, summarizeTransferTextTitle } from "./fileTransferSensitiveText";
 import { type SurfacePalette } from "./fileTransferScreenPresentation";
 
 function TransferImageThumbnail(props: {
@@ -88,8 +87,149 @@ function TransferImageThumbnail(props: {
   );
 }
 
+function FileKindIcon(props: { readonly item: FileTransferItem; readonly color: string }) {
+  const name = props.item.name.toLowerCase();
+  if (props.item.kind === "text") {
+    return (
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Path
+          d="M4.5 6h11M4.5 10h11M4.5 14h7"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+        />
+      </Svg>
+    );
+  }
+  if (name.endsWith(".apk")) {
+    return (
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Rect
+          x={5.2}
+          y={2.4}
+          width={9.6}
+          height={15.2}
+          rx={2}
+          stroke={props.color}
+          strokeWidth={1.45}
+        />
+        <Path
+          d="M8.5 14.8h3M10 6.2v4.6m0 0-1.8-1.8M10 10.8l1.8-1.8"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
+  if (
+    name.endsWith(".ipa") ||
+    name.endsWith(".dmg") ||
+    name.endsWith(".exe") ||
+    name.endsWith(".zip")
+  ) {
+    return (
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Path
+          d="M10 2.6 16.4 6.2v7.6L10 17.4 3.6 13.8V6.2L10 2.6Z"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M3.6 6.2 10 9.8l6.4-3.6M10 9.8v7.6"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
+  if (name.endsWith(".xlsx") || name.endsWith(".xls") || name.endsWith(".csv")) {
+    return (
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Rect x={3} y={3.5} width={14} height={13} rx={2} stroke={props.color} strokeWidth={1.45} />
+        <Path
+          d="M3 8h14M3 12.2h14M8.5 8v8.5"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+        />
+      </Svg>
+    );
+  }
+  if (
+    name.endsWith(".conf") ||
+    name.endsWith(".json") ||
+    name.endsWith(".yaml") ||
+    name.endsWith(".yml") ||
+    name.endsWith(".ts") ||
+    name.endsWith(".tsx") ||
+    name.endsWith(".js")
+  ) {
+    return (
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Path
+          d="m7.2 6.4-3.4 3.6 3.4 3.6M12.8 6.4l3.4 3.6-3.4 3.6M11 4.8l-2 10.4"
+          stroke={props.color}
+          strokeWidth={1.45}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+      <Path
+        d="M5 2.8h6.5L15 6.3v10.9a1.2 1.2 0 0 1-1.2 1.2H5a1.2 1.2 0 0 1-1.2-1.2V4A1.2 1.2 0 0 1 5 2.8Z"
+        stroke={props.color}
+        strokeWidth={1.45}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M7 10.5h6M7 13.5h4.2"
+        stroke={props.color}
+        strokeWidth={1.45}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+function classifyFileKindLabel(
+  item: FileTransferItem,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (item.kind === "text") return null;
+  const name = item.name.toLowerCase();
+  if (name.endsWith(".apk")) return gt("Android package");
+  if (name.endsWith(".ipa")) return gt("iOS package");
+  if (name.endsWith(".xlsx") || name.endsWith(".xls") || name.endsWith(".csv")) {
+    return gt("Spreadsheet");
+  }
+  if (name.endsWith(".docx") || name.endsWith(".doc") || name.endsWith(".pdf")) {
+    return gt("Document");
+  }
+  if (
+    name.endsWith(".conf") ||
+    name.endsWith(".json") ||
+    name.endsWith(".yaml") ||
+    name.endsWith(".yml")
+  ) {
+    return gt("Config");
+  }
+  if (item.isImage) return gt("Image");
+  return gt("File");
+}
+
 export function TransferItemCard(props: {
   readonly item: FileTransferItem;
+  readonly isFirst?: boolean;
   readonly isLast?: boolean;
   readonly connection: CustomServerConnection | null;
   readonly connectionKey: string | null;
@@ -107,6 +247,8 @@ export function TransferItemCard(props: {
   readonly onDelete: (item: FileTransferItem) => void;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
   const { item } = props;
   const text = item.kind === "text";
   const rawText = item.textContent ?? item.textPreview ?? item.name;
@@ -114,117 +256,155 @@ export function TransferItemCard(props: {
   const titleText = text
     ? sensitive
       ? summarizeTransferTextTitle(rawText, item.name)
-      : rawText
+      : rawText.replace(/\s+/g, " ").trim()
     : item.name;
-  const maskedSnippet = sensitive ? maskTransferPreviewSnippet(rawText) : null;
-  const metaLine = [
-    formatFileTransferSourceLabel(item),
-    formatFileTransferSize(item.sizeBytes),
-    formatFileTransferTime(item.createdAt, props.nowMs),
-    formatFileTransferExpiry(item.expiresAt, props.nowMs),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const kindLabel = classifyFileKindLabel(item, gt);
+  const expiresMs = item.expiresAt
+    ? Date.parse(item.expiresAt) - props.nowMs
+    : Number.POSITIVE_INFINITY;
+  const expiringSoon = Number.isFinite(expiresMs) && expiresMs > 0 && expiresMs <= 24 * 3_600_000;
+  const expiryText = expiringSoon ? formatFileTransferExpiry(item.expiresAt, props.nowMs) : null;
+  const textLengthLabel = text
+    ? gt("{count} chars", { count: (item.textContent ?? item.textPreview ?? "").length })
+    : null;
+  const baseMetaParts = text
+    ? [
+        textLengthLabel,
+        ...(expiringSoon ? [] : [formatFileTransferTime(item.createdAt, props.nowMs)]),
+      ]
+    : [
+        kindLabel,
+        formatFileTransferSize(item.sizeBytes),
+        formatFileTransferTime(item.createdAt, props.nowMs) || formatFileTransferSourceLabel(item),
+      ];
+  const baseMeta = baseMetaParts.filter(Boolean).join(" · ");
+
   const action = text
     ? props.copied
       ? gt("Copied")
       : gt("Copy")
     : props.downloading
-      ? gt("Downloading…")
+      ? gt("Saving…")
       : isAndroidApkFile(item.name)
         ? gt("Install")
-        : gt("Download");
+        : gt("Save");
   const busy = text ? props.loadingText : props.transferBusy;
+
   return (
-    <View className="flex-row items-center gap-2.5 border-b border-border bg-card px-3.5 py-3">
-      {item.isImage ? (
-        <TransferImageThumbnail
-          connection={props.connection}
-          connectionKey={props.connectionKey}
-          itemId={item.id}
-        />
-      ) : (
-        <SymbolView
-          name={text ? "doc.on.doc" : "doc"}
-          size={20}
-          tintColorClassName="accent-icon-muted"
-        />
-      )}
-      {text ? (
-        <View className="min-w-0 flex-1 gap-0.5">
-          {sensitive ? (
-            <>
-              <AppText numberOfLines={1} className="font-t3-medium text-base text-foreground">
-                {titleText}
-              </AppText>
-              <AppText numberOfLines={2} className="font-mono text-xs text-foreground-muted">
-                {maskedSnippet}
-              </AppText>
-            </>
-          ) : (
-            <AppText selectable numberOfLines={3} className="text-base text-foreground">
-              {rawText}
-            </AppText>
-          )}
-          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {metaLine}
-          </AppText>
-        </View>
-      ) : (
-        <Pressable
-          className="min-w-0 flex-1"
-          accessibilityRole="button"
-          disabled={props.deleting || busy}
-          onPress={() => props.onDownloadFile(item)}
+    <View
+      style={{
+        backgroundColor: tokens.surfaceCard,
+        paddingHorizontal: 13,
+        borderTopLeftRadius: props.isFirst ? 18 : 0,
+        borderTopRightRadius: props.isFirst ? 18 : 0,
+        borderBottomLeftRadius: props.isLast ? 18 : 0,
+        borderBottomRightRadius: props.isLast ? 18 : 0,
+      }}
+    >
+      <View
+        style={{
+          minHeight: 54,
+          paddingVertical: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          borderTopWidth: props.isFirst ? 0 : StyleSheet.hairlineWidth,
+          borderTopColor: tokens.line,
+        }}
+      >
+        <Menu
+          actions={[
+            ...(text ? [{ id: "preview", title: gt("Full text") }] : []),
+            { id: "delete", title: gt("Delete"), attributes: { destructive: true } },
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === "preview") props.onPreviewText(item);
+            if (nativeEvent.event === "delete") props.onDelete(item);
+          }}
         >
-          <AppText numberOfLines={1} className="text-base text-foreground">
-            {item.name}
-          </AppText>
-          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {metaLine}
-          </AppText>
-        </Pressable>
-      )}
-      <View className="shrink-0 flex-row items-center gap-1.5">
-        {text ? (
           <Pressable
             accessibilityRole="button"
             disabled={props.deleting || busy}
-            onPress={() => props.onPreviewText(item)}
-            hitSlop={6}
-            className="min-h-9 items-center justify-center rounded-full bg-subtle-strong px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
+            onPress={() => (text ? props.onPreviewText(item) : props.onDownloadFile(item))}
+            style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}
           >
-            <AppText className="text-xs font-t3-medium text-foreground-secondary">
-              {gt("Full text")}
-            </AppText>
+            {item.isImage ? (
+              <TransferImageThumbnail
+                connection={props.connection}
+                connectionKey={props.connectionKey}
+                itemId={item.id}
+              />
+            ) : (
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  backgroundColor: tokens.surfaceSubtle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <FileKindIcon item={item} color={tokens.t2} />
+              </View>
+            )}
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 13.5, fontWeight: "500", color: tokens.t1, lineHeight: 18 }}
+              >
+                {titleText}
+              </AppText>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <AppText
+                  numberOfLines={1}
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    { fontSize: 12, color: tokens.t3, flexShrink: 1 },
+                  ]}
+                >
+                  {baseMeta}
+                </AppText>
+                {expiryText ? (
+                  <>
+                    <AppText style={{ fontSize: 12, color: tokens.t3 }}>·</AppText>
+                    <AppText
+                      numberOfLines={1}
+                      style={[
+                        GLIMMER_TABULAR_NUM_STYLE,
+                        { fontSize: 12, fontWeight: "500", color: tokens.paceOverText },
+                      ]}
+                    >
+                      {expiryText}
+                    </AppText>
+                  </>
+                ) : null}
+              </View>
+            </View>
           </Pressable>
-        ) : null}
+        </Menu>
+
         <Pressable
           accessibilityRole="button"
           disabled={props.deleting || busy}
           onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
-          hitSlop={6}
-          className="min-h-9 items-center justify-center rounded-full bg-inline-skill-background px-2.5 py-1.5 active:opacity-75 disabled:opacity-50"
+          style={({ pressed }) => ({
+            height: 30,
+            paddingHorizontal: 11,
+            borderRadius: 9999,
+            backgroundColor: tokens.surfaceSubtle,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: props.deleting || busy ? 0.5 : pressed ? 0.72 : 1,
+          })}
         >
-          <AppText className="text-sm text-primary-text">{action}</AppText>
+          <AppText style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t1 }}>
+            {action}
+          </AppText>
         </Pressable>
       </View>
-      <Menu
-        actions={[{ id: "delete", title: gt("Delete"), attributes: { destructive: true } }]}
-        onPressAction={({ nativeEvent }) => {
-          if (nativeEvent.event === "delete") props.onDelete(item);
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("More actions")}
-          disabled={props.deleting}
-          hitSlop={6}
-          className="min-h-11 min-w-9 items-center justify-center rounded-full active:opacity-65"
-        >
-          <SymbolView name="ellipsis" size={16} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-      </Menu>
     </View>
   );
 }

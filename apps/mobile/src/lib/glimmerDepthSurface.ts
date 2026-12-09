@@ -6,9 +6,12 @@ export interface GlimmerDepthTokens {
   readonly isDark: boolean;
   // Core Glimmer v3 palette (aligned with shared.css)
   readonly bg: string;
+  readonly bgCanvas: string;
   readonly drawerBg: string;
   readonly raise: string;
   readonly sheet: string;
+  readonly surfaceCard: string;
+  readonly surfaceCardSolid: string;
   readonly pillBg: string;
   readonly surfacePill: string;
   readonly pillEdge: string;
@@ -20,6 +23,7 @@ export interface GlimmerDepthTokens {
   readonly seg: string;
   readonly segOn: string;
   readonly line: string;
+  readonly hairline: string;
   readonly hairlineStrong: string;
   readonly t1: string;
   readonly t2: string;
@@ -38,6 +42,7 @@ export interface GlimmerDepthTokens {
   readonly paceOver: string;
   readonly paceOverText: string;
   readonly paceLine: string;
+  readonly quotaPace: string;
   readonly trackBg: string;
   readonly dispatchTray: string;
   readonly dispatchSlotIdle: string;
@@ -96,9 +101,12 @@ export interface GlimmerDepthTokens {
 const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: true,
   bg: "#0F131A",
+  bgCanvas: "#0F131A",
   drawerBg: "#141A24",
   raise: "#171D27",
   sheet: "#171D27",
+  surfaceCard: "#171D27",
+  surfaceCardSolid: "#171D27",
   pillBg: "#1A212E",
   surfacePill: "rgba(26, 33, 46, 0.94)",
   pillEdge: "rgba(255, 255, 255, 0.095)",
@@ -110,6 +118,7 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   seg: "#1F2735",
   segOn: "#171D27",
   line: "rgba(255, 255, 255, 0.07)",
+  hairline: "rgba(255, 255, 255, 0.07)",
   hairlineStrong: "rgba(255, 255, 255, 0.12)",
   t1: "#F1F5FA",
   t2: "#B4C0D2",
@@ -128,6 +137,7 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   paceOver: "#F87171",
   paceOverText: "#FCA5A5",
   paceLine: "rgba(241, 245, 250, 0.85)",
+  quotaPace: "rgba(241, 245, 250, 0.85)",
   trackBg: "rgba(255, 255, 255, 0.11)",
   dispatchTray: "#131821",
   dispatchSlotIdle: "#181F2C",
@@ -191,9 +201,12 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
 const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: false,
   bg: "#F4F6F9",
+  bgCanvas: "#F4F6F9",
   drawerBg: "#F7F8FA",
   raise: "#FFFFFF",
   sheet: "#FFFFFF",
+  surfaceCard: "#FFFFFF",
+  surfaceCardSolid: "#FFFFFF",
   pillBg: "#FFFFFF",
   surfacePill: "rgba(255, 255, 255, 0.94)",
   pillEdge: "rgba(15, 23, 36, 0.085)",
@@ -205,6 +218,7 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   seg: "#EAECEF",
   segOn: "#FFFFFF",
   line: "rgba(15, 23, 36, 0.075)",
+  hairline: "rgba(15, 23, 36, 0.075)",
   hairlineStrong: "rgba(15, 23, 36, 0.12)",
   t1: "#121822",
   t2: "#4B5668",
@@ -223,6 +237,7 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   paceOver: "#DC2626",
   paceOverText: "#B91C1C",
   paceLine: "rgba(18, 24, 34, 0.78)",
+  quotaPace: "rgba(18, 24, 34, 0.78)",
   trackBg: "rgba(15, 23, 36, 0.10)",
   dispatchTray: "#E6E9EE",
   dispatchSlotIdle: "#FFFFFF",
