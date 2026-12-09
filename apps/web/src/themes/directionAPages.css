@@ -1998,24 +1998,37 @@
 /* Group room composer matching Direction A .a-composer */
 .a-room-composer-wrap {
   flex: none;
-  padding: 6px 24px 16px;
+  padding: 8px 24px 16px;
 }
 
 .a-room-composer {
-  max-width: 760px;
+  max-width: 720px;
+  width: 100%;
   margin: 0 auto;
   background: var(--a-bg-card);
-  border: 1px solid var(--a-line-strong);
-  border-radius: var(--a-radius-xl);
-  padding: 12px 14px 10px;
+  border: 1px solid var(--a-divider);
+  border-radius: var(--a-radius-input);
+  padding: 10px 12px 9px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-shadow: var(--a-shadow-card);
+  box-shadow: var(--a-shadow-composer);
 }
 
 .a-room-composer:focus-within {
-  border-color: color-mix(in srgb, var(--a-accent) 45%, var(--a-line-strong));
+  border-color: color-mix(in srgb, var(--a-accent) 45%, var(--a-divider));
+}
+
+@media (min-width: 1600px) {
+  .a-room-composer {
+    max-width: 1080px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .a-room-composer-wrap {
+    padding: 6px 18px 14px;
+  }
 }
 
 .a-room-composer-foot {

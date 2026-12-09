@@ -1611,4 +1611,47 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     await page.getByRole("button", { name: "常显设置" }).click();
     await expect.element(page.getByRole("heading", { name: "常显设置" })).toBeVisible();
   });
+
+  it("shows a muted dash instead of an exclamation mark when a provider quota cannot be read in dock mode", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const failedClaude: QuotaAccount = {
+      ...accounts[1]!,
+      id: "claude-failed",
+      failed: true,
+      limits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+        unavailable: { reason: "probeFailed", message: "Upstream 503" },
+      },
+    };
+    const dockAccounts = [accounts[0]!, failedClaude];
+    const cards = buildSidebarQuotaCards({ accounts: dockAccounts, codexPool: null, now });
+    const rows = buildSidebarQuotaSummaryRows({ accounts: dockAccounts, codexPool: null, now });
+
+    await using screen = await render(
+      <SidebarQuotaSummaryCardView
+        rows={rows}
+        cards={cards}
+        accounts={dockAccounts}
+        preferences={DEFAULT_QUOTA_PREFERENCES}
+        onPreferences={noop}
+        now={now}
+        variant="dock"
+        side="top"
+        align="start"
+        open={false}
+        onOpenChange={noop}
+        onRefresh={noop}
+        onOpenUsage={noop}
+      />,
+    );
+
+    const claudeItem = screen.container.querySelector<HTMLElement>(
+      '[data-shell-quota-service="claude-failed"]',
+    )!;
+    expect(claudeItem).not.toBeNull();
+    expect(claudeItem.getAttribute("data-quota-unavailable")).toBe("true");
+    expect(claudeItem.textContent?.trim()).toBe("–");
+    expect(claudeItem.textContent).not.toContain("!");
+  });
 });

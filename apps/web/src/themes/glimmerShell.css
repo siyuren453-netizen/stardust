@@ -1064,6 +1064,10 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   color: var(--a-pace-over-text);
   font-weight: 600;
 }
+.a-quota-dock-item[data-quota-unavailable="true"] {
+  color: var(--a-t3);
+  font-weight: 500;
+}
 .a-side-foot {
   display: flex;
   align-items: center;

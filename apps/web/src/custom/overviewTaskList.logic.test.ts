@@ -68,7 +68,7 @@ function makeThread(
 }
 
 describe("buildOverviewTaskGroups", () => {
-  it("deduplicates assistant anchor and history threads in recently completed", () => {
+  it("excludes assistant anchor and conversation threads so list and board match project sessions", () => {
     const butlerAnchorId = ThreadId.make("butler-anchor");
     const butlerAnchor = makeThread({
       id: butlerAnchorId,
@@ -114,10 +114,7 @@ describe("buildOverviewTaskGroups", () => {
 
     const result = buildOverviewTaskGroups([butlerAnchor, butlerConversation, normalTask]);
 
-    expect(result.done.map((row) => row.thread.id)).toEqual([
-      ThreadId.make("butler-conv-1"),
-      ThreadId.make("task-1"),
-    ]);
+    expect(result.done.map((row) => row.thread.id)).toEqual([ThreadId.make("task-1")]);
   });
 
   it("keeps distinct normal threads and separates needs_you, running, error, and done", () => {

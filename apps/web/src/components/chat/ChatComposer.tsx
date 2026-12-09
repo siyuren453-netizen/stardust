@@ -418,6 +418,7 @@ export interface ChatComposerProps {
   headerModelHost?: HTMLElement | null | undefined;
   hideFooterControls?: boolean | undefined;
   draftHeroMode?: boolean | undefined;
+  assistantComposerMode?: boolean | undefined;
   draftBranchSlot?: ReactNode;
   projectShortName?: string | null | undefined;
   footerLeading?: ReactNode;
@@ -2860,6 +2861,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
         desktopConversation={props.approvalDock && routeKind === "server"}
+        assistantComposerMode={props.assistantComposerMode}
         compactFooter={isComposerFooterCompact}
         headerModelHost={props.headerModelHost}
         hideFooterControls={props.hideFooterControls}
@@ -3839,6 +3841,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : selectedProvider === "antigravity"
           ? "Gemini"
           : selectedProvider);
+  const composerAttachExtraItems = assistantWorkspace?.liveSituation
+    ? [
+        {
+          id: "assistant-live-situation",
+          label: assistantWorkspace.liveSituation.label,
+          checked: assistantWorkspace.liveSituation.enabled,
+          disabled: assistantWorkspace.liveSituation.disabled,
+          onSelect: assistantWorkspace.liveSituation.onToggle,
+        },
+      ]
+    : undefined;
   const composerAttachButton = showComposerAttachAction ? (
     <ComposerAttachButton
       onOpenPicker={() => {
@@ -3853,6 +3866,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       voiceDisabled={dictationDisabled}
       disabled={!activeThreadId || isRevertingCheckpoint}
+      extraItems={composerAttachExtraItems}
     />
   ) : null;
   const pendingUserInputPanel = showComposerTopDrawer ? (
@@ -4353,9 +4367,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {props.draftBranchSlot}
                   </div>
                 ) : null}
-                {!dictationTakesFooter && assistantWorkspace?.liveToggle ? (
-                  <div className="flex shrink-0 items-center">{assistantWorkspace.liveToggle}</div>
-                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4376,7 +4387,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
-                  {!dictationTakesFooter && !props.headerModelHost && !props.draftHeroMode ? (
+                  {!dictationTakesFooter &&
+                  !props.headerModelHost &&
+                  !props.draftHeroMode &&
+                  !props.assistantComposerMode ? (
                     <div
                       data-composer-leading
                       className="flex min-w-0 shrink items-center gap-1 overflow-hidden"

@@ -619,7 +619,7 @@ function GroupChatRoomsContent() {
   const roundsRun = isActiveRoomRunning ? currentRound : (lastCompletion?.round ?? 0);
   return (
     <SidebarInset className="h-full min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--a-bg-surface)">
         <GroupChatRoomsTopBar
           activeRoom={activeRoom}
           activeProject={activeProject}

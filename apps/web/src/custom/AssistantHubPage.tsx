@@ -20,12 +20,11 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import { ArrowLeftIcon, CheckIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon } from "lucide-react";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import {
   Select,
   SelectItem,
@@ -34,7 +33,6 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
@@ -52,7 +50,6 @@ import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
-import { Button } from "../components/ui/button";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import {
@@ -324,13 +321,22 @@ function PinnedButlerRow({
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const subtitle = t("Butler purpose");
-  const statusLabel =
-    statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0
-      ? t("Waiting")
-      : statusSummary.mood === "working"
-        ? t("Running")
-        : formatCompactContactDate(latestActivityAt, locale, format);
+  const activeDelegatedCount =
+    statusSummary.delegatedRunningCount + statusSummary.delegatedWaitingCount;
+  const latestReply = latestAssistantReplyPreview(history);
+  const subtitle =
+    activeDelegatedCount > 0
+      ? t("Delegated {count} tasks to standalone sessions", {
+          count: String(activeDelegatedCount),
+        })
+      : (latestReply ?? t("Butler purpose"));
+  const dateLabel = formatCompactContactDate(latestActivityAt, locale, format);
+  const isWaiting = statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0;
+  const isRunning = !isWaiting && statusSummary.mood === "working";
+  const isUnread =
+    !isWaiting &&
+    !isRunning &&
+    (statusSummary.unreadCount > 0 || statusSummary.delegatedUnreadCount > 0);
 
   return (
     <div className="group relative flex min-w-0 items-center">
@@ -360,11 +366,25 @@ function PinnedButlerRow({
         <span className="a-bot-body">
           <span className="a-bot-top">
             <span className="a-bot-name truncate">{assistant.title}</span>
-            <span className="a-bot-status a-tnum">
-              {statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0 ? (
-                <DirectionAStatusMark status="approval" size={12} />
+            <span className={cn("a-bot-status a-tnum", isUnread && "a-bot-status--unread")}>
+              {isWaiting ? (
+                <>
+                  <DirectionAStatusMark status="approval" size={11} />
+                  <span>{t("Waiting on you")}</span>
+                </>
+              ) : isRunning ? (
+                <>
+                  <DirectionAStatusMark status="running" size={11} />
+                  <span>{t("Working")}</span>
+                </>
+              ) : isUnread ? (
+                <>
+                  <span className="a-bot-unread-dot" aria-hidden="true" />
+                  <span>{t("New message")}</span>
+                </>
+              ) : dateLabel ? (
+                <time dateTime={latestActivityAt}>{dateLabel}</time>
               ) : null}
-              <span>{statusLabel}</span>
             </span>
           </span>
           {subtitle ? <span className="a-bot-preview truncate">{subtitle}</span> : null}
@@ -415,9 +435,11 @@ function AssistantRow({
   const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
   const isWaiting = statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0;
-  const isUnread =
-    !isWaiting && (statusSummary.unreadCount > 0 || statusSummary.delegatedUnreadCount > 0);
   const isRunning = !isWaiting && statusSummary.mood === "working";
+  const isUnread =
+    !isWaiting &&
+    !isRunning &&
+    (statusSummary.unreadCount > 0 || statusSummary.delegatedUnreadCount > 0);
 
   return (
     <div className="group relative flex min-w-0 items-center">
@@ -453,15 +475,18 @@ function AssistantRow({
             <span className={cn("a-bot-status a-tnum", isUnread && "a-bot-status--unread")}>
               {isWaiting ? (
                 <>
-                  <DirectionAStatusMark status="approval" size={12} />
-                  <span>{t("Waiting")}</span>
+                  <DirectionAStatusMark status="approval" size={11} />
+                  <span>{t("Waiting on you")}</span>
                 </>
               ) : isRunning ? (
-                <span>{t("Running")}</span>
+                <>
+                  <DirectionAStatusMark status="running" size={11} />
+                  <span>{t("Working")}</span>
+                </>
               ) : isUnread ? (
                 <>
                   <span className="a-bot-unread-dot" aria-hidden="true" />
-                  <span>{t("Unread")}</span>
+                  <span>{t("New message")}</span>
                 </>
               ) : dateLabel ? (
                 <time dateTime={latestActivityAt}>{dateLabel}</time>
@@ -739,10 +764,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const botHomes = useBotHomes(!hidden && canRead && supported ? environmentId : null)?.data;
   const botHomesByThread = new Map(botHomes?.map((bot) => [bot.threadId, bot]));
   const createAssistant = useCreateBotThread();
-  const [query, setQuery] = useState("");
   const showDelegated = search.delegated === true;
   const assistantOnly = search.assistantOnly === true;
-  const [searchOpen, setSearchOpen] = useState(false);
   const selectFilter = (filter: "all" | "assistant" | "tasks") =>
     void navigate({
       to: "/bots",
@@ -765,8 +788,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
     ? groups.find(({ assistant }) => assistant.id === search.assistant)
     : (butler ?? groups[0]);
   const selectedAssistant = selected?.assistant;
-  const activeFilter = showDelegated && !query.trim() ? "Delegated tasks" : "All";
-  const results = filterAssistantHub({ threads, groups, filter: activeFilter, query });
+  const activeFilter = showDelegated ? "Delegated tasks" : "All";
+  const results = filterAssistantHub({ threads, groups, filter: activeFilter, query: "" });
   const allDelegatedTasks = filterAssistantHub({
     threads,
     groups,
@@ -775,7 +798,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
   }).tasks;
   const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
   const taskRoots = collectAssistantFamilyRoots(groups);
-  const hasQuery = query.trim().length > 0;
 
   const goToAssistant = (ref: ScopedThreadRef) => {
     const location = router.state.location;
@@ -857,7 +879,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
   const firstAssistant = results.assistants[0];
   const pinned =
-    !hasQuery && !showDelegated && firstAssistant?.assistant.assistantProfile?.kind === "butler"
+    !showDelegated && firstAssistant?.assistant.assistantProfile?.kind === "butler"
       ? firstAssistant
       : undefined;
   const rows = pinned ? results.assistants.slice(1) : results.assistants;
@@ -931,66 +953,13 @@ const AssistantHubContent = memo(function AssistantHubContent({
             {t("Delegated tasks")}
           </button>
         </div>
-        <div
-          className={cn(
-            "flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]",
-            !searchOpen && "hidden",
-          )}
-        >
-          <InputGroup className="min-w-0 flex-1">
-            <InputGroupAddon align="inline-start">
-              <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              size="compact"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setQuery("");
-                }
-              }}
-              placeholder={t("Search assistants and tasks")}
-              aria-label={t("Search assistants and tasks")}
-            />
-            {query.length > 0 ? (
-              <InputGroupAddon align="inline-end">
-                <button
-                  type="button"
-                  aria-label={t("Close search")}
-                  onClick={() => setQuery("")}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
-
-          <SharedTooltipTrigger
-            label={createBlockedReason ?? t("New assistant")}
-            render={
-              <button
-                type="button"
-                disabled={!canCreate}
-                aria-label={t("New assistant")}
-                onClick={() => void navigate({ to: "/bots", search: { ...search, create: true } })}
-                className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-(--glimmer-seg) text-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
-              >
-                <PlusIcon className="size-4" aria-hidden />
-              </button>
-            }
-          />
-        </div>
-
-        {createBlockedReason && (searchOpen || groups.length === 0) ? (
+        {createBlockedReason && groups.length === 0 ? (
           <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
             {createBlockedReason}
           </p>
         ) : null}
 
-        {showDelegated && !hasQuery ? (
+        {showDelegated ? (
           <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-1">
             <button
               type="button"
@@ -1028,36 +997,11 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
           {/* Specialist assistants section */}
           {!showDelegated ? (
-            <div className="mt-3">
-              {!hasQuery && !showDelegated ? (
-                <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
-                  <span>{t("Specialist presets")}</span>
-                  <span className="glimmer-num">{rows.length}</span>
-                  <span className="flex-1" />
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={t("Search assistants and tasks")}
-                    onClick={() => {
-                      setSearchOpen(!searchOpen);
-                      if (searchOpen) setQuery("");
-                    }}
-                  >
-                    <SearchIcon />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={t("New assistant")}
-                    disabled={!canCreate}
-                    onClick={() =>
-                      void navigate({ to: "/bots", search: { ...search, create: true } })
-                    }
-                  >
-                    <PlusIcon />
-                  </Button>
-                </div>
-              ) : null}
+            <div className="mt-2">
+              <div className="a-group-head">
+                <span>{t("Specialist presets")}</span>
+                <span className="a-tnum">{rows.length}</span>
+              </div>
               <div className="space-y-0.5">
                 {rows.map((group) => (
                   <AssistantRow
@@ -1087,15 +1031,9 @@ const AssistantHubContent = memo(function AssistantHubContent({
             </div>
           ) : null}
 
-          {/* Delegated task rows when searching or on narrow mobile delegated view */}
-          {(hasQuery || showDelegated) && results.tasks.length > 0 ? (
+          {/* Delegated task rows when viewing delegated tab */}
+          {showDelegated && results.tasks.length > 0 ? (
             <div className="mt-3">
-              {hasQuery ? (
-                <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
-                  <span>{t("Delegated tasks")}</span>
-                  <span className="glimmer-num">{results.tasks.length}</span>
-                </div>
-              ) : null}
               <div className="space-y-0.5">
                 {results.tasks.map(({ thread, assistant }) => (
                   <SidebarDelegatedTaskRow
@@ -1111,15 +1049,11 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
           <TaskFamilyState
             roots={taskRoots}
-            showStatus={!hidden && (showDelegated || hasQuery)}
-            empty={showDelegated && !hasQuery && results.tasks.length === 0}
+            showStatus={!hidden && showDelegated}
+            empty={showDelegated && results.tasks.length === 0}
           />
 
-          {hasQuery && results.assistants.length === 0 && results.tasks.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-              {t("No matching assistants or tasks")}
-            </p>
-          ) : !showDelegated && !hasQuery && groups.length === 0 ? (
+          {!showDelegated && groups.length === 0 ? (
             <div className="px-3 py-8 text-center">
               <p className="text-xs font-medium text-foreground/80">{t("No assistants yet")}</p>
               {canCreate ? (

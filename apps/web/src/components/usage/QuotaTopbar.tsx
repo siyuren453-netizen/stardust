@@ -2264,21 +2264,15 @@ export function SidebarQuotaSummaryCardView({
                     const httpCard = httpCards.find(({ id }) => id === row.id);
                     const primaryWindow = card?.windows[0]?.window ?? httpCard?.windows[0] ?? null;
                     const pace = primaryWindow ? computeWindowPace(primaryWindow, now) : null;
+                    const isUnavailable = pace === null && row.remainingPercent === null;
                     const valueText =
                       pace !== null
                         ? `${pace.usedPercent}%`
                         : row.remainingPercent !== null
                           ? `${Math.max(0, 100 - row.remainingPercent)}%`
-                          : row.health === "error"
-                            ? "!"
-                            : "–";
-                    return (
-                      <span
-                        key={row.id}
-                        data-shell-quota-service={row.id}
-                        data-pace-over={pace?.isPaceOver || undefined}
-                        className="a-quota-dock-item"
-                      >
+                          : "–";
+                    const itemContent = (
+                      <>
                         {row.provider === "custom" ? (
                           <GlobeIcon aria-hidden size={14} className="shrink-0" />
                         ) : (
@@ -2290,10 +2284,40 @@ export function SidebarQuotaSummaryCardView({
                             iconClassName="size-3.5"
                           />
                         )}
-                        <span>
+                        <span className={isUnavailable ? "text-(--a-t3)" : undefined}>
                           {valueText}
                           {pace?.isPaceOver ? ` ${gt("Ahead")}` : ""}
                         </span>
+                      </>
+                    );
+                    if (isUnavailable) {
+                      return (
+                        <Tooltip key={row.id}>
+                          <TooltipTrigger
+                            render={
+                              <span
+                                data-shell-quota-service={row.id}
+                                data-quota-unavailable="true"
+                                className="a-quota-dock-item"
+                              />
+                            }
+                          >
+                            {itemContent}
+                          </TooltipTrigger>
+                          <TooltipPopup side="top">
+                            {gt("Quota temporarily unavailable")}
+                          </TooltipPopup>
+                        </Tooltip>
+                      );
+                    }
+                    return (
+                      <span
+                        key={row.id}
+                        data-shell-quota-service={row.id}
+                        data-pace-over={pace?.isPaceOver || undefined}
+                        className="a-quota-dock-item"
+                      >
+                        {itemContent}
                       </span>
                     );
                   })}

@@ -11,7 +11,6 @@ import { useGT } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
   Settings2Icon,
@@ -29,6 +28,7 @@ import { use, useState } from "react";
 
 import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
+import { DirectionAStatusMark } from "../components/shell/DirectionAStatusMark";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -44,12 +44,14 @@ import {
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { useProjects } from "../state/entities";
+import { useEnvironments } from "../state/environments";
 import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantMaterialsDialog } from "./AssistantSettingsDialog";
 import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { MasterOrchestratorPage } from "./MasterOrchestratorPage";
 import { displayThreadTitle } from "../i18n";
@@ -163,11 +165,13 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
 }
 
 function ButlerWorkspace({
+  assistantTitle,
   threads,
   threadRef,
   canOperate,
   children,
 }: {
+  assistantTitle: string;
   threads: readonly EnvironmentThreadShell[];
   threadRef: ScopedThreadRef;
   canOperate: boolean;
@@ -316,7 +320,7 @@ function ButlerWorkspace({
   return (
     <AssistantWorkspaceContext
       value={{
-        composerPlaceholder: t("Ask the butler directly, Enter to send"),
+        composerPlaceholder: t("Ask {name} to coordinate or delegate…", { name: assistantTitle }),
         liveContext: includeLive
           ? buildOrchestratorDispatchPrompt({
               templateContent: "",
@@ -325,6 +329,12 @@ function ButlerWorkspace({
               situation,
             })
           : undefined,
+        liveSituation: {
+          enabled: includeLive,
+          disabled: !canOperate,
+          label: t("Include live situation"),
+          onToggle: () => setIncludeLive(!includeLive),
+        },
         liveToggle: (
           <Button
             size="xs"
@@ -373,6 +383,8 @@ export function AssistantConversation({
 }) {
   const gt = useGT();
   const t = useAssistantText();
+  const { environments } = useEnvironments();
+  const { labelById } = useMultiHostEnvironments();
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
@@ -420,6 +432,12 @@ export function AssistantConversation({
           ? "error"
           : "idle";
 
+  const env = environments.find((item) => item.environmentId === assistant.environmentId);
+  const hostLabel =
+    !env || env.entry.target._tag === "PrimaryConnectionTarget"
+      ? gt("Local")
+      : (labelById.get(assistant.environmentId) ?? env.label);
+
   const renderHeader = (_situation?: React.ReactNode) => (
     <div data-assistant-conversation-header="" className="a-chat-head">
       <div className="a-chat-title-wrap">
@@ -460,7 +478,6 @@ export function AssistantConversation({
             }
           >
             <span className="a-chat-title truncate">{assistant.title}</span>
-            <ChevronDownIcon className="size-3.5 shrink-0 text-(--a-t3)" aria-hidden />
           </PopoverTrigger>
           <PopoverPopup align="start" side="bottom" width="sm" padding="compact" sideOffset={8}>
             <div className="space-y-2">
@@ -544,6 +561,21 @@ export function AssistantConversation({
                 >
                   <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
                   <span>{t("New conversation")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canOperate || !supported}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void navigate({
+                      to: "/bots",
+                      search: { host: assistant.environmentId, create: true },
+                    });
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("New assistant")}</span>
                 </button>
                 {canOperate && active.id !== assistant.id ? (
                   <button
@@ -710,16 +742,24 @@ export function AssistantConversation({
           </PopoverPopup>
         </Popover>
         <span className="a-chat-meta">
-          <span>{profile.kind === "butler" ? t("Primary") : t("Specialist")}</span>
+          <span>{hostLabel}</span>
           <span className="a-chat-meta-sep" aria-hidden="true">
             ·
           </span>
-          <span>
-            {activeMood === "working"
-              ? t("Running")
-              : activeMood === "waiting"
-                ? t("Waiting")
-                : gt("Standby")}
+          <span className="a-chat-state">
+            {activeMood === "working" ? (
+              <>
+                <DirectionAStatusMark status="running" size={13} />
+                <span>{t("Working")}</span>
+              </>
+            ) : activeMood === "waiting" ? (
+              <>
+                <DirectionAStatusMark status="approval" size={13} />
+                <span>{t("Waiting on you")}</span>
+              </>
+            ) : (
+              <span>{gt("Standby")}</span>
+            )}
           </span>
         </span>
       </div>
@@ -832,10 +872,11 @@ export function AssistantConversation({
   return (
     <div
       data-assistant-workspace=""
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--a-bg-surface) [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-user-message-bubble]]:bg-muted"
     >
       {profile.kind === "butler" && situationThreads ? (
         <ButlerWorkspace
+          assistantTitle={assistant.title}
           threads={situationThreads}
           threadRef={threadRef}
           canOperate={canOperate && supported}
@@ -843,7 +884,17 @@ export function AssistantConversation({
           {conversation}
         </ButlerWorkspace>
       ) : (
-        conversation()
+        <AssistantWorkspaceContext
+          value={{
+            composerPlaceholder: t("Ask {name} to coordinate or delegate…", {
+              name: assistant.title,
+            }),
+            liveContext: undefined,
+            liveToggle: null,
+          }}
+        >
+          {conversation()}
+        </AssistantWorkspaceContext>
       )}
       {!keepAliveHidden && materialsOpen ? (
         <AssistantMaterialsDialog
