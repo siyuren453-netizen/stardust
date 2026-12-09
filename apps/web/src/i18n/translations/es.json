@@ -3875,15 +3875,15 @@
   "a5d211c810f56b07": "Rechazar",
   "481373fbd4042755": "Solo una sesión que gestione el acceso aquí puede responder a esto.",
   "474774458cbb272c": "Dirección",
-  "89a68ae66d9266dc": "Esta app no tiene una dirección de esta máquina a la que pueda llegar otra máquina. Introduce su dirección https o de Tailscale.",
-  "71a4002c45077fe2": [
+  "827e3cb4e6c09d79": "Esta app no tiene una dirección de esta máquina a la que pueda llegar otra máquina. Introduce su dirección https, LAN o de Tailscale.",
+  "a62007a486c94de2": [
     "Esta app no tiene ninguna dirección de ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " a la que pueda acceder otra máquina. Introduce su dirección https o de Tailscale."
+    " a la que pueda acceder otra máquina. Introduce su dirección https, LAN o de Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Código de emparejamiento",
   "e8235ebb43ad7228": "Crea un enlace en una máquina: Ajustes → Compartir y acceso → Clientes autorizados → Crear enlace, y pega aquí su código.",

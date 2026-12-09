@@ -5326,7 +5326,7 @@
   "ea745611e41bb8b5": "{targetName} verknüpfen",
   "7fc043db70cdbe3f": "Rechner",
   "4474db19bf5700c9": "Andere Adresse…",
-  "5f94f772730a004b": "Verknüpfe einen Rechner, den diese App nicht kennt, über seine https- oder Tailscale-Adresse.",
+  "b69f7cc8e92ca301": "Verknüpfe einen Rechner, den diese App nicht kennt, über seine https-, LAN- oder Tailscale-Adresse.",
   "57a631f659db8c6b": "Code einfügen",
   "8b61f3e4b14d099b": "Diesen Link verwenden",
   "b2a0c42daed47c36": "Verknüpfen",
@@ -5335,14 +5335,14 @@
   "a5df4321e1820773": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieses Rechners und kann dort widerrufen werden.",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
-  "71a4002c45077fe2": [
+  "a62007a486c94de2": [
     "Diese App hat keine Adresse für ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ", die ein anderer Rechner erreichen kann. Gib die https- oder Tailscale-Adresse ein."
+    ", die ein anderer Rechner erreichen kann. Gib die https-, LAN- oder Tailscale-Adresse ein."
   ],
   "c205277bd4ab61d2": [
     "Diese Umgebung ist bereits mit ",

@@ -35,7 +35,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isTailnetHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -171,8 +176,9 @@ const failStorage = (cause: unknown) =>
 
 /**
  * The base URL a peer is reached at, normalised to its origin. The pairing
- * code and then the link's token travel to it, so plain http is accepted only
- * where the network already encrypts: this machine, or a Tailscale address.
+ * code and then the link's token travel to it, so plain http is accepted on
+ * this machine, private/LAN networks, and Tailscale, while public hosts
+ * still require https.
  */
 const peerOrigin = (url: string) => {
   const parsed = URL.parse(url);
@@ -185,15 +191,15 @@ const peerOrigin = (url: string) => {
       }),
     );
   }
-  if (
-    parsed.protocol === "http:" &&
-    !isLocalLoopbackHost(parsed.hostname) &&
-    !isTailnetHost(parsed.hostname)
-  ) {
+  const allowedPlainHttp =
+    isLocalLoopbackHost(parsed.hostname) ||
+    isTailnetHost(parsed.hostname) ||
+    (isPrivateNetworkHost(parsed.hostname) && !isWildcardHost(parsed.hostname));
+  if (parsed.protocol === "http:" && !allowedPlainHttp) {
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https, LAN, or Tailscale address.`,
       }),
     );
   }

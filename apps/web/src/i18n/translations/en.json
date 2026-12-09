@@ -3875,15 +3875,15 @@
   "a5d211c810f56b07": "Decline",
   "481373fbd4042755": "Only a session that manages access here can answer this.",
   "474774458cbb272c": "Address",
-  "89a68ae66d9266dc": "This app has no address for a machine that another machine can reach. Enter its https or Tailscale address.",
-  "71a4002c45077fe2": [
+  "827e3cb4e6c09d79": "This app has no address for a machine that another machine can reach. Enter its https, LAN, or Tailscale address.",
+  "a62007a486c94de2": [
     "This app has no address for ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " that another machine can reach. Enter its https or Tailscale address."
+    " that another machine can reach. Enter its https, LAN, or Tailscale address."
   ],
   "7ebb23e6bf9b19e8": "Pairing code",
   "e8235ebb43ad7228": "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",

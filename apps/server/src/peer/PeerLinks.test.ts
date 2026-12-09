@@ -3,6 +3,9 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -23,15 +26,19 @@ import { Tool, Toolkit } from "effect/ai";
 import {
   FetchHttpClient,
   HttpClient,
+  HttpClientRequest,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -717,7 +724,7 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
 );
 
 it.effect(
-  "refuses to link itself, plain http off this machine and the tailnet, or a peer that cannot hold a linked agent to its limits",
+  "refuses to link itself, public or wildcard plain http, or a peer that cannot hold a linked agent to its limits",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -737,24 +744,40 @@ it.effect(
           .pipe(Effect.flip);
         expect(unfenced.reason).toBe("incompatible");
 
-        // Plain http to a LAN address would carry the code and token in clear.
-        const lan = yield* a.links
+        // Plain http to a public or wildcard address would carry the code and token in clear.
+        const publicIp = yield* a.links
           .link({
-            url: "http://192.168.1.20:3773",
+            url: "http://203.0.113.20:3773",
             pairingCode: pairing.credential,
             access: "auto",
           })
           .pipe(Effect.flip);
-        expect(lan.message).toContain("plain http");
-        const lanAlternate = yield* a.links
+        expect(publicIp.message).toContain("plain http");
+        const publicDomain = yield* a.links
+          .link({
+            url: "http://box.example.com:3773",
+            pairingCode: pairing.credential,
+            access: "auto",
+          })
+          .pipe(Effect.flip);
+        expect(publicDomain.message).toContain("plain http");
+        const wildcard = yield* a.links
+          .link({
+            url: "http://0.0.0.0:3773",
+            pairingCode: pairing.credential,
+            access: "auto",
+          })
+          .pipe(Effect.flip);
+        expect(wildcard.message).toContain("plain http");
+        const publicAlternate = yield* a.links
           .link({
             url: b.url,
-            alternateUrls: ["http://192.168.1.20:3773"],
+            alternateUrls: ["http://203.0.113.20:3773"],
             pairingCode: pairing.credential,
             access: "auto",
           })
           .pipe(Effect.flip);
-        expect(lanAlternate.message).toContain("plain http");
+        expect(publicAlternate.message).toContain("plain http");
 
         yield* Ref.set(b.descriptor, laptop);
         const self = yield* a.links
@@ -765,6 +788,67 @@ it.effect(
         expect(yield* linkedSessions(b)).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("allows plain http to private LAN addresses while linking end to end", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const lanOrigins = [
+        "http://10.68.212.107:3773",
+        "http://192.168.1.20:3773",
+        "http://100.64.0.10:3773",
+        "http://macbook.local:3773",
+      ];
+      const seenUrls: Array<string> = [];
+      const rewrittenHttp = Layer.effect(
+        HttpClient.HttpClient,
+        Effect.gen(function* () {
+          const client = yield* HttpClient.HttpClient;
+          return HttpClient.make((request) => {
+            seenUrls.push(request.url);
+            const matched = lanOrigins.find((origin) => request.url.startsWith(origin));
+            const rewritten =
+              matched === undefined
+                ? request
+                : HttpClientRequest.setUrl(
+                    request,
+                    `${b.url}${request.url.slice(matched.length)}`,
+                  ).pipe(HttpClientRequest.setHeader("host", new URL(matched).host));
+            return client.execute(rewritten);
+          });
+        }),
+      ).pipe(Layer.provide(NodeHttpClient.layerNodeHttp));
+      const context = yield* PeerLinks.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+        Layer.provide(Layer.mergeAll(ServerSecretStore.layer, rewrittenHttp)),
+        Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(laptop.environmentId),
+            getDescriptor: Effect.succeed(laptop),
+          }),
+        ),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-lan-" })),
+        Layer.provide(Sqlite.layerMemory),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.build,
+      );
+      const links = Context.get(context, PeerLinks.PeerLinks);
+      for (const lanOrigin of lanOrigins) {
+        yield* links.unlink(box.environmentId);
+        const pairing = yield* b.auth.issuePairingCredential();
+        const linked = yield* links.link({
+          url: lanOrigin,
+          pairingCode: pairing.credential,
+          access: "auto",
+        });
+        expect(linked).toMatchObject({ environmentId: box.environmentId, urls: [lanOrigin] });
+        expect(seenUrls.some((url) => url.startsWith(`${lanOrigin}/`))).toBe(true);
+      }
+      expect((yield* linkedSessions(b)).length).toBeGreaterThanOrEqual(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(
@@ -825,7 +909,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
       const failed = yield* a.links
         .link({
           url: impostor.url,
-          alternateUrls: ["http://192.168.1.20:3773"],
+          alternateUrls: ["http://203.0.113.20:3773"],
           pairingCode: "unused",
           access: "auto",
           expectedEnvironmentId: box.environmentId,
@@ -835,7 +919,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
       expect(failed.reason).toBe("unreachable");
       expect(failed.answeredAs).toBe("Impostor");
       expect(failed.message).toBe(
-        `This environment could not reach Box: ${new URL(impostor.url).origin} answered as another environment, Impostor. http://192.168.1.20:3773 is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        `This environment could not reach Box: ${new URL(impostor.url).origin} answered as another environment, Impostor. http://203.0.113.20:3773 is plain http, which would send the link's credentials unencrypted. Use its https, LAN, or Tailscale address.`,
       );
       expect(yield* a.links.list).toEqual([]);
       expect(yield* linkedSessions(impostor)).toEqual([]);
@@ -843,7 +927,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
       // Every address refused: the message says why.
       const refused = yield* a.links
         .link({
-          url: "http://192.168.1.20:3773",
+          url: "http://203.0.113.20:3773",
           pairingCode: "unused",
           access: "auto",
           expectedEnvironmentId: box.environmentId,

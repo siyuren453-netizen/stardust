@@ -3875,15 +3875,15 @@
   "a5d211c810f56b07": "Refuser",
   "481373fbd4042755": "Seule une session qui gère les accès ici peut répondre.",
   "474774458cbb272c": "Adresse",
-  "89a68ae66d9266dc": "Cette app n’a pas d’adresse de machine joignable par une autre machine. Saisissez son adresse https ou Tailscale.",
-  "71a4002c45077fe2": [
+  "827e3cb4e6c09d79": "Cette app n’a pas d’adresse de machine joignable par une autre machine. Saisissez son adresse https, LAN ou Tailscale.",
+  "a62007a486c94de2": [
     "Cette app n’a pour ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " aucune adresse joignable par une autre machine. Saisissez son adresse https ou Tailscale."
+    " aucune adresse joignable par une autre machine. Saisissez son adresse https, LAN ou Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Code d’appairage",
   "e8235ebb43ad7228": "Créez un lien sur une machine : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici.",
