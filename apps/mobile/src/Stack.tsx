@@ -24,6 +24,8 @@ import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-na
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
+import { WorkspaceDrawerProvider } from "./features/layout/workspace/WorkspaceDrawerContext";
+import { WorkspaceSidebarDrawer } from "./features/layout/workspace/WorkspaceSidebarDrawer";
 import {
   recordHomeFocus,
   recordHomeTransitionEnd,
@@ -52,7 +54,6 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { AssistantChatRouteScreen } from "./features/assistants/AssistantChatRouteScreen";
-import { PanoramicBoardScreen } from "./features/board/PanoramicBoardScreen";
 import { OverviewScreen } from "./features/home/OverviewScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
@@ -535,7 +536,13 @@ function RootStackLayout(props: {
                 workspaceRouteKey={workspaceLocation.routeKey}
                 workspaceRouteName={workspaceLocation.routeName}
               >
-                {props.children}
+                <WorkspaceDrawerProvider>
+                  {props.children}
+                  <WorkspaceSidebarDrawer
+                    activePathname={pathname}
+                    activeRouteName={workspaceLocation.routeName}
+                  />
+                </WorkspaceDrawerProvider>
                 <HardwareKeyboardCommandOverlay />
               </AdaptiveWorkspaceLayout>
             </AndroidWorkspaceTabsProvider>
@@ -588,8 +595,11 @@ function NotFoundScreen() {
 }
 
 function OverviewRouteScreen() {
-  const navigation = useNavigation();
-  return <OverviewScreen onBoard={() => navigation.navigate("TaskBoard")} />;
+  return <OverviewScreen />;
+}
+
+function TaskBoardRouteScreen() {
+  return <OverviewScreen initialViewMode="board" />;
 }
 
 const RootStackConfig = createWorkspaceStackNavigator({
@@ -714,7 +724,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute(),
     }),
     TaskBoard: createNativeStackScreen({
-      screen: PanoramicBoardScreen,
+      screen: TaskBoardRouteScreen,
       linking: "overview/board",
       options: pageRoute(),
     }),

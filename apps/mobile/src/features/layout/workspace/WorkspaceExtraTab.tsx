@@ -11,7 +11,7 @@ import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-
 import { useEnvironments } from "../../../state/environments";
 import { usePreparedConnection } from "../../../state/session";
 import { AssistantHubWorkspaceView } from "../../assistants/AssistantHubWorkspaceView";
-import { PanoramicBoardScreen } from "../../board/PanoramicBoardScreen";
+import { OverviewScreen } from "../../home/OverviewScreen";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
@@ -128,7 +128,7 @@ export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
       {props.tab === "assistants" ? (
         <AssistantHubWorkspaceView mode="workspace" />
       ) : props.tab === "board" ? (
-        <PanoramicBoardScreen />
+        <OverviewScreen initialViewMode="board" />
       ) : props.tab === "fileTransfer" ? (
         <FileTransferWorkspaceTab />
       ) : props.tab === "systemMetrics" ? (

@@ -150,8 +150,16 @@ function WorkspaceRootContent() {
     !sidebarNavigation &&
     (settingsOpen || (enabled.length > 0 && RAINY_WINDOW_OWNED_HEADER_TABS.has(state.selectedTab)));
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
-  const bottomClearance =
-    layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
+  const phoneDrawerNavigation = !sidebarNavigation && !layout.usesSplitView;
+  const phoneOwnsTopChrome =
+    phoneDrawerNavigation &&
+    !settingsOpen &&
+    (state.selectedTab === "threads" ||
+      state.selectedTab === "assistants" ||
+      state.selectedTab === "board");
+  const bottomClearance = phoneDrawerNavigation
+    ? Math.max(insets.bottom, keyboardHeight) + 16
+    : layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
       ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
       : isDuoDevice(deviceType)
         ? // The column's safe area holds the Duo's search toolbar, but not the sidebar's own tab bar.
@@ -175,6 +183,7 @@ function WorkspaceRootContent() {
             state.selectedTab,
             width,
             sidebarNavigation,
+            phoneOwnsTopChrome,
             enabled.length,
             themeId,
             themeAppearance,
@@ -192,7 +201,9 @@ function WorkspaceRootContent() {
             headerShown:
               sidebarNavigation ||
               settingsOpen ||
-              (state.selectedTab !== "board" && state.selectedTab !== "assistants"),
+              (!phoneOwnsTopChrome &&
+                state.selectedTab !== "board" &&
+                state.selectedTab !== "assistants"),
             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
               ? { backgroundColor: "transparent" }
@@ -212,7 +223,9 @@ function WorkspaceRootContent() {
                 : undefined,
           }}
         />
-        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
+        <SafeAreaInsetsContext
+          value={compactTabs && !phoneDrawerNavigation ? { ...insets, bottom: 0 } : insets}
+        >
           {/* Usage draws its own header, and skips its body itself. */}
           {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
             <WorkspaceSettingsList />
@@ -231,7 +244,7 @@ function WorkspaceRootContent() {
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
           <WorkspaceTabDock placement="column" />
         ) : null}
-        {enabled.length === 0 && !settingsOpen ? null : settingsOpen ||
+        {(enabled.length === 0 && !settingsOpen) || phoneOwnsTopChrome ? null : settingsOpen ||
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (

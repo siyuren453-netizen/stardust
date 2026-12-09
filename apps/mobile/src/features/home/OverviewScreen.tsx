@@ -1,46 +1,42 @@
-import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests";
-import { PageAction } from "../../components/ui/PageAction";
-import {
-  formatOverviewLocationLabel,
-  overviewActivity,
-  readThreadProjectionOnce,
-  resolveOverviewProjectLabel,
-  resolveOverviewThreadProviderVisual,
-  summarizeAttentionThread,
-  type OverviewThreadProviderVisual,
-} from "./overviewActivity";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import {
-  type EnvironmentThreadShell,
-  resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
-import { AuthOrchestrationOperateScope, MessageId } from "@t3tools/contracts";
-import {
-  canResumeThread,
-  deriveResumableRunId,
-} from "@t3tools/client-runtime/state/thread-execution";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import { useGT, useMessages } from "gt-react-native";
-import { useMemo, useState, type ReactNode } from "react";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Pressable, View } from "react-native";
-import { ProviderIcon } from "../../components/ProviderIcon";
-import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
-import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { buildThreadFeed } from "../../lib/threadActivity";
 import {
-  buildMobileFailureRetryTurnInput,
-  findMobileRetrySourceUserMessage,
-} from "../../custom/FailureDiagnosticCard";
-import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  AuthOrchestrationOperateScope,
+  type ProviderApprovalDecision,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import * as Haptics from "expo-haptics";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useMemo, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+
+import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { GlimmerPixelFox } from "../../components/ui/GlimmerPixelFox";
+import { GlimmerBrandStar, NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { isChineseLocale, useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
+import {
+  buildQuotaPaceSummary,
+  formatNaturalDuration,
+  formatNaturalRelativeTime,
+  formatQuotaResetPhrase,
+} from "../../custom/quotaPaceModel";
+import { SubscriptionQuotaTrackList } from "../../custom/ThreadQuotaBar";
+import { buildThreadQuotaOverview } from "../../custom/threadQuota";
 import { useNowMinuteMs } from "../../lib/clock";
-import { formatMobileModelDisplayName } from "../../lib/modelOptions";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
-import { uuidv4 } from "../../lib/uuid";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
@@ -50,586 +46,1117 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import type { OverviewViewMode } from "../layout/workspace/workspace-drawer-model";
+import { DrawerMenuButton, useWorkspaceDrawer } from "../layout/workspace/WorkspaceDrawerContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../settings/settings-navigation";
-import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
+import {
+  resolveOverviewProjectLabel,
+  resolveOverviewThreadProviderVisual,
+  type OverviewThreadProviderVisual,
+} from "./overviewActivity";
+import {
+  buildOverviewUnifiedSnapshot,
+  type OverviewBucketKind,
+  type OverviewMainSessionItem,
+} from "./overviewUnifiedModel";
 
-function Group({
-  title,
-  count,
-  children,
-  action,
-}: {
-  title: string;
-  count?: number;
-  children: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <View className="gap-1.5">
-      <View className="flex-row items-center gap-1.5 px-1.5">
-        <Text className="font-t3-semibold text-sm text-foreground-secondary">{title}</Text>
-        <Text className="flex-1 text-sm text-foreground-muted">{count}</Text>
-        {action}
-      </View>
-      <View className="overflow-hidden rounded-2xl border border-border bg-card">{children}</View>
-    </View>
-  );
+export interface OverviewScreenProps {
+  readonly initialViewMode?: OverviewViewMode;
+  readonly onBoard?: () => void;
 }
 
-function RowAction({
-  label,
-  onPress,
-  primary,
-  disabled,
-}: {
-  label: string;
-  onPress: () => void;
-  primary?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      className={`min-h-9 flex-1 items-center justify-center rounded-full px-2 ${primary ? "bg-inline-skill-background" : "bg-subtle-strong"} ${disabled ? "opacity-50" : ""}`}
-    >
-      <Text
-        className={
-          primary
-            ? "font-t3-semibold text-sm text-primary-text"
-            : "font-t3-semibold text-sm text-foreground"
-        }
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
+type BoardFilterKey = "all" | OverviewBucketKind;
 
-function AttentionInlineApproval({
-  thread,
-  allowed,
-  open,
-  onCollapse,
-  onFailure,
-}: {
-  thread: EnvironmentThreadShell;
-  allowed: boolean;
-  open: () => void;
-  onCollapse: () => void;
-  onFailure: (message: string | null) => void;
-}) {
-  const gt = useGT();
-  const ref = { environmentId: thread.environmentId, threadId: thread.id };
-  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
-  const respond = useAtomCommand(threadEnvironment.respondToApproval);
-  const [busy, setBusy] = useState(false);
-  const approval = requests?.approvals[0];
-  const approvalText = approval?.detail ? approvalTextParts(approval.detail) : null;
-  const inline =
-    approval?.responseCapability === "live" &&
-    !approvalText?.hiddenLength &&
-    !approvalText?.parts.some((part) => part.named) &&
-    !approval.fullAccessOverride &&
-    !approval.pushHooks &&
-    !approval.options?.some((o) => o.warning) &&
-    (!approval.options ||
-      ["accept", "decline"].every((decision) =>
-        approval.options?.some((o) => o.decision === decision),
-      ));
-  const detailText = approval?.detail ?? approval?.reason ?? null;
-
-  const submitDecision = async (decision: "accept" | "decline") => {
-    if (!allowed || busy || !inline || !approval) return;
-    setBusy(true);
-    onFailure(null);
-    await respond({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.id, requestId: approval.requestId, decision },
-    })
-      .then(() => onCollapse())
-      .catch((cause: unknown) => onFailure(cause instanceof Error ? cause.message : String(cause)))
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <View className="ml-10 mt-2 gap-2">
-      {requests === null ? (
-        <Text className="text-xs text-foreground-muted">{gt("Loading…")}</Text>
-      ) : detailText ? (
-        <Text numberOfLines={3} className="text-xs leading-4 text-foreground-secondary">
-          {detailText}
-        </Text>
-      ) : null}
-      <View className="flex-row gap-2">
-        {inline ? (
-          <>
-            <RowAction
-              label={gt("Decline")}
-              disabled={busy || !allowed}
-              onPress={() => void submitDecision("decline")}
-            />
-            <RowAction
-              label={gt("Approve")}
-              primary
-              disabled={busy || !allowed}
-              onPress={() => void submitDecision("accept")}
-            />
-          </>
-        ) : (
-          <>
-            <RowAction label={gt("Hide")} onPress={onCollapse} />
-            <RowAction label={gt("View details")} primary onPress={open} />
-          </>
-        )}
-      </View>
-    </View>
-  );
-}
-
-async function buildOnDemandFailureRetryInput(
-  thread: EnvironmentThreadShell,
-  fallbackText: string,
-) {
-  const ref = { environmentId: thread.environmentId, threadId: thread.id };
-  const projection = await readThreadProjectionOnce({
-    subscribe: (listener) =>
-      appAtomRegistry.subscribe(environmentThreadDetails.stateAtom(ref), listener, {
-        immediate: true,
-      }),
-  });
-  const resumable = projection ? deriveResumableRunId(projection, thread.runtime) : null;
-  const previous = projection
-    ? findMobileRetrySourceUserMessage(
-        buildThreadFeed(projection.visibleTurnItems, {
-          attempts: projection.attempts,
-          nodes: projection.nodes,
-        }).flatMap((entry) =>
-          entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
-        ),
-        projection.runs,
-      )
-    : null;
-  return buildMobileFailureRetryTurnInput({
-    threadId: thread.id,
-    messageId: MessageId.make(uuidv4()),
-    modelSelection: thread.modelSelection,
-    runtimeMode: thread.runtimeMode,
-    interactionMode: thread.interactionMode,
-    resumableRunId: resumable,
-    canResume: projection !== null && !!resumable && canResumeThread(projection, resumable, false),
-    sourceUserMessage: previous,
-    fallbackText,
-  });
-}
-
-function AttentionRow({
-  thread,
-  locationLabel,
-  providerVisual,
-  showBottomBorder,
-  open,
-  now,
-}: {
-  thread: EnvironmentThreadShell;
-  locationLabel?: string | null;
-  providerVisual: OverviewThreadProviderVisual;
-  showBottomBorder: boolean;
-  open: () => void;
-  now: number;
+function OverviewInlineApprovalCard(props: {
+  readonly item: OverviewMainSessionItem;
+  readonly projectLabel: string;
+  readonly providerVisual: OverviewThreadProviderVisual;
+  readonly productName: string;
+  readonly appearance: MobileThemeAppearance;
+  readonly nowMs: number;
+  readonly zh: boolean;
+  readonly onOpen: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const allowed = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const retry = useAtomCommand(threadEnvironment.startTurn);
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const targetThread = props.item.approvalThread ?? props.item.thread;
+  const ref = { environmentId: targetThread.environmentId, threadId: targetThread.id };
+  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
+  const allowed = useEnvironmentScope(targetThread.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const summary = summarizeAttentionThread(thread, locationLabel);
-  const failed = summary.kind === "error";
-  const showInlineApproval = reviewOpen && summary.canReviewInline && allowed;
+  const [errorText, setErrorText] = useState<string | null>(null);
 
-  const handleRetry = () => {
-    if (!allowed || busy || !failed) return;
+  const approval = requests?.approvals[0] ?? null;
+  const parsedDetail = approval?.detail ? approvalTextParts(approval.detail) : null;
+  const commandText =
+    approval?.detail?.trim() ||
+    approval?.reason?.trim() ||
+    targetThread.runtime?.lastError?.trim() ||
+    null;
+
+  const canInlineApprove =
+    allowed &&
+    approval !== null &&
+    approval.responseCapability === "live" &&
+    !parsedDetail?.hiddenLength &&
+    !approval.fullAccessOverride &&
+    !approval.pushHooks;
+
+  const hasSessionOption =
+    !approval?.options || approval.options.some((option) => option.decision === "acceptForSession");
+
+  const handleDecision = async (decision: ProviderApprovalDecision) => {
+    if (!canInlineApprove || busy || !approval) {
+      props.onOpen();
+      return;
+    }
+    void Haptics.selectionAsync();
     setBusy(true);
-    setFailure(null);
-    const fallbackText = gt("Retry the previous step.");
-    void buildOnDemandFailureRetryInput(thread, fallbackText)
-      .then((input) => retry({ environmentId: thread.environmentId, input }))
-      .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
+    setErrorText(null);
+    await respond({
+      environmentId: targetThread.environmentId,
+      input: { threadId: targetThread.id, requestId: approval.requestId, decision },
+    })
+      .catch((cause: unknown) =>
+        setErrorText(cause instanceof Error ? cause.message : String(cause)),
+      )
       .finally(() => setBusy(false));
   };
 
-  const timestampMs = Date.parse(summary.timestamp);
-  const minutes = Number.isFinite(timestampMs)
-    ? Math.max(0, Math.floor((now - timestampMs) / 60000))
-    : 0;
-  const statusLabel = failed
-    ? gt("Error")
-    : summary.kind === "approval"
-      ? gt("Waiting for approval")
-      : gt("Needs your input");
+  const timestampMs = Date.parse(targetThread.pendingRequestCreatedAt ?? targetThread.updatedAt);
 
   return (
     <View
-      className={`${showBottomBorder ? "border-b border-border " : ""}px-3.5 py-3 ${failed ? "" : "bg-warning"}`}
+      testID={`overview-approval-card-${props.item.key}`}
+      style={{
+        borderRadius: 20,
+        backgroundColor: tokens.sheet,
+        borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+        borderColor: tokens.line,
+        padding: 14,
+        gap: 10,
+        ...tokens.cardShadow,
+      }}
     >
-      <Pressable accessibilityRole="button" onPress={open} className="flex-row items-center gap-3">
+      <Pressable accessibilityRole="button" onPress={props.onOpen} style={{ gap: 6 }}>
         <View
-          className={`size-7 items-center justify-center rounded-full border-2 ${failed ? "border-danger-foreground" : "border-warning-foreground"}`}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
         >
-          <ProviderIcon
-            provider={providerVisual.provider}
-            iconUrl={providerVisual.iconUrl}
-            size={16}
-          />
-        </View>
-        <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="text-base text-foreground">
-            {displayThreadTitle(thread.title, m)}
-          </Text>
-          <Text
-            numberOfLines={1}
-            className={
-              failed ? "text-sm text-danger-foreground" : "text-sm text-warning-foreground"
-            }
-          >
-            {statusLabel}
-            {summary.description ? (
-              <Text className="text-foreground-muted">{` · ${summary.description}`}</Text>
-            ) : null}
-          </Text>
-          {failed && summary.errorDetail ? (
-            <Text numberOfLines={2} className="mt-0.5 text-xs leading-4 text-danger-foreground">
-              {summary.errorDetail}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+            <ProviderIcon
+              provider={props.providerVisual.provider}
+              iconUrl={props.providerVisual.iconUrl}
+              size={14}
+            />
+            <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
+              {`${props.projectLabel} · ${props.productName}`}
             </Text>
-          ) : null}
+          </View>
+          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
+            {formatNaturalRelativeTime(timestampMs, props.nowMs, props.zh)}
+          </Text>
         </View>
-        <Text className="shrink-0 text-xs text-foreground-muted">
-          {minutes ? gt("{minutes} min", { minutes }) : gt("Just now")}
+
+        <Text
+          numberOfLines={2}
+          style={{ fontSize: 15, fontWeight: "600", color: tokens.t1, lineHeight: 20 }}
+        >
+          {displayThreadTitle(props.item.thread.title, m)}
         </Text>
+
+        {commandText ? (
+          <View
+            style={{
+              borderRadius: 13,
+              backgroundColor: tokens.sheet2,
+              paddingHorizontal: 11,
+              paddingVertical: 9,
+            }}
+          >
+            <Text
+              numberOfLines={2}
+              className="font-mono"
+              style={{ fontSize: 13, color: tokens.t1 }}
+            >
+              {commandText}
+            </Text>
+          </View>
+        ) : null}
       </Pressable>
-      {failure ? (
-        <Text accessibilityRole="alert" className="ml-10 text-sm text-danger-foreground">
-          {failure}
-        </Text>
-      ) : null}
-      {showInlineApproval ? (
-        <AttentionInlineApproval
-          thread={thread}
-          allowed={allowed}
-          open={open}
-          onCollapse={() => setReviewOpen(false)}
-          onFailure={setFailure}
-        />
+
+      {errorText ? <Text style={{ fontSize: 12, color: tokens.delText }}>{errorText}</Text> : null}
+
+      {props.item.hasError && !approval ? (
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={props.onOpen}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              borderRadius: 13,
+              backgroundColor: tokens.accent,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.82 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}>
+              {gt("Open session")}
+            </Text>
+          </Pressable>
+        </View>
       ) : (
-        <View className="ml-10 mt-2 flex-row gap-2">
-          <RowAction label={gt("View details")} onPress={open} />
-          {failed ? (
-            <RowAction
-              label={gt("Retry")}
-              primary
-              disabled={busy || !allowed}
-              onPress={handleRetry}
-            />
-          ) : summary.canReviewInline && allowed ? (
-            <RowAction
-              label={gt("Review")}
-              primary
-              onPress={() => {
-                setFailure(null);
-                setReviewOpen(true);
-              }}
-            />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            testID="overview-approve-decline"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleDecision("decline")}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 14,
+              borderRadius: 13,
+              backgroundColor: tokens.sheet2,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: busy ? 0.45 : pressed ? 0.8 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.delText }}>
+              {gt("Decline", { $context: "verb, rejects the approval request" })}
+            </Text>
+          </Pressable>
+
+          {hasSessionOption ? (
+            <Pressable
+              testID="overview-approve-session"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleDecision("acceptForSession")}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 44,
+                paddingHorizontal: 10,
+                borderRadius: 13,
+                backgroundColor: tokens.sheet2,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: busy ? 0.45 : pressed ? 0.8 : 1,
+              })}
+            >
+              <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
+                {gt("Allow for session")}
+              </Text>
+            </Pressable>
           ) : null}
+
+          <Pressable
+            testID="overview-approve-once"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleDecision("accept")}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              paddingHorizontal: 10,
+              borderRadius: 13,
+              backgroundColor: tokens.accent,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: busy ? 0.45 : pressed ? 0.82 : 1,
+            })}
+          >
+            <Text
+              numberOfLines={1}
+              style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}
+            >
+              {canInlineApprove ? gt("Run once") : gt("Review")}
+            </Text>
+          </Pressable>
         </View>
       )}
     </View>
   );
 }
 
-export function OverviewScreen({ onBoard }: { onBoard: () => void }) {
+export function OverviewScreen(props: OverviewScreenProps) {
   const gt = useGT();
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
   const m = useMessages();
   const navigation = useNavigation();
+  const drawer = useWorkspaceDrawer();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
+  const { themeAppearance, statusFoxEnabled } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
   const screenActive = useTabScreenActive();
   const insets = useSafeAreaInsets();
-  const badge = useUnreadFileTransferCount(screenActive);
+  const workspace = useWorkspaceTabs();
   const { environments, isReady } = useEnvironments();
-  const hasMultipleEnvironments = environments.length > 1;
-  const environmentLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const env of environments) {
-      map.set(String(env.environmentId), env.label);
-    }
-    return map;
-  }, [environments]);
   const retryEnvironment = useRetryEnvironment();
   const [retryingConnections, setRetryingConnections] = useState(false);
+
+  const [localViewMode, setLocalViewMode] = useState<OverviewViewMode>(
+    props.initialViewMode ?? drawer?.overviewViewMode ?? "list",
+  );
+  const viewMode: OverviewViewMode =
+    props.initialViewMode !== undefined
+      ? localViewMode
+      : (drawer?.overviewViewMode ?? localViewMode);
+  const handleChangeViewMode = (mode: OverviewViewMode) => {
+    void Haptics.selectionAsync();
+    setLocalViewMode(mode);
+    drawer?.setOverviewViewMode(mode);
+  };
+
+  const [boardFilter, setBoardFilter] = useState<BoardFilterKey>("all");
+
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
-  const workspace = useWorkspaceTabs();
-  const now = useNowMinuteMs(screenActive);
+  const nowMs = useNowMinuteMs(screenActive);
+  const tPool = useCodexQuotaPoolText();
   const shells = useThreadShells();
-  const { waiting, running } = useMemo(() => overviewActivity(shells), [shells]);
   const projects = useProjects();
   const select = useSelectWorkspaceDetail();
-  const open = (t: EnvironmentThreadShell) =>
-    select({ name: "Thread", params: { environmentId: t.environmentId, threadId: t.id } });
-  const key = (t: EnvironmentThreadShell) => JSON.stringify([t.environmentId, t.id]);
-  const empty = (label: string) => (
-    <Text className="px-3.5 py-3 text-sm text-foreground-muted">{label}</Text>
-  );
-  const hasConnectedEnvironment = environments.some((e) => e.connection.phase === "connected");
-  const enabledEnvironments = environments.filter((e) => e.entry.enabled);
-  const isReconnecting = enabledEnvironments.some(
-    (e) => e.connection.phase === "connecting" || e.connection.phase === "reconnecting",
-  );
-  const primaryHostLabel = enabledEnvironments[0]?.label ?? environments[0]?.label ?? "";
-  const offlineTitle =
-    environments.length === 0
-      ? gt("No hosts connected")
-      : enabledEnvironments.length === 0
-        ? gt("Connections paused")
-        : isReconnecting
-          ? gt("Reconnecting…")
-          : gt("All hosts offline");
-  const offlineDescription =
-    environments.length === 0
-      ? gt("Pair a host running Glimmer to start and monitor sessions.")
-      : enabledEnvironments.length === 0
-        ? gt("All configured hosts are paused. Enable a host to reconnect.")
-        : enabledEnvironments.length === 1
-          ? gt("{host} is currently unreachable. Check that the host is awake and online.", {
-              host: primaryHostLabel,
-            })
-          : gt("None of your {count} active hosts are currently reachable.", {
-              count: enabledEnvironments.length,
-            });
+
+  const snapshot = useMemo(() => buildOverviewUnifiedSnapshot(shells), [shells]);
+
+  const projectByKey = useMemo(() => {
+    const map = new Map<string, (typeof projects)[number]>();
+    for (const project of projects) {
+      map.set(`${String(project.environmentId)}:${String(project.id)}`, project);
+    }
+    return map;
+  }, [projects]);
+
+  const connectedEnvironments = environments.filter((env) => env.connection.phase === "connected");
+  const enabledEnvironments = environments.filter((env) => env.entry.enabled);
+  const primaryConnectedEnv = connectedEnvironments[0] ?? environments[0] ?? null;
+  const primaryServerConfig: ServerConfig | null = primaryConnectedEnv
+    ? (presentationsWithProviders.get(primaryConnectedEnv.environmentId)?.serverConfig ?? null)
+    : null;
+
+  const quotaOverview = buildThreadQuotaOverview({
+    providers: primaryServerConfig?.providers ?? [],
+    settings: primaryServerConfig?.settings,
+    usageLimitSources: primaryServerConfig?.usageLimitSources,
+    activeSelection: null,
+    now: nowMs,
+    connected: connectedEnvironments.length > 0,
+    t: tPool,
+  });
+  const quotaSummary = buildQuotaPaceSummary(quotaOverview);
+
+  const openThread = (thread: EnvironmentThreadShell) =>
+    select({
+      name: "Thread",
+      params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+    });
+
+  const providerInfoFor = (thread: EnvironmentThreadShell) => {
+    const providers =
+      presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
+    const visual = resolveOverviewThreadProviderVisual(providers, thread);
+    const productName = resolveAgentProductName({
+      provider: visual.provider,
+      iconUrl: visual.iconUrl,
+      modelSlug: thread.modelSelection?.model,
+    });
+    return { visual, productName };
+  };
+
+  const projectLabelFor = (thread: EnvironmentThreadShell): string => {
+    const project = projectByKey.get(`${String(thread.environmentId)}:${String(thread.projectId)}`);
+    return resolveOverviewProjectLabel(project, m);
+  };
+
+  const heroTitle =
+    snapshot.counts.running > 0 && snapshot.counts.waiting > 0
+      ? gt("{running} running, {waiting} waiting for approval", {
+          running: snapshot.counts.running,
+          waiting: snapshot.counts.waiting,
+        })
+      : snapshot.counts.waiting > 0
+        ? gt("{waiting} waiting for approval", { waiting: snapshot.counts.waiting })
+        : snapshot.counts.running > 0
+          ? gt("{running} in progress", { running: snapshot.counts.running })
+          : gt("All quiet right now");
+
+  const heroFoxPose =
+    snapshot.counts.waiting > 0 ? "approval" : snapshot.counts.running > 0 ? "work" : "idle";
+
+  const visibleBoardItems =
+    boardFilter === "all"
+      ? snapshot.all
+      : boardFilter === "waiting"
+        ? snapshot.waiting
+        : boardFilter === "running"
+          ? snapshot.running
+          : snapshot.completed;
+
   const handleRetryConnections = () => {
     if (retryingConnections || enabledEnvironments.length === 0) return;
     setRetryingConnections(true);
     void Promise.allSettled(
       enabledEnvironments.map((env) => retryEnvironment(env.environmentId)),
-    ).finally(() => {
-      setRetryingConnections(false);
-    });
+    ).finally(() => setRetryingConnections(false));
   };
-  const handleManageConnections = () => {
-    openSettings(navigation, "SettingsEnvironments");
-  };
+
   return (
     <ScreenScrollView
       className="flex-1 bg-screen"
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{
         paddingHorizontal: 16,
-        paddingTop: insets.top + 6,
-        gap: 18,
-        paddingBottom: (workspace?.bottomClearance ?? 20) + 20,
+        paddingTop: Math.max(insets.top, 8) + 6,
+        gap: 16,
+        paddingBottom: Math.max(workspace?.bottomClearance ?? 24, insets.bottom + 24),
       }}
     >
-      <View className="flex-row items-center">
-        <Text
-          accessibilityRole="header"
-          className="flex-1 pl-1 font-t3-bold text-[30px] text-foreground"
+      {/* Top header: [Drawer] [Brand + Connected Computers] [New Thread] */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <DrawerMenuButton />
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => openSettings(navigation, "SettingsEnvironments")}
+            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }}
+          >
+            <GlimmerBrandStar size={20} color={tokens.accent} />
+            <Text
+              style={{ fontSize: 17, fontWeight: "700", color: tokens.t1, letterSpacing: -0.2 }}
+            >
+              {gt("Glimmer", { $context: "app brand name" })}
+            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                marginLeft: 2,
+                flexShrink: 1,
+              }}
+            >
+              <NeutralStatusMark kind="device" appearance={themeAppearance} size={13} />
+              <Text
+                numberOfLines={1}
+                style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}
+              >
+                {connectedEnvironments.length > 0
+                  ? gt("{count} computers", { count: connectedEnvironments.length })
+                  : gt("Offline")}
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+
+        <Pressable
+          testID="overview-new-thread-btn"
+          accessibilityRole="button"
+          accessibilityLabel={gt("New thread")}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            startNewTask();
+          }}
+          style={({ pressed }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 9999,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: tokens.pillBg,
+            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+            borderColor: tokens.line,
+            opacity: pressed ? 0.78 : 1,
+            ...tokens.cardShadow,
+          })}
         >
-          {gt("Overview")}
-        </Text>
-        <PageAction
-          icon="arrow.left.arrow.right"
-          label={gt("File Transfer")}
-          badge={badge}
-          onPress={() => navigation.navigate("FileTransfer")}
-        />
-        <PageAction icon="plus" label={gt("New chat")} onPress={startNewTask} />
+          <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+            <Path
+              d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
+              stroke={tokens.t1}
+              strokeWidth={1.55}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <Path
+              d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
+              stroke={tokens.t1}
+              strokeWidth={1.55}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </Pressable>
       </View>
-      {!isReady ? (
-        empty(gt("Loading…"))
-      ) : !hasConnectedEnvironment ? (
+
+      {/* Hero summary + 2x pixel fox + List / Board view switcher */}
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 }}>
+          <Text
+            testID="overview-hero-title"
+            accessibilityRole="header"
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              {
+                fontSize: 22,
+                fontWeight: "700",
+                color: tokens.t1,
+                letterSpacing: -0.4,
+                flexShrink: 1,
+              },
+            ]}
+          >
+            {heroTitle}
+          </Text>
+          {statusFoxEnabled ? <GlimmerPixelFox pose={heroFoxPose} scale={2} flipX /> : null}
+        </View>
+
         <View
-          accessibilityRole="summary"
-          className="gap-2.5 rounded-2xl border border-border bg-card px-3.5 py-3"
+          testID="overview-view-switcher"
+          style={{
+            flexDirection: "row",
+            backgroundColor: tokens.sheet2,
+            borderRadius: 12,
+            padding: 3,
+            gap: 3,
+          }}
         >
-          <View className="flex-row items-start gap-2.5">
-            <View className="mt-0.5 size-7 items-center justify-center rounded-full bg-subtle">
-              <SymbolView
-                name={isReconnecting ? "arrow.clockwise" : "wifi.slash"}
-                size={14}
-                tintColorClassName="accent-foreground-muted"
-              />
-            </View>
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="font-t3-semibold text-sm text-foreground">{offlineTitle}</Text>
-              <Text className="text-xs leading-4 text-foreground-muted">{offlineDescription}</Text>
-            </View>
+          {(["list", "board"] as const).map((mode) => {
+            const selected = viewMode === mode;
+            return (
+              <Pressable
+                key={mode}
+                testID={`overview-mode-${mode}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => handleChangeViewMode(mode)}
+                style={{
+                  flex: 1,
+                  minHeight: 38,
+                  borderRadius: 9,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: selected ? tokens.sheet : "transparent",
+                }}
+              >
+                <Text
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 13.5,
+                      fontWeight: selected ? "600" : "500",
+                      color: selected ? tokens.t1 : tokens.t2,
+                    },
+                  ]}
+                >
+                  {mode === "list"
+                    ? gt("Overview")
+                    : gt("Board ({count})", { count: snapshot.counts.total })}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Offline / empty connection strip */}
+      {isReady && connectedEnvironments.length === 0 ? (
+        <View
+          style={{
+            borderRadius: 20,
+            backgroundColor: tokens.sheet,
+            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+            borderColor: tokens.line,
+            padding: 14,
+            gap: 10,
+            ...tokens.cardShadow,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <NeutralStatusMark kind="device" appearance={themeAppearance} size={15} />
+            <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}>
+              {environments.length === 0 ? gt("No computers paired") : gt("Computers offline")}
+            </Text>
           </View>
-          <View className="flex-row gap-2">
+          <View style={{ flexDirection: "row", gap: 8 }}>
             {enabledEnvironments.length > 0 ? (
-              <RowAction
-                label={retryingConnections ? gt("Retrying…") : gt("Retry connection")}
-                primary
+              <Pressable
+                accessibilityRole="button"
                 disabled={retryingConnections}
                 onPress={handleRetryConnections}
-              />
+                style={{
+                  flex: 1,
+                  minHeight: 42,
+                  borderRadius: 12,
+                  backgroundColor: tokens.accent,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: retryingConnections ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}>
+                  {retryingConnections ? gt("Reconnecting…") : gt("Reconnect")}
+                </Text>
+              </Pressable>
             ) : null}
-            <RowAction
-              label={gt("Manage connections")}
-              primary={enabledEnvironments.length === 0}
-              onPress={handleManageConnections}
-            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => openSettings(navigation, "SettingsEnvironments")}
+              style={{
+                flex: 1,
+                minHeight: 42,
+                borderRadius: 12,
+                backgroundColor: tokens.sheet2,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
+                {gt("Manage computers")}
+              </Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
-      <Group title={gt("Needs your input")} count={waiting.length}>
-        {waiting.length
-          ? waiting.map((thread, index) => {
-              const project = projects.find(
-                (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
-              );
-              const providers =
-                presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
-              const providerVisual = resolveOverviewThreadProviderVisual(providers, thread);
-              const locationLabel = formatOverviewLocationLabel({
-                project,
-                environmentLabel: environmentLabelById.get(String(thread.environmentId)),
-                hasMultipleEnvironments,
-                resolve: m,
-              });
-              return (
-                <AttentionRow
-                  key={key(thread)}
-                  thread={thread}
-                  locationLabel={locationLabel}
-                  providerVisual={providerVisual}
-                  showBottomBorder={index < waiting.length - 1}
-                  now={now}
-                  open={() => open(thread)}
-                />
-              );
-            })
-          : empty(gt("Nothing needs your attention"))}
-      </Group>
-      <Group
-        title={gt("In progress")}
-        count={running.length}
-        action={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Open task board")}
-            hitSlop={4}
-            onPress={onBoard}
-            className="min-h-10 flex-row items-center gap-1 px-1.5 active:opacity-70"
-          >
-            <Text className="text-sm text-primary-text">
-              {gt("Board", { $context: "navigation tab, panoramic task board" })}
+
+      {viewMode === "list" ? (
+        <>
+          {/* 1. Waiting for approval */}
+          <View style={{ gap: 8 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 2 }}
+            >
+              <NeutralStatusMark kind="approval" appearance={themeAppearance} size={13} />
+              <Text style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2 }}>
+                {gt("Waiting for approval")}
+              </Text>
+              {snapshot.counts.waiting > 0 ? (
+                <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}>
+                  {`· ${snapshot.counts.waiting}`}
+                </Text>
+              ) : null}
+            </View>
+
+            {snapshot.waiting.length > 0 ? (
+              <View style={{ gap: 10 }}>
+                {snapshot.waiting.map((item) => {
+                  const targetThread = item.approvalThread ?? item.thread;
+                  const { visual, productName } = providerInfoFor(targetThread);
+                  return (
+                    <OverviewInlineApprovalCard
+                      key={item.key}
+                      item={item}
+                      projectLabel={projectLabelFor(item.thread)}
+                      providerVisual={visual}
+                      productName={productName}
+                      appearance={themeAppearance}
+                      nowMs={nowMs}
+                      zh={zh}
+                      onOpen={() => openThread(targetThread)}
+                    />
+                  );
+                })}
+              </View>
+            ) : (
+              <View
+                style={{
+                  borderRadius: 16,
+                  backgroundColor: tokens.sheet,
+                  borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                  borderColor: tokens.line,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
+                  {gt("Nothing waiting for approval")}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* 2. Running */}
+          <View style={{ gap: 8 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 2 }}
+            >
+              <NeutralStatusMark kind="running" appearance={themeAppearance} size={13} />
+              <Text
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 13.5, fontWeight: "600", color: tokens.t2 },
+                ]}
+              >
+                {gt("In progress · {count}", { count: snapshot.counts.running })}
+              </Text>
+            </View>
+
+            <View
+              style={{
+                borderRadius: 20,
+                backgroundColor: tokens.sheet,
+                borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                borderColor: tokens.line,
+                paddingHorizontal: 14,
+                ...tokens.cardShadow,
+              }}
+            >
+              {snapshot.running.length > 0 ? (
+                snapshot.running.map((item, index) => {
+                  const { visual, productName } = providerInfoFor(item.thread);
+                  const projectLabel = projectLabelFor(item.thread);
+                  const startedAt = resolveThreadWorkingStartedAt(item.thread);
+                  const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+                  const elapsedLabel = Number.isFinite(startedMs)
+                    ? formatNaturalDuration(Math.max(0, nowMs - startedMs), zh)
+                    : null;
+                  const subAgentsNote =
+                    item.subtasks.length > 0
+                      ? gt("{count} subtasks", { count: item.subtasks.length })
+                      : null;
+
+                  return (
+                    <Pressable
+                      key={item.key}
+                      accessibilityRole="button"
+                      onPress={() => openThread(item.thread)}
+                      style={({ pressed }) => ({
+                        minHeight: 54,
+                        paddingVertical: 10,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        borderTopWidth: index > 0 ? 1 : 0,
+                        borderTopColor: tokens.line,
+                        opacity: pressed ? 0.72 : 1,
+                      })}
+                    >
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <ProviderIcon
+                            provider={visual.provider}
+                            iconUrl={visual.iconUrl}
+                            size={16}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={{ flex: 1, fontSize: 15, fontWeight: "500", color: tokens.t1 }}
+                          >
+                            {displayThreadTitle(item.thread.title, m)}
+                          </Text>
+                        </View>
+                        <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t2 }}>
+                          {[projectLabel, productName, subAgentsNote].filter(Boolean).join(" · ")}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                        {elapsedLabel ? (
+                          <Text
+                            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}
+                          >
+                            {elapsedLabel}
+                          </Text>
+                        ) : null}
+                        <SymbolView
+                          name="chevron.right"
+                          size={12}
+                          tintColor={tokens.t3}
+                          type="monochrome"
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                })
+              ) : (
+                <View style={{ paddingVertical: 13 }}>
+                  <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
+                    {gt("No active sessions")}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+
+          {/* 3. Subscription Quota */}
+          <View style={{ gap: 8 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingHorizontal: 2,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2 }}>
+                {gt("Subscription quota")}
+              </Text>
+              <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
+                {formatQuotaResetPhrase(quotaSummary.soonestResetMs, zh)}
+              </Text>
+            </View>
+
+            <Pressable
+              testID="overview-quota-card"
+              accessibilityRole="button"
+              onPress={() => openSettings(navigation, "SettingsUsage")}
+              style={({ pressed }) => ({
+                borderRadius: 20,
+                backgroundColor: tokens.sheet,
+                borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                borderColor: tokens.line,
+                paddingHorizontal: 15,
+                paddingVertical: 14,
+                opacity: pressed ? 0.85 : 1,
+                ...tokens.cardShadow,
+              })}
+            >
+              <SubscriptionQuotaTrackList
+                summary={quotaSummary}
+                appearance={themeAppearance}
+                variant="inline"
+              />
+            </Pressable>
+          </View>
+
+          {/* 4. Recently Completed */}
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2, paddingHorizontal: 2 }}
+            >
+              {gt("Recently completed")}
             </Text>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
-          </Pressable>
-        }
-      >
-        {running.length
-          ? running.map((thread, index) => {
-              const project = projects.find(
-                (p) => p.id === thread.projectId && p.environmentId === thread.environmentId,
-              );
-              const providers =
-                presentationsWithProviders.get(thread.environmentId)?.serverConfig?.providers ?? [];
-              const providerVisual = resolveOverviewThreadProviderVisual(providers, thread);
-              const matchedProvider = providers.find(
-                (candidate) =>
-                  candidate.instanceId ===
-                  (thread.runtime?.providerInstanceId ??
-                    thread.modelSelection?.instanceId ??
-                    thread.providerInstanceId),
-              );
-              const matchedModel = matchedProvider?.models.find(
-                (candidate) =>
-                  candidate.slug === thread.modelSelection?.model ||
-                  candidate.aliases?.includes(thread.modelSelection?.model ?? ""),
-              );
-              const modelDisplayName = formatMobileModelDisplayName(
-                thread.modelSelection?.model,
-                matchedModel,
-              );
-              const projectLabel = resolveOverviewProjectLabel(project, m);
-              const hostLabel = hasMultipleEnvironments
-                ? (environmentLabelById.get(String(thread.environmentId)) ?? null)
-                : null;
-              const since = resolveThreadWorkingStartedAt(thread);
-              const sinceMs = since ? Date.parse(since) : Number.NaN;
-              const runningMinutes = Number.isFinite(sinceMs)
-                ? Math.max(0, Math.floor((now - sinceMs) / 60000))
-                : null;
+
+            <View
+              style={{
+                borderRadius: 20,
+                backgroundColor: tokens.sheet,
+                borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                borderColor: tokens.line,
+                paddingHorizontal: 14,
+                ...tokens.cardShadow,
+              }}
+            >
+              {snapshot.completed.length > 0 ? (
+                snapshot.completed.slice(0, 5).map((item, index) => {
+                  const { visual } = providerInfoFor(item.thread);
+                  const projectLabel = projectLabelFor(item.thread);
+                  return (
+                    <Pressable
+                      key={item.key}
+                      accessibilityRole="button"
+                      onPress={() => openThread(item.thread)}
+                      style={({ pressed }) => ({
+                        minHeight: 46,
+                        paddingVertical: 8,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        borderTopWidth: index > 0 ? 1 : 0,
+                        borderTopColor: tokens.line,
+                        opacity: pressed ? 0.72 : 1,
+                      })}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 7,
+                        }}
+                      >
+                        <ProviderIcon
+                          provider={visual.provider}
+                          iconUrl={visual.iconUrl}
+                          size={16}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={{ flex: 1, fontSize: 14.5, color: tokens.t1 }}
+                        >
+                          {displayThreadTitle(item.thread.title, m)}
+                        </Text>
+                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}
+                      >
+                        {`${projectLabel} · ${formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh)}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+              ) : (
+                <View style={{ paddingVertical: 13 }}>
+                  <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
+                    {gt("No completed sessions yet")}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </>
+      ) : (
+        /* Merged Panoramic Board view using the exact same OverviewUnifiedSnapshot */
+        <View testID="overview-board-view" style={{ gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {(
+              [
+                { id: "all" as const, label: gt("All"), count: snapshot.counts.total },
+                {
+                  id: "waiting" as const,
+                  label: gt("Waiting for approval"),
+                  count: snapshot.counts.waiting,
+                },
+                {
+                  id: "running" as const,
+                  label: gt("In progress"),
+                  count: snapshot.counts.running,
+                },
+                {
+                  id: "completed" as const,
+                  label: gt("Completed"),
+                  count: snapshot.counts.completed,
+                },
+              ] as const
+            ).map((chip) => {
+              const active = boardFilter === chip.id;
               return (
                 <Pressable
-                  key={key(thread)}
+                  key={chip.id}
+                  testID={`board-filter-${chip.id}`}
                   accessibilityRole="button"
-                  onPress={() => open(thread)}
-                  className={`flex-row items-center gap-3 px-3.5 py-3 ${index < running.length - 1 ? "border-b border-border" : ""}`}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setBoardFilter(chip.id);
+                  }}
+                  style={{
+                    height: 34,
+                    paddingHorizontal: 12,
+                    borderRadius: 9999,
+                    backgroundColor: active ? tokens.chipActiveBg : tokens.sheet2,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
                 >
-                  <View className="size-7 items-center justify-center">
-                    <ProviderIcon
-                      provider={providerVisual.provider}
-                      iconUrl={providerVisual.iconUrl}
-                      size={18}
-                    />
-                  </View>
-                  <RunningStatusRing appearance={themeAppearance} size={13} strokeWidth={1.8} />
-                  <View className="min-w-0 flex-1">
-                    <Text numberOfLines={1} className="text-base text-foreground">
-                      {displayThreadTitle(thread.title, m)}
-                    </Text>
-                    <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                      {[projectLabel, modelDisplayName, hostLabel].filter(Boolean).join(" · ")}
-                    </Text>
-                  </View>
-                  {runningMinutes !== null ? (
-                    <Text className="shrink-0 text-xs text-foreground-muted">
-                      {runningMinutes > 0
-                        ? gt("{minutes} min", { minutes: runningMinutes })
-                        : gt("Just now")}
-                    </Text>
-                  ) : null}
-                  <SymbolView
-                    name="chevron.right"
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                  />
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: "500",
+                      color: active ? tokens.chipActiveFg : tokens.t2,
+                    }}
+                  >
+                    {chip.label}
+                  </Text>
+                  <Text
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      {
+                        fontSize: 12,
+                        fontWeight: "600",
+                        color: active ? tokens.chipActiveFg : tokens.t1,
+                      },
+                    ]}
+                  >
+                    {chip.count}
+                  </Text>
                 </Pressable>
               );
-            })
-          : empty(gt("No running tasks"))}
-      </Group>
-      <Group
-        title={gt("Remaining quota")}
-        action={
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={4}
-            onPress={() => openSettings(navigation, "SettingsProviderAccounts")}
-            className="min-h-10 justify-center px-1 active:opacity-70"
-          >
-            <Text className="text-sm text-primary-text">{gt("Switch account")}</Text>
-          </Pressable>
-        }
-      >
-        <HomeGlimmerQuotaSummary
-          expanded
-          visible={screenActive}
-          appearance={themeAppearance}
-          isRainyWindow={isRainyWindow}
-          selectedEnvironmentId={null}
-          onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
-        />
-      </Group>
+            })}
+          </View>
+
+          {visibleBoardItems.length === 0 ? (
+            <View
+              style={{
+                borderRadius: 20,
+                backgroundColor: tokens.sheet,
+                borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                borderColor: tokens.line,
+                padding: 18,
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ fontSize: 14, color: tokens.t3 }}>
+                {gt("No sessions in this view")}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {visibleBoardItems.map((item) => {
+                const { visual, productName } = providerInfoFor(item.thread);
+                const projectLabel = projectLabelFor(item.thread);
+                const statusKind =
+                  item.bucket === "waiting"
+                    ? "approval"
+                    : item.bucket === "running"
+                      ? "running"
+                      : "done";
+                const statusText =
+                  item.bucket === "waiting"
+                    ? gt("Waiting for approval")
+                    : item.bucket === "running"
+                      ? gt("In progress")
+                      : gt("Completed");
+
+                return (
+                  <View
+                    key={item.key}
+                    testID={`board-card-${item.key}`}
+                    style={{
+                      borderRadius: 20,
+                      backgroundColor: tokens.sheet,
+                      borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                      borderColor: tokens.line,
+                      overflow: "hidden",
+                      ...tokens.cardShadow,
+                    }}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => openThread(item.thread)}
+                      style={({ pressed }) => ({
+                        padding: 14,
+                        gap: 6,
+                        opacity: pressed ? 0.78 : 1,
+                      })}
+                    >
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <View
+                          style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}
+                        >
+                          <NeutralStatusMark kind={statusKind} appearance={themeAppearance} />
+                          <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
+                            {`${projectLabel} · ${productName}`}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <Text
+                            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}
+                          >
+                            {statusText}
+                          </Text>
+                          <ProviderIcon
+                            provider={visual.provider}
+                            iconUrl={visual.iconUrl}
+                            size={15}
+                          />
+                        </View>
+                      </View>
+
+                      <Text
+                        numberOfLines={2}
+                        style={{
+                          fontSize: 15,
+                          fontWeight: "600",
+                          color: tokens.t1,
+                          lineHeight: 20,
+                        }}
+                      >
+                        {displayThreadTitle(item.thread.title, m)}
+                      </Text>
+
+                      <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
+                        {formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh)}
+                      </Text>
+                    </Pressable>
+
+                    {/* Attached subtasks nested directly beneath parent main session */}
+                    {item.subtasks.length > 0 ? (
+                      <View
+                        style={{
+                          borderTopWidth: 1,
+                          borderTopColor: tokens.line,
+                          paddingHorizontal: 14,
+                          paddingVertical: 8,
+                          gap: 6,
+                        }}
+                      >
+                        {item.subtasks.map((subtask) => {
+                          const subProvider = providerInfoFor(subtask);
+                          return (
+                            <Pressable
+                              key={String(subtask.id)}
+                              accessibilityRole="button"
+                              onPress={() => openThread(subtask)}
+                              style={({ pressed }) => ({
+                                minHeight: 36,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                opacity: pressed ? 0.72 : 1,
+                              })}
+                            >
+                              <View
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 7,
+                                  paddingLeft: 8,
+                                }}
+                              >
+                                <ProviderIcon
+                                  provider={subProvider.visual.provider}
+                                  iconUrl={subProvider.visual.iconUrl}
+                                  size={14}
+                                />
+                                <Text
+                                  numberOfLines={1}
+                                  style={{ flex: 1, fontSize: 13.5, color: tokens.t2 }}
+                                >
+                                  {displayThreadTitle(subtask.title, m)}
+                                </Text>
+                              </View>
+                              <SymbolView
+                                name="chevron.right"
+                                size={11}
+                                tintColor={tokens.t3}
+                                type="monochrome"
+                              />
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      )}
     </ScreenScrollView>
   );
 }

@@ -201,6 +201,7 @@ export function WorkspaceNativeTabs(props: {
     const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
     return () => cancelIdleCallback(handle);
   }, [prewarmReady, prewarm]);
+  const hidePhoneTabBar = !layout.usesSplitView;
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (
     <View style={{ flex: 1 }}>
@@ -208,7 +209,7 @@ export function WorkspaceNativeTabs(props: {
         <Tabs.Host
           navStateRequest={request}
           colorScheme={colorScheme}
-          tabBarHidden={props.hidden || !systemTabBar}
+          tabBarHidden={props.hidden || hidePhoneTabBar || !systemTabBar}
           ios={{
             tabBarControllerMode: "tabBar",
             tabBarMinimizeBehavior: "never",
@@ -303,6 +304,7 @@ export function WorkspaceNativeTabs(props: {
         </Tabs.Host>
       </WorkspaceColumnMetricsContext>
       {!systemTabBar &&
+      !hidePhoneTabBar &&
       (deviceType === "pad" ||
         compactTabs ||
         (layout.variant === "medium" &&

@@ -529,9 +529,10 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const tabs = overflowNavigationTabs(order, hidden).filter(
+  const baseTabs = overflowNavigationTabs(order, hidden).filter(
     (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
   );
+  const tabs = Array.from(new Set([...baseTabs, "pullRequests" as const, "issues" as const]));
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

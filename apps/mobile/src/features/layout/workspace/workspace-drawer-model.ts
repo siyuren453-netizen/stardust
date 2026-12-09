@@ -1,0 +1,298 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
+
+import { classifyBoardStatus } from "../../../custom/panoramicBoardLabels";
+import type { OverviewProjectLike } from "../../home/overviewActivity";
+
+function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
+  return thread.assistantProfile != null || thread.assistantConversationOf != null;
+}
+
+export type DrawerFilterId = "approval" | "all" | "running" | "subtasks";
+export type DrawerGroupMode = "project" | "time";
+export type OverviewViewMode = "list" | "board";
+
+export type DrawerMoreEntryId =
+  | "discussionRoom"
+  | "usage"
+  | "fileTransfer"
+  | "scheduledTasks"
+  | "workflows"
+  | "systemMetrics";
+
+export interface DrawerMoreEntry {
+  readonly id: DrawerMoreEntryId;
+  readonly icon:
+    | "bubble.left.and.bubble.right"
+    | "chart.bar.xaxis"
+    | "arrow.left.arrow.right"
+    | "clock"
+    | "point.3.connected.trianglepath.dotted"
+    | "bolt.circle";
+  readonly primaryInMore: boolean;
+}
+
+/**
+ * Exact 2×3 "More" destinations from 手机-05-侧栏抽屉.html (群聊、用量、互传、定时、工作流、性能).
+ */
+export const DRAWER_MORE_ENTRIES: readonly DrawerMoreEntry[] = [
+  { id: "discussionRoom", icon: "bubble.left.and.bubble.right", primaryInMore: true },
+  { id: "usage", icon: "chart.bar.xaxis", primaryInMore: true },
+  { id: "fileTransfer", icon: "arrow.left.arrow.right", primaryInMore: true },
+  { id: "scheduledTasks", icon: "clock", primaryInMore: true },
+  { id: "workflows", icon: "point.3.connected.trianglepath.dotted", primaryInMore: true },
+  { id: "systemMetrics", icon: "bolt.circle", primaryInMore: true },
+] as const;
+
+export const DRAWER_FILTER_ORDER: readonly DrawerFilterId[] = [
+  "approval",
+  "all",
+  "running",
+  "subtasks",
+] as const;
+
+export type DrawerThreadStatusKind = "approval" | "running" | "done" | "idle";
+
+export interface DrawerThreadItem {
+  readonly thread: EnvironmentThreadShell;
+  readonly key: string;
+  readonly statusKind: DrawerThreadStatusKind;
+  readonly isSubtask: boolean;
+  readonly subtaskCount: number;
+  readonly updatedAtMs: number;
+  readonly projectGroupTitle: string;
+}
+
+export interface DrawerThreadGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly items: readonly DrawerThreadItem[];
+}
+
+export interface DrawerThreadSummary {
+  readonly mainThreads: readonly DrawerThreadItem[];
+  readonly subtaskThreads: readonly DrawerThreadItem[];
+  readonly approvalCount: number;
+  readonly runningCount: number;
+  readonly groups: readonly DrawerThreadGroup[];
+}
+
+export function isDrawerSubtaskThread(thread: EnvironmentThreadShell): boolean {
+  if (thread.delegatedFrom != null) return true;
+  const source = thread.source as
+    | (EnvironmentThreadShell["source"] & {
+        readonly lineage?: {
+          readonly relationshipToParent?: string | null;
+          readonly parentThreadId?: string | null;
+        };
+      })
+    | undefined;
+  if (!source?.lineage) return false;
+  return (
+    isProviderNativeSubagentThread(source) || source.lineage.relationshipToParent === "subagent"
+  );
+}
+
+function threadKeyOf(thread: Pick<EnvironmentThreadShell, "environmentId" | "id">): string {
+  return `${String(thread.environmentId)}:${String(thread.id)}`;
+}
+
+function parentKeyOf(thread: EnvironmentThreadShell): string | null {
+  if (thread.delegatedFrom) {
+    return `${String(thread.delegatedFrom.environmentId)}:${String(thread.delegatedFrom.threadId)}`;
+  }
+  const source = thread.source as
+    | { readonly lineage?: { readonly parentThreadId?: string | null } }
+    | undefined;
+  const parentId = source?.lineage?.parentThreadId ?? null;
+  if (parentId) {
+    return `${String(thread.environmentId)}:${parentId}`;
+  }
+  return null;
+}
+
+export function classifyDrawerThreadStatus(thread: EnvironmentThreadShell): DrawerThreadStatusKind {
+  const boardStatus = classifyBoardStatus(thread).status;
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput || boardStatus === "needs_you") {
+    return "approval";
+  }
+  if (boardStatus === "running") {
+    return "running";
+  }
+  if (
+    boardStatus === "done" ||
+    thread.runtime?.status === "completed" ||
+    thread.source?.latestVisibleMessage != null
+  ) {
+    return "done";
+  }
+  return "idle";
+}
+
+function mergeParentAndChildStatus(
+  parent: DrawerThreadStatusKind,
+  child: DrawerThreadStatusKind,
+): DrawerThreadStatusKind {
+  const rank: Readonly<Record<DrawerThreadStatusKind, number>> = {
+    approval: 4,
+    running: 3,
+    done: 2,
+    idle: 1,
+  };
+  return rank[child] > rank[parent] ? child : parent;
+}
+
+export type DrawerTimeBucketKey = "today" | "yesterday" | "last7Days" | "earlier";
+
+export function resolveDrawerTimeBucket(timestampMs: number, nowMs: number): DrawerTimeBucketKey {
+  const nowDate = new Date(nowMs);
+  const startOfToday = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  if (timestampMs >= startOfToday) return "today";
+  const startOfYesterday = startOfToday - 86_400_000;
+  if (timestampMs >= startOfYesterday) return "yesterday";
+  const startOf7Days = startOfToday - 6 * 86_400_000;
+  if (timestampMs >= startOf7Days) return "last7Days";
+  return "earlier";
+}
+
+/**
+ * Unified counting and grouping model shared by the Sidebar Drawer, Overview list, and Board view:
+ * every main session counts as 1 item with subtasks attached underneath it.
+ */
+export function buildDrawerThreadSummary(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly projectByKey: ReadonlyMap<string, OverviewProjectLike>;
+  readonly noProjectLabel: string;
+  readonly timeBucketLabels: Readonly<Record<DrawerTimeBucketKey, string>>;
+  readonly filter: DrawerFilterId;
+  readonly groupMode: DrawerGroupMode;
+  readonly query: string;
+  readonly nowMs: number;
+}): DrawerThreadSummary {
+  const visible = input.threads.filter(
+    (thread) =>
+      thread.archivedAt == null && thread.deletedAt == null && !isAssistantOwnedThreadShell(thread),
+  );
+
+  const subtasksByParent = new Map<string, EnvironmentThreadShell[]>();
+  const mainRaw: EnvironmentThreadShell[] = [];
+  const subtaskRaw: EnvironmentThreadShell[] = [];
+
+  for (const thread of visible) {
+    if (isDrawerSubtaskThread(thread)) {
+      subtaskRaw.push(thread);
+      const pKey = parentKeyOf(thread);
+      if (pKey) {
+        const list = subtasksByParent.get(pKey);
+        if (list) list.push(thread);
+        else subtasksByParent.set(pKey, [thread]);
+      }
+    } else {
+      mainRaw.push(thread);
+    }
+  }
+
+  const projectTitleOf = (thread: EnvironmentThreadShell): string => {
+    const project = input.projectByKey.get(
+      `${String(thread.environmentId)}:${String(thread.projectId)}`,
+    );
+    if (!project || project.isScratch === true) return input.noProjectLabel;
+    const trimmed = project.title.trim();
+    if (trimmed.length === 0 || trimmed.toLowerCase() === "no project") return input.noProjectLabel;
+    return trimmed;
+  };
+
+  const toItem = (thread: EnvironmentThreadShell, isSubtask: boolean): DrawerThreadItem => {
+    const key = threadKeyOf(thread);
+    let statusKind = classifyDrawerThreadStatus(thread);
+    const attachedSubtasks = isSubtask ? [] : (subtasksByParent.get(key) ?? []);
+    let latestMs = Date.parse(thread.updatedAt) || 0;
+    for (const child of attachedSubtasks) {
+      statusKind = mergeParentAndChildStatus(statusKind, classifyDrawerThreadStatus(child));
+      const childMs = Date.parse(child.updatedAt) || 0;
+      if (childMs > latestMs) latestMs = childMs;
+    }
+    return {
+      thread,
+      key,
+      statusKind,
+      isSubtask,
+      subtaskCount: attachedSubtasks.length,
+      updatedAtMs: latestMs,
+      projectGroupTitle: projectTitleOf(thread),
+    };
+  };
+
+  const mainThreads = mainRaw
+    .map((thread) => toItem(thread, false))
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  const subtaskThreads = subtaskRaw
+    .map((thread) => toItem(thread, true))
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+  const approvalCount = mainThreads.filter((item) => item.statusKind === "approval").length;
+  const runningCount = mainThreads.filter((item) => item.statusKind === "running").length;
+
+  const baseList =
+    input.filter === "subtasks"
+      ? subtaskThreads
+      : input.filter === "approval"
+        ? mainThreads.filter((item) => item.statusKind === "approval")
+        : input.filter === "running"
+          ? mainThreads.filter((item) => item.statusKind === "running")
+          : mainThreads;
+
+  const normalizedQuery = input.query.trim().toLowerCase();
+  const filteredList =
+    normalizedQuery.length === 0
+      ? baseList
+      : baseList.filter(
+          (item) =>
+            item.thread.title.toLowerCase().includes(normalizedQuery) ||
+            item.projectGroupTitle.toLowerCase().includes(normalizedQuery),
+        );
+
+  const groups: DrawerThreadGroup[] = [];
+  if (input.groupMode === "project") {
+    const map = new Map<string, DrawerThreadItem[]>();
+    for (const item of filteredList) {
+      const existing = map.get(item.projectGroupTitle);
+      if (existing) existing.push(item);
+      else map.set(item.projectGroupTitle, [item]);
+    }
+    for (const [title, items] of map.entries()) {
+      groups.push({ id: `project:${title}`, title, items });
+    }
+  } else {
+    const order: readonly DrawerTimeBucketKey[] = ["today", "yesterday", "last7Days", "earlier"];
+    const buckets = new Map<DrawerTimeBucketKey, DrawerThreadItem[]>();
+    for (const item of filteredList) {
+      const bucket = resolveDrawerTimeBucket(item.updatedAtMs, input.nowMs);
+      const existing = buckets.get(bucket);
+      if (existing) existing.push(item);
+      else buckets.set(bucket, [item]);
+    }
+    for (const bucketKey of order) {
+      const items = buckets.get(bucketKey);
+      if (items && items.length > 0) {
+        groups.push({
+          id: `time:${bucketKey}`,
+          title: input.timeBucketLabels[bucketKey],
+          items,
+        });
+      }
+    }
+  }
+
+  return {
+    mainThreads,
+    subtaskThreads,
+    approvalCount,
+    runningCount,
+    groups,
+  };
+}

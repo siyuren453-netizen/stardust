@@ -41,6 +41,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { AndroidHomeFabLayout } from "./AndroidHomeFab";
 import { HomeScreen } from "./HomeScreen";
+import { OverviewScreen } from "./OverviewScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -311,6 +312,11 @@ export function HomeRouteScreen() {
         onStartNewTask={startNewTask}
       />
     );
+  }
+
+  // On phone, the root workspace screen is the v3 Overview (with Sidebar Drawer navigation).
+  if (!layout.usesSplitView && !nativePrimaryColumn) {
+    return <OverviewScreen />;
   }
 
   const filterItems = buildHomeListFilterMenuItems(
