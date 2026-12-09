@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
+  omittedItemRanges,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -98,6 +99,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       coverage: fullCoverage,
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+      omittedItemRanges: pending.flatMap((handoff) => handoff.history?.omittedItemRanges ?? []),
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
@@ -105,12 +107,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
       return yield* new ContextHandoffBudgetError();
     }
-    const omittedItemIds = new Set(selected.omittedItemIds);
+    const selectedOmittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
         pending,
-        (handoff) =>
-          input.persist({
+        (handoff) => {
+          const handoffOmittedRanges = omittedItemRanges(
+            (handoff.history?.messages ?? []).filter((message) =>
+              selectedOmittedItemIds.has(message.itemId),
+            ),
+          );
+          return input.persist({
             ...handoff,
             ...(nativeThreadId === undefined
               ? {}
@@ -118,12 +125,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                   delivery: {
                     nativeThreadId,
                     status,
-                    omittedItemIds: [
-                      ...(handoff.history?.omittedItemIds ?? []),
-                      ...(handoff.history?.messages ?? [])
-                        .filter((message) => omittedItemIds.has(message.itemId))
-                        .map((message) => message.itemId),
-                    ],
+                    ...(handoff.history?.omittedItemRanges !== undefined ||
+                    handoffOmittedRanges.length > 0
+                      ? {
+                          omittedItemRanges: [
+                            ...(handoff.history?.omittedItemRanges ?? []),
+                            ...handoffOmittedRanges,
+                          ],
+                        }
+                      : {}),
+                    ...(handoff.history?.omittedItemIds === undefined
+                      ? {}
+                      : { omittedItemIds: handoff.history.omittedItemIds }),
                     itemIds: selected.messages
                       .filter((message) =>
                         handoff.history?.messages.some(
@@ -133,7 +146,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                       .map((message) => message.itemId),
                   },
                 }),
-          }),
+          });
+        },
         { discard: true },
       );
     if (input.inject !== undefined && nativeThreadId !== undefined) {

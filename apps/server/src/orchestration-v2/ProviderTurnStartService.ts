@@ -1390,6 +1390,21 @@ export const layer: Layer.Layer<
           ...deliveredItemIds,
           ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
         ]);
+        for (const handoff of settledHandoffs) {
+          const ranges = handoff.delivery?.omittedItemRanges ?? [];
+          if (ranges.length === 0) continue;
+          for (const item of projection.turnItems) {
+            if (
+              item.threadId === handoff.threadId &&
+              item.ordinal !== undefined &&
+              ranges.some(
+                (range) => item.ordinal! >= range.fromPosition && item.ordinal! <= range.toPosition,
+              )
+            ) {
+              coveredItemIds.add(item.id);
+            }
+          }
+        }
         const deliveredAttemptIds = new Set(
           projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
         );
