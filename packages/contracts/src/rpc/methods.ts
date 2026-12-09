@@ -156,6 +156,7 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverRefreshUsageLimits: "server.refreshUsageLimits",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",

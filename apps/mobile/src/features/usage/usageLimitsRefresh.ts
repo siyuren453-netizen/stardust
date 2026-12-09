@@ -3,7 +3,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
-import { serverEnvironment } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 
 /**
  * Whether the last finished limits refresh for an environment failed. Not kept
@@ -32,13 +32,16 @@ export async function refreshEnvironmentLimits(
   // One refresh runs per environment at a time, so results land in the order
   // they were started and the newest outcome always wins.
   registry.set(limitsRefreshingAtom(environmentId), true);
+  const quotaOnly =
+    registry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .usageLimitsRefresh === true;
   try {
     const result = await refreshUsageLimits(
       environmentId,
       () =>
         runAtomCommand(
           registry,
-          serverEnvironment.refreshProviders,
+          quotaOnly ? serverEnvironment.refreshUsageLimits : serverEnvironment.refreshProviders,
           { environmentId, input: {} },
           { reportFailure: false },
         ),

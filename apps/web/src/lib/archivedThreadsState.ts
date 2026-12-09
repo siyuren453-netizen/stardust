@@ -10,6 +10,13 @@ import { orchestrationEnvironment } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
 import { environmentThreadShells } from "../state/threads";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { Atom } from "effect/reactivity";
+
+const EMPTY_ARCHIVED_SNAPSHOTS = Atom.make({
+  snapshots: [],
+  error: null,
+  isLoading: false,
+} as const);
 
 function archivedSnapshotAtom(environmentId: EnvironmentId) {
   return orchestrationEnvironment.archivedShellSnapshot({
@@ -31,14 +38,19 @@ export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentI
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
 }
 
-export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
+export function useArchivedThreadSnapshots(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  enabled: boolean,
+): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;
   readonly refresh: () => void;
 } {
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
-  const result = useAtomValue(archivedSnapshotsAtom(environmentKey));
+  const result = useAtomValue(
+    enabled ? archivedSnapshotsAtom(environmentKey) : EMPTY_ARCHIVED_SNAPSHOTS,
+  );
   const refresh = () => {
     for (const environmentId of environmentIds) {
       appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));

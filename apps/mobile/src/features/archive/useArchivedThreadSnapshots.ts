@@ -6,6 +6,13 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useMemo } from "react";
+import { Atom } from "effect/reactivity";
+
+const EMPTY_ARCHIVED_SNAPSHOTS = Atom.make({
+  snapshots: [],
+  error: null,
+  isLoading: false,
+} as const);
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -32,7 +39,10 @@ export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentI
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
 }
 
-export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
+export function useArchivedThreadSnapshots(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  enabled: boolean,
+): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;
@@ -42,7 +52,9 @@ export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<Environ
     () => makeArchivedThreadsEnvironmentKey(environmentIds),
     [environmentIds],
   );
-  const result = useAtomValue(archivedSnapshotsAtom(environmentKey));
+  const result = useAtomValue(
+    enabled ? archivedSnapshotsAtom(environmentKey) : EMPTY_ARCHIVED_SNAPSHOTS,
+  );
   const refresh = () => {
     for (const environmentId of environmentIds) {
       appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));

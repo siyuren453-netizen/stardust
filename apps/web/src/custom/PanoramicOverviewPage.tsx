@@ -81,7 +81,6 @@ import {
 const ALL_AGENTS_VALUE = "__all__";
 const ALL_HOSTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
-const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = Object.freeze([]);
 
 function isDocumentVisible(): boolean {
   return (
@@ -337,7 +336,8 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
     ((activeTab === "sessions" && sessionIncludeArchived) ||
       (activeTab === "assistants" && assistantIncludeArchived));
   const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots(
-    shouldLoadArchived ? connectedEnvironmentIds : EMPTY_ENVIRONMENT_IDS,
+    connectedEnvironmentIds,
+    shouldLoadArchived,
   );
 
   const handleManualRefresh = async () => {
