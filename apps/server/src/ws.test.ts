@@ -1693,7 +1693,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         providerCatalogsOnDemand: true,
         providerCatalogDigests: true,
         providerStatusDeltas: true,
-        providerModelsOnDemand: true,
       },
       headers: Headers.empty,
     });
@@ -1701,7 +1700,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     if (light.type !== "snapshot") return yield* Effect.die("Missing light snapshot");
     const digest = light.config.providers[0]?.catalogDigest;
     assert.isString(digest);
-    assert.deepEqual(light.config.providers[0]?.models, []);
     assert.deepEqual(
       [light.config.providers[0]?.slashCommands, light.config.providers[0]?.skills],
       [[], []],

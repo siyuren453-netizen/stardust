@@ -515,15 +515,6 @@ function withoutWorkspaceSnapshots(
   });
 }
 
-function withoutProviderModels(
-  providers: ReadonlyArray<ServerProvider>,
-  modelsOnDemand: boolean,
-): ServerProvider[] {
-  return modelsOnDemand
-    ? providers.map((provider) => ({ ...provider, models: [] }))
-    : [...providers];
-}
-
 // Deltas are taken from the list this client last received, which a late snapshot replaces.
 const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
   Stream.mapAccum(
@@ -1809,7 +1800,6 @@ export const layerWsRpc = (
         readonly deferNetworkDiscovery: boolean;
         readonly catalogsPerCwd?: ReadonlySet<string>;
         readonly catalogDigests?: boolean;
-        readonly modelsOnDemand?: boolean;
       }) {
         const keybindingsConfig = yield* keybindings.loadConfigState;
         const currentProviders = yield* providerRegistry.getProviders;
@@ -1828,7 +1818,6 @@ export const layerWsRpc = (
               options.catalogDigests,
             )
           : commandProviders;
-        const shapedProviders = withoutProviderModels(providers, options.modelsOnDemand === true);
         const settings = ServerSettings.redactServerSettingsForClient(
           yield* serverSettings.getSettings,
           settingsClient,
@@ -1856,7 +1845,7 @@ export const layerWsRpc = (
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
-          providers: shapedProviders,
+          providers,
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,
@@ -2520,9 +2509,6 @@ export const layerWsRpc = (
           Effect.fnUntraced(function* (input) {
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;
-              if (input.providerModelsOnDemand === true) {
-                return { providers: yield* providerRegistry.getProviders };
-              }
               return { providers: [] };
             }
             if (input.refreshModels) {
@@ -3514,7 +3500,6 @@ export const layerWsRpc = (
             Effect.gen(function* () {
               const usageLimitsCommand = input.usageLimitsCommand === true;
               const workspaceSnapshotsOnDemand = input.workspaceSnapshotsOnDemand === true;
-              const modelsOnDemand = input.providerModelsOnDemand === true;
               // Only providers that can scan a cwd answer the client's on-demand catalog fetch.
               // Read per update, since a replaced instance can change that.
               const currentCatalogsPerCwd =
@@ -3549,7 +3534,6 @@ export const layerWsRpc = (
                 deferNetworkDiscovery: true,
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
                 catalogDigests,
-                modelsOnDemand,
               });
               const keybindingsUpdates = keybindingsChanges.pipe(
                 Stream.map((event) => ({
@@ -3578,10 +3562,7 @@ export const layerWsRpc = (
                 ),
                 (providers, sources) => {
                   const shaped = suppressHttpQuotaCoveredProviders(providers, sources);
-                  const withCommands = usageLimitsCommand
-                    ? withUsageLimitsCommands(shaped, sources)
-                    : shaped;
-                  return withoutProviderModels(withCommands, modelsOnDemand);
+                  return usageLimitsCommand ? withUsageLimitsCommands(shaped, sources) : shaped;
                 },
               ).pipe(
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
@@ -3589,13 +3570,10 @@ export const layerWsRpc = (
                   workspaceSnapshotsOnDemand
                     ? currentCatalogsPerCwd.pipe(
                         Effect.map((catalogsPerCwd) =>
-                          withoutProviderModels(
-                            withoutWorkspaceSnapshots(
-                              commandProviders,
-                              catalogsPerCwd,
-                              catalogDigests,
-                            ),
-                            modelsOnDemand,
+                          withoutWorkspaceSnapshots(
+                            commandProviders,
+                            catalogsPerCwd,
+                            catalogDigests,
                           ),
                         ),
                       )

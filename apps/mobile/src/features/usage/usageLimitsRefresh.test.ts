@@ -10,20 +10,36 @@ const state = vi.hoisted(() => ({
   refresh: (_environmentId: string): Promise<RefreshResult> => {
     throw new Error("refresh not set up");
   },
+  quotaOnlyEnvironments: new Set<string>(),
+  commands: [] as string[],
 }));
 vi.mock("../../state/server", async () => {
   const Effect = await import("effect/Effect");
+  const { Atom } = await import("effect/reactivity");
+  const command = (label: string) => ({
+    label,
+    run: (_registry: unknown, input: { readonly environmentId: string }) => {
+      state.commands.push(label);
+      return Effect.promise(() => state.refresh(input.environmentId)).pipe(
+        Effect.flatMap((result) =>
+          result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
+        ),
+      );
+    },
+  });
   return {
+    environmentServerConfigsAtom: Atom.make(
+      () =>
+        new Map(
+          [...state.quotaOnlyEnvironments].map((environmentId) => [
+            environmentId,
+            { environment: { capabilities: { usageLimitsRefresh: true } } },
+          ]),
+        ),
+    ),
     serverEnvironment: {
-      refreshProviders: {
-        label: "refresh providers",
-        run: (_registry: unknown, input: { readonly environmentId: string }) =>
-          Effect.promise(() => state.refresh(input.environmentId)).pipe(
-            Effect.flatMap((result) =>
-              result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
-            ),
-          ),
-      },
+      refreshProviders: command("refresh providers"),
+      refreshUsageLimits: command("refresh usage limits"),
     },
   };
 });
@@ -128,4 +144,15 @@ it("tracks live refreshing state and records lastRefreshedAt on success", async 
   expect(ok).toBe(true);
   expect(registry.get(refreshingAtom)).toBe(false);
   expect(typeof registry.get(updatedAtAtom)).toBe("number");
+});
+
+it("refreshes only quotas on servers that support it and falls back to a provider refresh", async () => {
+  const current = EnvironmentId.make("mobile-limits-quota-only");
+  const older = EnvironmentId.make("mobile-limits-older-server");
+  state.quotaOnlyEnvironments = new Set([current]);
+  state.commands = [];
+  const { registry } = setup(() => Promise.resolve(success));
+  await refreshEnvironmentLimits(registry, current);
+  await refreshEnvironmentLimits(registry, older);
+  expect(state.commands).toEqual(["refresh usage limits", "refresh providers"]);
 });

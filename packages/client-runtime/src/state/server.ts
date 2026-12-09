@@ -490,7 +490,6 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
-  readonly providerModelsOnDemand?: boolean;
 }
 
 type ServerProviderEntry = ServerConfig["providers"][number];
@@ -501,32 +500,6 @@ export interface FetchedMachineCatalog {
   readonly digest: string;
   readonly slashCommands: ServerProviderEntry["slashCommands"];
   readonly skills: ServerProviderEntry["skills"];
-}
-
-export interface FetchedProviderModels {
-  readonly instanceId: ProviderInstanceId;
-  readonly models: ServerProviderEntry["models"];
-}
-
-function withFetchedProviderModels(
-  projection: ServerConfigProjection,
-  models: ReadonlyArray<FetchedProviderModels>,
-): ServerConfigProjection {
-  let changed = false;
-  const providers = projection.config.providers.map((provider) => {
-    const fetched = models.find((entry) => entry.instanceId === provider.instanceId);
-    if (fetched === undefined || provider.models === fetched.models) return provider;
-    changed = true;
-    return { ...provider, models: fetched.models };
-  });
-  return changed ? { ...projection, config: { ...projection.config, providers } } : projection;
-}
-
-function withoutProviderModels(config: ServerConfig): ServerConfig {
-  return {
-    ...config,
-    providers: config.providers.map((provider) => ({ ...provider, models: [] })),
-  };
 }
 
 function withFetchedMachineCatalogs(
@@ -596,7 +569,6 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     subscription: ServerConfigSubscriptionOptions,
     // Merged into the state, so the cache keeps the lists for the next launch and for offline.
     machineCatalogs: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>> = Stream.empty,
-    providerModels: Stream.Stream<ReadonlyArray<FetchedProviderModels>> = Stream.empty,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const cache = yield* Persistence.EnvironmentCacheStore;
@@ -613,16 +585,11 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
     );
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
-      Option.map(cachedConfig, (cached) => {
-        const config = withoutEnvironmentThemes(
-          subscription.providerModelsOnDemand ? withoutProviderModels(cached) : cached,
-        );
-        return {
-          config,
-          latestEvent: cachedConfigSnapshotEvent(config),
-          source: "cache" as const,
-        };
-      }),
+      Option.map(cachedConfig, (cached) => ({
+        config: withoutEnvironmentThemes(cached),
+        latestEvent: cachedConfigSnapshotEvent(withoutEnvironmentThemes(cached)),
+        source: "cache" as const,
+      })),
     );
     const persistence = yield* Queue.sliding<ServerConfig>(1);
     const pendingPersistence = yield* Ref.make<Option.Option<ServerConfig>>(Option.none());
@@ -639,7 +606,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         lastEventLoopStall: _stall,
         serverTime: _serverTime,
         ...cacheable
-      } = subscription.providerModelsOnDemand ? withoutProviderModels(config) : config;
+      } = config;
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }
@@ -688,30 +655,21 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
-    let fetchedProviderModels: ReadonlyArray<FetchedProviderModels> = [];
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
-      ...(subscription.providerCatalogsOnDemand === true ||
-      subscription.providerModelsOnDemand === true
-        ? { workspaceSnapshotsOnDemand: true }
-        : {}),
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-      ...(subscription.providerModelsOnDemand === true ? { providerModelsOnDemand: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
         const next = applyServerConfigProjection(current, event);
-        const withFetched = (projection: ServerConfigProjection) =>
-          withFetchedProviderModels(
-            withFetchedMachineCatalogs(projection, fetchedCatalogs),
-            fetchedProviderModels,
-          );
-        return fetchedCatalogs.length === 0 && fetchedProviderModels.length === 0
+        return fetchedCatalogs.length === 0
           ? next
-          : Option.map(next, withFetched);
+          : Option.map(next, (projection) =>
+              withFetchedMachineCatalogs(projection, fetchedCatalogs),
+            );
       }),
     );
     const catalogUpdates = machineCatalogs.pipe(
@@ -722,15 +680,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         );
       }),
     );
-    const providerModelUpdates = providerModels.pipe(
-      Stream.map((models): Update => (current) => {
-        fetchedProviderModels = models;
-        return Option.map(current, (projection) => withFetchedProviderModels(projection, models));
-      }),
-    );
 
     // One loop for both sources, so a fetched catalog never overwrites a newer config event.
-    yield* Stream.merge(Stream.merge(configUpdates, catalogUpdates), providerModelUpdates).pipe(
+    yield* Stream.merge(configUpdates, catalogUpdates).pipe(
       Stream.runForEach((update) =>
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
@@ -754,12 +706,11 @@ function serverConfigStateChanges(
   environmentId: EnvironmentId,
   subscription: ServerConfigSubscriptionOptions,
   machineCatalogs: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>>,
-  providerModels: Stream.Stream<ReadonlyArray<FetchedProviderModels>>,
 ) {
   return followStreamInEnvironment(
     environmentId,
     Stream.unwrap(
-      makeEnvironmentServerConfigState(subscription, machineCatalogs, providerModels).pipe(
+      makeEnvironmentServerConfigState(subscription, machineCatalogs).pipe(
         Effect.map((state) =>
           SubscriptionRef.changes(state).pipe(
             Stream.filterMap((projection) =>
@@ -1018,7 +969,6 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly providerCatalogsOnDemand?: boolean;
     readonly providerCatalogDigests?: boolean;
     readonly providerStatusDeltas?: boolean;
-    readonly providerModelsOnDemand?: boolean;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
   },
@@ -1035,12 +985,6 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:fetched-machine-catalogs:${environmentId}`),
     ),
   );
-  const fetchedProviderModelsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make<ReadonlyArray<FetchedProviderModels>>([]).pipe(
-      Atom.keepAlive,
-      Atom.withLabel(`environment-data:server:fetched-provider-models:${environmentId}`),
-    ),
-  );
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom((get) =>
@@ -1053,14 +997,11 @@ export function createServerEnvironmentAtoms<R, E>(
             ...(options.providerCatalogsOnDemand === true
               ? { providerCatalogsOnDemand: true }
               : {}),
-            ...(options.providerModelsOnDemand === true ? { providerModelsOnDemand: true } : {}),
             ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
             ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
           },
           // Scoped to the stream, which restarts with every new session.
           AtomRegistry.toStream(get.registry, fetchedMachineCatalogsAtom(environmentId)),
-          // Scoped to the stream, which restarts with every new session.
-          AtomRegistry.toStream(get.registry, fetchedProviderModelsAtom(environmentId)),
         ),
       )
       .pipe(
@@ -1902,7 +1843,6 @@ export function createServerEnvironmentAtoms<R, E>(
           workspaceSnapshotsOnDemand: true,
           ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
           ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-          ...(options.providerModelsOnDemand === true ? { providerModelsOnDemand: true } : {}),
           ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
           // The held lists are stale or missing, so the cwd snapshot brings the current ones.
           ...(provider?.catalogDigest !== undefined &&
@@ -1914,12 +1854,6 @@ export function createServerEnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId, input }, registry, result, startedProvider) =>
         Effect.sync(() => {
           const { instanceId, cwd } = input;
-          if (options.providerModelsOnDemand === true && result.providers.length > 0) {
-            registry.set(
-              fetchedProviderModelsAtom(environmentId),
-              result.providers.map(({ instanceId, models }) => ({ instanceId, models })),
-            );
-          }
           if (instanceId === undefined || cwd === undefined) return;
           const refreshed = result.providers.find((provider) => provider.instanceId === instanceId);
           if (refreshed?.catalogDigest !== undefined) {

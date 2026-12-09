@@ -39,7 +39,7 @@ import {
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -262,6 +262,9 @@ export function UsagePage() {
   const refreshUsageLimitsCommand = useAtomCommand(serverEnvironment.refreshUsageLimits, {
     reportFailure: false,
   });
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -291,9 +294,12 @@ export function UsagePage() {
         Array.from(presentations, ([environmentId, presentation]) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            return refreshUsageLimits(
+            return refreshUsageLimits<AtomCommandResult<unknown, unknown>>(
               environmentId,
-              () => refreshUsageLimitsCommand({ environmentId, input: {} }),
+              () =>
+                presentation.serverConfig?.environment.capabilities.usageLimitsRefresh === true
+                  ? refreshUsageLimitsCommand({ environmentId, input: {} })
+                  : refreshProviders({ environmentId, input: {} }),
               automatic,
             );
           }
