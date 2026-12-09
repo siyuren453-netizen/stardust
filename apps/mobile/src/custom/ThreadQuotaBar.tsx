@@ -443,9 +443,11 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
                     ? gt("Syncing limits…")
                     : gt("Live from host")}
               </Text>
-              <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
-                {formatQuotaResetPhrase(summary.soonestResetMs, zh)}
-              </Text>
+              {formatQuotaResetPhrase(summary.soonestResetMs, zh) ? (
+                <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
+                  {formatQuotaResetPhrase(summary.soonestResetMs, zh)}
+                </Text>
+              ) : null}
             </View>
           </View>
         </View>

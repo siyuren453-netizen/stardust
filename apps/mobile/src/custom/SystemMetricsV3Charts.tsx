@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import Svg, { Circle, Line, Path, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
 import { AppText } from "../components/ui/AppText";
@@ -324,10 +324,12 @@ export function MetricsNetworkChartSection(props: {
   return (
     <View
       style={{
-        paddingTop: 10,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: tokens.hairline,
-        gap: 8,
+        backgroundColor: tokens.surfaceCard,
+        borderRadius: 18,
+        paddingTop: 14,
+        paddingHorizontal: 14,
+        paddingBottom: 12,
+        gap: 10,
       }}
     >
       <View
@@ -373,7 +375,7 @@ export function MetricsNetworkChartSection(props: {
                 cx={15}
                 cy={5}
                 r={2.4}
-                fill={tokens.bgCanvas}
+                fill={tokens.surfaceCardSolid}
                 stroke={colors.mem}
                 strokeWidth={1.5}
               />
@@ -383,8 +385,8 @@ export function MetricsNetworkChartSection(props: {
         </View>
       </View>
 
-      <View style={{ width: "100%", height: 84 }}>
-        <Svg width="100%" height="100%" viewBox="0 0 330 84">
+      <View style={{ width: "100%", height: 96 }}>
+        <Svg width="100%" height="100%" viewBox="0 0 330 96">
           <Line x1={6} y1={10} x2={324} y2={10} stroke={colors.grid} strokeWidth={1} />
           <Line
             x1={6}
@@ -425,11 +427,20 @@ export function MetricsNetworkChartSection(props: {
               cx={txSeries.lastPoint.x}
               cy={txSeries.lastPoint.y}
               r={2.8}
-              fill={tokens.bgCanvas}
+              fill={tokens.surfaceCardSolid}
               stroke={colors.mem}
               strokeWidth={1.5}
             />
           ) : null}
+          <SvgText x={6} y={87} fontSize={11} fill={tokens.t3}>
+            {gt("60s ago")}
+          </SvgText>
+          <SvgText x={165} y={87} textAnchor="middle" fontSize={11} fill={tokens.t3}>
+            {gt("30s ago")}
+          </SvgText>
+          <SvgText x={324} y={87} textAnchor="end" fontSize={11} fill={tokens.t3}>
+            {gt("Now")}
+          </SvgText>
         </Svg>
       </View>
     </View>

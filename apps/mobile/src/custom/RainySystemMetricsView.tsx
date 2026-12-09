@@ -26,7 +26,6 @@ import {
   type TemperatureSeverity,
 } from "./systemMetrics";
 import type { SystemMetricsScreenProps } from "./SystemMetricsScreen";
-import { SYSTEM_METRICS_COPY } from "./systemMetricsCopy";
 import type { ChartColors } from "./systemMetricsPresentation";
 import { DiskItemRow, ProcessItemRow } from "./SystemMetricsCards";
 import {
@@ -743,18 +742,19 @@ export function RainySystemMetricsView({
                     }}
                   >
                     <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
-                      {SYSTEM_METRICS_COPY.localDisks}
+                      {gt("Local disks")}
                     </AppText>
                     <AppText
                       style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
-                      {snapshot.disks.length}
-                      {SYSTEM_METRICS_COPY.volumeSuffix}
+                      {gt("{count, plural, one {{count} volume} other {{count} volumes}}", {
+                        count: snapshot.disks.length,
+                      })}
                     </AppText>
                   </View>
                   {snapshot.disks.length === 0 ? (
                     <AppText style={{ paddingVertical: 12, fontSize: 13, color: rainyTokens.t3 }}>
-                      {SYSTEM_METRICS_COPY.noDiskPartitions}
+                      {gt("No local disk partitions detected")}
                     </AppText>
                   ) : (
                     snapshot.disks.map((disk, index) => (
@@ -786,18 +786,19 @@ export function RainySystemMetricsView({
                     }}
                   >
                     <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
-                      {SYSTEM_METRICS_COPY.topProcesses}
+                      {gt("Top 8 processes")}
                     </AppText>
                     <AppText
                       style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
-                      {SYSTEM_METRICS_COPY.glimmerPrefix}
-                      {formatMetricBytes(snapshot.memory.glimmerBytes)}
+                      {gt("Glimmer {size}", {
+                        size: formatMetricBytes(snapshot.memory.glimmerBytes),
+                      })}
                     </AppText>
                   </View>
                   {snapshot.topProcesses.length === 0 ? (
                     <AppText style={{ paddingVertical: 12, fontSize: 13, color: rainyTokens.t3 }}>
-                      {SYSTEM_METRICS_COPY.noProcesses}
+                      {gt("No process data yet")}
                     </AppText>
                   ) : (
                     snapshot.topProcesses.map((proc, index) => (

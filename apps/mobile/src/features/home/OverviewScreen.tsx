@@ -859,9 +859,11 @@ export function OverviewScreen(props: OverviewScreenProps) {
               <Text style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2 }}>
                 {gt("Subscription quota")}
               </Text>
-              <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
-                {formatQuotaResetPhrase(quotaSummary.soonestResetMs, zh)}
-              </Text>
+              {formatQuotaResetPhrase(quotaSummary.soonestResetMs, zh) ? (
+                <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
+                  {formatQuotaResetPhrase(quotaSummary.soonestResetMs, zh)}
+                </Text>
+              ) : null}
             </View>
 
             <Pressable

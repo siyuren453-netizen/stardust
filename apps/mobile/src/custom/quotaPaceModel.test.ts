@@ -126,6 +126,8 @@ describe("quotaPaceModel", () => {
     expect(inferWindowPacePercent(2.1 * 3_600_000, "session")).toBe(58);
     expect(formatNaturalDuration(74_000, true)).toBe("1 分 14 秒");
     expect(formatNaturalDuration(52_000, true)).toBe("52 秒");
+    expect(formatQuotaResetPhrase(null, true)).toBe("");
+    expect(formatQuotaResetPhrase(0, true)).toBe("即将重置");
     expect(formatQuotaResetPhrase(2 * 3_600_000, true)).toBe("约 2 小时后重置");
     expect(formatQuotaResetPhrase(25 * 60_000, true)).toBe("约 25 分钟后重置");
     const now = Date.parse("2026-12-09T12:00:00Z");

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { StyleSheet, View } from "react-native";
 
 import { AppText } from "../components/ui/AppText";
@@ -10,8 +11,19 @@ import {
   type SystemDiskMetrics,
   type SystemProcessMetrics,
 } from "./systemMetrics";
-import { SYSTEM_METRICS_COPY } from "./systemMetricsCopy";
 import type { ChartColors } from "./systemMetricsPresentation";
+
+function formatProcessDisplayName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return rawName;
+  if (!trimmed.includes("/") && !trimmed.includes("\\")) {
+    return trimmed;
+  }
+  const normalized = trimmed.replaceAll("\\", "/");
+  // Strip trailing command arguments if path contains spaces after an executable name, keeping paths intact.
+  const segments = normalized.split("/").filter((segment) => segment.length > 0);
+  return segments.at(-1) ?? trimmed;
+}
 
 function DiskProgressBar({
   percent,
@@ -47,6 +59,7 @@ export function DiskItemRow({
   readonly tokens: GlimmerDepthTokens | null;
   readonly isFirst: boolean;
 }) {
+  const gt = useGT();
   const severity = resolveDiskSeverity(disk.usagePercent);
   const clamped = Math.max(0, Math.min(100, disk.usagePercent));
 
@@ -123,8 +136,7 @@ export function DiskItemRow({
           <AppText
             style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, lineHeight: 16, color: tokens.t3 }]}
           >
-            {SYSTEM_METRICS_COPY.availablePrefix}
-            {formatMetricBytes(disk.freeBytes)}
+            {gt("Available {size}", { size: formatMetricBytes(disk.freeBytes) })}
           </AppText>
           <AppText
             style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, lineHeight: 16, color: tokens.t3 }]}
@@ -166,8 +178,7 @@ export function DiskItemRow({
       <DiskProgressBar percent={disk.usagePercent} color={barColor} trackBg={colors.trackBg} />
       <View className="flex-row items-center justify-between gap-2">
         <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-          {SYSTEM_METRICS_COPY.availablePrefix}
-          {formatMetricBytes(disk.freeBytes)}
+          {gt("Available {size}", { size: formatMetricBytes(disk.freeBytes) })}
         </AppText>
         <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
           {formatMetricBytes(disk.usedBytes)} / {formatMetricBytes(disk.totalBytes)}
@@ -188,6 +199,8 @@ export function ProcessItemRow({
   readonly accentColor: string;
   readonly tokens: GlimmerDepthTokens | null;
 }) {
+  const gt = useGT();
+  const displayName = formatProcessDisplayName(proc.name);
   if (tokens) {
     return (
       <View
@@ -214,7 +227,7 @@ export function ProcessItemRow({
                 color: tokens.t1,
               }}
             >
-              {proc.name}
+              {displayName}
             </AppText>
             {proc.isGlimmer ? (
               <AppText
@@ -225,7 +238,7 @@ export function ProcessItemRow({
                   color: tokens.accent,
                 }}
               >
-                {SYSTEM_METRICS_COPY.glimmer}
+                {gt("Glimmer", { $context: "app brand name" })}
               </AppText>
             ) : null}
           </View>
@@ -269,7 +282,7 @@ export function ProcessItemRow({
             numberOfLines={1}
             className="shrink font-t3-medium text-foreground"
           >
-            {proc.name}
+            {displayName}
           </AppText>
           {proc.isGlimmer ? (
             <View
@@ -277,7 +290,7 @@ export function ProcessItemRow({
               style={{ backgroundColor: `${accentColor}22` }}
             >
               <AppText textRole="micro" className="font-t3-semibold" style={{ color: accentColor }}>
-                {SYSTEM_METRICS_COPY.glimmer}
+                {gt("Glimmer", { $context: "app brand name" })}
               </AppText>
             </View>
           ) : null}
