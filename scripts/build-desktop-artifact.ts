@@ -3148,6 +3148,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
+      // Without a zh_CN.lproj, macOS shows the menus and dialogs it adds itself
+      // (Window, AutoFill, Dictation, open/save panels) in English on a Chinese Mac.
+      electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES, "zh-CN"],
       extendInfo: {
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
