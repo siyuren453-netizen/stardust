@@ -45,7 +45,7 @@ export const zhCN: Record<string, string> = {
   "Warm ivory paper": "暖米纸面",
   Celadon: "青瓷",
   "Quiet green-gray": "静谧青灰",
-  "Three themes, switch anytime": "三套配色随时切换",
+  "Several themes, switch anytime": "多套配色，随时切换",
   "Close settings": "关闭设置",
   "Close settings (Esc)": "关闭设置 (Esc)",
   "Summarize the status across projects and highlight what needs my attention.":

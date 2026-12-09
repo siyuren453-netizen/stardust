@@ -5,7 +5,7 @@ import type {
   RuntimeMode,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   DownloadIcon,
@@ -22,7 +22,6 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
@@ -64,78 +63,67 @@ export function AssistantRowActions({
   const params = botThreadParams(thread);
   return (
     <div className="flex shrink-0 items-center">
-      <SharedTooltipTrigger
-        label={t("Full conversation")}
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={t("Full conversation")}
-            render={<Link to="/$environmentId/$threadId" params={params} />}
-          />
-        }
-      >
-        <ExternalLinkIcon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        label={t("Bot Home")}
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={t("Bot Home")}
-            render={<Link to="/$environmentId/$threadId" params={params} hash="bot-home" />}
-          />
-        }
-      >
-        <PanelRightIcon />
-      </SharedTooltipTrigger>
-      {canOperate ? (
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={`${t("More actions")} · ${assistant.title}`}
-                disabled={deletingId === assistant.id}
-              />
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`${t("More actions")} · ${assistant.title}`}
+              disabled={deletingId === assistant.id}
+            />
+          }
+        >
+          <MoreHorizontalIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem onClick={() => void navigate({ to: "/$environmentId/$threadId", params })}>
+            <ExternalLinkIcon />
+            {t("Full conversation")}
+          </MenuItem>
+          <MenuItem
+            onClick={() =>
+              void navigate({ to: "/$environmentId/$threadId", params, hash: "bot-home" })
             }
           >
-            <MoreHorizontalIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem
-              onClick={() =>
-                void navigate({
-                  to: "/bots/$assistantId/settings",
-                  params: { assistantId: assistant.id },
-                  search: { host: assistant.environmentId },
-                })
-              }
-            >
-              <PencilIcon />
-              {t("Edit settings")}
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              variant="destructive"
-              disabled={deletingId === assistant.id}
-              onClick={() =>
-                void deleteBot(assistant, {
-                  history,
-                  botHomeId,
-                  onDeleted,
-                })
-              }
-            >
-              <Trash2Icon />
-              {t("Delete assistant")}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      ) : null}
+            <PanelRightIcon />
+            {t("Bot Home")}
+          </MenuItem>
+          {canOperate ? (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() =>
+                  void navigate({
+                    to: "/bots/$assistantId/settings",
+                    params: { assistantId: assistant.id },
+                    search: { host: assistant.environmentId },
+                  })
+                }
+              >
+                <PencilIcon />
+                {t("Edit settings")}
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                variant="destructive"
+                disabled={deletingId === assistant.id}
+                onClick={() =>
+                  void deleteBot(assistant, {
+                    history,
+                    botHomeId,
+                    onDeleted,
+                  })
+                }
+              >
+                <Trash2Icon />
+                {t("Delete assistant")}
+              </MenuItem>
+            </>
+          ) : null}
+        </MenuPopup>
+      </Menu>
     </div>
   );
 }

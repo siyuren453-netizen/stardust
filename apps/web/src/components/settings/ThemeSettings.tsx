@@ -859,7 +859,7 @@ export function ThemeLibrary({
         <div className="flex items-baseline gap-2">
           <h2 className="text-base font-semibold text-foreground">{uiText("Appearance themes")}</h2>
           <span className="text-xs text-muted-foreground">
-            {uiText("Three themes, switch anytime")}
+            {uiText("Several themes, switch anytime")}
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
