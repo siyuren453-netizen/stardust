@@ -4,11 +4,10 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ShieldIcon } from "lucide-react";
+import { msg, T, useMessages } from "gt-react";
+import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
-import { DirectionAStatusMark } from "../shell/DirectionAStatusMark";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
@@ -50,35 +49,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval, approvalsInComposer } =
     use(TimelineRowCtx);
-  const gt = useGT();
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
+  // When the composer approval dock handles pending approvals, keep them out of the message stream.
   if (approvalsInComposer) {
-    return (
-      <button
-        type="button"
-        data-v2-item-type="approval_request"
-        className="flex min-h-[30px] cursor-pointer items-center gap-2 rounded-sm text-start text-stardust-body text-(--a-t1,var(--foreground)) focus-visible:outline-2 focus-visible:outline-ring"
-        onClick={(event) => {
-          event.currentTarget
-            .closest("[data-chat-column]")
-            ?.querySelector<HTMLElement>("[data-composer-approval-dock]")
-            ?.focus();
-        }}
-      >
-        <DirectionAStatusMark status="approval" />
-        <span>
-          {approval.requestKind === "command"
-            ? gt("Waiting for you to approve a command")
-            : m(label)}
-        </span>
-        <ChevronDownIcon aria-hidden className="size-3 text-(--a-t3,var(--muted-foreground))" />
-      </button>
-    );
+    return null;
   }
   return (
     <div

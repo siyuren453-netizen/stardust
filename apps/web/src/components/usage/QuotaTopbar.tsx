@@ -2182,7 +2182,25 @@ export function SidebarQuotaSummaryCardView({
     return items;
   })();
 
+  const dockReferenceWindow = (() => {
+    let best: { window: ServerProviderUsageWindow; remainingMs: number } | null = null;
+    for (const item of dockRows) {
+      if (!item.window?.resetsAt) continue;
+      const resetAt = Date.parse(item.window.resetsAt);
+      if (!Number.isFinite(resetAt)) continue;
+      const remainingMs = Math.max(0, resetAt - now);
+      if (best === null || remainingMs < best.remainingMs) {
+        best = { window: item.window, remainingMs };
+      }
+    }
+    return best;
+  })();
+
   const dockElapsedPercent = (() => {
+    if (dockReferenceWindow) {
+      const elapsed = computeWindowElapsedPercent(dockReferenceWindow.window, now);
+      if (elapsed !== null) return elapsed;
+    }
     for (const item of dockRows) {
       if (!item.window) continue;
       const elapsed = computeWindowElapsedPercent(item.window, now);
@@ -2192,18 +2210,8 @@ export function SidebarQuotaSummaryCardView({
   })();
 
   const dockResetLabel = (() => {
-    let earliestRemainingMs = Number.POSITIVE_INFINITY;
-    for (const item of dockRows) {
-      if (!item.window?.resetsAt) continue;
-      const resetAt = Date.parse(item.window.resetsAt);
-      if (!Number.isFinite(resetAt)) continue;
-      const remainingMs = Math.max(0, resetAt - now);
-      if (remainingMs < earliestRemainingMs) {
-        earliestRemainingMs = remainingMs;
-      }
-    }
-    if (!Number.isFinite(earliestRemainingMs)) return null;
-    const totalMinutes = Math.round(earliestRemainingMs / 60_000);
+    if (!dockReferenceWindow) return null;
+    const totalMinutes = Math.round(dockReferenceWindow.remainingMs / 60_000);
     if (totalMinutes <= 1) return gt("Resets soon");
     if (totalMinutes < 60) {
       return gt("Resets in about {count}m", { count: totalMinutes });

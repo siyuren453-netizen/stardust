@@ -32,9 +32,42 @@ export const DirectionATopBar = memo(function DirectionATopBar({
   const { open, isMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const goHome = useNavigateToMainApp();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const isUsage = useLocation({ select: (location) => location.pathname === "/usage" });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const isUsage = pathname === "/usage";
   const inspectorOpen = useDirectionAContextInspectorOpen();
   const isMac = isMacPlatform(platformProfile.platform);
+  const hasRightInspector =
+    pathname === "/" ||
+    pathname === "/new" ||
+    pathname.startsWith("/draft/") ||
+    pathname === "/bots" ||
+    pathname.startsWith("/bots/") ||
+    !(
+      pathname === "/overview" ||
+      pathname === "/board" ||
+      pathname === "/rooms" ||
+      pathname === "/usage" ||
+      pathname === "/transfer" ||
+      pathname === "/schedule" ||
+      pathname === "/workflows" ||
+      pathname === "/metrics" ||
+      pathname === "/pull-requests" ||
+      pathname === "/issues" ||
+      pathname === "/settings" ||
+      pathname.startsWith("/settings/")
+    );
+  const searchPlaceholder =
+    pathname === "/settings" || pathname.startsWith("/settings/")
+      ? gt("Search settings or conversations…")
+      : pathname === "/rooms"
+        ? gt("Search conversations or rooms…")
+        : pathname === "/transfer"
+          ? gt("Search conversations or files…")
+          : pathname === "/schedule"
+            ? gt("Search conversations or schedules…")
+            : pathname === "/bots" || pathname.startsWith("/bots/")
+              ? gt("Search conversations, assistants, or files…")
+              : gt("Search conversations…");
 
   const toggleShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen: isUsage },
@@ -113,7 +146,7 @@ export const DirectionATopBar = memo(function DirectionATopBar({
         >
           <span className="a-cmd-trigger-left min-w-0 truncate">
             <SearchIcon aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">{gt("Search conversations…")}</span>
+            <span className="truncate">{searchPlaceholder}</span>
           </span>
           <span className="a-kbd" aria-hidden="true">
             {isMac ? "⌘K" : "Ctrl+K"}
@@ -121,25 +154,27 @@ export const DirectionATopBar = memo(function DirectionATopBar({
         </button>
 
         <div className="a-top-right">
-          <SharedTooltipTrigger
-            side="bottom"
-            label={inspectorLabel}
-            render={
-              <button
-                type="button"
-                data-context-inspector-toggle=""
-                aria-label={inspectorLabel}
-                aria-pressed={inspectorOpen}
-                onClick={toggleDirectionAContextInspector}
-                className={cn(
-                  "a-icon-btn [-webkit-app-region:no-drag]",
-                  inspectorOpen && "a-insp-toggle",
-                )}
-              />
-            }
-          >
-            <PanelRightIcon aria-hidden className="size-3.5" />
-          </SharedTooltipTrigger>
+          {hasRightInspector ? (
+            <SharedTooltipTrigger
+              side="bottom"
+              label={inspectorLabel}
+              render={
+                <button
+                  type="button"
+                  data-context-inspector-toggle=""
+                  aria-label={inspectorLabel}
+                  aria-pressed={inspectorOpen}
+                  onClick={toggleDirectionAContextInspector}
+                  className={cn(
+                    "a-icon-btn [-webkit-app-region:no-drag]",
+                    inspectorOpen && "a-insp-toggle",
+                  )}
+                />
+              }
+            >
+              <PanelRightIcon aria-hidden className="size-3.5" />
+            </SharedTooltipTrigger>
+          ) : null}
         </div>
       </div>
     </header>

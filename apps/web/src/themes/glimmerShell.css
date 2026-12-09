@@ -80,7 +80,15 @@
   --a-dur-panel: 200ms;
   --a-shadow-card: none;
   --a-shadow-composer: none;
+  --a-shadow-seg-active: 0 1px 2px rgba(15, 23, 36, 0.08);
   --a-shadow-popover: 0 12px 32px rgba(15, 23, 36, 0.14), 0 2px 6px rgba(15, 23, 36, 0.06);
+  --a-switch-off: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --a-switch-knob: #ffffff;
+  --a-chart-ram: var(--foreground);
+  --a-chart-ram-area: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --a-chart-cpu: #1d6e78;
+  --a-chart-gpu: #9a5b34;
+  --a-chart-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
 
   /* 3-breakpoint workbench dimensions (A说明定稿: 906 / 1280 / 1920) */
   --a-sidebar-w: 252px;
@@ -97,6 +105,14 @@ html.dark:root {
   --a-del-text: #f87171;
   --a-ag-mono: #ffffff;
   --a-shadow-card: none;
+  --a-shadow-seg-active: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --a-switch-off: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --a-switch-knob: #ffffff;
+  --a-chart-ram: #f1f5fa;
+  --a-chart-ram-area: rgba(241, 245, 250, 0.07);
+  --a-chart-cpu: #5dc4cf;
+  --a-chart-gpu: #d99f76;
+  --a-chart-grid: rgba(241, 245, 250, 0.08);
   --a-shadow-composer: 0 4px 16px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(241, 245, 250, 0.1);
   --a-shadow-popover:
     0 16px 40px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32),
@@ -1308,6 +1324,15 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   border-radius: 1px;
   background: var(--a-pace-line);
   pointer-events: none;
+}
+
+/* Primary composer send button matches prototype solid accent blue even when empty on completed threads */
+button[data-a-composer-send="primary"] {
+  background: var(--a-accent);
+  color: #ffffff;
+}
+button[data-a-composer-send="primary"]:hover:not(:disabled) {
+  background: var(--a-accent-hover);
 }
 
 /* Dim composer submit when an approval card owns the sole blue primary button */
