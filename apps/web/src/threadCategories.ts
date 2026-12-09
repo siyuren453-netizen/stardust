@@ -89,7 +89,6 @@ export function categoryLabel(category: ThreadCategory, text = uiText) {
   if (!isPresetLabel) return stardustDisplayText(category.label);
   return text(category.label);
 }
-
 type Rule = NonNullable<SidebarCategorySettings["legacyRules"]>["title"][number];
 const compiledPatterns = new WeakMap<Rule, RegExp | null>();
 export function matchLocalCategoryRule(rule: Rule, text: string): boolean {
@@ -208,6 +207,11 @@ export function resolveThreadCategory(
   return manual && categories.some((category) => category.id === manual)
     ? manual
     : classifyThread(input, settings);
+}
+
+export const CATEGORY_PROJECT_KEY_PREFIX = "thread-category:";
+export function isCategoryProjectKey(projectKey: string): boolean {
+  return projectKey.startsWith(CATEGORY_PROJECT_KEY_PREFIX);
 }
 
 /** The category picker is opened from the thread context menu. */

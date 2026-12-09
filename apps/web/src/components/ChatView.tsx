@@ -29,7 +29,7 @@ import { PixelFoxIcon } from "./shell/DirectionAStatusMark";
 import { ContextHandoffNotice } from "./chat/ContextHandoffNotice";
 import { setSplitLayout } from "../custom/splitWorkbench";
 import { useDirectionAContextInspectorOpen } from "./shell/directionAContextInspectorState";
-import { formatShortRepoName } from "./sidebar/SidebarArchivedView";
+import { formatShortRepoName } from "../lib/shortRepoName";
 import { TaskPlanSummary } from "./chat/TaskPlanSummary";
 import { liveActivityTrailSnapshot, taskTrailDetails } from "./chat/taskTrailModel";
 import { taskProgressSnapshot } from "../taskProgress";
@@ -4353,6 +4353,13 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              showContextInspectorToggle={
+                !isMobile &&
+                !rightPanelPresent &&
+                !embedded &&
+                !assistantConversation &&
+                parentPanel === undefined
+              }
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               swarmBoardControl={swarmBoardControl}
               {...(activeDraftLogicalProjectKey

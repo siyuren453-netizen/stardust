@@ -31,7 +31,7 @@ import type { BoardTask } from "~/taskBoard.logic";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { DirectionAStatusMark } from "../shell/DirectionAStatusMark";
-import { formatShortRepoName } from "../sidebar/SidebarArchivedView";
+import { formatShortRepoName } from "../../lib/shortRepoName";
 import { AgentElapsed } from "./AgentElapsed";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import {

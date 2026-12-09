@@ -643,7 +643,9 @@ it("syncs the draft workspace and base branch with thread details in both direct
   const workspace = page.getByRole("button", { name: /^Workspace:/ });
   const hint = page.getByText("A separate branch is created when you send the first message");
   const base = page.getByRole("combobox", { name: /^Branch: From / }).first();
-  await expect.element(page.getByRole("button", { name: "render", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("main").getByRole("button", { name: "render", exact: true }))
+    .toBeVisible();
   await act(() => emitVcsStatus({ _tag: "snapshot", local: draftGitStatus(true), remote: null }));
   await expect.element(workspace).toHaveTextContent("Workspace: Current checkout");
   await expect.element(hint).not.toBeInTheDocument();
@@ -666,7 +668,9 @@ it("syncs the draft workspace and base branch with thread details in both direct
 
   await act(() => emitVcsStatus({ _tag: "localUpdated", local: draftGitStatus(false) }));
   await expect.element(workspace).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "render", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("main").getByRole("button", { name: "render", exact: true }))
+    .toBeVisible();
 });
 
 it("hides the draft workspace controls after the first message", async () => {

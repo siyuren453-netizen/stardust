@@ -16,8 +16,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useLocale, Var } from "gt-react";
 import { PageTopBar } from "../shell/PageTopBar";
+import { ContextInspectorToggle } from "../shell/ContextInspectorToggle";
 import { DirectionAStatusMark, type DirectionAStatus } from "../shell/DirectionAStatusMark";
-import { formatShortRepoName } from "../sidebar/SidebarArchivedView";
+import { formatShortRepoName } from "../../lib/shortRepoName";
 import {
   ChevronDownIcon,
   Columns2Icon,
@@ -104,6 +105,7 @@ interface ChatHeaderProps {
   machineLabel?: string | null | undefined;
   onModelSlotRef?: ((node: HTMLDivElement | null) => void) | undefined;
   overflowTools?: ChatHeaderOverflowTools | undefined;
+  showContextInspectorToggle?: boolean;
   actions?: ReactNode;
 }
 
@@ -138,6 +140,7 @@ export const ChatHeader = memo(function ChatHeader({
   machineLabel,
   onModelSlotRef,
   overflowTools,
+  showContextInspectorToggle,
   actions,
 }: ChatHeaderProps) {
   const gt = useGT();
@@ -516,6 +519,7 @@ export const ChatHeader = memo(function ChatHeader({
             className="flex shrink-0 items-center"
           />
         ) : null}
+        {showContextInspectorToggle ? <ContextInspectorToggle /> : null}
         {hasOverflowTools && overflowTools ? (
           <Menu>
             <SharedTooltipTrigger

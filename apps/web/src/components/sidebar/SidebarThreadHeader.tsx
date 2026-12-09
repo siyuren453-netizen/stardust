@@ -19,7 +19,6 @@ export interface SidebarThreadHeaderProps {
   threadCount?: number;
   hasProjects: boolean;
   projectScope: ReactNode;
-  filterControl?: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -39,7 +38,6 @@ export function SidebarThreadHeader({
   threadCount,
   hasProjects,
   projectScope,
-  filterControl,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -69,7 +67,6 @@ export function SidebarThreadHeader({
       <div className="shell-list-heading">
         <span>{text("Threads")}</span>
         <span className="shell-folder-count">{threadCount}</span>
-        {filterControl}
         <Button
           size="icon-sm"
           variant="ghost-muted"

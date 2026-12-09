@@ -29,6 +29,7 @@ import { use, useState } from "react";
 import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { DirectionAStatusMark } from "../components/shell/DirectionAStatusMark";
+import { ContextInspectorToggle } from "../components/shell/ContextInspectorToggle";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -790,6 +791,7 @@ export function AssistantConversation({
         >
           {t("New conversation")}
         </button>
+        <ContextInspectorToggle />
       </div>
     </div>
   );

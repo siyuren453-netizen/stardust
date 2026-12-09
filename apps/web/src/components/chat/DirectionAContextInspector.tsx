@@ -40,7 +40,7 @@ import { uiText } from "~/i18n";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { DirectionAStatusMark, type DirectionAStatus } from "../shell/DirectionAStatusMark";
-import { formatShortRepoName } from "../sidebar/SidebarArchivedView";
+import { formatShortRepoName } from "../../lib/shortRepoName";
 import { AgentElapsed } from "./AgentElapsed";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 

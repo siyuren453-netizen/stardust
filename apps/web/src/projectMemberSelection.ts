@@ -9,6 +9,7 @@ type Member = Pick<
   "id" | "environmentId" | "physicalProjectKey" | "title" | "workspaceRoot" | "environmentLabel"
 >;
 type Usage = Pick<SidebarThreadSummary, "projectId" | "environmentId" | "latestUserMessageAt">;
+const memberPreferenceKey = (categoryKey: string) => `t3code:new-thread-member:${categoryKey}`;
 export function compactWorkspacePath(path: string) {
   return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 }
@@ -111,4 +112,19 @@ export function projectMemberMenu(
         ]
       : []),
   ];
+}
+export function readDefaultMember(categoryKey: string): string | null {
+  try {
+    return localStorage.getItem(memberPreferenceKey(categoryKey));
+  } catch {
+    return null;
+  }
+}
+export function rememberDefaultMember(categoryKey: string, member: Member): boolean {
+  try {
+    localStorage.setItem(memberPreferenceKey(categoryKey), member.physicalProjectKey);
+    return true;
+  } catch {
+    return false;
+  }
 }
