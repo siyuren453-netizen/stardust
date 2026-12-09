@@ -192,7 +192,7 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   const label = title.element().querySelector(".truncate")!;
   expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
   // Quota lives in the window's status bar, not in the conversation's top bar.
-  await expect.element(page.getByRole("link", { name: "Remaining quota" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Quota · / })).toBeVisible();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() =>
     emitVcsStatus({
@@ -247,7 +247,7 @@ it("opening Settings without a page event closes the composer model picker and p
 
   // The desktop menu's open-settings accelerator navigates with no key or pointer event in the page.
   await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("heading", { name: "Accounts and limits" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "General" })).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(permissions).not.toBeInTheDocument();
 });
