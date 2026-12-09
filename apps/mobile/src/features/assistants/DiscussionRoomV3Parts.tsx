@@ -135,15 +135,17 @@ export function DiscussionMemberStrip(props: {
           testID={`discussion-member-chip-${member.key}`}
           accessibilityRole="button"
           accessibilityLabel={`${member.productName} ${member.stateLabel}`}
+          hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
           onPress={() => {
             void Haptics.selectionAsync();
             props.onMention(member.mentionText);
           }}
           style={({ pressed }) => ({
-            flex: props.members.length <= 3 ? 1 : undefined,
+            flex: props.members.length >= 2 && props.members.length <= 3 ? 1 : undefined,
             minWidth: 0,
-            height: 30,
-            paddingHorizontal: 8,
+            minHeight: 32,
+            paddingHorizontal: props.members.length === 1 ? 12 : 8,
+            paddingVertical: 5,
             borderRadius: 9999,
             backgroundColor: tokens.surfaceCard,
             flexDirection: "row",
@@ -156,11 +158,16 @@ export function DiscussionMemberStrip(props: {
           <ProviderIcon provider={member.provider} size={14} />
           <Text
             numberOfLines={1}
+            maxFontSizeMultiplier={1.25}
             style={{ fontSize: 12.5, color: tokens.t1, fontWeight: "400", flexShrink: 1 }}
           >
             {member.productName}
           </Text>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: tokens.t3 }}>
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.25}
+            style={{ fontSize: 12, color: tokens.t3 }}
+          >
             {member.stateLabel}
           </Text>
         </Pressable>
@@ -323,6 +330,7 @@ export function DiscussionComposerPill(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Group options")}
+          hitSlop={6}
           onPress={() => {
             void Haptics.selectionAsync();
             props.onPlusPress();
@@ -370,8 +378,12 @@ export function DiscussionComposerPill(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Stop running members")}
+            hitSlop={6}
             disabled={props.stopping}
-            onPress={props.onStop}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+              props.onStop?.();
+            }}
             style={({ pressed }) => ({
               width: 36,
               height: 36,
@@ -391,8 +403,12 @@ export function DiscussionComposerPill(props: {
             testID="discussion-send-button"
             accessibilityRole="button"
             accessibilityLabel={gt("Send topic")}
+            hitSlop={6}
             disabled={!props.canSend}
-            onPress={props.onSend}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+              props.onSend();
+            }}
             style={({ pressed }) => ({
               width: 36,
               height: 36,

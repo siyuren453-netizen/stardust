@@ -27,6 +27,21 @@ vi.mock("react-native-svg", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 20, left: 0, right: 0 }),
 }));
+vi.mock("react-native-gesture-handler", () => {
+  const pan = () => {
+    const chain = {
+      activeOffsetX: () => chain,
+      failOffsetY: () => chain,
+      onUpdate: () => chain,
+      onEnd: () => chain,
+    };
+    return chain;
+  };
+  return {
+    Gesture: { Pan: pan },
+    GestureDetector: (props: { children?: ReactNode }) => <>{props.children}</>,
+  };
+});
 vi.mock("react-native-reanimated", () => {
   const chain = () => ({ duration: () => ({ easing: () => ({}) }) });
   return {
@@ -40,6 +55,11 @@ vi.mock("react-native-reanimated", () => {
     FadeOut: { duration: () => ({}) },
     SlideInLeft: chain(),
     SlideOutLeft: chain(),
+    runOnJS: (fn: unknown) => fn,
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (initial: number) => ({ value: initial }),
+    withSpring: (value: number) => value,
+    withTiming: (value: number) => value,
   };
 });
 vi.mock("react-native", () => ({

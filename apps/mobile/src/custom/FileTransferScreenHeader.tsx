@@ -105,17 +105,20 @@ export function fileTransferScreenHeaderContent({
                 testID={`file-transfer-tab-${tab.id}`}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
+                hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setActiveTab(tab.id);
                   setFeedback(null);
                 }}
-                style={{
-                  height: 32,
+                style={({ pressed }) => ({
+                  minHeight: 34,
                   paddingHorizontal: 12,
+                  paddingVertical: 6,
                   borderRadius: 10,
                   alignItems: "center",
                   justifyContent: "center",
+                  opacity: pressed ? 0.78 : 1,
                   backgroundColor: active
                     ? depthTokens.isDark
                       ? "#232C3B"
@@ -130,9 +133,11 @@ export function fileTransferScreenHeaderContent({
                         elevation: 1,
                       }
                     : null),
-                }}
+                })}
               >
                 <AppText
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.25}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
                     {
@@ -153,16 +158,20 @@ export function fileTransferScreenHeaderContent({
           <Pressable
             testID="file-transfer-clear-expired"
             accessibilityRole="button"
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             disabled={!isConnected || clearing}
-            onPress={() => handleClear("expired")}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              handleClear("expired");
+            }}
             style={({ pressed }) => ({
-              height: 32,
+              minHeight: 34,
               paddingHorizontal: 6,
               justifyContent: "center",
               opacity: !isConnected || clearing ? 0.45 : pressed ? 0.65 : 1,
             })}
           >
-            <AppText style={{ fontSize: 13, color: depthTokens.t2 }}>
+            <AppText maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: depthTokens.t2 }}>
               {m(msg("Clear expired"))}
             </AppText>
           </Pressable>
@@ -226,19 +235,31 @@ export function fileTransferScreenHeaderContent({
             <Pressable
               testID="file-transfer-paste-send"
               accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               disabled={!canSendPaste}
-              onPress={() => void handleSendText()}
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+                void handleSendText();
+              }}
               style={({ pressed }) => ({
-                height: 32,
-                paddingHorizontal: 11,
+                minHeight: 34,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
                 borderRadius: 11,
-                backgroundColor: depthTokens.surfaceSubtle,
+                backgroundColor: canSendPaste ? depthTokens.accent : depthTokens.surfaceSubtle,
                 alignItems: "center",
                 justifyContent: "center",
-                opacity: !canSendPaste ? 0.45 : pressed ? 0.72 : 1,
+                opacity: !canSendPaste ? 0.45 : pressed ? 0.78 : 1,
               })}
             >
-              <AppText style={{ fontSize: 13, fontWeight: "500", color: depthTokens.t1 }}>
+              <AppText
+                maxFontSizeMultiplier={1.25}
+                style={{
+                  fontSize: 13,
+                  fontWeight: "500",
+                  color: canSendPaste ? depthTokens.accentFg : depthTokens.t1,
+                }}
+              >
                 {m(msg("Send"))}
               </AppText>
             </Pressable>

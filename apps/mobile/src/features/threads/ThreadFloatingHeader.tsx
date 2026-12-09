@@ -106,11 +106,19 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         testID="thread-header-title-pill"
         accessibilityRole="button"
         accessibilityLabel={`${props.title}，${props.subtitle}`}
-        onPress={props.onPressTitle}
+        onPress={
+          props.onPressTitle
+            ? () => {
+                void Haptics.selectionAsync();
+                props.onPressTitle?.();
+              }
+            : undefined
+        }
         style={({ pressed }) => ({
           flex: 1,
           minWidth: 0,
-          height: 44,
+          minHeight: 44,
+          paddingVertical: 4,
           borderRadius: 9999,
           backgroundColor: tokens.pillBg,
           borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
@@ -139,6 +147,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         <View style={{ flex: 1, minWidth: 0, justifyContent: "center" }}>
           <Text
             numberOfLines={1}
+            maxFontSizeMultiplier={1.3}
             style={{
               fontSize: 14,
               fontWeight: "600",
@@ -150,6 +159,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
           </Text>
           <Text
             numberOfLines={1}
+            maxFontSizeMultiplier={1.25}
             style={{
               fontSize: 11.5,
               lineHeight: 14,
@@ -183,7 +193,8 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
           props.onPressModel();
         }}
         style={({ pressed }) => ({
-          height: 44,
+          minHeight: 44,
+          paddingVertical: 4,
           borderRadius: 9999,
           backgroundColor: tokens.pillBg,
           borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
@@ -199,11 +210,12 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         <ProviderIcon provider={props.providerDriver} iconUrl={props.providerIconUrl} size={15} />
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={1.25}
           style={{
             fontSize: 13,
             fontWeight: "500",
             color: tokens.t1,
-            maxWidth: 82,
+            maxWidth: 86,
           }}
         >
           {props.modelShortLabel}

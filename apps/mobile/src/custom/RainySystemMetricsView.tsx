@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -182,7 +183,10 @@ export function RainySystemMetricsView({
       accessibilityRole="button"
       accessibilityLabel={gt("Refresh performance data")}
       disabled={!isConnected || manualRefreshing}
-      onPress={() => void handleManualRefresh()}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        void handleManualRefresh();
+      }}
       style={({ pressed }) => ({
         width: 44,
         height: 44,
@@ -251,19 +255,26 @@ export function RainySystemMetricsView({
                       key={env.environmentId}
                       accessibilityRole="tab"
                       accessibilityState={{ selected }}
-                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-                      style={{
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onSelectEnvironment?.(env.environmentId);
+                      }}
+                      style={({ pressed }) => ({
                         flex: 1,
-                        minHeight: 36,
+                        minHeight: 40,
+                        paddingVertical: 7,
                         borderRadius: 10,
                         alignItems: "center",
                         justifyContent: "center",
                         paddingHorizontal: 8,
+                        opacity: pressed ? 0.78 : 1,
                         ...(selected ? activePillStyle : {}),
-                      }}
+                      })}
                     >
                       <AppText
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
                         style={{
                           fontSize: 14,
                           fontWeight: selected ? "500" : "400",
@@ -295,18 +306,25 @@ export function RainySystemMetricsView({
                       key={env.environmentId}
                       accessibilityRole="tab"
                       accessibilityState={{ selected }}
-                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-                      style={{
-                        minHeight: 36,
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onSelectEnvironment?.(env.environmentId);
+                      }}
+                      style={({ pressed }) => ({
+                        minHeight: 40,
+                        paddingVertical: 7,
                         paddingHorizontal: 14,
                         borderRadius: 10,
                         alignItems: "center",
                         justifyContent: "center",
+                        opacity: pressed ? 0.78 : 1,
                         ...(selected ? activePillStyle : {}),
-                      }}
+                      })}
                     >
                       <AppText
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
                         style={{
                           fontSize: 14,
                           fontWeight: selected ? "500" : "400",

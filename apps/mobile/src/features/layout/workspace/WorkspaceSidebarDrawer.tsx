@@ -14,12 +14,19 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   Easing,
   FadeIn,
   FadeOut,
+  runOnJS,
   SlideInLeft,
   SlideOutLeft,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
@@ -106,6 +113,34 @@ export function WorkspaceSidebarDrawer(props: WorkspaceSidebarDrawerProps) {
   );
 }
 
+function createDrawerPanGesture(input: {
+  readonly drawerWidth: number;
+  readonly translateX: SharedValue<number>;
+  readonly onSwipeClose: () => void;
+}) {
+  const { drawerWidth, translateX, onSwipeClose } = input;
+  return Gesture.Pan()
+    .activeOffsetX([-12, 12])
+    .failOffsetY([-12, 12])
+    .onUpdate((event) => {
+      translateX.value = Math.min(0, Math.max(-drawerWidth, event.translationX));
+    })
+    .onEnd((event) => {
+      const shouldClose = event.translationX < -drawerWidth * 0.28 || event.velocityX < -550;
+      if (shouldClose) {
+        translateX.value = withTiming(
+          -drawerWidth,
+          { duration: 160, easing: DRAWER_EASE },
+          (finished) => {
+            if (finished) runOnJS(onSwipeClose)();
+          },
+        );
+      } else {
+        translateX.value = withSpring(0, { damping: 24, stiffness: 260, overshootClamping: true });
+      }
+    });
+}
+
 function WorkspaceSidebarDrawerOverlay(props: {
   readonly activePathname: string;
   readonly activeRouteName?: string | undefined;
@@ -116,13 +151,35 @@ function WorkspaceSidebarDrawerOverlay(props: {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
+  const translateX = useSharedValue(0);
+  const { drawerWidth, onClose } = props;
+
+  const finishCloseFromSwipe = () => {
+    void Haptics.selectionAsync();
+    onClose();
+  };
+
+  // Pan left on the open drawer to dismiss it smoothly without ever touching edge swipe-back when closed.
+  const panGesture = createDrawerPanGesture({
+    drawerWidth,
+    translateX,
+    onSwipeClose: finishCloseFromSwipe,
+  });
+
+  const panelAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
+  const scrimAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, 1 + translateX.value / Math.max(1, drawerWidth))),
+  }));
 
   return (
     <View style={StyleSheet.absoluteFill}>
       <Animated.View
         entering={props.reduceMotion ? undefined : SCRIM_ENTER}
         exiting={props.reduceMotion ? undefined : SCRIM_EXIT}
-        style={[StyleSheet.absoluteFill, { backgroundColor: tokens.scrim }]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: tokens.scrim }, scrimAnimatedStyle]}
       >
         <Pressable
           testID="workspace-drawer-scrim"
@@ -133,31 +190,36 @@ function WorkspaceSidebarDrawerOverlay(props: {
         />
       </Animated.View>
 
-      <Animated.View
-        testID="workspace-sidebar-drawer-panel"
-        entering={props.reduceMotion ? undefined : PANEL_ENTER}
-        exiting={props.reduceMotion ? undefined : PANEL_EXIT}
-        style={{
-          width: props.drawerWidth,
-          height: "100%",
-          backgroundColor: tokens.drawerBg,
-          borderTopRightRadius: 28,
-          borderBottomRightRadius: 28,
-          overflow: "hidden",
-          shadowColor: "#0F1724",
-          shadowOpacity: tokens.isDark ? 0.52 : 0.16,
-          shadowRadius: 24,
-          shadowOffset: { width: 10, height: 0 },
-          elevation: 18,
-        }}
-      >
-        <WorkspaceSidebarContent
-          mode="drawer"
-          activePathname={props.activePathname}
-          activeRouteName={props.activeRouteName}
-          onNavigateDone={props.onClose}
-        />
-      </Animated.View>
+      <GestureDetector gesture={panGesture}>
+        <Animated.View
+          testID="workspace-sidebar-drawer-panel"
+          entering={props.reduceMotion ? undefined : PANEL_ENTER}
+          exiting={props.reduceMotion ? undefined : PANEL_EXIT}
+          style={[
+            {
+              width: props.drawerWidth,
+              height: "100%",
+              backgroundColor: tokens.drawerBg,
+              borderTopRightRadius: 28,
+              borderBottomRightRadius: 28,
+              overflow: "hidden",
+              shadowColor: "#0F1724",
+              shadowOpacity: tokens.isDark ? 0.52 : 0.16,
+              shadowRadius: 24,
+              shadowOffset: { width: 10, height: 0 },
+              elevation: 18,
+            },
+            panelAnimatedStyle,
+          ]}
+        >
+          <WorkspaceSidebarContent
+            mode="drawer"
+            activePathname={props.activePathname}
+            activeRouteName={props.activeRouteName}
+            onNavigateDone={props.onClose}
+          />
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 }
@@ -528,19 +590,21 @@ export function WorkspaceSidebarContent(props: {
             <View
               testID="drawer-overview-pending-badge"
               style={{
-                minWidth: 20,
-                height: 20,
-                paddingHorizontal: 6,
+                minWidth: 22,
+                minHeight: 22,
+                paddingHorizontal: 7,
+                paddingVertical: 2,
                 borderRadius: 9999,
-                backgroundColor: tokens.chipActiveBg,
+                backgroundColor: tokens.inv,
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
               <Text
+                maxFontSizeMultiplier={1.25}
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
-                  { fontSize: 12, fontWeight: "600", color: tokens.chipActiveFg },
+                  { fontSize: 12, fontWeight: "600", color: tokens.invInk },
                 ]}
               >
                 {summary.approvalCount}
@@ -703,13 +767,13 @@ export function WorkspaceSidebarContent(props: {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0, marginBottom: 8 }}
+        style={{ flexGrow: 0, marginBottom: 4, marginHorizontal: -14 }}
         contentContainerStyle={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 4,
-          paddingVertical: 2,
-          paddingRight: 2,
+          gap: 6,
+          paddingHorizontal: 14,
+          paddingVertical: 0,
         }}
       >
         {DRAWER_FILTER_ORDER.map((id) => {
@@ -728,26 +792,29 @@ export function WorkspaceSidebarContent(props: {
                 void Haptics.selectionAsync();
                 setFilter(id);
               }}
-              style={{
-                minHeight: 36,
+              style={({ pressed }) => ({
+                minHeight: 44,
                 justifyContent: "center",
-              }}
+                opacity: pressed ? 0.72 : 1,
+              })}
             >
               <View
                 style={{
-                  height: 30,
-                  paddingHorizontal: 8,
+                  minHeight: 30,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
                   borderRadius: 9999,
                   backgroundColor: active ? tokens.chipActiveBg : tokens.sheet2,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 3,
+                  gap: 4,
                 }}
               >
                 <Text
                   numberOfLines={1}
+                  maxFontSizeMultiplier={1.25}
                   style={{
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: "500",
                     color: active ? tokens.chipActiveFg : tokens.t2,
                   }}
@@ -756,10 +823,11 @@ export function WorkspaceSidebarContent(props: {
                 </Text>
                 {showCount ? (
                   <Text
+                    maxFontSizeMultiplier={1.25}
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       {
-                        fontSize: 11,
+                        fontSize: 11.5,
                         fontWeight: "600",
                         color: active ? tokens.chipActiveFg : tokens.t1,
                       },
@@ -784,7 +852,9 @@ export function WorkspaceSidebarContent(props: {
           paddingBottom: 6,
         }}
       >
-        <Text style={{ fontSize: 13, color: tokens.t3 }}>{gt("Group by")}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, color: tokens.t3 }}>
+          {gt("Group by")}
+        </Text>
         <View
           style={{
             flexDirection: "row",
@@ -802,20 +872,24 @@ export function WorkspaceSidebarContent(props: {
                 testID={`drawer-group-${mode}`}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setGroupMode(mode);
                 }}
-                style={{
-                  height: 28,
+                style={({ pressed }) => ({
+                  minHeight: 32,
                   paddingHorizontal: 10,
+                  paddingVertical: 5,
                   borderRadius: 9,
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: selected ? tokens.sheet : "transparent",
-                }}
+                  opacity: pressed ? 0.72 : 1,
+                })}
               >
                 <Text
+                  maxFontSizeMultiplier={1.25}
                   style={{
                     fontSize: 12.5,
                     fontWeight: selected ? "500" : "400",

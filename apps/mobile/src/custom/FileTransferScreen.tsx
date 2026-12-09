@@ -148,10 +148,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         testID="file-transfer-upload-button"
         accessibilityRole="button"
         accessibilityLabel={gt("Upload")}
+        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         disabled={!isConnected || transferBusy}
         style={({ pressed }) => ({
-          height: 36,
+          minHeight: 38,
           paddingHorizontal: 14,
+          paddingVertical: 7,
           borderRadius: 9999,
           backgroundColor: depthTokens.accent,
           flexDirection: "row",

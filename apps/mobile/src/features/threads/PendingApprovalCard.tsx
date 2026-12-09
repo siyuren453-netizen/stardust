@@ -11,6 +11,7 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
+import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -207,10 +208,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               testID={`approval-btn-${option.decision}`}
               accessibilityRole="button"
               disabled={buttonDisabled}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+                void props.onRespond(props.approval.requestId, option.decision);
+              }}
               style={({ pressed }) => ({
                 minHeight: 44,
                 paddingHorizontal: isDecline ? 14 : 10,
+                paddingVertical: 8,
                 borderRadius: 13,
                 flex: isDecline ? 0 : 1,
                 alignItems: "center",
@@ -221,6 +226,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             >
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.3}
                 style={{
                   fontSize: 14,
                   fontWeight: isPrimary ? "600" : "500",

@@ -575,16 +575,21 @@ export function OverviewScreen(props: OverviewScreenProps) {
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 onPress={() => handleChangeViewMode(mode)}
-                style={{
+                style={({ pressed }) => ({
                   flex: 1,
-                  minHeight: 38,
+                  minHeight: 44,
+                  paddingVertical: 8,
+                  paddingHorizontal: 8,
                   borderRadius: 9,
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: selected ? tokens.sheet : "transparent",
-                }}
+                  opacity: pressed ? 0.78 : 1,
+                })}
               >
                 <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.3}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
                     {
@@ -628,16 +633,20 @@ export function OverviewScreen(props: OverviewScreenProps) {
               <Pressable
                 accessibilityRole="button"
                 disabled={retryingConnections}
-                onPress={handleRetryConnections}
-                style={{
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  handleRetryConnections();
+                }}
+                style={({ pressed }) => ({
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
+                  paddingHorizontal: 10,
                   borderRadius: 12,
                   backgroundColor: tokens.accent,
                   alignItems: "center",
                   justifyContent: "center",
-                  opacity: retryingConnections ? 0.5 : 1,
-                }}
+                  opacity: retryingConnections ? 0.5 : pressed ? 0.82 : 1,
+                })}
               >
                 <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}>
                   {retryingConnections ? gt("Reconnecting…") : gt("Reconnect")}
@@ -646,15 +655,20 @@ export function OverviewScreen(props: OverviewScreenProps) {
             ) : null}
             <Pressable
               accessibilityRole="button"
-              onPress={() => openSettings(navigation, "SettingsEnvironments")}
-              style={{
+              onPress={() => {
+                void Haptics.selectionAsync();
+                openSettings(navigation, "SettingsEnvironments");
+              }}
+              style={({ pressed }) => ({
                 flex: 1,
-                minHeight: 42,
+                minHeight: 44,
+                paddingHorizontal: 10,
                 borderRadius: 12,
                 backgroundColor: tokens.sheet2,
                 alignItems: "center",
                 justifyContent: "center",
-              }}
+                opacity: pressed ? 0.78 : 1,
+              })}
             >
               <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
                 {gt("Manage computers")}
@@ -983,19 +997,22 @@ export function OverviewScreen(props: OverviewScreenProps) {
                   testID={`board-filter-${chip.id}`}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
+                  hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                   onPress={() => {
                     void Haptics.selectionAsync();
                     setBoardFilter(chip.id);
                   }}
-                  style={{
-                    height: 34,
+                  style={({ pressed }) => ({
+                    minHeight: 36,
                     paddingHorizontal: 12,
+                    paddingVertical: 6,
                     borderRadius: 9999,
                     backgroundColor: active ? tokens.chipActiveBg : tokens.sheet2,
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 5,
-                  }}
+                    opacity: pressed ? 0.78 : 1,
+                  })}
                 >
                   <Text
                     style={{
@@ -1149,7 +1166,8 @@ export function OverviewScreen(props: OverviewScreenProps) {
                               accessibilityRole="button"
                               onPress={() => openThread(subtask)}
                               style={({ pressed }) => ({
-                                minHeight: 36,
+                                minHeight: 44,
+                                paddingVertical: 6,
                                 flexDirection: "row",
                                 alignItems: "center",
                                 justifyContent: "space-between",

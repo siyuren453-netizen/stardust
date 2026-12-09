@@ -21,6 +21,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -500,6 +501,7 @@ export function WorkflowsScreen() {
 
   const handleEnableWorkflows = () => {
     if (writableTargets.length === 0 || enabling) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     setEnabling(true);
     void Promise.all(
       writableTargets.map((environment) =>
@@ -514,6 +516,7 @@ export function WorkflowsScreen() {
   };
 
   const handleOpenLabs = () => {
+    void Haptics.selectionAsync();
     openSettings(navigation, "SettingsLabs");
   };
 
@@ -645,19 +648,26 @@ export function WorkflowsScreen() {
                       key={option.value}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: active }}
-                      onPress={() => setTab(option.value)}
-                      style={{
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setTab(option.value);
+                      }}
+                      style={({ pressed }) => ({
                         flex: 1,
-                        minHeight: 36,
+                        minHeight: 40,
+                        paddingVertical: 7,
                         borderRadius: 11,
                         alignItems: "center",
                         justifyContent: "center",
                         paddingHorizontal: 6,
+                        opacity: pressed ? 0.78 : 1,
                         ...(active ? activePillStyle : {}),
-                      }}
+                      })}
                     >
                       <Text
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
                         style={{
                           fontSize: 13,
                           fontWeight: active ? "500" : "400",
